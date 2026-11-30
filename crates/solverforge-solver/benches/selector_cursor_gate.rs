@@ -46,6 +46,29 @@ static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 static PEAK_LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
 static ITERATIONS: OnceLock<usize> = OnceLock::new();
 
+/* Data placed ahead of the rest of the bench's read-only data, sized per
+gate layout (`SOLVERFORGE_BENCH_DATA_PAD`, bytes). Cache simulation depends
+on where the linker places data, so each layout moves it by a different
+amount on both sides and the gate's medians sample several placements. */
+#[used]
+static DATA_PAD: [u8; DATA_PAD_LEN] = [1; DATA_PAD_LEN];
+
+const DATA_PAD_LEN: usize = match option_env!("SOLVERFORGE_BENCH_DATA_PAD") {
+    Some(len) => parse_data_pad(len.as_bytes()),
+    None => 0,
+};
+
+const fn parse_data_pad(digits: &[u8]) -> usize {
+    let mut value = 0;
+    let mut position = 0;
+    while position < digits.len() {
+        assert!(digits[position].is_ascii_digit(), "data pad is a decimal byte count");
+        value = value * 10 + (digits[position] - b'0') as usize;
+        position += 1;
+    }
+    value
+}
+
 #[global_allocator]
 static GLOBAL_ALLOCATOR: MeasuringAllocator = MeasuringAllocator;
 

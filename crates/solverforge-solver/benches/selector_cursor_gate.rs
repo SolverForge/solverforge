@@ -18,11 +18,11 @@ use std::time::Instant;
 
 use solverforge_config::{
     CartesianProductConfig, ChangeMoveConfig, ConstructionHeuristicConfig,
-    ConstructionHeuristicType, KOptMoveSelectorConfig, ListChangeMoveConfig, ListSwapMoveConfig,
-    LocalSearchConfig, MoveSelectorConfig, NearbyListChangeMoveConfig, NearbyListSwapMoveConfig,
-    PhaseConfig, RuinRecreateMoveSelectorConfig, SelectionOrder, SolverConfig,
-    SublistChangeMoveConfig, SublistSwapMoveConfig, SwapMoveConfig, UnionMoveSelectorConfig,
-    VariableTargetConfig,
+    ConstructionHeuristicType, GroupedScalarMoveSelectorConfig, KOptMoveSelectorConfig,
+    ListChangeMoveConfig, ListSwapMoveConfig, LocalSearchConfig, MoveSelectorConfig,
+    NearbyListChangeMoveConfig, NearbyListSwapMoveConfig, PhaseConfig,
+    RuinRecreateMoveSelectorConfig, SelectionOrder, SolverConfig, SublistChangeMoveConfig,
+    SublistSwapMoveConfig, SwapMoveConfig, UnionMoveSelectorConfig, VariableTargetConfig,
 };
 use solverforge_core::domain::{
     EntityCollectionExtractor, EntityDescriptor, PlanningSolution, SolutionDescriptor,
@@ -33,8 +33,9 @@ use solverforge_scoring::ScoreDirector;
 use solverforge_solver::__bench::{CandidateVisitor, CompiledNeighborhood, CompiledRuntimeRunner};
 use solverforge_solver::{
     CandidateTraceCoordinate, CandidateTraceIdentity, CrossEntityDistanceMeter, ListVariableSlot,
-    Move, MoveCandidateRef, MoveStreamContext, Phase, RuntimeModel, ScalarVariableSlot,
-    SearchContext, SolverScope, ValueSource, VariableSlot,
+    Move, MoveCandidateRef, MoveStreamContext, Phase, RuntimeModel, ScalarGroup,
+    ScalarGroupBinding, ScalarTarget, ScalarVariableSlot, SearchContext, SolverScope, ValueSource,
+    VariableSlot,
 };
 
 struct MeasuringAllocator;
@@ -148,6 +149,7 @@ include!("selector_cursor_gate/neighborhood_driver.rs");
 include!("selector_cursor_gate/list_cases.rs");
 include!("selector_cursor_gate/scalar_cases.rs");
 include!("selector_cursor_gate/construction_cases.rs");
+include!("selector_cursor_gate/assignment_cases.rs");
 include!("selector_cursor_gate/scoring_cases.rs");
 include!("selector_cursor_gate/route_model.rs");
 include!("selector_cursor_gate/route_cases.rs");
@@ -188,6 +190,13 @@ fn main() {
         matched,
         "construction_first_fit",
         construction_first_fit
+    );
+    run_case!(case, matched, "assignment_required", assignment_required);
+    run_case!(
+        case,
+        matched,
+        "assignment_neighborhood",
+        assignment_neighborhood
     );
     run_case!(case, matched, "route_rows", route_rows);
     run_case!(case, matched, "group_ruin", group_ruin);

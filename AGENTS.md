@@ -301,6 +301,11 @@ runs:
 - The descriptor-placement scalar construction placer
   (`RuntimeScalarConstructionPlacer`) and the compiled runtime phase runner
   that solves first-fit construction.
+- Grouped-scalar required construction (`assignment_required`): the default
+  runtime's dense required batch over an assignment group with capacity,
+  sequence and rule keys, solved through the compiled runtime runner; and the
+  compiled grouped-scalar local-search neighborhood of the same group
+  (`assignment_neighborhood`), including its augmenting-path repairs.
 - Route moves executed against a scored model: the score director's
   cascading list-shadow row maintenance (`route_rows`), and grouped list
   ruin-and-recreate with joint placement of each element group

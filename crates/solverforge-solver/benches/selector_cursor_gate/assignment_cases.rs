@@ -1,19 +1,19 @@
-/* Grouped-scalar required construction through the compiled runtime.
+/* Grouped-scalar assignment cases over a rostering-shaped assignment group:
+every shift is a required row, a nurse holds one shift per day (capacity
+key), the day is the sequence key, and a late shift may not precede an early
+shift of the same nurse on the next day (assignment rule).
 
-`assignment_required` solves a rostering-shaped assignment group with the
-default runtime: every shift is a required row, a nurse holds one shift per
-day (capacity key), the day is the sequence key, and a late shift may not
-precede an early shift of the same nurse on the next day (assignment rule).
-The default runtime commits the dense required batch first and finishes any
-row the batch could not place with the required cursor, which is the work a
-generated rostering model pays before local search.
+`assignment_required` solves the group with the default runtime, whose
+required cursor places every row one move at a time: the work a generated
+rostering model pays before local search. The configuration sets no termination, so the default
+runtime ends the solve after construction. The cross-tree order hash is the
+constructed roster.
 
 `assignment_neighborhood` enumerates the compiled grouped-scalar
-local-search neighborhood of the same group over the constructed roster:
+local-search neighborhood of the same group over a fixed feasible roster:
 every assignment family a grouped local-search step opens, including the
-augmenting-path repairs that discover through the pending-assignment overlay. The configuration sets no
-termination, so the default runtime ends the solve after construction. The
-cross-tree order hash is the constructed roster. */
+augmenting-path repairs. The roster is built directly, so the case measures
+only the neighborhood. */
 
 const ASSIGNMENT_DAYS: usize = 28;
 const ASSIGNMENT_SHIFTS_PER_DAY: usize = 18;
@@ -153,13 +153,21 @@ fn assignment_required() {
     });
 }
 
-/* The roster the default runtime constructs; local search starts here. */
+/* A feasible roster: shift `s` of day `d` goes to nurse `(s + 6d) mod 24`,
+so a nurse works at most one shift a day and keeps its shift type from one
+day to the next, which never puts a late shift before an early one. */
 fn assignment_roster() -> Plan {
-    let variables = assignment_variables();
-    let mut scope = SolverScope::new(plan_director(unassigned_plan(ASSIGNMENT_ROWS), &variables));
-    scope.start_solving();
-    assignment_runner().solve(&mut scope);
-    scope.working_solution().clone()
+    Plan {
+        vehicles: (0..ASSIGNMENT_ROWS)
+            .map(|entity| Vehicle {
+                visits: vec![
+                    (entity % ASSIGNMENT_SHIFTS_PER_DAY + 6 * assignment_day(entity))
+                        % ASSIGNMENT_NURSES,
+                ],
+            })
+            .collect(),
+        score: None,
+    }
 }
 
 fn assignment_neighborhood() {

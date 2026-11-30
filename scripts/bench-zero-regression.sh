@@ -84,6 +84,9 @@ FULL_LIST_MEASURE_ITERATIONS=${FULL_LIST_MEASURE_ITERATIONS:-4}
 # `group_ruin`.
 ROUTE_ROWS_MEASURE_ITERATIONS=${ROUTE_ROWS_MEASURE_ITERATIONS:-2}
 GROUP_RUIN_MEASURE_ITERATIONS=${GROUP_RUIN_MEASURE_ITERATIONS:-1}
+# One assignment_neighborhood iteration enumerates every grouped-scalar family
+# (about 15 ms), so four iterations keep its trial near 60 ms.
+ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS=${ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS:-4}
 TOOLCHAIN=${TOOLCHAIN:-1.95.0}
 RESULTS=${RESULTS:-"/tmp/solverforge-zero-regression-$(date +%Y%m%d-%H%M%S)"}
 # Opt-in scoring cases (not in the default selector set): BENCH_CASES="scoring
@@ -151,6 +154,8 @@ measure_iterations_for_case() {
         printf '%s\n' "$ROUTE_ROWS_MEASURE_ITERATIONS"
     elif [[ $case_name == group_ruin ]]; then
         printf '%s\n' "$GROUP_RUIN_MEASURE_ITERATIONS"
+    elif [[ $case_name == assignment_neighborhood ]]; then
+        printf '%s\n' "$ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS"
     else
         printf '%s\n' "$MEASURE_ITERATIONS"
     fi
@@ -396,7 +401,7 @@ if [[ $BENCH_ISOLATE == 1 ]]; then
 fi
 
 cat >"$RESULTS/environment.json" <<EOF
-{"baseline_requested":"$BASELINE","baseline_commit":"$BASELINE_COMMIT","baseline_cursor_api":$BASELINE_CURSOR_API,"candidate_head":"$(git -C "$ROOT" rev-parse HEAD)","candidate_dirty":$CANDIDATE_DIRTY,"candidate_tree_sha256":"$CANDIDATE_TREE_SHA256","profile":"release(codegen-units=1,incremental=false)","case_isolated_binaries":true,"cpu_model":"$CPU_MODEL","affinity_cpu":$BENCH_CPU,"thread_siblings":"$SIBLINGS","governor":"$GOVERNOR","toolchain":"$TOOLCHAIN","warmups":$WARMUPS,"trials":$TRIALS,"measure_iterations":{"default":$MEASURE_ITERATIONS,"cartesian":$CARTESIAN_MEASURE_ITERATIONS,"construction_first_fit":$FIRST_FIT_MEASURE_ITERATIONS,"full_list":$FULL_LIST_MEASURE_ITERATIONS,"route_rows":$ROUTE_ROWS_MEASURE_ITERATIONS,"group_ruin":$GROUP_RUIN_MEASURE_ITERATIONS},"perf_available":$PERF_AVAILABLE,"isolated_cpus":"$ISOLATED_CPUS","perf_repeats":$PERF_REPEATS,"sim_layouts":$SIM_LAYOUTS,"tolerance_percent":$BENCH_TOLERANCE_PERCENT}
+{"baseline_requested":"$BASELINE","baseline_commit":"$BASELINE_COMMIT","baseline_cursor_api":$BASELINE_CURSOR_API,"candidate_head":"$(git -C "$ROOT" rev-parse HEAD)","candidate_dirty":$CANDIDATE_DIRTY,"candidate_tree_sha256":"$CANDIDATE_TREE_SHA256","profile":"release(codegen-units=1,incremental=false)","case_isolated_binaries":true,"cpu_model":"$CPU_MODEL","affinity_cpu":$BENCH_CPU,"thread_siblings":"$SIBLINGS","governor":"$GOVERNOR","toolchain":"$TOOLCHAIN","warmups":$WARMUPS,"trials":$TRIALS,"measure_iterations":{"default":$MEASURE_ITERATIONS,"cartesian":$CARTESIAN_MEASURE_ITERATIONS,"construction_first_fit":$FIRST_FIT_MEASURE_ITERATIONS,"full_list":$FULL_LIST_MEASURE_ITERATIONS,"route_rows":$ROUTE_ROWS_MEASURE_ITERATIONS,"group_ruin":$GROUP_RUIN_MEASURE_ITERATIONS,"assignment_neighborhood":$ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS},"perf_available":$PERF_AVAILABLE,"isolated_cpus":"$ISOLATED_CPUS","perf_repeats":$PERF_REPEATS,"sim_layouts":$SIM_LAYOUTS,"tolerance_percent":$BENCH_TOLERANCE_PERCENT}
 EOF
 
 for case_name in "${CASES[@]}"; do

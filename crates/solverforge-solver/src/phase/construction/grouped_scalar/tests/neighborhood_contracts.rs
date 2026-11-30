@@ -150,6 +150,7 @@ fn reassignment_preserves_required_blocker_rematching() {
         value_degrees: FastMap::default(),
         options: options(),
         kind: AssignmentMoveKind::Reassignment,
+        augmenting: false,
     };
     let candidate = cursor
         .next(&binding, &solution, &mut state, &mut || false)

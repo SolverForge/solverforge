@@ -139,9 +139,8 @@ fixed fleet.
 After list construction, a slot with route hooks and a non-empty route runs
 `ListKOpt` (`route_hooks_declared_and_route_non_empty`).
 
-The dense required batch collects independent assignments directly. Bounded
-augmenting rematches stay with the following required cursor rather than being
-explored inside a batch that cannot retain multi-entity edits. Keeping an
+Required assignment rows are placed one move at a time by the required cursor,
+which tries a direct assignment and then bounded augmenting rematches. Keeping an
 optional assignment unassigned completes that decision without ending the
 optional pass. Completed optional roots are skipped before candidate-domain
 reads or move generation, so the candidate budget stays available for later

@@ -4,6 +4,8 @@ use std::any::{Any, TypeId};
 
 #[path = "tests/augmenting_overlay.rs"]
 mod augmenting_overlay;
+#[path = "tests/construction_resume.rs"]
+mod construction_resume;
 #[path = "tests/ejection_differential.rs"]
 mod ejection_differential;
 #[path = "tests/neighborhood_contracts.rs"]
@@ -12,8 +14,6 @@ mod neighborhood_contracts;
 mod optional;
 #[path = "tests/overlay_differential.rs"]
 mod overlay_differential;
-#[path = "tests/path_overlay_index.rs"]
-mod path_overlay_index;
 #[path = "tests/placement_streaming.rs"]
 mod placement_streaming;
 #[path = "tests/pool_differential.rs"]
@@ -32,10 +32,9 @@ use solverforge_scoring::ScoreDirector;
 use super::assignment_candidate::{
     order_candidates, AssignmentMoveIntent, ScalarAssignmentMoveOptions,
 };
-use super::assignment_entity::required_value_degrees;
 use super::assignment_path::{assignment_move_for_entity_value, AssignmentRequest};
+use super::assignment_scarcity::required_value_degrees;
 use super::assignment_state::ScalarAssignmentState;
-use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::build_scalar_group_construction;
 use crate::builder::{
     RuntimeModel, ScalarAssignmentBinding, ScalarGroupBinding, ScalarGroupBindingKind,
@@ -198,53 +197,8 @@ fn assignment_binding_with_candidate_values(
     }
 }
 
-static DIRECT_BATCH_CANDIDATE_READS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-fn tracked_direct_batch_candidates(plan: &AssignmentPlan, entity: usize, _: usize) -> &[usize] {
-    DIRECT_BATCH_CANDIDATE_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    &plan.candidates[entity]
-}
-
 #[test]
-fn required_batch_defers_augmenting_rematches() {
-    DIRECT_BATCH_CANDIDATE_READS.store(0, std::sync::atomic::Ordering::SeqCst);
-    let descriptor = descriptor();
-    let limits = ScalarGroupLimits {
-        max_augmenting_depth: Some(4),
-        max_rematch_size: Some(8),
-        ..ScalarGroupLimits::new()
-    };
-    let assignment = assignment_binding_with_candidate_values(
-        &descriptor,
-        limits,
-        tracked_direct_batch_candidates,
-    );
-    let solution = AssignmentPlan {
-        score: None,
-        assignments: vec![None, None, None],
-        candidates: vec![vec![0, 2], vec![1, 2], vec![0, 1]],
-    };
-    let mut cursor = ScalarAssignmentMoveCursor::required_construction(
-        &assignment,
-        &solution,
-        ScalarAssignmentMoveOptions::for_construction(limits),
-    );
-
-    let direct_batch = cursor
-        .next_move_with_control(&assignment, &solution, &mut || false)
-        .expect("direct required assignments must form a batch");
-
-    assert_eq!(direct_batch.edits().len(), 2);
-    assert_eq!(
-        DIRECT_BATCH_CANDIDATE_READS.load(std::sync::atomic::Ordering::SeqCst),
-        21,
-        "the direct batch must not traverse augmenting rematch candidates"
-    );
-}
-
-#[test]
-fn required_construction_can_rematch_rows_assigned_by_its_batch_move() {
+fn required_construction_rematches_rows_it_assigned() {
     let descriptor = descriptor();
     let group = assignment_group(
         &descriptor,

@@ -8,6 +8,7 @@ use solverforge_scoring::Director;
 use super::assignment_candidate::{remaining_required_count, ScalarAssignmentMoveOptions};
 use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::placement::{group_slot_id, scalar_slots_for_candidate};
+use super::placer_resume::ResumableAssignment;
 use super::placer_stream::{
     assignment_placement_move_limit, next_assignment_placement, next_candidate_placement,
     AssignmentPlacementGenerator, CandidatePlacementSeed, ScalarGroupCandidateCursor,
@@ -114,6 +115,9 @@ where
     /// per-placement provider rescan this replaces ran a full candidate
     /// enumeration for every pull.
     candidate_seeds: Option<std::vec::IntoIter<CandidatePlacementSeed<S>>>,
+    /// The last assignment placement's generator, carried into the next
+    /// placement so its state and row order are not rebuilt per placement.
+    resumable: Option<ResumableAssignment<S>>,
 }
 
 impl<S> EntityPlacerCursor<S, CompoundScalarMove<S>> for ScalarGroupPlacerCursor<'_, S>
@@ -146,14 +150,35 @@ where
                     &mut should_stop,
                 )
             }
-            ScalarGroupBindingKind::Assignment(assignment) => next_assignment_placement(
-                self.placer
-                    .assignment_placement_generator(score_director, assignment)?,
-                score_director.working_solution(),
-                &mut is_completed,
-                &mut should_stop,
-            ),
+            ScalarGroupBindingKind::Assignment(assignment) => {
+                let solution = score_director.working_solution();
+                // A carried generator that finds nothing more has finished a
+                // pass over its rows; a fresh one re-reads the solution, so
+                // rows skipped earlier get another pass.
+                if let Some(resumable) = self.resumable.take() {
+                    let placement = next_assignment_placement(
+                        resumable.resume(solution),
+                        solution,
+                        &mut is_completed,
+                        &mut should_stop,
+                    );
+                    if placement.is_some() || should_stop() {
+                        return placement;
+                    }
+                }
+                next_assignment_placement(
+                    self.placer
+                        .assignment_placement_generator(score_director, assignment)?,
+                    solution,
+                    &mut is_completed,
+                    &mut should_stop,
+                )
+            }
         }
+    }
+
+    fn recycle(&mut self, placement: ScalarGroupPlacement<S>) {
+        self.resumable = placement.into_candidates().into_resumable();
     }
 }
 
@@ -171,6 +196,7 @@ where
         ScalarGroupPlacerCursor {
             placer: self,
             candidate_seeds: None,
+            resumable: None,
         }
     }
 }
@@ -315,9 +341,7 @@ where
             options,
         );
         let options = options.with_max_moves(max_moves);
-        let cursor = if self.required_only {
-            ScalarAssignmentMoveCursor::required_construction(assignment, solution, options)
-        } else if target_required {
+        let cursor = if target_required {
             ScalarAssignmentMoveCursor::required(assignment, solution, options)
         } else {
             ScalarAssignmentMoveCursor::optional_construction(assignment, solution, options)
@@ -330,6 +354,7 @@ where
             pending: None,
             options,
             accepted: 0,
+            completion_rows: None,
         })
     }
 }

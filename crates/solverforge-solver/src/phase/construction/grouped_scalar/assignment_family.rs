@@ -6,10 +6,10 @@ use super::assignment_block::{
 use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{
-    required_entities_by_scarcity, required_value_degrees, AssignmentMoveKind, CapacityCursor,
-    EntityValueCursor, OptionalAdjustmentCursor,
+    AssignmentMoveKind, CapacityCursor, EntityValueCursor, OptionalAdjustmentCursor,
 };
 use super::assignment_pair::PairWindowCursor;
+use super::assignment_scarcity::{required_entities_by_scarcity, required_value_degrees};
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_cycle::ValueWindowCycleCursor;
 use super::assignment_value_release::ValueRunReleaseCursor;
@@ -98,7 +98,18 @@ impl AssignmentFamilyCursor {
             value_degrees,
             options,
             kind: AssignmentMoveKind::Required,
+            augmenting: false,
         }))
+    }
+
+    /* Carries an entity-value cursor past a finished placement; any other
+    family reopens against the committed state. */
+    pub(super) fn resume_after_placement(&mut self, placed: usize) {
+        match self {
+            Self::EntityValues(cursor) => cursor.resume_after_placement(placed),
+            Self::Empty => {}
+            _ => *self = Self::Empty,
+        }
     }
 
     pub(super) fn entity_values(
@@ -115,6 +126,7 @@ impl AssignmentFamilyCursor {
             value_degrees: FastMap::default(),
             options,
             kind,
+            augmenting: false,
         })
     }
 }

@@ -7,7 +7,6 @@ use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{AssignmentMoveKind, CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
 use super::assignment_pair::PairWindowCursor;
-use super::assignment_required_batch::required_batch_move;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_index::{assigned_value_sequence_index, AssignedValueSequenceIndex};
 use crate::builder::ScalarAssignmentBinding;
@@ -26,7 +25,6 @@ where
     // candidate build rolls the state back, so the index content is
     // identical for every open within one step.
     index_cache: Option<AssignedValueSequenceIndex>,
-    batch_required: bool,
     family_slots: Vec<AssignmentFamilySlot>,
     family_pos: usize,
     seen: FastSet<AssignmentMoveKey>,
@@ -62,7 +60,6 @@ where
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::EjectionReinsert,
             true,
-            false,
         )
     }
 
@@ -81,7 +78,6 @@ where
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::EjectionReinsert,
             true,
-            false,
         );
         cursor.state = state;
         cursor
@@ -93,21 +89,6 @@ where
         self.state
     }
 
-    pub(crate) fn required_construction(
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        Self::from_family_range(
-            group,
-            solution,
-            options,
-            AssignmentMoveFamily::Required,
-            AssignmentMoveFamily::Required,
-            false,
-            true,
-        )
-    }
     pub(super) fn exclude_completed_optional_entities(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -142,7 +123,6 @@ where
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::Required,
             false,
-            false,
         )
     }
 
@@ -158,7 +138,6 @@ where
             AssignmentMoveFamily::OptionalAssign,
             AssignmentMoveFamily::OptionalAssign,
             false,
-            false,
         )
     }
 
@@ -169,7 +148,6 @@ where
         family: AssignmentMoveFamily,
         stop_after: AssignmentMoveFamily,
         spread_budget: bool,
-        batch_required: bool,
     ) -> Self {
         let families = if spread_budget {
             AssignmentMoveFamily::range(family, stop_after)
@@ -180,7 +158,6 @@ where
             state: ScalarAssignmentState::new(group, solution),
             marker: std::marker::PhantomData,
             options,
-            batch_required,
             family_slots: families
                 .into_iter()
                 .map(|family| AssignmentFamilySlot {
@@ -194,6 +171,47 @@ where
             seen: FastSet::default(),
             yielded: 0,
         }
+    }
+
+    /* Carries the cursor across a finished placement instead of rebuilding
+    it: `touched` (sorted, deduplicated) holds every row an edit of the
+    placement's candidates names, so it covers the committed move. Rows whose
+    value changed are refreshed in the assignment state, required rows that
+    gained a value leave the value degrees, and generation resumes after
+    `placed`. Returns whether any row changed. */
+    pub(super) fn resume_after_placement(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        touched: &[usize],
+        placed: usize,
+    ) -> bool {
+        let changed = touched
+            .iter()
+            .map(|entity| (*entity, group.current_value(solution, *entity)))
+            .filter(|(entity, value)| self.state.current_value(*entity) != *value)
+            .collect::<Vec<_>>();
+        for (entity, value) in &changed {
+            if value.is_some()
+                && self.state.current_value(*entity).is_none()
+                && self.state.is_required(*entity)
+            {
+                for slot in &mut self.family_slots {
+                    if let AssignmentFamilyCursor::EntityValues(cursor) = &mut slot.cursor {
+                        cursor.retire_required_row(group, solution, *entity);
+                    }
+                }
+            }
+        }
+        let any_changed = !changed.is_empty();
+        self.state.refresh_rows(group, solution, changed);
+        for slot in &mut self.family_slots {
+            slot.cursor.resume_after_placement(placed);
+        }
+        self.index_cache = None;
+        self.seen.clear();
+        self.yielded = 0;
+        any_changed
     }
 
     pub(crate) fn next_move_with_control<ShouldStop>(
@@ -210,21 +228,6 @@ where
         }
         if self.options.max_moves == 0 || self.yielded >= self.options.max_moves {
             return None;
-        }
-
-        if self.batch_required {
-            let candidate =
-                required_batch_move(group, solution, &mut self.state, self.options, should_stop);
-            if let Some(candidate) = candidate {
-                self.batch_required = false;
-                self.seen.insert(normalized_move_key(&candidate));
-                self.yielded += 1;
-                return Some(candidate);
-            }
-            if should_stop() {
-                return None;
-            }
-            self.batch_required = false;
         }
 
         let mut exhausted_turns = 0;

@@ -164,8 +164,7 @@ impl<S> AugmentingPathSearch<'_, S> {
                 if state.is_required(blocker) {
                     continue;
                 }
-                work.overlay
-                    .set_value(state, self.group, self.solution, blocker, None);
+                work.overlay.set_value(state, blocker, None);
                 work.edits.push(self.group.edit(blocker, None));
             }
             // State changed after the displacements; re-derive both blockers
@@ -196,8 +195,7 @@ impl<S> AugmentingPathSearch<'_, S> {
         }
 
         if work.blockers.is_empty() {
-            work.overlay
-                .set_value(state, self.group, self.solution, entity_index, Some(value));
+            work.overlay.set_value(state, entity_index, Some(value));
             work.edits.push(self.group.edit(entity_index, Some(value)));
             return true;
         }
@@ -259,19 +257,16 @@ impl<S> AugmentingPathSearch<'_, S> {
                         ),
                     }
                 {
-                    work.overlay
-                        .rollback(self.group, self.solution, overlay_checkpoint);
+                    work.overlay.rollback(overlay_checkpoint);
                     work.edits.truncate(edit_checkpoint);
                     continue;
                 }
-                work.overlay
-                    .set_value(state, self.group, self.solution, entity_index, Some(value));
+                work.overlay.set_value(state, entity_index, Some(value));
                 work.edits.push(self.group.edit(entity_index, Some(value)));
                 work.visiting.remove(&entity_index);
                 return true;
             }
-            work.overlay
-                .rollback(self.group, self.solution, overlay_checkpoint);
+            work.overlay.rollback(overlay_checkpoint);
             work.edits.truncate(edit_checkpoint);
         }
 

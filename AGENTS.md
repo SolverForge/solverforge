@@ -302,7 +302,7 @@ runs:
   (`RuntimeScalarConstructionPlacer`) and the compiled runtime phase runner
   that solves first-fit construction.
 - Grouped-scalar required construction (`assignment_required`): the default
-  runtime's dense required batch over an assignment group with capacity,
+  runtime's required cursor over an assignment group with capacity,
   sequence and rule keys, solved through the compiled runtime runner; and the
   compiled grouped-scalar local-search neighborhood of the same group
   (`assignment_neighborhood`), including its augmenting-path repairs.

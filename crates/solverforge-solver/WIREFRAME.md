@@ -240,8 +240,8 @@ src/
 │   │   ├── grouped_scalar/assignment_family.rs — Shared assignment candidate-family deduplication
 │   │   ├── grouped_scalar/assignment_pair.rs — Deterministic bounded pair, rematch, and sequence-window move generation
 │   │   ├── grouped_scalar/assignment_path.rs — Bounded augmenting-path move construction for required and optional scalar assignments
-│   │   ├── grouped_scalar/assignment_path_overlay.rs — Sparse reversible augmenting-path and required-batch discovery state
-│   │   ├── grouped_scalar/assignment_required_batch.rs — Dense hard-first required assignment allocation
+│   │   ├── grouped_scalar/assignment_path_overlay.rs — Sparse reversible augmenting-path discovery state
+│   │   ├── grouped_scalar/assignment_scarcity.rs — Required-row scarcity order and value degrees
 │   │   ├── grouped_scalar/assignment_state.rs — Committed assignment occupancy, capacity, and conflict bookkeeping
 │   │   ├── grouped_scalar/assignment_overlay.rs — Sparse final-edit capacity and sequence-rule validation without mutating assignment indexes
 │   │   ├── grouped_scalar/assignment_pressure.rs — Current-value and sequence-pressure candidate ordering
@@ -255,6 +255,7 @@ src/
 │   │   ├── grouped_scalar/placement.rs  — Grouped scalar construction-target and move-strength helpers
 │   │   ├── grouped_scalar/phase.rs      — ScalarGroupConstruction builder that feeds grouped scalar placements into stock ConstructionHeuristicPhase
 │   │   ├── grouped_scalar/placer.rs     — ScalarGroupPlacer adapter that opens one cursor-backed placement at a time for provider and assignment groups
+│   │   ├── grouped_scalar/placer_resume.rs — Assignment placement generator carried across committed placements
 │   │   └── grouped_scalar/placer_stream.rs — Concrete candidate and assignment placement stream helpers
 │   ├── localsearch/
 │   │   ├── mod.rs                       — Acceptor, local-search acceptor/forager, and LocalSearchPhase re-exports

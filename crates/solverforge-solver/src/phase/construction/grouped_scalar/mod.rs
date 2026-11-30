@@ -6,7 +6,7 @@ mod assignment_family;
 mod assignment_pair;
 mod assignment_path;
 mod assignment_path_overlay;
-mod assignment_required_batch;
+mod assignment_scarcity;
 mod assignment_state;
 mod assignment_stream;
 mod assignment_value_coordinates;
@@ -18,6 +18,7 @@ mod move_build;
 mod phase;
 mod placement;
 mod placer;
+mod placer_resume;
 mod placer_stream;
 
 #[cfg(test)]

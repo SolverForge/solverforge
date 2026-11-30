@@ -5,6 +5,7 @@ use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::move_build::compound_move_for_prevalidated_group_candidate;
 use super::placement::{assignment_group_slot, assignment_move_target, principal_assignment_edit};
+use super::placer_resume::{completed_assignment_slots, ResumableAssignment};
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::heuristic::selector::move_selector::{
@@ -39,6 +40,12 @@ where
     pub(super) pending: Option<CompoundScalarMove<S>>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) accepted: usize,
+    /* Rows whose construction slots can be completed at the current solution
+    revision: unknown (`None`) until the first placement scans every row,
+    then the rows that scan found plus the rows placed since. A committed
+    move advances the revision, which voids every earlier completion, so a
+    change narrows the list to the placed row. */
+    pub(super) completion_rows: Option<Vec<usize>>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -59,6 +66,7 @@ where
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: Option<(CompoundScalarMove<S>, ConstructionTarget)>,
+        touched: Vec<usize>,
     },
 }
 
@@ -75,7 +83,7 @@ impl<S> ScalarGroupCandidateCursor<S>
 where
     S: PlanningSolution + 'static,
 {
-    fn empty() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             store: CandidateStore::new(),
             targets: Vec::new(),
@@ -100,6 +108,12 @@ where
         completed_slots: FastSet<ConstructionSlotId>,
         first: (CompoundScalarMove<S>, ConstructionTarget),
     ) -> Self {
+        let touched = first
+            .0
+            .edits()
+            .iter()
+            .map(|edit| edit.entity_index)
+            .collect();
         Self {
             store: CandidateStore::new(),
             targets: Vec::new(),
@@ -108,7 +122,22 @@ where
                 active_entity,
                 completed_slots,
                 first: Some(first),
+                touched,
             },
+        }
+    }
+
+    /* Hands an assignment placement's generator back for the next
+    placement; other sources keep nothing. */
+    pub(super) fn into_resumable(self) -> Option<ResumableAssignment<S>> {
+        match self.source {
+            ScalarGroupCandidateSource::Assignment {
+                generator,
+                active_entity,
+                touched,
+                ..
+            } => Some(ResumableAssignment::new(generator, active_entity, touched)),
+            _ => None,
         }
     }
 
@@ -153,6 +182,7 @@ where
                 active_entity,
                 completed_slots,
                 first,
+                touched,
             } => {
                 let (mov, target) = if let Some(first) = first.take() {
                     first
@@ -167,6 +197,7 @@ where
                         generator.pending = Some(mov);
                         return None;
                     }
+                    touched.extend(mov.edits().iter().map(|edit| edit.entity_index));
                     (mov, target)
                 };
                 generator.accepted += 1;
@@ -235,7 +266,7 @@ where
     IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
-    let completed_slots = completed_assignment_slots(&generator, solution, &mut is_completed);
+    let completed_slots = completed_assignment_slots(&mut generator, solution, &mut is_completed);
     if generator.accepted < generator.options.max_moves && !should_stop() {
         generator.cursor.exclude_completed_optional_entities(
             &generator.assignment,
@@ -331,42 +362,6 @@ where
         let target = assignment_move_target(&group_slot);
         return Some((entity_index, mov, target));
     }
-}
-
-fn completed_assignment_slots<S, IsCompleted>(
-    generator: &AssignmentPlacementGenerator<S>,
-    solution: &S,
-    is_completed: &mut IsCompleted,
-) -> FastSet<ConstructionSlotId>
-where
-    S: PlanningSolution + 'static,
-    IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
-{
-    (0..generator.assignment.entity_count(solution))
-        .filter_map(|entity_index| {
-            let slot_id = ConstructionSlotId::new(
-                generator.assignment.target().construction_binding_index(),
-                entity_index,
-            );
-            let mut placement = Placement::new(
-                EntityReference::new(generator.assignment.target.descriptor_index, entity_index),
-                ScalarGroupCandidateCursor::empty(),
-            )
-            .with_scalar_slots(vec![slot_id]);
-            // Assignment decisions complete group slots, not scalar slots. Only
-            // protect kept-unassigned roots here; assigned batch members remain
-            // available as blockers in a later required augmenting rematch.
-            if generator
-                .assignment
-                .current_value(solution, entity_index)
-                .is_none()
-            {
-                placement = placement
-                    .with_group_slot(assignment_group_slot(generator.group_index, entity_index));
-            }
-            is_completed(&placement).then_some(slot_id)
-        })
-        .collect()
 }
 
 pub(super) fn assignment_placement_move_limit(

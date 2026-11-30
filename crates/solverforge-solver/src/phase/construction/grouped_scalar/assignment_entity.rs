@@ -6,10 +6,10 @@ use super::assignment_candidate::{
 use super::assignment_path::{
     assignment_move_for_entity_value, move_from_edits, AssignmentRequest,
 };
+use super::assignment_scarcity::sort_values_by_required_scarcity;
 use super::assignment_state::{CapacityConflict, ScalarAssignmentState};
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
-use crate::phase::control::GENERATION_POLL_INTERVAL;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 pub(super) struct EntityValueCursor {
@@ -20,6 +20,10 @@ pub(super) struct EntityValueCursor {
     pub(super) value_degrees: FastMap<usize, usize>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) kind: AssignmentMoveKind,
+    /* Required rows try every value directly (search depth 0) before any
+    value with augmenting rematches, so a row with a free value never pays
+    for a rematch search. False during the direct pass. */
+    pub(super) augmenting: bool,
 }
 
 impl EntityValueCursor {
@@ -46,6 +50,7 @@ impl EntityValueCursor {
                 self.entity_pos += 1;
                 self.values.clear();
                 self.value_pos = 0;
+                self.augmenting = false;
                 continue;
             }
             if self.values.is_empty() {
@@ -80,7 +85,7 @@ impl EntityValueCursor {
                     group,
                     solution,
                     state,
-                    AssignmentRequest::root(entity_index, value, self.options.max_depth),
+                    AssignmentRequest::root(entity_index, value, self.request_depth()),
                     self.options,
                     intent,
                     should_stop,
@@ -93,11 +98,63 @@ impl EntityValueCursor {
                     return Some(mov);
                 }
             }
+            if self.kind == AssignmentMoveKind::Required
+                && !self.augmenting
+                && self.options.max_depth > 0
+            {
+                self.augmenting = true;
+                self.value_pos = 0;
+                continue;
+            }
             self.entity_pos += 1;
             self.values.clear();
             self.value_pos = 0;
+            self.augmenting = false;
         }
         None
+    }
+
+    fn request_depth(&self) -> usize {
+        if self.kind == AssignmentMoveKind::Required && !self.augmenting {
+            0
+        } else {
+            self.options.max_depth
+        }
+    }
+
+    /* Carries the cursor past a finished placement: generation moves past
+    `placed` and restarts the value list of the row it stands on, whose
+    candidates were built before the placement was committed. */
+    pub(super) fn resume_after_placement(&mut self, placed: usize) {
+        if self.entities.get(self.entity_pos) == Some(&placed) {
+            self.entity_pos += 1;
+        }
+        self.values.clear();
+        self.value_pos = 0;
+        self.augmenting = false;
+    }
+
+    /* Drops a newly assigned required row from the value degrees, so the
+    degrees keep counting only the rows that still need a value. */
+    pub(super) fn retire_required_row<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity_index: usize,
+    ) {
+        if self.value_degrees.is_empty() {
+            return;
+        }
+        for value in
+            group.candidate_values(solution, entity_index, self.options.value_candidate_limit)
+        {
+            if let Some(degree) = self.value_degrees.get_mut(&value) {
+                *degree -= 1;
+                if *degree == 0 {
+                    self.value_degrees.remove(&value);
+                }
+            }
+        }
     }
 }
 
@@ -209,6 +266,7 @@ impl CapacityCursor {
                 value_degrees: FastMap::default(),
                 options: self.options,
                 kind: AssignmentMoveKind::CapacityRepair,
+                augmenting: false,
             });
         }
     }
@@ -371,94 +429,4 @@ pub(super) fn assigned_entities_by_position<S>(
         )
     });
     entities
-}
-
-pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &ScalarAssignmentState,
-    value_candidate_limit: Option<usize>,
-    should_stop: &mut ShouldStop,
-) -> Option<Vec<usize>>
-where
-    S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
-{
-    let mut entities = Vec::new();
-    for entity_index in 0..group.entity_count(solution) {
-        if should_stop() {
-            return None;
-        }
-        if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
-            continue;
-        }
-        let candidate_count = group
-            .candidate_values(solution, entity_index, value_candidate_limit)
-            .len();
-        if should_stop() {
-            return None;
-        }
-        entities.push((
-            candidate_count,
-            group.entity_order_key(solution, entity_index),
-            entity_index,
-        ));
-    }
-    entities.sort_unstable();
-    if should_stop() {
-        return None;
-    }
-    Some(
-        entities
-            .into_iter()
-            .map(|(_, _, entity_index)| entity_index)
-            .collect(),
-    )
-}
-
-pub(super) fn required_value_degrees<S, ShouldStop>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    entities: &[usize],
-    value_candidate_limit: Option<usize>,
-    should_stop: &mut ShouldStop,
-) -> Option<FastMap<usize, usize>>
-where
-    S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
-{
-    let mut degrees = FastMap::default();
-    let mut processed_edges = 0usize;
-    for entity_index in entities {
-        if should_stop() {
-            return None;
-        }
-        for value in group.candidate_values(solution, *entity_index, value_candidate_limit) {
-            *degrees.entry(value).or_insert(0) += 1;
-            processed_edges += 1;
-            if processed_edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
-                return None;
-            }
-        }
-    }
-    if should_stop() {
-        return None;
-    }
-    Some(degrees)
-}
-
-pub(super) fn sort_values_by_required_scarcity<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    entity_index: usize,
-    degrees: &FastMap<usize, usize>,
-    values: &mut [usize],
-) {
-    values.sort_by_key(|value| {
-        (
-            degrees.get(value).copied().unwrap_or(usize::MAX),
-            group.value_order_key(solution, entity_index, *value),
-            *value,
-        )
-    });
 }

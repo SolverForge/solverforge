@@ -162,22 +162,28 @@ impl<S> ScalarGroupMemberBinding<S> {
         }
     }
 
-    pub(crate) fn candidate_values(
+    /// Appends the candidate values of `entity_index` to `values`, so a
+    /// caller refilling its own buffer allocates at most once.
+    pub(crate) fn extend_candidate_values(
         &self,
         solution: &S,
         entity_index: usize,
         value_candidate_limit: Option<usize>,
-    ) -> Vec<usize> {
+        values: &mut Vec<usize>,
+    ) {
         match &self.access {
-            ScalarGroupMemberAccess::Static(slot) => {
-                slot.candidate_values_for_entity(solution, entity_index, value_candidate_limit)
-            }
+            ScalarGroupMemberAccess::Static(slot) => slot.extend_candidate_values_for_entity(
+                solution,
+                entity_index,
+                value_candidate_limit,
+                values,
+            ),
             ScalarGroupMemberAccess::Dynamic(slot) => {
-                let values = slot.candidate_values(solution, entity_index);
-                match value_candidate_limit {
-                    Some(limit) => values.iter().copied().take(limit).collect(),
-                    None => values.to_vec(),
-                }
+                let candidates = slot.candidate_values(solution, entity_index);
+                let limit = value_candidate_limit
+                    .unwrap_or(usize::MAX)
+                    .min(candidates.len());
+                values.extend_from_slice(&candidates[..limit]);
             }
         }
     }

@@ -23,6 +23,7 @@ fn augmenting_assignment_observes_control_during_recursive_search() {
         AssignmentRequest::root(2, 0, limits.max_augmenting_depth.unwrap_or(3)),
         ScalarAssignmentMoveOptions::for_construction(limits),
         AssignmentMoveIntent::required(),
+        &mut Vec::new(),
         &mut || {
             polls += 1;
             polls >= 5

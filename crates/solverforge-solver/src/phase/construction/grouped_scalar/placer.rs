@@ -8,7 +8,7 @@ use solverforge_scoring::Director;
 use super::assignment_candidate::{remaining_required_count, ScalarAssignmentMoveOptions};
 use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::placement::{group_slot_id, scalar_slots_for_candidate};
-use super::placer_resume::ResumableAssignment;
+use super::placer_resume::{AssignmentProbe, PlacementPools, ResumableAssignment};
 use super::placer_stream::{
     assignment_placement_move_limit, next_assignment_placement, next_candidate_placement,
     AssignmentPlacementGenerator, CandidatePlacementSeed, ScalarGroupCandidateCursor,
@@ -118,6 +118,9 @@ where
     /// The last assignment placement's generator, carried into the next
     /// placement so its state and row order are not rebuilt per placement.
     resumable: Option<ResumableAssignment<S>>,
+    /// Reused to ask the phase whether a row's construction slots are
+    /// completed.
+    probe: AssignmentProbe<S>,
 }
 
 impl<S> EntityPlacerCursor<S, CompoundScalarMove<S>> for ScalarGroupPlacerCursor<'_, S>
@@ -161,6 +164,7 @@ where
                         solution,
                         &mut is_completed,
                         &mut should_stop,
+                        &mut self.probe,
                     );
                     if placement.is_some() || should_stop() {
                         return placement;
@@ -172,6 +176,7 @@ where
                     solution,
                     &mut is_completed,
                     &mut should_stop,
+                    &mut self.probe,
                 )
             }
         }
@@ -197,6 +202,10 @@ where
             placer: self,
             candidate_seeds: None,
             resumable: None,
+            probe: Placement::new(
+                EntityReference::new(0, 0),
+                ScalarGroupCandidateCursor::empty(),
+            ),
         }
     }
 }
@@ -355,6 +364,7 @@ where
             options,
             accepted: 0,
             completion_rows: None,
+            pools: PlacementPools::default(),
         })
     }
 }

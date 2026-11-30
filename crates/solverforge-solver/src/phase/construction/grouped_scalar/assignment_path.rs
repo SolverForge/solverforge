@@ -9,6 +9,7 @@ use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::FastSet;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn assignment_move_for_entity_value<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
@@ -16,6 +17,7 @@ pub(super) fn assignment_move_for_entity_value<S, ShouldStop>(
     assignment: AssignmentRequest,
     options: ScalarAssignmentMoveOptions,
     intent: AssignmentMoveIntent,
+    edits: &mut Vec<ScalarEdit<S>>,
     should_stop: &mut ShouldStop,
 ) -> Option<CompoundScalarMove<S>>
 where
@@ -32,17 +34,22 @@ where
     }
     let mut overlay = state.take_path_overlay();
     overlay.clear();
-    let mut edits = Vec::new();
-    let mut visiting = FastSet::default();
-    let mut blockers = Vec::new();
+    edits.clear();
+    let mut scratch = state.take_path_scratch();
     let search = AugmentingPathSearch::new(group, solution, options, intent);
-    let mut work = AssignmentPathWork::new(&mut overlay, &mut visiting, &mut edits, &mut blockers);
+    let mut work = AssignmentPathWork::new(
+        &mut overlay,
+        &mut scratch.visiting,
+        edits,
+        &mut scratch.blockers,
+    );
     let produced = search.discover(state, assignment, &mut work, should_stop);
-    let feasible = produced && state.refresh_trial_edits(group, solution, &edits);
+    state.restore_path_scratch(scratch);
+    let feasible = produced && state.refresh_trial_edits(group, solution, edits);
     overlay.clear();
     state.restore_path_overlay(overlay);
     feasible
-        .then_some(move_from_edits(group, solution, &edits, intent.reason))
+        .then_some(move_from_edits(group, solution, edits, intent.reason))
         .flatten()
 }
 

@@ -282,11 +282,24 @@ impl<S> ScalarAssignmentBinding<S> {
         entity_index: usize,
         value_candidate_limit: Option<usize>,
     ) -> Vec<usize> {
-        let mut values =
-            self.target
-                .candidate_values(solution, entity_index, value_candidate_limit);
-        values.sort_by_key(|value| (self.value_order_key(solution, entity_index, *value), *value));
+        let mut values = Vec::new();
+        self.candidate_values_into(solution, entity_index, value_candidate_limit, &mut values);
         values
+    }
+
+    /// Refills `values` with the candidate values of `entity_index` in value
+    /// order, reusing its allocation.
+    pub(crate) fn candidate_values_into(
+        &self,
+        solution: &S,
+        entity_index: usize,
+        value_candidate_limit: Option<usize>,
+        values: &mut Vec<usize>,
+    ) {
+        values.clear();
+        self.target
+            .extend_candidate_values(solution, entity_index, value_candidate_limit, values);
+        values.sort_by_key(|value| (self.value_order_key(solution, entity_index, *value), *value));
     }
 
     pub(crate) fn value_is_legal(

@@ -66,6 +66,7 @@ fn failed_augmenting_search_does_not_reorder_committed_indexes() {
         AssignmentRequest::root(1, 0, 2),
         ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
         AssignmentMoveIntent::required(),
+        &mut Vec::new(),
         &mut || false,
     );
 
@@ -97,6 +98,7 @@ fn interrupted_augmenting_search_does_not_reorder_committed_indexes() {
         AssignmentRequest::root(2, 0, limits.max_augmenting_depth.unwrap()),
         ScalarAssignmentMoveOptions::for_construction(limits),
         AssignmentMoveIntent::required(),
+        &mut Vec::new(),
         &mut || {
             polls += 1;
             polls >= 5
@@ -455,6 +457,7 @@ fn sparse_augmenting_search_matches_small_reference_simulation() {
                         AssignmentRequest::root(entity, value, options.max_depth),
                         options,
                         intent,
+                        &mut Vec::new(),
                         &mut || false,
                     )
                     .map(|mov| {

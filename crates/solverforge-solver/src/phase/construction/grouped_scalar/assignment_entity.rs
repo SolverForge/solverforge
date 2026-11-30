@@ -10,6 +10,7 @@ use super::assignment_scarcity::sort_values_by_required_scarcity;
 use super::assignment_state::{CapacityConflict, ScalarAssignmentState};
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
+use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 pub(super) struct EntityValueCursor {
@@ -32,6 +33,7 @@ impl EntityValueCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        edits: &mut Vec<ScalarEdit<S>>,
         should_stop: &mut ShouldStop,
     ) -> Option<CompoundScalarMove<S>>
     where
@@ -54,10 +56,11 @@ impl EntityValueCursor {
                 continue;
             }
             if self.values.is_empty() {
-                self.values = group.candidate_values(
+                group.candidate_values_into(
                     solution,
                     entity_index,
                     self.options.value_candidate_limit,
+                    &mut self.values,
                 );
                 if self.kind == AssignmentMoveKind::Required
                     && self.options.required_scarcity_ordering
@@ -88,6 +91,7 @@ impl EntityValueCursor {
                     AssignmentRequest::root(entity_index, value, self.request_depth()),
                     self.options,
                     intent,
+                    edits,
                     should_stop,
                 );
                 if should_stop() {
@@ -141,17 +145,22 @@ impl EntityValueCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         entity_index: usize,
+        values: &mut Vec<usize>,
     ) {
         if self.value_degrees.is_empty() {
             return;
         }
-        for value in
-            group.candidate_values(solution, entity_index, self.options.value_candidate_limit)
-        {
-            if let Some(degree) = self.value_degrees.get_mut(&value) {
+        group.candidate_values_into(
+            solution,
+            entity_index,
+            self.options.value_candidate_limit,
+            values,
+        );
+        for value in values.iter() {
+            if let Some(degree) = self.value_degrees.get_mut(value) {
                 *degree -= 1;
                 if *degree == 0 {
-                    self.value_degrees.remove(&value);
+                    self.value_degrees.remove(value);
                 }
             }
         }
@@ -208,6 +217,7 @@ impl CapacityCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        edits: &mut Vec<ScalarEdit<S>>,
         should_stop: &mut ShouldStop,
     ) -> Option<CompoundScalarMove<S>>
     where
@@ -219,7 +229,7 @@ impl CapacityCursor {
                 return None;
             }
             if let Some(cursor) = &mut self.repair_cursor {
-                if let Some(mov) = cursor.next(group, solution, state, should_stop) {
+                if let Some(mov) = cursor.next(group, solution, state, edits, should_stop) {
                     return Some(mov);
                 }
                 if should_stop() {

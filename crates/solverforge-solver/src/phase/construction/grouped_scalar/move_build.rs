@@ -3,7 +3,6 @@ use solverforge_core::domain::PlanningSolution;
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
-use solverforge_core::fast_hash::FastSet;
 
 pub(crate) fn compound_move_for_group_candidate<S>(
     group: &ScalarGroupBinding<S>,
@@ -52,10 +51,14 @@ where
         return None;
     }
 
-    let mut targets = FastSet::default();
+    // An assignment path names each row once; its few edits are checked for
+    // a repeated row by a scan instead of a hashed set built per move.
     let mut compound_edits = Vec::with_capacity(edits.len());
-    for edit in edits {
-        if !targets.insert(edit.entity_index()) {
+    for (position, edit) in edits.iter().enumerate() {
+        if edits[..position]
+            .iter()
+            .any(|earlier| earlier.entity_index() == edit.entity_index())
+        {
             return None;
         }
         if !group.value_is_legal(solution, edit.entity_index(), edit.to_value()) {

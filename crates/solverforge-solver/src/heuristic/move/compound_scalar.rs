@@ -161,7 +161,6 @@ pub(crate) struct CompoundScalarMove<S> {
     variable_label: &'static str,
     edits: Vec<CompoundScalarEdit<S>>,
     entity_indices: Vec<usize>,
-    affected: Vec<(usize, usize)>,
     require_hard_improvement: bool,
     construction_value_order_key: Option<i64>,
 }
@@ -176,13 +175,6 @@ impl<S> CompoundScalarMove<S> {
         variable_label: &'static str,
         edits: Vec<CompoundScalarEdit<S>>,
     ) -> Self {
-        let mut affected = Vec::new();
-        for edit in edits.iter() {
-            let key = (edit.descriptor_index, edit.entity_index);
-            if !affected.contains(&key) {
-                affected.push(key);
-            }
-        }
         let mut entity_indices = edits
             .iter()
             .map(|edit| edit.entity_index)
@@ -194,7 +186,6 @@ impl<S> CompoundScalarMove<S> {
             variable_label,
             edits,
             entity_indices,
-            affected,
             require_hard_improvement: false,
             construction_value_order_key: None,
         }
@@ -237,6 +228,24 @@ impl<S> CompoundScalarMove<S> {
     }
 }
 
+impl<S> CompoundScalarMove<S> {
+    /* The (descriptor, entity) rows the edits change, each once, in edit
+    order. A move holds a handful of edits, so a scan replaces a stored
+    list built per move. */
+    fn affected(&self) -> impl DoubleEndedIterator<Item = (usize, usize)> + '_ {
+        self.edits
+            .iter()
+            .enumerate()
+            .filter(|(position, edit)| {
+                !self.edits[..*position].iter().any(|earlier| {
+                    earlier.descriptor_index == edit.descriptor_index
+                        && earlier.entity_index == edit.entity_index
+                })
+            })
+            .map(|(_, edit)| (edit.descriptor_index, edit.entity_index))
+    }
+}
+
 impl<S> Debug for CompoundScalarMove<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CompoundScalarMove")
@@ -264,33 +273,31 @@ where
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
         let mut undo = SmallVec::<[Option<usize>; 8]>::with_capacity(self.edits.len());
-        let affected = &self.affected;
         for edit in &self.edits {
             let old_value = edit.current_value(score_director.working_solution());
             undo.push(old_value);
         }
-        for (descriptor_index, entity_index) in affected.iter() {
-            score_director.before_variable_changed(*descriptor_index, *entity_index);
+        for (descriptor_index, entity_index) in self.affected() {
+            score_director.before_variable_changed(descriptor_index, entity_index);
         }
         for edit in &self.edits {
             edit.set_value(score_director.working_solution_mut(), edit.to_value);
         }
-        for (descriptor_index, entity_index) in affected.iter().rev() {
-            score_director.after_variable_changed(*descriptor_index, *entity_index);
+        for (descriptor_index, entity_index) in self.affected().rev() {
+            score_director.after_variable_changed(descriptor_index, entity_index);
         }
         undo
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        let affected = &self.affected;
-        for (descriptor_index, entity_index) in affected.iter() {
-            score_director.before_variable_changed(*descriptor_index, *entity_index);
+        for (descriptor_index, entity_index) in self.affected() {
+            score_director.before_variable_changed(descriptor_index, entity_index);
         }
         for (edit, old_value) in self.edits.iter().zip(undo) {
             edit.set_value(score_director.working_solution_mut(), old_value);
         }
-        for (descriptor_index, entity_index) in affected.iter().rev() {
-            score_director.after_variable_changed(*descriptor_index, *entity_index);
+        for (descriptor_index, entity_index) in self.affected().rev() {
+            score_director.after_variable_changed(descriptor_index, entity_index);
         }
     }
 

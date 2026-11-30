@@ -8,7 +8,7 @@ mod pressure;
 use super::assignment_path_overlay::AssignmentPathOverlay;
 use overlay::OverlayScratch;
 
-use solverforge_core::fast_hash::FastMap;
+use solverforge_core::fast_hash::{FastMap, FastSet};
 
 mod membership;
 
@@ -28,6 +28,16 @@ pub(crate) struct ScalarAssignmentState {
     serves one nesting level (take/restore, allocated once grown). */
     overlay: OverlayScratch,
     path_overlay: AssignmentPathOverlay,
+    path_scratch: PathScratch,
+}
+
+/* The visited set and blocker list one augmenting-path discovery uses,
+kept across discoveries so a discovery allocates nothing once they have
+grown. */
+#[derive(Default)]
+pub(super) struct PathScratch {
+    pub(super) visiting: FastSet<usize>,
+    pub(super) blockers: Vec<usize>,
 }
 
 pub(super) struct CapacityConflict {
@@ -83,6 +93,7 @@ impl ScalarAssignmentState {
             assigned_by_sequence: FastMap::default(),
             overlay: OverlayScratch::default(),
             path_overlay: AssignmentPathOverlay::default(),
+            path_scratch: PathScratch::default(),
         };
         for entity in 0..entity_count {
             state.refresh_rows(
@@ -123,6 +134,17 @@ impl ScalarAssignmentState {
 
     pub(super) fn restore_path_overlay(&mut self, overlay: AssignmentPathOverlay) {
         self.path_overlay = overlay;
+    }
+
+    pub(super) fn take_path_scratch(&mut self) -> PathScratch {
+        let mut scratch = std::mem::take(&mut self.path_scratch);
+        scratch.visiting.clear();
+        scratch.blockers.clear();
+        scratch
+    }
+
+    pub(super) fn restore_path_scratch(&mut self, scratch: PathScratch) {
+        self.path_scratch = scratch;
     }
 
     pub(super) fn refresh_trial_edits<S>(

@@ -5,7 +5,9 @@ use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::move_build::compound_move_for_prevalidated_group_candidate;
 use super::placement::{assignment_group_slot, assignment_move_target, principal_assignment_edit};
-use super::placer_resume::{completed_assignment_slots, ResumableAssignment};
+use super::placer_resume::{
+    completed_assignment_slots, AssignmentProbe, PlacementPools, ResumableAssignment,
+};
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::heuristic::selector::move_selector::{
@@ -46,6 +48,7 @@ where
     move advances the revision, which voids every earlier completion, so a
     change narrows the list to the placed row. */
     pub(super) completion_rows: Option<Vec<usize>>,
+    pub(super) pools: PlacementPools<S>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -103,20 +106,18 @@ where
     }
 
     fn assignment(
-        generator: AssignmentPlacementGenerator<S>,
+        mut generator: AssignmentPlacementGenerator<S>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: (CompoundScalarMove<S>, ConstructionTarget),
     ) -> Self {
-        let touched = first
-            .0
-            .edits()
-            .iter()
-            .map(|edit| edit.entity_index)
-            .collect();
+        let store = std::mem::take(&mut generator.pools.store);
+        let targets = std::mem::take(&mut generator.pools.targets);
+        let mut touched = std::mem::take(&mut generator.pools.touched);
+        touched.extend(first.0.edits().iter().map(|edit| edit.entity_index));
         Self {
-            store: CandidateStore::new(),
-            targets: Vec::new(),
+            store,
+            targets,
             source: ScalarGroupCandidateSource::Assignment {
                 generator,
                 active_entity,
@@ -128,15 +129,30 @@ where
     }
 
     /* Hands an assignment placement's generator back for the next
-    placement; other sources keep nothing. */
+    placement, with this cursor's buffers emptied into its pools; other
+    sources keep nothing. */
     pub(super) fn into_resumable(self) -> Option<ResumableAssignment<S>> {
-        match self.source {
+        let Self {
+            mut store,
+            mut targets,
+            source,
+        } = self;
+        match source {
             ScalarGroupCandidateSource::Assignment {
-                generator,
+                mut generator,
                 active_entity,
+                mut completed_slots,
                 touched,
                 ..
-            } => Some(ResumableAssignment::new(generator, active_entity, touched)),
+            } => {
+                store.reset();
+                targets.clear();
+                completed_slots.clear();
+                generator.pools.store = store;
+                generator.pools.targets = targets;
+                generator.pools.completed = completed_slots;
+                Some(ResumableAssignment::new(generator, active_entity, touched))
+            }
             _ => None,
         }
     }
@@ -260,13 +276,15 @@ pub(super) fn next_assignment_placement<S, IsCompleted, ShouldStop>(
     solution: &S,
     mut is_completed: IsCompleted,
     mut should_stop: ShouldStop,
+    probe: &mut AssignmentProbe<S>,
 ) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>>
 where
     S: PlanningSolution + 'static,
     IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
-    let completed_slots = completed_assignment_slots(&mut generator, solution, &mut is_completed);
+    let completed_slots =
+        completed_assignment_slots(&mut generator, solution, &mut is_completed, probe);
     if generator.accepted < generator.options.max_moves && !should_stop() {
         generator.cursor.exclude_completed_optional_entities(
             &generator.assignment,

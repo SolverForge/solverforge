@@ -17,6 +17,7 @@ where
     ShouldStop: FnMut() -> bool,
 {
     let mut entities = Vec::new();
+    let mut values = Vec::new();
     for entity_index in 0..group.entity_count(solution) {
         if should_stop() {
             return None;
@@ -24,9 +25,8 @@ where
         if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
             continue;
         }
-        let candidate_count = group
-            .candidate_values(solution, entity_index, value_candidate_limit)
-            .len();
+        group.candidate_values_into(solution, entity_index, value_candidate_limit, &mut values);
+        let candidate_count = values.len();
         if should_stop() {
             return None;
         }
@@ -61,11 +61,13 @@ where
 {
     let mut degrees = FastMap::default();
     let mut processed_edges = 0usize;
+    let mut values = Vec::new();
     for entity_index in entities {
         if should_stop() {
             return None;
         }
-        for value in group.candidate_values(solution, *entity_index, value_candidate_limit) {
+        group.candidate_values_into(solution, *entity_index, value_candidate_limit, &mut values);
+        for value in values.iter().copied() {
             *degrees.entry(value).or_insert(0) += 1;
             processed_edges += 1;
             if processed_edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {

@@ -56,6 +56,18 @@ impl ConstructionTarget {
     pub(crate) fn is_empty(&self) -> bool {
         self.scalar_slots.is_empty() && self.group_slot.is_none()
     }
+
+    /// Points the target at one scalar slot and an optional group slot,
+    /// reusing its slot buffer.
+    pub(crate) fn retarget(
+        &mut self,
+        scalar_slot: ConstructionSlotId,
+        group_slot: Option<ConstructionGroupSlotId>,
+    ) {
+        self.scalar_slots.clear();
+        self.scalar_slots.push(scalar_slot);
+        self.group_slot = group_slot;
+    }
 }
 
 /// A placement represents an entity that needs a value assigned,
@@ -157,6 +169,18 @@ where
 
     pub(crate) fn candidates_mut(&mut self) -> &mut C {
         &mut self.candidates
+    }
+
+    /// Points a reusable probe placement at another entity's construction
+    /// slots without allocating.
+    pub(crate) fn retarget(
+        &mut self,
+        entity_ref: EntityReference,
+        scalar_slot: ConstructionSlotId,
+        group_slot: Option<ConstructionGroupSlotId>,
+    ) {
+        self.entity_ref = entity_ref;
+        self.target.retarget(scalar_slot, group_slot);
     }
 
     /// Ends the placement, handing back its candidate cursor.

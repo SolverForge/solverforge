@@ -6,6 +6,7 @@ pub(super) fn next_family_move<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
+    edits: &mut Vec<ScalarEdit<S>>,
     should_stop: &mut ShouldStop,
 ) -> Option<CompoundScalarMove<S>>
 where
@@ -17,14 +18,14 @@ where
     }
     match cursor {
         AssignmentFamilyCursor::EntityValues(entity_cursor) => {
-            let candidate = entity_cursor.next(group, solution, state, should_stop);
+            let candidate = entity_cursor.next(group, solution, state, edits, should_stop);
             if candidate.is_none() && !should_stop() {
                 *cursor = AssignmentFamilyCursor::Empty;
             }
             candidate
         }
         AssignmentFamilyCursor::Capacity(capacity_cursor) => {
-            let candidate = capacity_cursor.next(group, solution, state, should_stop);
+            let candidate = capacity_cursor.next(group, solution, state, edits, should_stop);
             if candidate.is_none() && !should_stop() {
                 *cursor = AssignmentFamilyCursor::Empty;
             }

@@ -12,7 +12,16 @@ use super::assignment_value_index::{assigned_value_sequence_index, AssignedValue
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::phase::construction::ConstructionSlotId;
+use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::FastSet;
+
+/* Buffers `resume_after_placement` refills on every placement: the rows
+whose value changed and the candidate values of a retired row. */
+#[derive(Default)]
+pub(super) struct ResumeScratch {
+    changed: Vec<(usize, Option<usize>)>,
+    values: Vec<usize>,
+}
 
 pub(crate) struct ScalarAssignmentMoveCursor<S>
 where
@@ -29,6 +38,8 @@ where
     family_pos: usize,
     seen: FastSet<AssignmentMoveKey>,
     yielded: usize,
+    // The edit list every augmenting-path discovery of this cursor refills.
+    edit_scratch: Vec<ScalarEdit<S>>,
 }
 
 mod dispatch;
@@ -170,6 +181,7 @@ where
             index_cache: None,
             seen: FastSet::default(),
             yielded: 0,
+            edit_scratch: Vec::new(),
         }
     }
 
@@ -185,26 +197,31 @@ where
         solution: &S,
         touched: &[usize],
         placed: usize,
+        scratch: &mut ResumeScratch,
     ) -> bool {
-        let changed = touched
-            .iter()
-            .map(|entity| (*entity, group.current_value(solution, *entity)))
-            .filter(|(entity, value)| self.state.current_value(*entity) != *value)
-            .collect::<Vec<_>>();
-        for (entity, value) in &changed {
+        let ResumeScratch { changed, values } = scratch;
+        changed.clear();
+        changed.extend(
+            touched
+                .iter()
+                .map(|entity| (*entity, group.current_value(solution, *entity)))
+                .filter(|(entity, value)| self.state.current_value(*entity) != *value),
+        );
+        for (entity, value) in changed.iter() {
             if value.is_some()
                 && self.state.current_value(*entity).is_none()
                 && self.state.is_required(*entity)
             {
                 for slot in &mut self.family_slots {
                     if let AssignmentFamilyCursor::EntityValues(cursor) = &mut slot.cursor {
-                        cursor.retire_required_row(group, solution, *entity);
+                        cursor.retire_required_row(group, solution, *entity, values);
                     }
                 }
             }
         }
         let any_changed = !changed.is_empty();
-        self.state.refresh_rows(group, solution, changed);
+        self.state
+            .refresh_rows(group, solution, changed.iter().copied());
         for slot in &mut self.family_slots {
             slot.cursor.resume_after_placement(placed);
         }
@@ -289,7 +306,15 @@ where
         let candidate = {
             let cursor = &mut self.family_slots[slot_index].cursor;
             let index = self.index_cache.as_ref();
-            next_family_move(cursor, index, group, solution, &mut self.state, should_stop)
+            next_family_move(
+                cursor,
+                index,
+                group,
+                solution,
+                &mut self.state,
+                &mut self.edit_scratch,
+                should_stop,
+            )
         };
         if candidate.is_none() && !should_stop() {
             self.family_slots[slot_index].exhausted = true;

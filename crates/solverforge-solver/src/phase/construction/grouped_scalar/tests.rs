@@ -350,6 +350,7 @@ fn augmenting_assignment_restores_index_after_final_feasibility() {
         AssignmentRequest::root(2, 0, limits.max_augmenting_depth.unwrap_or(3)),
         ScalarAssignmentMoveOptions::for_construction(limits),
         AssignmentMoveIntent::required(),
+        &mut Vec::new(),
         &mut || false,
     )
     .expect("displacement candidate");
@@ -367,6 +368,7 @@ fn augmenting_assignment_restores_index_after_final_feasibility() {
         AssignmentRequest::root(2, 0, limits.max_augmenting_depth.unwrap_or(3)),
         ScalarAssignmentMoveOptions::for_construction(limits),
         AssignmentMoveIntent::required(),
+        &mut Vec::new(),
         &mut || false,
     );
     assert_eq!(

@@ -153,7 +153,13 @@ fn reassignment_preserves_required_blocker_rematching() {
         augmenting: false,
     };
     let candidate = cursor
-        .next(&binding, &solution, &mut state, &mut || false)
+        .next(
+            &binding,
+            &solution,
+            &mut state,
+            &mut Vec::new(),
+            &mut || false,
+        )
         .expect("the blocked target has a legal required-entity rematch");
     assert_eq!(candidate.edits().len(), 2);
     assert!(candidate

@@ -44,11 +44,11 @@ where
         should_stop,
     )?;
     let mut scalar_edits = Vec::new();
-    let mut edited_entities = FastSet::default();
     let mut visiting = FastSet::default();
     let mut blockers = Vec::new();
     let mut overlay = state.take_path_overlay();
     overlay.clear();
+    overlay.reserve(entities.len());
     let search =
         AugmentingPathSearch::new(group, solution, options, AssignmentMoveIntent::required());
     for entity_index in entities {
@@ -93,7 +93,7 @@ where
                 &mut work,
                 should_stop,
             ) {
-                overlay.rollback(overlay_checkpoint);
+                overlay.rollback(group, solution, overlay_checkpoint);
                 scalar_edits.truncate(edit_checkpoint);
                 if should_stop() {
                     overlay.clear();
@@ -102,28 +102,20 @@ where
                 }
                 continue;
             }
+            // A depth-0 discovery ends with the root edit, so a single edit
+            // assigns this still-unassigned root and touches no row the batch
+            // already placed.
             let candidate_edits = &scalar_edits[edit_checkpoint..];
-            if candidate_edits
-                .iter()
-                .any(|edit| edited_entities.contains(&edit.entity_index()))
-            {
-                overlay.rollback(overlay_checkpoint);
-                scalar_edits.truncate(edit_checkpoint);
-                continue;
-            }
             if candidate_edits.len() != 1 {
-                overlay.rollback(overlay_checkpoint);
+                overlay.rollback(group, solution, overlay_checkpoint);
                 scalar_edits.truncate(edit_checkpoint);
                 continue;
             }
             let candidate = &candidate_edits[0];
             if !group.value_is_legal(solution, candidate.entity_index(), candidate.to_value()) {
-                overlay.rollback(overlay_checkpoint);
+                overlay.rollback(group, solution, overlay_checkpoint);
                 scalar_edits.truncate(edit_checkpoint);
                 continue;
-            }
-            for edit in candidate_edits {
-                edited_entities.insert(edit.entity_index());
             }
             break;
         }
@@ -133,8 +125,10 @@ where
         state.restore_path_overlay(overlay);
         return None;
     }
-    overlay.clear();
-    state.restore_path_overlay(overlay);
+    // The batch overlay holds one pending row per placed required row; release
+    // it before final validation builds its own view of the same edits, rather
+    // than keeping both alive.
+    drop(overlay);
     if scalar_edits.is_empty() {
         return None;
     }

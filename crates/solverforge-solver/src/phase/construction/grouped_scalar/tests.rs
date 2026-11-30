@@ -12,6 +12,8 @@ mod neighborhood_contracts;
 mod optional;
 #[path = "tests/overlay_differential.rs"]
 mod overlay_differential;
+#[path = "tests/path_overlay_index.rs"]
+mod path_overlay_index;
 #[path = "tests/placement_streaming.rs"]
 mod placement_streaming;
 #[path = "tests/pool_differential.rs"]

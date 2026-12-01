@@ -112,7 +112,7 @@ struct stream::BiConstraintStream: pub struct BiConstraintStream<S, A, K, E, KE,
     stream::BiConstraintStream: pub fn reward<W>( self, weight: W, ) -> BiConstraintBuilder<S, A, K, E, KE, F, impl Fn(&A, &A) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w A, &'w A), Sc> + Send + Sync,
     stream::BiConstraintStream: pub fn join<J>( self, joiner: J, ) -> TriConstraintStream<S, A, K, E, KE, impl TriFilter<S, A, A, A>, Sc> where J: Joiner<A, A> + 'static, F: 'static,
 struct stream::ComplementedConstraintBuilder: pub struct ComplementedConstraintBuilder<S, A, B, K, EA, Fi, EB, KA, KB, C, V, R, Acc, D, W, Sc> where Sc: Score,{ /* private fields */ }
-    stream::ComplementedConstraintBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, EB>, GroupNode<FilterNode<CollectionNode<S, EA>, LeafFilter<S, A, Fi>>, impl for<'l> Fn(&Leaf<'l, A>) -> Option<K> + Send + Sync, LeafCollector<C, V, R, Acc>, Option<K>, Acc, V, R>, ViewEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupKey>, impl for<'l> Fn(&S, &Leaf<'l, B>) -> R + Send + Sync, R>, OptionalComplementAdapter<KB, K, R>, OperatorScorer<OptionalComplementWeight<W, KB>, Sc>, Sc>
+    stream::ComplementedConstraintBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, EB>, GroupNode<FilterNode<CollectionNode<S, EA>, LeafFilter<S, A, Fi>>, impl for<'l> Fn(&Leaf<'l, A>) -> Option<K> + Send + Sync, LeafCollector<C, V, R, Acc>, Option<K>, Acc, V, R>, GroupEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupRight>, impl for<'l> Fn(&S, &Leaf<'l, B>) -> R + Send + Sync, R>, OptionalComplementAdapter<KB, K, R>, OperatorScorer<OptionalComplementWeight<W, KB>, Sc>, Sc>
 struct stream::ComplementedConstraintStream: pub struct ComplementedConstraintStream<S, A, B, K, EA, Fi, EB, KA, KB, C, V, R, Acc, D, Sc> where Sc: Score,{ /* private fields */ }
     stream::ComplementedConstraintStream: pub fn penalize<W>( self, weight: W, ) -> ComplementedConstraintBuilder<S, A, B, K, EA, Fi, EB, KA, KB, C, V, R, Acc, D, impl Fn(&K, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w K, &'w R), Sc> + Send + Sync,
     stream::ComplementedConstraintStream: pub fn reward<W>( self, weight: W, ) -> ComplementedConstraintBuilder<S, A, B, K, EA, Fi, EB, KA, KB, C, V, R, Acc, D, impl Fn(&K, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w K, &'w R), Sc> + Send + Sync,
@@ -223,7 +223,8 @@ struct stream::collector::IndexedPresence: pub struct IndexedPresence { /* priva
 struct stream::collector::IndexedPresenceAccumulator: pub struct IndexedPresenceAccumulator { /* private fields */ }
 struct stream::collector::IndexedPresenceCollector: pub struct IndexedPresenceCollector<F> { /* private fields */ }
 struct stream::collector::LoadBalance: pub struct LoadBalance<K> { /* private fields */ }
-    stream::collector::LoadBalance: pub fn loads(&self) -> &HashMap<K, i64>
+    stream::collector::LoadBalance: pub fn loads(&self) -> impl Iterator<Item = (&K, i64)>
+    stream::collector::LoadBalance: pub fn load(&self, key: &K) -> Option<i64> where K: Eq + Hash,
     stream::collector::LoadBalance: pub fn unfairness(&self) -> i64
 struct stream::collector::LoadBalanceAccumulator: pub struct LoadBalanceAccumulator<K> { /* private fields */ }
 struct stream::collector::LoadBalanceCollector: pub struct LoadBalanceCollector<K, F, M> { /* private fields */ }
@@ -258,7 +259,7 @@ struct stream::cross::ComplementedGrouped: pub struct ComplementedGrouped<S, A, 
     stream::cross::ComplementedGrouped: pub fn penalize<W>( self, weight: W, ) -> ComplementedGroupedBuilder<S, A, B, T, JK, GK, EA, EB, ET, KA, KB, F, GF, KT, C, V, R, Acc, D, impl Fn(&GK, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w GK, &'w R), Sc> + Send + Sync,
     stream::cross::ComplementedGrouped: pub fn reward<W>( self, weight: W, ) -> ComplementedGroupedBuilder<S, A, B, T, JK, GK, EA, EB, ET, KA, KB, F, GF, KT, C, V, R, Acc, D, impl Fn(&GK, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w GK, &'w R), Sc> + Send + Sync,
 struct stream::cross::ComplementedGroupedBuilder: pub struct ComplementedGroupedBuilder<S, A, B, T, JK, GK, EA, EB, ET, KA, KB, F, GF, KT, C, V, R, Acc, D, W, Sc> where Sc: Score,{ /* private fields */ }
-    stream::cross::ComplementedGroupedBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, ET>, GroupNode<JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, BiUnaryPlan<JK, KA, KB>, BiRowFilter<F, A, B>>, impl Fn(&Pair<Leaf<'_, A>, Leaf<'_, B>>) -> GK + Send + Sync, TupleCollector<C, V, R, Acc>, GK, Acc, V, R>, ViewEqualPlan<GK, EntityKey<KT>, GroupKey>, impl Fn(&S, &Leaf<'_, T>) -> R + Send + Sync, R>, DirectComplementAdapter<KT, GK, R>, OperatorScorer<DirectComplementWeight<W, KT>, Sc>, Sc>
+    stream::cross::ComplementedGroupedBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, ET>, GroupNode<JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, BiUnaryPlan<JK, KA, KB>, BiRowFilter<F, A, B>>, impl Fn(&Pair<Leaf<'_, A>, Leaf<'_, B>>) -> GK + Send + Sync, TupleCollector<C, V, R, Acc>, GK, Acc, V, R>, GroupEqualPlan<GK, EntityKey<KT>, GroupRight>, impl Fn(&S, &Leaf<'_, T>) -> R + Send + Sync, R>, DirectComplementAdapter<KT, GK, R>, OperatorScorer<DirectComplementWeight<W, KT>, Sc>, Sc>
 struct stream::cross::Grouped: pub struct Grouped<S, A, B, JK, GK, EA, EB, KA, KB, F, GF, C, V, R, Acc, Sc> where Sc: Score,{ /* private fields */ }
     stream::cross::Grouped: pub fn penalize<W>( self, weight: W, ) -> GroupedBuilder<S, A, B, JK, GK, EA, EB, KA, KB, F, GF, C, V, R, Acc, impl Fn(&GK, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w GK, &'w R), Sc> + Send + Sync,
     stream::cross::Grouped: pub fn reward<W>( self, weight: W, ) -> GroupedBuilder<S, A, B, JK, GK, EA, EB, KA, KB, F, GF, C, V, R, Acc, impl Fn(&GK, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w GK, &'w R), Sc> + Send + Sync,
@@ -362,7 +363,7 @@ struct stream::projected::ComplementedGrouped: pub struct ComplementedGrouped<S,
     stream::projected::ComplementedGrouped: pub fn penalize<W>( self, weight: W, ) -> ComplementedGroupedBuilder<S, Out, B, K, Src, EB, F, KA, KB, C, V, R, Acc, D, impl Fn(&K, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w K, &'w R), Sc> + Send + Sync,
     stream::projected::ComplementedGrouped: pub fn reward<W>( self, weight: W, ) -> ComplementedGroupedBuilder<S, Out, B, K, Src, EB, F, KA, KB, C, V, R, Acc, D, impl Fn(&K, &R) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w K, &'w R), Sc> + Send + Sync,
 struct stream::projected::ComplementedGroupedBuilder: pub struct ComplementedGroupedBuilder<S, Out, B, K, Src, EB, F, KA, KB, C, V, R, Acc, D, W, Sc> where Sc: Score,{ /* private fields */ }
-    stream::projected::ComplementedGroupedBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, EB>, GroupNode<FilterNode<SourceNode<S, Out, Src>, impl Fn(&S, &ProjectedRow<'_, Out>) -> bool + Send + Sync>, impl Fn(&ProjectedRow<'_, Out>) -> Option<K> + Send + Sync, ProjectedCollector<C, V, R, Acc>, Option<K>, Acc, V, R>, ViewEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupKey>, impl Fn(&S, &Leaf<'_, B>) -> R + Send + Sync, R>, OptionalComplementAdapter<KB, K, R>, OperatorScorer<OptionalComplementWeight<W, KB>, Sc>, Sc>
+    stream::projected::ComplementedGroupedBuilder: pub fn named( self, name: &str, ) -> SharedOperatorTerminal<S, ComplementNode<S, CollectionNode<S, EB>, GroupNode<FilterNode<SourceNode<S, Out, Src>, impl Fn(&S, &ProjectedRow<'_, Out>) -> bool + Send + Sync>, impl Fn(&ProjectedRow<'_, Out>) -> Option<K> + Send + Sync, ProjectedCollector<C, V, R, Acc>, Option<K>, Acc, V, R>, GroupEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupRight>, impl Fn(&S, &Leaf<'_, B>) -> R + Send + Sync, R>, OptionalComplementAdapter<KB, K, R>, OperatorScorer<OptionalComplementWeight<W, KB>, Sc>, Sc>
 struct stream::projected::DirectedBi: pub struct DirectedBi<S, Out, K, Src, F, KL, KR, PF, Sc> where Sc: Score,{ /* private fields */ }
     stream::projected::DirectedBi: pub fn filter<P>( self, predicate: P, ) -> DirectedBi<S, Out, K, Src, F, KL, KR, AndBiFilter<PF, FnBiFilter<impl Fn(&S, &Out, &Out, usize, usize) -> bool + Send + Sync>>, Sc> where P: Fn(&Out, &Out) -> bool + Send + Sync + 'static,
     stream::projected::DirectedBi: pub fn penalize<W>( self, weight: W, ) -> DirectedBiBuilder<S, Out, K, Src, F, KL, KR, PF, impl Fn(&Out, &Out) -> Sc + Send + Sync, Sc> where W: for<'w> ConstraintWeight<(&'w Out, &'w Out), Sc> + Send + Sync,
@@ -397,7 +398,7 @@ struct stream::relational::Leaf: pub struct Leaf<'r, T> { pub entity: &'r T, pub
 struct stream::relational::operator::AcceptAll: pub struct AcceptAll;
 struct stream::relational::operator::CollectionNode: pub struct CollectionNode<S, E> { /* private fields */ }
     stream::relational::operator::CollectionNode: pub fn new(extractor: E, binding: u32) -> Self
-struct stream::relational::operator::ComplementNode: pub struct ComplementNode<S, L, R, P: IndexedPlan + KeyOf + RightKeyOf<Key = <P as KeyOf>::Key>, F, T> { /* private fields */ }
+struct stream::relational::operator::ComplementNode: pub struct ComplementNode<S, L, R, P: IndexedPlan + KeyedRegain, F, T> { /* private fields */ }
     stream::relational::operator::ComplementNode: pub fn new<C: CompileCondition<Plan = P>>( targets: L, results: R, condition: C, default: F, ) -> Self
 struct stream::relational::operator::ExistenceNode: pub struct ExistenceNode<S, L, R, K, LK, RK> { /* private fields */ }
     stream::relational::operator::ExistenceNode: pub fn new( left: L, right: R, left_key: LK, right_keys: RK, exists: bool, ) -> Self
@@ -438,7 +439,10 @@ struct stream::relational::view_plan::EntityKey: pub struct EntityKey<F>(/* priv
     stream::relational::view_plan::EntityKey: pub fn new(inner: F) -> Self
 struct stream::relational::view_plan::FlattenedPairKey: pub struct FlattenedPairKey<KB, CK>(/* private fields */);
     stream::relational::view_plan::FlattenedPairKey: pub fn new(owner_key: KB, child_key: CK) -> Self
-struct stream::relational::view_plan::GroupKey: pub struct GroupKey;
+struct stream::relational::view_plan::GroupEqualPlan: pub struct GroupEqualPlan<K, KeyFn, Side> { /* private fields */ }
+    stream::relational::view_plan::GroupEqualPlan: pub fn new(key: KeyFn) -> Self
+struct stream::relational::view_plan::GroupLeft: pub struct GroupLeft;
+struct stream::relational::view_plan::GroupRight: pub struct GroupRight;
 struct stream::relational::view_plan::PairKey: pub struct PairKey<A, B>(/* private fields */);
     stream::relational::view_plan::PairKey: pub fn new(first: A, second: B) -> Self
 struct stream::relational::view_plan::ViewEqualPlan: pub struct ViewEqualPlan<K, KeyA, KeyB> { /* private fields */ }
@@ -648,7 +652,7 @@ fn stream::collector::collect_vec: pub fn collect_vec<T, F>(mapper: F) -> Collec
 fn stream::collector::consecutive_runs: pub fn consecutive_runs<F>(index_fn: F) -> RunsCollector<F> where F: Send + Sync,
 fn stream::collector::count: pub const fn count() -> CountCollector
 fn stream::collector::indexed_presence: pub fn indexed_presence<F>(index_fn: F) -> IndexedPresenceCollector<F> where F: Send + Sync,
-fn stream::collector::load_balance: pub fn load_balance<K, F, M>( key_fn: F, metric_fn: M, ) -> LoadBalanceCollector<K, F, M> where K: Clone + Eq + Hash + Send + Sync, F: Send + Sync, M: Send + Sync,
+fn stream::collector::load_balance: pub fn load_balance<K, F, M>( key_fn: F, metric_fn: M, ) -> LoadBalanceCollector<K, F, M> where K: Eq + Hash + Send + Sync, F: Send + Sync, M: Send + Sync,
 fn stream::collector::sum: pub fn sum<T, F>(mapper: F) -> SumCollector<T, F> where T: Default + Copy + AddAssign + SubAssign + Send + Sync + 'static, F: Send + Sync + 'static,
 fn stream::fixed_weight: pub const fn fixed_weight<Sc>(score: Sc) -> FixedWeight<Sc>
 fn stream::hard_weight: pub const fn hard_weight<W>(weight: W) -> HardWeight<W>

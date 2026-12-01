@@ -14,7 +14,7 @@ macro_rules! ordered_plan {
                 self
             }
         }
-        impl<FA, FB, K: Ord + Clone> IndexedPlan for $ty<FA, FB, K> {
+        impl<FA, FB, K: Ord> IndexedPlan for $ty<FA, FB, K> {
             type Kind = super::ResidualKind;
             type Indexes = (OrderedIndex<K>, OrderedIndex<K>);
             fn new_indexes(&self) -> Self::Indexes {
@@ -29,7 +29,7 @@ macro_rules! ordered_plan {
         }
         impl<L, R, FA, FB, K> ExecutablePlan<L, R> for $ty<FA, FB, K>
         where
-            K: Ord + Clone,
+            K: Ord,
             FA: Fn(&L) -> K + Send + Sync,
             FB: Fn(&R) -> K + Send + Sync,
         {
@@ -59,7 +59,7 @@ impl<LS, LE, RS, RE, K> CompileCondition for OverlappingJoiner<LS, LE, RS, RE, K
         self
     }
 }
-impl<LS, LE, RS, RE, K: Ord + Clone> IndexedPlan for OverlappingJoiner<LS, LE, RS, RE, K> {
+impl<LS, LE, RS, RE, K: Ord> IndexedPlan for OverlappingJoiner<LS, LE, RS, RE, K> {
     type Kind = super::ResidualKind;
     type Indexes = (IntervalIndex<K>, IntervalIndex<K>);
     fn new_indexes(&self) -> Self::Indexes {
@@ -74,7 +74,7 @@ impl<LS, LE, RS, RE, K: Ord + Clone> IndexedPlan for OverlappingJoiner<LS, LE, R
 }
 impl<L, R, LS, LE, RS, RE, K> ExecutablePlan<L, R> for OverlappingJoiner<LS, LE, RS, RE, K>
 where
-    K: Ord + Clone,
+    K: Ord,
     LS: Fn(&L) -> K + Send + Sync,
     LE: Fn(&L) -> K + Send + Sync,
     RS: Fn(&R) -> K + Send + Sync,

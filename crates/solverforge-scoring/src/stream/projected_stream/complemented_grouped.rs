@@ -13,7 +13,7 @@ use crate::stream::collector::{Accumulator, Collector};
 use crate::stream::filter::UniFilter;
 use crate::stream::relational::leaf_collector::OptionalEntityKey;
 use crate::stream::relational::operator::{CollectionNode, ComplementNode, FilterNode, GroupNode};
-use crate::stream::relational::view_plan::{GroupKey, ViewEqualPlan};
+use crate::stream::relational::view_plan::{GroupEqualPlan, GroupRight};
 use crate::stream::relational::Leaf;
 use crate::stream::weighting_support::ConstraintWeight;
 
@@ -233,7 +233,7 @@ where
                 V,
                 R,
             >,
-            ViewEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupKey>,
+            GroupEqualPlan<Option<K>, OptionalEntityKey<KB>, GroupRight>,
             impl Fn(&S, &Leaf<'_, B>) -> R + Send + Sync,
             R,
         >,
@@ -258,7 +258,7 @@ where
         let tree = ComplementNode::new(
             CollectionNode::new(self.extractor_b, target_binding),
             group,
-            ViewEqualPlan::new(OptionalEntityKey::new(key_b.clone()), GroupKey),
+            GroupEqualPlan::new(OptionalEntityKey::new(key_b.clone())),
             crate::stream::closures::leaf_default::<S, B, R, _>(default_fn),
         );
         SharedOperatorBuilder::first_with_hard(

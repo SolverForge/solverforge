@@ -12,7 +12,7 @@ fn acyclic_graph_route_change_uses_incremental_descendant_refresh() {
     }
 
     assert_eq!(
-        state.refresh_graph_after_route_change(&change),
+        state.refresh_graph_after_route_change(&mut change),
         GraphRefreshKind::Incremental { visited: 1 }
     );
     assert_eq!(state.cycle_penalty, 0);
@@ -33,7 +33,7 @@ fn cycle_introducing_route_change_marks_cyclic_without_graph_rebuild() {
     }
 
     assert_eq!(
-        state.refresh_graph_after_route_change(&change),
+        state.refresh_graph_after_route_change(&mut change),
         GraphRefreshKind::CycleDetected
     );
     assert_eq!(state.cycle_penalty, 3);
@@ -49,7 +49,7 @@ fn cycle_retraction_recovers_cached_acyclic_state_without_graph_rebuild() {
         cycle_change.added_edges.push((2, 0));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&cycle_change),
+        state.refresh_graph_after_route_change(&mut cycle_change),
         GraphRefreshKind::CycleDetected
     );
     assert_eq!(state.cycle_penalty, 3);
@@ -60,7 +60,7 @@ fn cycle_retraction_recovers_cached_acyclic_state_without_graph_rebuild() {
         undo_change.removed_edges.push((2, 0));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&undo_change),
+        state.refresh_graph_after_route_change(&mut undo_change),
         GraphRefreshKind::CycleRecovered
     );
     assert_eq!(state.cycle_penalty, 0);
@@ -81,7 +81,7 @@ fn cycle_introduced_with_removed_edges_recovers_by_full_rebuild() {
         cycle_change.added_edges.push((2, 1));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&cycle_change),
+        state.refresh_graph_after_route_change(&mut cycle_change),
         GraphRefreshKind::CycleDetected
     );
     assert_eq!(state.cycle_penalty, 3);
@@ -92,7 +92,7 @@ fn cycle_introduced_with_removed_edges_recovers_by_full_rebuild() {
         undo_change.removed_edges.push((2, 1));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&undo_change),
+        state.refresh_graph_after_route_change(&mut undo_change),
         GraphRefreshKind::Full
     );
     assert_eq!(state.cycle_penalty, 0);
@@ -217,7 +217,7 @@ fn cyclic_state_with_unmatched_change_uses_full_graph_refresh() {
         cycle_change.added_edges.push((2, 0));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&cycle_change),
+        state.refresh_graph_after_route_change(&mut cycle_change),
         GraphRefreshKind::CycleDetected
     );
 
@@ -226,7 +226,7 @@ fn cyclic_state_with_unmatched_change_uses_full_graph_refresh() {
         unrelated_change.added_edges.push((2, 3));
     }
     assert_eq!(
-        state.refresh_graph_after_route_change(&unrelated_change),
+        state.refresh_graph_after_route_change(&mut unrelated_change),
         GraphRefreshKind::Full
     );
     assert_eq!(state.cycle_penalty, 4);

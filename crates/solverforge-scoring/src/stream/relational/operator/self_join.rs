@@ -152,7 +152,7 @@ where
     A: 'static,
     O: Operator<S>,
     for<'a> O: Operator<S, View<'a> = Leaf<'a, A>>,
-    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    K: Eq + std::hash::Hash + Send + Sync + 'static,
     KE: KeyExtract<S, A, K> + 'static,
     F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
 {
@@ -287,7 +287,7 @@ where
     A: 'static,
     O: Operator<S>,
     for<'a> O: Operator<S, View<'a> = Leaf<'a, A>>,
-    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    K: Eq + std::hash::Hash + Send + Sync + 'static,
     KE: KeyExtract<S, A, K> + 'static,
     F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
 {
@@ -396,7 +396,7 @@ where
     A: 'static,
     O: ExplainOperator<S>,
     for<'a> O: Operator<S, View<'a> = Leaf<'a, A>>,
-    K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
+    K: Eq + std::hash::Hash + Send + Sync + 'static,
     KE: KeyExtract<S, A, K> + 'static,
 {
     fn explain(

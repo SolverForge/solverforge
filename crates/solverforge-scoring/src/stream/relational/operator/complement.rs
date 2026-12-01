@@ -1,7 +1,7 @@
 use super::links::Links;
 use super::{ComplementView, GroupedOperator, Operator, Pair, PairDelta, ProjectView};
 use crate::stream::joiner::plan::{CompileCondition, ExecutablePlan, IndexedPlan};
-use crate::stream::relational::keyed_plan::{KeyOf, RightKeyOf};
+use crate::stream::relational::keyed_plan::KeyedRegain;
 use crate::stream::relational::{DenseRowStore, HandleMap, JoinedIdentity, RowHandle};
 use std::marker::PhantomData;
 
@@ -32,14 +32,7 @@ pub struct ComplementEvaluation<E, T> {
 /// the equality plan's indexes directly — the same retention shape as
 /// `JoinNode`. Membership per se lives in the count-backed `ExistenceNode`;
 /// this node never reuses that engine.
-pub struct ComplementNode<
-    S,
-    L,
-    R,
-    P: IndexedPlan + KeyOf + RightKeyOf<Key = <P as KeyOf>::Key>,
-    F,
-    T,
-> {
+pub struct ComplementNode<S, L, R, P: IndexedPlan + KeyedRegain, F, T> {
     targets: L,
     results: R,
     plan: P,
@@ -65,7 +58,7 @@ pub struct ComplementNode<
 }
 impl<S: 'static, L: Operator<S>, R: Operator<S>, P, F, T> ComplementNode<S, L, R, P, F, T>
 where
-    P: IndexedPlan + KeyOf<Key = <P as RightKeyOf>::Key> + RightKeyOf + 'static,
+    P: IndexedPlan + KeyedRegain + 'static,
     for<'a> P: ExecutablePlan<L::View<'a>, R::View<'a>>,
     F: for<'a> Fn(&S, &L::View<'a>) -> T,
 {
@@ -176,9 +169,8 @@ where
         let mut regain = std::mem::take(&mut self.regain);
         regain.clear();
         for handle in right.iter().copied() {
-            if let Some(key) = self.plan.right_row_key(&self.indexes, handle) {
-                regain.extend_from_slice(&self.plan.left_candidates_by_key(&self.indexes, key));
-            }
+            self.plan
+                .extend_left_rows_sharing_key(&self.indexes, handle, &mut regain);
         }
         for handle in right.iter().copied() {
             self.plan.remove_right(&mut self.indexes, handle);
@@ -238,7 +230,7 @@ where
                         && self
                             .targets
                             .resolve(solution, left)
-                            .is_some_and(|lrow| self.plan.candidate_matches(&lrow, &row))
+                            .is_some_and(|lrow| self.plan.left_candidate_matches(&lrow, &row))
                 })
                 .collect();
             for left in matches {
@@ -280,7 +272,7 @@ where
             .filter(|&right| {
                 self.results
                     .resolve(solution, right)
-                    .is_some_and(|rrow| self.plan.candidate_matches(&row, &rrow))
+                    .is_some_and(|rrow| self.plan.right_candidate_matches(&row, &rrow))
             })
             .collect()
     }
@@ -289,7 +281,7 @@ impl<
         S: 'static,
         L: Operator<S>,
         R: Operator<S>,
-        P: IndexedPlan + KeyOf + RightKeyOf<Key = <P as KeyOf>::Key> + 'static,
+        P: IndexedPlan + KeyedRegain + 'static,
         F: 'static,
         T: 'static,
     > Operator<S> for ComplementNode<S, L, R, P, F, T>
@@ -332,7 +324,7 @@ where
                 let mut matched = false;
                 for &h in self.plan.right_candidates(&indexes, &left).iter() {
                     let right = result_rows[h.slot() as usize];
-                    if self.plan.candidate_matches(&left, &right) {
+                    if self.plan.right_candidate_matches(&left, &right) {
                         matched = true;
                         visitor(ComplementView::Real(Pair { left, right }));
                     }
@@ -447,7 +439,7 @@ impl<
         S: 'static,
         L: Operator<S>,
         R: GroupedOperator<S>,
-        P: IndexedPlan + KeyOf + RightKeyOf<Key = <P as KeyOf>::Key> + 'static,
+        P: IndexedPlan + KeyedRegain + 'static,
         F: 'static,
         T: 'static,
     > GroupedOperator<S> for ComplementNode<S, L, R, P, F, T>

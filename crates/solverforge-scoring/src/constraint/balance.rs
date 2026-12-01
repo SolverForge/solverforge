@@ -17,6 +17,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use crate::api::constraint_set::IncrementalConstraint;
 use crate::stream::collection_extract::ChangeSource;
 use crate::stream::filter::UniFilter;
+use crate::stream::relational::KeyTable;
 
 /// Zero-erasure balance constraint that penalizes uneven load distribution.
 ///
@@ -114,10 +115,10 @@ where
     // Base score representing 1 unit of standard deviation
     base_score: Sc,
     is_hard: bool,
-    // Group key → count of entities in that group
-    counts: HashMap<K, i64>,
-    // Entity index → group key (for tracking assignments)
-    entity_keys: HashMap<usize, K>,
+    // Group key → count of entities in that group; each key stored once
+    counts: KeyTable<K, i64>,
+    // Entity index → its group's slot in `counts`
+    entity_keys: HashMap<usize, u32>,
     // Cached statistics for incremental updates
     // Number of groups (employees with at least one shift)
     group_count: i64,
@@ -135,7 +136,7 @@ impl<S, A, K, E, F, KF, Sc> BalanceConstraint<S, A, K, E, F, KF, Sc>
 where
     S: Send + Sync + 'static,
     A: Send + Sync + 'static,
-    K: Clone + Eq + Hash + Send + Sync + 'static,
+    K: Eq + Hash + Send + Sync + 'static,
     E: crate::stream::collection_extract::CollectionExtract<S, Item = A>,
     F: UniFilter<S, A>,
     KF: Fn(&A) -> Option<K> + Send + Sync,
@@ -171,7 +172,7 @@ where
             change_source,
             base_score,
             is_hard,
-            counts: HashMap::new(),
+            counts: KeyTable::new(),
             entity_keys: HashMap::new(),
             group_count: 0,
             total_count: 0,
@@ -179,6 +180,22 @@ where
             score: Sc::zero(),
             _phantom: PhantomData,
         }
+    }
+
+    /// Counts one entity into its key's group, taking ownership of the key
+    /// when the group is new.
+    fn add_to_group(&mut self, entity_index: usize, key: K) {
+        let group = self.counts.find_or_insert(key, || 0);
+        let count = self.counts.get_mut(group);
+        let old_count = *count;
+        *count += 1;
+        let new_count = *count;
+        self.entity_keys.insert(entity_index, group);
+        if old_count == 0 {
+            self.group_count += 1;
+        }
+        self.total_count += 1;
+        self.sum_squared += new_count * new_count - old_count * old_count;
     }
 
     /// Computes standard deviation from cached statistics.
@@ -242,7 +259,7 @@ impl<S, A, K, E, F, KF, Sc> IncrementalConstraint<S, Sc>
 where
     S: Send + Sync + 'static,
     A: Send + Sync + 'static,
-    K: Clone + Eq + Hash + Send + Sync + 'static,
+    K: Eq + Hash + Send + Sync + 'static,
     E: crate::stream::collection_extract::CollectionExtract<S, Item = A>,
     F: UniFilter<S, A>,
     KF: Fn(&A) -> Option<K> + Send + Sync,
@@ -311,21 +328,7 @@ where
                 continue;
             }
             if let Some(key) = (self.key_fn)(entity) {
-                let old_count = *self.counts.get(&key).unwrap_or(&0);
-                let new_count = old_count + 1;
-                match self.counts.get_mut(&key) {
-                    Some(slot) => *slot = new_count,
-                    None => {
-                        self.counts.insert(key.clone(), new_count);
-                    }
-                }
-                self.entity_keys.insert(idx, key);
-
-                if old_count == 0 {
-                    self.group_count += 1;
-                }
-                self.total_count += 1;
-                self.sum_squared += new_count * new_count - old_count * old_count;
+                self.add_to_group(idx, key);
             }
         }
 
@@ -363,22 +366,7 @@ where
         };
 
         let old_score = self.score;
-
-        let old_count = *self.counts.get(&key).unwrap_or(&0);
-        let new_count = old_count + 1;
-        match self.counts.get_mut(&key) {
-            Some(slot) => *slot = new_count,
-            None => {
-                self.counts.insert(key.clone(), new_count);
-            }
-        }
-        self.entity_keys.insert(entity_index, key);
-
-        if old_count == 0 {
-            self.group_count += 1;
-        }
-        self.total_count += 1;
-        self.sum_squared += new_count * new_count - old_count * old_count;
+        self.add_to_group(entity_index, key);
 
         let (new_score, overflowed) = self.score_parts();
         self.score = new_score;
@@ -407,23 +395,19 @@ where
         }
 
         // Check if this entity was tracked
-        let Some(key) = self.entity_keys.remove(&entity_index) else {
+        let Some(group) = self.entity_keys.remove(&entity_index) else {
             return (Sc::zero(), false);
         };
 
         let old_score = self.score;
 
-        let old_count = *self.counts.get(&key).unwrap_or(&0);
-        if old_count == 0 {
-            return (Sc::zero(), false);
-        }
-
+        let old_count = *self.counts.get(group);
         let new_count = old_count - 1;
         if new_count == 0 {
-            self.counts.remove(&key);
+            self.counts.remove(group);
             self.group_count -= 1;
         } else {
-            self.counts.insert(key, new_count);
+            *self.counts.get_mut(group) = new_count;
         }
         self.total_count -= 1;
         self.sum_squared += new_count * new_count - old_count * old_count;
@@ -464,7 +448,7 @@ where
         f.debug_struct("BalanceConstraint")
             .field("name", &self.constraint_ref.name)
             .field("impact_type", &self.impact_type)
-            .field("groups", &self.counts.len())
+            .field("groups", &self.group_count)
             .finish()
     }
 }

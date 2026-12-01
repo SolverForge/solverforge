@@ -8,7 +8,7 @@ impl ListPrecedenceState {
 
     pub(super) fn refresh_score_after_route_change(
         &mut self,
-        change: &RouteChange,
+        change: &mut RouteChange,
     ) -> HardSoftScore {
         self.refresh_graph_after_route_change(change);
         self.refresh_score_from_cached_graph()
@@ -25,9 +25,12 @@ impl ListPrecedenceState {
         self.score
     }
 
+    /// Refreshes the cached graph for one route change. A change that closes
+    /// a cycle hands its added edges to the cycle cache, leaving `change`
+    /// with stale edges its next use clears.
     pub(super) fn refresh_graph_after_route_change(
         &mut self,
-        change: &RouteChange,
+        change: &mut RouteChange,
     ) -> GraphRefreshKind {
         if change.is_empty() && self.deferred_seeds.is_empty() {
             return GraphRefreshKind::Skipped;
@@ -156,9 +159,9 @@ impl ListPrecedenceState {
         }
     }
 
-    fn mark_cyclic_from_route_change(&mut self, change: &RouteChange) {
+    fn mark_cyclic_from_route_change(&mut self, change: &mut RouteChange) {
         self.clear_deferred_seeds();
-        self.cycle_added_edges = change.added_edges.clone();
+        std::mem::swap(&mut self.cycle_added_edges, &mut change.added_edges);
         self.cycle_penalty = self.node_count;
         self.makespan = 0;
         self.max_finish_nodes = self.node_count;

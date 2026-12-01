@@ -60,7 +60,12 @@ compiles to `EqualityWithResidual`, which is itself a compiled condition and
 composes into a single stream relationship.
 
 `candidate_matches` may omit only predicates already guaranteed by candidate
-selection. `matches` remains the complete relationship. Preserve authored
+selection; `right_candidate_matches` and `left_candidate_matches` narrow that
+check to one probe direction, for plans whose two indexes are not equally
+exact. `matches` remains the complete relationship. An index stores each key
+it retains once and rows address it by slot, so retained state never clones a
+key; a side whose rows already own their key, such as grouped rows under
+`GroupEqualPlan`, is indexed by key hash and checked on the probe into it. Preserve authored
 short-circuit order for residual conditions. Key and predicate functions must
 be pure with respect to notified data.
 

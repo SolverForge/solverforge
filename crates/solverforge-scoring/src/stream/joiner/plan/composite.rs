@@ -44,7 +44,7 @@ impl<A, B> ComposePlans<A, B> for (ResidualKind, ResidualKind) {
 }
 
 pub trait EqualityPlan {
-    type Key: Eq + Hash + Clone;
+    type Key: Eq + Hash;
 }
 pub trait EqualityKeys<L, R>: EqualityPlan {
     fn left_key(&self, row: &L) -> Self::Key;

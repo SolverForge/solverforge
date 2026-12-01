@@ -163,7 +163,7 @@ where
             .visit_evaluation(solution, &evaluation.0, &mut |left| {
                 for &handle in self.plan.right_candidates(&indexes, &left).iter() {
                     let right = right_rows[handle.slot() as usize];
-                    if self.plan.candidate_matches(&left, &right) {
+                    if self.plan.right_candidate_matches(&left, &right) {
                         let row = Pair { left, right };
                         if self.filter.accepts(solution, &row) {
                             visitor(row);

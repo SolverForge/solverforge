@@ -3,7 +3,7 @@ use crate::stream::relational::operator::links::Links;
 
 impl<S: 'static, L: Operator<S>, R: Operator<S>, P, F, T> ComplementNode<S, L, R, P, F, T>
 where
-    P: IndexedPlan + KeyOf<Key = <P as RightKeyOf>::Key> + RightKeyOf + 'static,
+    P: IndexedPlan + KeyedRegain + 'static,
     for<'a> P: ExecutablePlan<L::View<'a>, R::View<'a>>,
     F: for<'a> Fn(&S, &L::View<'a>) -> T,
 {

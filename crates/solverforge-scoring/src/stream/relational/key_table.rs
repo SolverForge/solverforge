@@ -14,6 +14,13 @@ use super::FastMap;
 
 const END: u32 = u32::MAX;
 
+/// The hash every key table and hash-only index uses for a key.
+#[inline]
+pub(crate) fn hash_key<K: Hash + ?Sized>(key: &K) -> u64 {
+    BuildHasherDefault::<FastHasher>::default().hash_one(key)
+}
+
+#[derive(Clone)]
 struct Slot<K, V> {
     key: K,
     value: V,
@@ -22,6 +29,7 @@ struct Slot<K, V> {
     next: u32,
 }
 
+#[derive(Clone)]
 pub(crate) struct KeyTable<K, V> {
     slots: Vec<Option<Slot<K, V>>>,
     /// First slot of each hash chain.
@@ -43,12 +51,44 @@ impl<K, V> KeyTable<K, V> {
         self.heads.clear();
         self.free.clear();
     }
+
+    /// Every stored key with its value, in slot order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.slots
+            .iter()
+            .flatten()
+            .map(|slot| (&slot.key, &slot.value))
+    }
+
+    /// Every value whose key hashes to `hash`.
+    pub(crate) fn with_hash(&self, hash: u64) -> impl Iterator<Item = &V> {
+        let mut next = self.heads.get(&hash).copied().unwrap_or(END);
+        std::iter::from_fn(move || {
+            if next == END {
+                return None;
+            }
+            let slot = self.slots[next as usize].as_ref().expect("live key slot");
+            next = slot.next;
+            Some(&slot.value)
+        })
+    }
+
+    /// The number of stored keys.
+    pub(crate) fn len(&self) -> usize {
+        self.slots.len() - self.free.len()
+    }
+}
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for KeyTable<K, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
 }
 
 impl<K: Eq + Hash, V> KeyTable<K, V> {
     #[inline]
     fn hash(key: &K) -> u64 {
-        BuildHasherDefault::<FastHasher>::default().hash_one(key)
+        hash_key(key)
     }
 
     #[inline]

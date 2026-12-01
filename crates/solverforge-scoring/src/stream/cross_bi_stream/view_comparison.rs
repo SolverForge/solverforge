@@ -45,7 +45,7 @@ impl<K, KA, KB, const LESS: bool, const INCLUSIVE: bool> CompileCondition
     }
 }
 
-impl<K: Ord + Clone, KA, KB, const LESS: bool, const INCLUSIVE: bool> IndexedPlan
+impl<K: Ord, KA, KB, const LESS: bool, const INCLUSIVE: bool> IndexedPlan
     for ViewComparisonPlan<K, KA, KB, LESS, INCLUSIVE>
 where
     KA: Send + Sync,
@@ -91,7 +91,7 @@ where
 impl<'x, A, B, K, KA, KB, const LESS: bool, const INCLUSIVE: bool>
     ExecutablePlan<Leaf<'x, A>, Leaf<'x, B>> for ViewComparisonPlan<K, KA, KB, LESS, INCLUSIVE>
 where
-    K: Ord + Clone,
+    K: Ord,
     KA: Fn(&A) -> K + Send + Sync,
     KB: Fn(&B) -> K + Send + Sync,
 {
@@ -158,7 +158,7 @@ impl<K, SA, EA, SB, EB> CompileCondition for ViewOverlapPlan<K, SA, EA, SB, EB> 
     }
 }
 
-impl<K: Ord + Clone, SA, EA, SB, EB> IndexedPlan for ViewOverlapPlan<K, SA, EA, SB, EB>
+impl<K: Ord, SA, EA, SB, EB> IndexedPlan for ViewOverlapPlan<K, SA, EA, SB, EB>
 where
     SA: Send + Sync,
     EA: Send + Sync,
@@ -199,7 +199,7 @@ where
 impl<'x, A, B, K, SA, EA, SB, EB> ExecutablePlan<Leaf<'x, A>, Leaf<'x, B>>
     for ViewOverlapPlan<K, SA, EA, SB, EB>
 where
-    K: Ord + Clone,
+    K: Ord,
     SA: Fn(&A) -> K + Send + Sync,
     EA: Fn(&A) -> K + Send + Sync,
     SB: Fn(&B) -> K + Send + Sync,

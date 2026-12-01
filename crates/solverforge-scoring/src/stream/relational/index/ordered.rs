@@ -1,41 +1,91 @@
-// Ordered candidate buckets with retained old keys for exact retraction.
+// Ordered candidate buckets. Each key is stored once, in the ordered map; a
+// row keeps only its bucket's slot, so retraction needs no key. A bucket left
+// empty keeps its map entry, so a key that returns (the common churn of local
+// search) reuses it; empty buckets are swept once they outnumber live ones.
 use std::collections::BTreeMap;
-use std::ops::Bound::{Excluded, Included, Unbounded};
+use std::ops::Bound::{self, Excluded, Included, Unbounded};
 
 use super::super::{HandleMap, RowHandle};
 
+/// Sweep empty buckets once they exceed live buckets by this many.
+const SWEEP_SLACK: usize = 64;
+
 #[derive(Debug)]
 pub struct OrderedIndex<K> {
-    buckets: BTreeMap<K, Vec<RowHandle>>,
-    keys: HandleMap<K>,
+    slots: BTreeMap<K, u32>,
+    buckets: Vec<Vec<RowHandle>>,
+    members: HandleMap<u32>,
+    /// Map entries whose bucket is empty.
+    empty: usize,
+    free: Vec<u32>,
 }
 
-impl<K: Ord + Clone> OrderedIndex<K> {
+impl<K: Ord> OrderedIndex<K> {
     pub fn new() -> Self {
         Self {
-            buckets: BTreeMap::new(),
-            keys: HandleMap::new(),
+            slots: BTreeMap::new(),
+            buckets: Vec::new(),
+            members: HandleMap::new(),
+            empty: 0,
+            free: Vec::new(),
         }
     }
 
     pub fn insert(&mut self, handle: RowHandle, key: K) {
-        if self.keys.get(handle) == Some(&key) {
+        let existing = self.slots.get(&key).copied();
+        if existing.is_some() && self.members.get(handle).copied() == existing {
             return;
         }
         self.remove(handle);
-        self.keys.insert(handle, key.clone());
-        self.buckets.entry(key).or_default().push(handle);
+        let slot = match existing {
+            Some(slot) => {
+                if self.buckets[slot as usize].is_empty() {
+                    self.empty -= 1;
+                }
+                slot
+            }
+            None => {
+                let slot = match self.free.pop() {
+                    Some(slot) => slot,
+                    None => {
+                        self.buckets.push(Vec::new());
+                        (self.buckets.len() - 1) as u32
+                    }
+                };
+                self.slots.insert(key, slot);
+                slot
+            }
+        };
+        self.buckets[slot as usize].push(handle);
+        self.members.insert(handle, slot);
     }
 
     pub fn remove(&mut self, handle: RowHandle) {
-        if let Some(key) = self.keys.remove(handle) {
-            if let Some(bucket) = self.buckets.get_mut(&key) {
-                bucket.retain(|h| *h != handle);
-                if bucket.is_empty() {
-                    self.buckets.remove(&key);
-                }
+        let Some(slot) = self.members.remove(handle) else {
+            return;
+        };
+        let bucket = &mut self.buckets[slot as usize];
+        bucket.retain(|h| *h != handle);
+        if bucket.is_empty() {
+            self.empty += 1;
+            if self.empty > self.slots.len() - self.empty + SWEEP_SLACK {
+                self.sweep();
             }
         }
+    }
+
+    /// Drops every empty bucket's map entry and frees its slot.
+    fn sweep(&mut self) {
+        let buckets = &self.buckets;
+        let free = &mut self.free;
+        self.slots.retain(|_, slot| {
+            let live = !buckets[*slot as usize].is_empty();
+            if !live {
+                free.push(*slot);
+            }
+            live
+        });
+        self.empty = 0;
     }
 
     pub fn less_than(&self, key: &K, inclusive: bool) -> Vec<RowHandle> {
@@ -44,10 +94,7 @@ impl<K: Ord + Clone> OrderedIndex<K> {
         } else {
             Excluded(key)
         };
-        self.buckets
-            .range((Unbounded, bound))
-            .flat_map(|(_, b)| b.iter().copied())
-            .collect()
+        self.collect((Unbounded, bound))
     }
 
     pub fn greater_than(&self, key: &K, inclusive: bool) -> Vec<RowHandle> {
@@ -56,14 +103,21 @@ impl<K: Ord + Clone> OrderedIndex<K> {
         } else {
             Excluded(key)
         };
-        self.buckets
-            .range((bound, Unbounded))
-            .flat_map(|(_, b)| b.iter().copied())
+        self.collect((bound, Unbounded))
+    }
+
+    fn collect(&self, range: (Bound<&K>, Bound<&K>)) -> Vec<RowHandle> {
+        self.slots
+            .range::<K, _>(range)
+            .flat_map(|(_, slot)| self.buckets[*slot as usize].iter().copied())
             .collect()
     }
 
     pub fn clear(&mut self) {
+        self.slots.clear();
         self.buckets.clear();
-        self.keys.clear();
+        self.members.clear();
+        self.empty = 0;
+        self.free.clear();
     }
 }

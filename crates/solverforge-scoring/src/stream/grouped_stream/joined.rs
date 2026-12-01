@@ -12,7 +12,7 @@ use super::super::relational::leaf_collector::{leaf_key, LeafCollector, LeafFilt
 use super::super::relational::operator::{
     CollectionNode, FilterNode, GroupNode, GroupView, JoinNode,
 };
-use super::super::relational::view_plan::{EntityKey, GroupKey, ViewEqualPlan};
+use super::super::relational::view_plan::{EntityKey, GroupEqualPlan, GroupLeft};
 use super::super::relational::Leaf;
 use super::super::weighting_support::ConstraintWeight;
 use crate::constraint::relational::{
@@ -97,10 +97,10 @@ where
     Acc: Accumulator<V, R> + Send + Sync + 'static,
     KB: Fn(&B) -> K + Send + Sync + 'static,
     Sc: Score + 'static,
-    for<'x> ViewEqualPlan<K, GroupKey, EntityKey<KB>>:
+    for<'x> GroupEqualPlan<K, EntityKey<KB>, GroupLeft>:
         ExecutablePlan<GroupView<'x, S, SourceInput<S, A, E, Fi>, K, Acc, V, R>, Leaf<'x, B>>,
-    ViewEqualPlan<K, GroupKey, EntityKey<KB>>: IndexedPlan<Indexes: Send + Sync>
-        + CompileCondition<Plan = ViewEqualPlan<K, GroupKey, EntityKey<KB>>>,
+    GroupEqualPlan<K, EntityKey<KB>, GroupLeft>: IndexedPlan<Indexes: Send + Sync>
+        + CompileCondition<Plan = GroupEqualPlan<K, EntityKey<KB>, GroupLeft>>,
 {
     fn into_weighted_builder<W>(
         self,
@@ -231,10 +231,10 @@ where
     KB: Fn(&B) -> K + Send + Sync + 'static,
     W: Fn(&K, &R, &B) -> Sc + Send + Sync,
     Sc: Score + 'static,
-    for<'x> ViewEqualPlan<K, GroupKey, EntityKey<KB>>:
+    for<'x> GroupEqualPlan<K, EntityKey<KB>, GroupLeft>:
         ExecutablePlan<GroupView<'x, S, SourceInput<S, A, E, Fi>, K, Acc, V, R>, Leaf<'x, B>>,
-    ViewEqualPlan<K, GroupKey, EntityKey<KB>>: IndexedPlan<Indexes: Send + Sync>
-        + CompileCondition<Plan = ViewEqualPlan<K, GroupKey, EntityKey<KB>>>,
+    GroupEqualPlan<K, EntityKey<KB>, GroupLeft>: IndexedPlan<Indexes: Send + Sync>
+        + CompileCondition<Plan = GroupEqualPlan<K, EntityKey<KB>, GroupLeft>>,
 {
     pub fn named(
         self,
@@ -253,7 +253,7 @@ where
                 R,
             >,
             CollectionNode<S, EB>,
-            ViewEqualPlan<K, GroupKey, EntityKey<KB>>,
+            GroupEqualPlan<K, EntityKey<KB>, GroupLeft>,
         >,
         GroupedJoinAdapter<K, R, B>,
         OperatorScorer<GroupedJoinWeight<W>, Sc>,
@@ -270,7 +270,7 @@ where
                 LeafCollector::new(self.collector),
             ),
             CollectionNode::new(self.extractor_b, 1),
-            ViewEqualPlan::new(GroupKey, EntityKey::new(right_key)),
+            GroupEqualPlan::new(EntityKey::new(right_key)),
         );
         SharedOperatorBuilder::first_with_hard(
             tree,

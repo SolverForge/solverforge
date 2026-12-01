@@ -167,7 +167,7 @@ where
                 .right
                 .resolve(solution, right)
                 .expect("live candidate row");
-            if !self.plan.candidate_matches(&lv, &rv) {
+            if !self.plan.right_candidate_matches(&lv, &rv) {
                 continue;
             }
             let row = Pair {
@@ -214,7 +214,7 @@ where
                 .resolve(solution, left)
                 .expect("live candidate row");
             let rv = self.right.resolve(solution, right).expect("live probe row");
-            if !self.plan.candidate_matches(&lv, &rv) {
+            if !self.plan.left_candidate_matches(&lv, &rv) {
                 continue;
             }
             let row = Pair {

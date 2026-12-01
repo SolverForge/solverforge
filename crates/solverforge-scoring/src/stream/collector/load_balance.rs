@@ -1,10 +1,10 @@
 //! LoadBalance collector for computing unfairness (sqrt of variance).
 
-use std::collections::HashMap;
 use std::hash::Hash;
 use std::marker::PhantomData;
 
 use super::{Accumulator, Collector};
+use crate::stream::relational::KeyTable;
 
 /// Result of load balancing - tracks loads per item and computes unfairness.
 ///
@@ -12,15 +12,30 @@ use super::{Accumulator, Collector};
 /// Lower values indicate fairer distribution. Zero means perfectly balanced.
 #[derive(Debug, Clone)]
 pub struct LoadBalance<K> {
-    loads: HashMap<K, i64>,
+    /// Each balanced item, stored once, with its item count and total load.
+    loads: KeyTable<K, ItemLoad>,
     // Unfairness as integer (use with of_soft() for scoring)
     unfairness: i64,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ItemLoad {
+    items: usize,
+    load: i64,
+}
+
 impl<K> LoadBalance<K> {
-    /// Returns map of balanced items to their total load.
-    pub fn loads(&self) -> &HashMap<K, i64> {
-        &self.loads
+    /// Returns every balanced item with its total load.
+    pub fn loads(&self) -> impl Iterator<Item = (&K, i64)> {
+        self.loads.iter().map(|(key, item)| (key, item.load))
+    }
+
+    /// Returns the total load of one balanced item.
+    pub fn load(&self, key: &K) -> Option<i64>
+    where
+        K: Eq + Hash,
+    {
+        self.loads.find(key).map(|id| self.loads.get(id).load)
     }
 
     /// Returns unfairness as i64 for use with `of_soft()`.
@@ -58,7 +73,7 @@ impl<K> LoadBalance<K> {
 /// ```
 pub fn load_balance<K, F, M>(key_fn: F, metric_fn: M) -> LoadBalanceCollector<K, F, M>
 where
-    K: Clone + Eq + Hash + Send + Sync,
+    K: Eq + Hash + Send + Sync,
     F: Send + Sync,
     M: Send + Sync,
 {
@@ -79,7 +94,7 @@ pub struct LoadBalanceCollector<K, F, M> {
 impl<Input, K, F, M> Collector<Input> for LoadBalanceCollector<K, F, M>
 where
     Input: Copy + Send + Sync,
-    K: Clone + Eq + Hash + Send + Sync,
+    K: Eq + Hash + Send + Sync,
     F: Fn(Input) -> K + Send + Sync,
     M: Fn(Input) -> i64 + Send + Sync,
 {
@@ -99,10 +114,8 @@ where
 
 /// Accumulator for load balance with incremental variance computation (O(1) updates).
 pub struct LoadBalanceAccumulator<K> {
-    // Count of items per balanced key (for duplicate tracking)
-    item_counts: HashMap<K, usize>,
-    // Cumulative load per balanced key
-    loads: HashMap<K, i64>,
+    /// The live result: per-item loads and the current unfairness.
+    result: LoadBalance<K>,
     // Sum of all loads
     sum: i64,
     // Integral part of squared deviation
@@ -111,39 +124,24 @@ pub struct LoadBalanceAccumulator<K> {
     squared_deviation_fraction_numerator: i64,
 }
 
-impl<K: Clone + Eq + Hash> LoadBalanceAccumulator<K> {
+impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
     fn new() -> Self {
         Self {
-            item_counts: HashMap::new(),
-            loads: HashMap::new(),
+            result: LoadBalance {
+                loads: KeyTable::new(),
+                unfairness: 0,
+            },
             sum: 0,
             squared_deviation_integral: 0,
             squared_deviation_fraction_numerator: 0,
         }
     }
 
-    fn add_to_metric(&mut self, key: &K, diff: i64) {
-        let old_value = *self.loads.get(key).unwrap_or(&0);
-        let new_value = old_value + diff;
-
+    /// Moves one item's load from `old_value` to `new_value`.
+    fn change_load(&mut self, old_value: i64, new_value: i64) {
         if old_value != new_value {
-            match self.loads.get_mut(key) {
-                Some(slot) => *slot = new_value,
-                None => {
-                    self.loads.insert(key.clone(), new_value);
-                }
-            }
             self.update_squared_deviation(old_value, new_value);
-            self.sum += diff;
-        }
-    }
-
-    fn reset_metric(&mut self, key: &K) {
-        if let Some(old_value) = self.loads.remove(key) {
-            if old_value != 0 {
-                self.update_squared_deviation(old_value, 0);
-                self.sum -= old_value;
-            }
+            self.sum += new_value - old_value;
         }
     }
 
@@ -172,7 +170,7 @@ impl<K: Clone + Eq + Hash> LoadBalanceAccumulator<K> {
     /// Returns unfairness as i64 (no pre-scaling).
     /// Use with `of_soft()` which handles the decimal scaling.
     fn compute_unfairness(&self) -> i64 {
-        let n = self.item_counts.len();
+        let n = self.result.loads.len();
         match n {
             0 => 0,
             1 => {
@@ -191,57 +189,59 @@ impl<K: Clone + Eq + Hash> LoadBalanceAccumulator<K> {
     }
 }
 
-impl<K: Clone + Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
+impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
     for LoadBalanceAccumulator<K>
 {
-    type Retraction = (K, i64);
+    /// The item's slot and the metric it added; `None` for a zero metric,
+    /// which contributes nothing.
+    type Retraction = Option<(u32, i64)>;
 
     #[inline]
     fn accumulate(&mut self, value: (K, i64)) -> Self::Retraction {
         let (key, metric) = value;
         if metric == 0 {
-            return (key, metric); // Skip zero-metric entries (e.g., unassigned shifts)
+            return None; // Skip zero-metric entries (e.g., unassigned shifts)
         }
-        match self.item_counts.get_mut(&key) {
-            Some(count) => *count += 1,
-            None => {
-                self.item_counts.insert(key.clone(), 1);
-            }
-        }
-        self.add_to_metric(&key, metric);
-        (key, metric)
+        let id = self
+            .result
+            .loads
+            .find_or_insert(key, || ItemLoad { items: 0, load: 0 });
+        let item = self.result.loads.get_mut(id);
+        item.items += 1;
+        let old_value = item.load;
+        item.load += metric;
+        let new_value = item.load;
+        self.change_load(old_value, new_value);
+        self.result.unfairness = self.compute_unfairness();
+        Some((id, metric))
     }
 
     #[inline]
     fn retract(&mut self, value: Self::Retraction) {
-        let (key, metric) = value;
-        if metric == 0 {
+        let Some((id, metric)) = value else {
             return; // Skip zero-metric entries
+        };
+        let item = self.result.loads.get_mut(id);
+        item.items -= 1;
+        let old_value = item.load;
+        if item.items == 0 {
+            self.result.loads.remove(id);
+            self.change_load(old_value, 0);
+        } else {
+            item.load -= metric;
+            let new_value = item.load;
+            self.change_load(old_value, new_value);
         }
-        if let Some(count) = self.item_counts.get_mut(&key) {
-            if *count > 0 {
-                *count -= 1;
-                if *count == 0 {
-                    self.item_counts.remove(&key);
-                    self.reset_metric(&key);
-                } else {
-                    self.add_to_metric(&key, -metric);
-                }
-            }
-        }
+        self.result.unfairness = self.compute_unfairness();
     }
 
     fn with_result<T>(&self, f: impl FnOnce(&LoadBalance<K>) -> T) -> T {
-        let result = LoadBalance {
-            loads: self.loads.clone(),
-            unfairness: self.compute_unfairness(),
-        };
-        f(&result)
+        f(&self.result)
     }
 
     fn reset(&mut self) {
-        self.item_counts.clear();
-        self.loads.clear();
+        self.result.loads.clear();
+        self.result.unfairness = 0;
         self.sum = 0;
         self.squared_deviation_integral = 0;
         self.squared_deviation_fraction_numerator = 0;

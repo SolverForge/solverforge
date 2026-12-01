@@ -176,11 +176,11 @@ fn test_retract() {
     let mut acc = collector.create_accumulator();
 
     acc.accumulate(collector.extract(&0));
-    acc.accumulate(collector.extract(&0));
+    let zero = acc.accumulate(collector.extract(&0));
     acc.accumulate(collector.extract(&1));
 
     // Remove one from item 0 -> now balanced
-    acc.retract(collector.extract(&0));
+    acc.retract(zero);
 
     let result = acc.finish();
     assert_eq!(result.unfairness(), 0);
@@ -206,7 +206,8 @@ fn test_single_item() {
 
     let result = acc.finish();
     // Single item always has 0 variance from mean (it IS the mean)
-    assert_eq!(result.loads().get(&0), Some(&3));
+    assert_eq!(result.load(&0), Some(3));
+    assert_eq!(result.loads().collect::<Vec<_>>(), vec![(&0, 3)]);
 }
 
 // Baseline load balance test: checks incremental add/retract correctness.
@@ -229,7 +230,7 @@ fn test_load_balance_standard_deviation() {
         value: "A",
         metric: 2,
     };
-    acc.accumulate(collector.extract(&a));
+    let a_token = acc.accumulate(collector.extract(&a));
     assert_eq!(acc.finish().unfairness(), 0); // Single item
 
     // Add B with metric 1 -> A=2, B=1
@@ -237,24 +238,24 @@ fn test_load_balance_standard_deviation() {
         value: "B",
         metric: 1,
     };
-    acc.accumulate(collector.extract(&b));
+    let b_first = acc.accumulate(collector.extract(&b));
     // sqrt((2-1.5)^2 + (1-1.5)^2) = sqrt(0.5) ~ 0.707 -> rounds to 1
     assert_eq!(acc.finish().unfairness(), 1);
 
     // Add another B -> A=2, B=2 -> perfectly balanced
-    acc.accumulate(collector.extract(&b));
+    let b_second = acc.accumulate(collector.extract(&b));
     assert_eq!(acc.finish().unfairness(), 0);
 
     // Retract B -> A=2, B=1 again
-    acc.retract(collector.extract(&b));
+    acc.retract(b_second);
     assert_eq!(acc.finish().unfairness(), 1);
 
     // Retract B completely -> only A left
-    acc.retract(collector.extract(&b));
+    acc.retract(b_first);
     assert_eq!(acc.finish().unfairness(), 0);
 
     // Retract A -> empty
-    acc.retract(collector.extract(&a));
+    acc.retract(a_token);
     assert_eq!(acc.finish().unfairness(), 0);
 }
 

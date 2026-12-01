@@ -5,7 +5,8 @@
 //! entity off a leaf, `ChildKey` reads a flattened child, `PairKey` composes two
 //! keys over one view, and `FlattenedPairKey` composes the owning entity's key
 //! with the flattened child's key. `ViewEqualPlan` is the typed-hash-equality
-//! plan over any two such keys.
+//! plan over any two such keys; `GroupEqualPlan` matches a grouped row's own
+//! key without copying it.
 
 #![allow(dead_code)] // PairKey/FlattenedPairKey used by the flattened_bi port
 
@@ -18,6 +19,9 @@ use super::operator::FlattenView;
 use super::{Leaf, RowHandle};
 use crate::stream::joiner::plan::{CompileCondition, EqualityKind, ExecutablePlan, IndexedPlan};
 use crate::stream::joiner::Joiner;
+
+mod group;
+pub use group::{GroupEqualPlan, GroupLeft, GroupRight};
 
 /// Reads a join key out of an operator view.
 pub trait ViewKey<V> {
@@ -120,24 +124,6 @@ where
     }
 }
 
-/// Reads a grouped row's own key, for matching against a target domain.
-pub struct GroupKey;
-
-impl<S, O, K, A, V, R> ViewKey<super::operator::GroupView<'_, S, O, K, A, V, R>> for GroupKey
-where
-    S: 'static,
-    O: super::operator::Operator<S>,
-    K: Clone,
-    A: super::super::collector::Accumulator<V, R>,
-{
-    type Key = K;
-
-    #[inline]
-    fn key(&self, view: &super::operator::GroupView<'_, S, O, K, A, V, R>) -> K {
-        view.key.clone()
-    }
-}
-
 /// Typed hash-equality plan over two named view keys.
 pub struct ViewEqualPlan<K, KeyA, KeyB> {
     key_a: KeyA,
@@ -163,7 +149,7 @@ impl<K, KeyA, KeyB> CompileCondition for ViewEqualPlan<K, KeyA, KeyB> {
     }
 }
 
-impl<K: Eq + Hash + Clone, KeyA, KeyB> crate::stream::joiner::plan::EqualityPlan
+impl<K: Eq + Hash, KeyA, KeyB> crate::stream::joiner::plan::EqualityPlan
     for ViewEqualPlan<K, KeyA, KeyB>
 {
     type Key = K;
@@ -172,7 +158,7 @@ impl<K: Eq + Hash + Clone, KeyA, KeyB> crate::stream::joiner::plan::EqualityPlan
 impl<'x, A, B, K, KeyA, KeyB> crate::stream::joiner::plan::EqualityKeys<Leaf<'x, A>, Leaf<'x, B>>
     for ViewEqualPlan<K, KeyA, KeyB>
 where
-    K: Eq + Hash + Clone,
+    K: Eq + Hash,
     KeyA: ViewKey<Leaf<'x, A>, Key = K>,
     KeyB: ViewKey<Leaf<'x, B>, Key = K>,
 {
@@ -184,7 +170,7 @@ where
     }
 }
 
-impl<K: Eq + Hash + Clone, KeyA, KeyB> IndexedPlan for ViewEqualPlan<K, KeyA, KeyB> {
+impl<K: Eq + Hash, KeyA, KeyB> IndexedPlan for ViewEqualPlan<K, KeyA, KeyB> {
     type Kind = EqualityKind;
     type Indexes = (HashIndex<K>, HashIndex<K>);
     fn new_indexes(&self) -> Self::Indexes {
@@ -211,7 +197,7 @@ where
 
 impl<L, R, K, KeyA, KeyB> ExecutablePlan<L, R> for ViewEqualPlan<K, KeyA, KeyB>
 where
-    K: Eq + Hash + Clone,
+    K: Eq + Hash,
     KeyA: ViewKey<L, Key = K> + Send + Sync,
     KeyB: ViewKey<R, Key = K> + Send + Sync,
 {

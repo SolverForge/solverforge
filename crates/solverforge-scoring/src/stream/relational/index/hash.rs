@@ -8,52 +8,6 @@
 
 use std::hash::Hash;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-    use std::hash::{Hash, Hasher};
-
-    #[derive(Clone)]
-    struct Key<'a>(u32, &'a Cell<usize>);
-    impl PartialEq for Key<'_> {
-        fn eq(&self, other: &Self) -> bool {
-            self.0 == other.0
-        }
-    }
-    impl Eq for Key<'_> {}
-    impl Hash for Key<'_> {
-        fn hash<H: Hasher>(&self, hasher: &mut H) {
-            self.1.set(self.1.get() + 1);
-            self.0.hash(hasher);
-        }
-    }
-
-    #[test]
-    fn retract_from_surviving_bucket_does_not_hash() {
-        let calls = Cell::new(0);
-        let mut index = HashIndex::new();
-        let first = RowHandle::new(0, 0);
-        let second = RowHandle::new(1, 0);
-        index.insert(first, Key(7, &calls));
-        index.insert(second, Key(7, &calls));
-        calls.set(0);
-        index.remove(first);
-        assert_eq!(
-            calls.get(),
-            0,
-            "retraction reaches the bucket by id, without hashing"
-        );
-        assert_eq!(index.lookup(&Key(7, &calls)), &[second]);
-        index.remove(second);
-        assert!(index.lookup(&Key(7, &calls)).is_empty());
-        index.insert(first, Key(9, &calls));
-        index.insert(first, Key(10, &calls));
-        assert!(index.lookup(&Key(9, &calls)).is_empty());
-        assert_eq!(index.lookup(&Key(10, &calls)), &[first]);
-    }
-}
-
 use super::super::{identity::RowHandle, HandleMap, KeyTable};
 
 /// Each key is stored once, in its bucket's slot; a row keeps that slot's id
@@ -135,6 +89,14 @@ where
             .unwrap_or(&[])
     }
 
+    /// Appends every row whose key hashes to `hash`: the rows of each key on
+    /// that hash's chain.
+    pub fn extend_hash(&self, hash: u64, out: &mut Vec<RowHandle>) {
+        for bucket in self.buckets.with_hash(hash) {
+            out.extend_from_slice(bucket);
+        }
+    }
+
     /// The retained key of one live row, for code that needs the key domain
     /// (not just candidates) while the row is live.
     #[inline]
@@ -142,5 +104,51 @@ where
         self.members
             .get(handle)
             .map(|&(id, _)| self.buckets.key(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::hash::{Hash, Hasher};
+
+    #[derive(Clone)]
+    struct Key<'a>(u32, &'a Cell<usize>);
+    impl PartialEq for Key<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key<'_> {}
+    impl Hash for Key<'_> {
+        fn hash<H: Hasher>(&self, hasher: &mut H) {
+            self.1.set(self.1.get() + 1);
+            self.0.hash(hasher);
+        }
+    }
+
+    #[test]
+    fn retract_from_surviving_bucket_does_not_hash() {
+        let calls = Cell::new(0);
+        let mut index = HashIndex::new();
+        let first = RowHandle::new(0, 0);
+        let second = RowHandle::new(1, 0);
+        index.insert(first, Key(7, &calls));
+        index.insert(second, Key(7, &calls));
+        calls.set(0);
+        index.remove(first);
+        assert_eq!(
+            calls.get(),
+            0,
+            "retraction reaches the bucket by id, without hashing"
+        );
+        assert_eq!(index.lookup(&Key(7, &calls)), &[second]);
+        index.remove(second);
+        assert!(index.lookup(&Key(7, &calls)).is_empty());
+        index.insert(first, Key(9, &calls));
+        index.insert(first, Key(10, &calls));
+        assert!(index.lookup(&Key(9, &calls)).is_empty());
+        assert_eq!(index.lookup(&Key(10, &calls)), &[first]);
     }
 }

@@ -9,7 +9,7 @@ pub struct IntervalIndex<K> {
     ends: HandleMap<K>,
 }
 
-impl<K: Ord + Clone> IntervalIndex<K> {
+impl<K: Ord> IntervalIndex<K> {
     pub fn new() -> Self {
         Self {
             starts: OrderedIndex::new(),

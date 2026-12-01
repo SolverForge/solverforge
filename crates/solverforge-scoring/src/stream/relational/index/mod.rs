@@ -6,9 +6,11 @@
 //! overlap conditions. Predicate scans need no index and stay explicit.
 
 mod hash;
+mod hashed;
 mod interval;
 mod ordered;
 
 pub(crate) use hash::HashIndex;
+pub(crate) use hashed::HashedIndex;
 pub(crate) use interval::IntervalIndex;
 pub(crate) use ordered::OrderedIndex;

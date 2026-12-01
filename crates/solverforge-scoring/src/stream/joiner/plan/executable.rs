@@ -22,6 +22,16 @@ pub trait ExecutablePlan<L, R>: IndexedPlan + Joiner<L, R> {
     fn candidate_matches(&self, left: &L, right: &R) -> bool {
         self.matches(left, right)
     }
+    /// `candidate_matches` for a pair found by `right_candidates`.
+    #[inline]
+    fn right_candidate_matches(&self, left: &L, right: &R) -> bool {
+        self.candidate_matches(left, right)
+    }
+    /// `candidate_matches` for a pair found by `left_candidates`.
+    #[inline]
+    fn left_candidate_matches(&self, left: &L, right: &R) -> bool {
+        self.candidate_matches(left, right)
+    }
     fn insert_left(&self, indexes: &mut Self::Indexes, handle: RowHandle, row: &L);
     fn insert_right(&self, indexes: &mut Self::Indexes, handle: RowHandle, row: &R);
     fn insert_right_transient(&self, indexes: &mut Self::Indexes, handle: RowHandle, row: &R) {

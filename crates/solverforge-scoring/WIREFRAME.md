@@ -64,7 +64,8 @@ migration of the fluent stream families:
 - `ExistenceNode<S, L, R, K, LK, RK>::new(left, right, left_key, right_keys,
   exists)` answers a pure-key semi/anti join from per-key occurrence counts
   (dense arrays for `usize` planning ids via `KeyState` in
-  `stream/relational/count_state.rs`, hash tables otherwise). The left key
+  `stream/relational/count_state.rs`, otherwise one key table holding each
+  key once, addressed by slot). The left key
   adapter implements `ViewKey<L::View<'a>>`; the right adapter implements
   `RightKeySet<R::View<'a>>` (`UnitKeys` for one key per right row,
   `ParentChildKeys` to expand flattened children in place, `GroupRightKeys`
@@ -144,9 +145,11 @@ migration of the fluent stream families:
   on: `ViewKey<V>` reads a key out of a view; `EntityKey<F>` lifts an entity
   key onto a leaf view, `ChildKey<F>` onto a flattened child view; `PairKey<A, B>`
   pairs two keys over one view; `FlattenedPairKey<KB, CK>` pairs the owning
-  entity's key with the flattened child's key; `GroupKey` reads a grouped row's
-  own key; and `ViewEqualPlan` is the typed hash-equality plan
-  over two named view keys.
+  entity's key with the flattened child's key; and `ViewEqualPlan` is the
+  typed hash-equality plan over two named view keys. `GroupEqualPlan<K, KeyFn,
+  Side>` matches a grouped row's own key to `KeyFn` of the other input
+  (`GroupLeft` or `GroupRight` names the grouped side); it indexes groups by
+  key hash, so a group's key is stored once, in its group.
 - `stream::relational::operator::FilterPredicate<S, V>` is the named predicate
   `FilterNode`, `JoinNode` and `SelfJoinNode` evaluate. Its
   `const ACCEPTS_ALL: bool = false` lets an operator skip resolving rows only
@@ -163,10 +166,11 @@ New file map: `stream/relational/operator.rs`,
 existence,filter,flatten,group,group_view,join,joiner_existence,merge,project,
 self_join}.rs`, `stream/relational/operator/join/incremental.rs` (a join's
 retained-pair maintenance),
-`stream/relational/{count_state,keyed_plan,view_plan}.rs`,
+`stream/relational/{count_state,key_table,keyed_plan,view_plan}.rs`,
+`stream/relational/view_plan/group.rs`,
 `stream/joiner/plan.rs`, `stream/joiner/plan/{executable,hash_scan,conjunction,
 composite,mixed_equality,ordered_interval}.rs`, `stream/joiner/row_key.rs`,
-`stream/relational/index/{hash,ordered,interval}.rs`,
+`stream/relational/index/{hash,hashed,ordered,interval}.rs`,
 `stream/relational/hash.rs`, and
 `constraint/relational/operator_terminal.rs`. Generational direct side-tables
 are internal in `stream/relational/handle_map.rs`; `stream/relational/hash.rs`
@@ -1025,7 +1029,9 @@ further joins); low-level constructors are `new_self_join()` and
 
 **`LoadBalanceCollector<K, F, M>`** / **`LoadBalanceAccumulator<K>`** / **`LoadBalance<K>`** — Load balance with unfairness metric.
 - Factory: `load_balance(key_fn, metric_fn)`
-- `LoadBalance<K>` has `loads()` and `unfairness()` methods.
+- `LoadBalance<K>` has `loads()` (each item with its total load), `load(&key)`
+  and `unfairness()` methods. The accumulator stores each item's key once; its
+  retraction token is the item's slot and metric.
 
 **`RunsCollector<F>`** / **`RunsAccumulator`** / **`Run`** / **`Runs`** — Consecutive unique `i64` point runs with duplicate item accounting.
 - Factory: `consecutive_runs(index_fn)`

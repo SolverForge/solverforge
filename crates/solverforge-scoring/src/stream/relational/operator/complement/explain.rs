@@ -4,13 +4,13 @@ use super::super::{ComplementView, ExplainOperator, RowOrigin};
 use super::{ComplementNode, OutputValue};
 use crate::api::analysis::EntityRef;
 use crate::stream::joiner::plan::{ExecutablePlan, IndexedPlan};
-use crate::stream::relational::keyed_plan::{KeyOf, RightKeyOf};
+use crate::stream::relational::keyed_plan::KeyedRegain;
 
 impl<
         S: 'static,
         L: ExplainOperator<S>,
         R: ExplainOperator<S>,
-        P: IndexedPlan + KeyOf + RightKeyOf<Key = <P as KeyOf>::Key> + 'static,
+        P: IndexedPlan + KeyedRegain + 'static,
         F: 'static,
         T: 'static,
     > ExplainOperator<S> for ComplementNode<S, L, R, P, F, T>

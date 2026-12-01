@@ -238,11 +238,7 @@ macro_rules! impl_complement_weight {
             R: Send + Sync + 'static,
             B: Send + Sync + 'static,
             EB: crate::stream::collection_extract::CollectionExtract<S, Item = B> + 'static,
-            P: crate::stream::joiner::plan::IndexedPlan
-                + crate::stream::relational::keyed_plan::KeyOf
-                + crate::stream::relational::keyed_plan::RightKeyOf<
-                    Key = <P as crate::stream::relational::keyed_plan::KeyOf>::Key,
-                > + 'static,
+            P: crate::stream::relational::keyed_plan::KeyedRegain + 'static,
             for<'a> P: crate::stream::joiner::plan::ExecutablePlan<
                 Leaf<'a, B>,
                 GroupView<'a, S, I, $group_key, Acc, V, R>,
@@ -301,11 +297,7 @@ macro_rules! impl_complement_weight {
             R: Send + Sync + 'static,
             B: Send + Sync + 'static,
             EB: crate::stream::collection_extract::CollectionExtract<S, Item = B> + 'static,
-            P: crate::stream::joiner::plan::IndexedPlan
-                + crate::stream::relational::keyed_plan::KeyOf
-                + crate::stream::relational::keyed_plan::RightKeyOf<
-                    Key = <P as crate::stream::relational::keyed_plan::KeyOf>::Key,
-                > + 'static,
+            P: crate::stream::relational::keyed_plan::KeyedRegain + 'static,
             for<'a> P: crate::stream::joiner::plan::ExecutablePlan<
                 Leaf<'a, B>,
                 GroupView<'a, S, I, $group_key, Acc, V, R>,

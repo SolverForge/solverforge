@@ -143,7 +143,7 @@ where
                 .right
                 .resolve(solution, right)
                 .expect("live semi-join candidate");
-            if self.plan.candidate_matches(&row, &r) {
+            if self.plan.right_candidate_matches(&row, &r) {
                 matches.push(right);
             }
         }
@@ -164,7 +164,7 @@ where
                 .left
                 .resolve(solution, left)
                 .expect("live semi-join candidate");
-            if self.plan.candidate_matches(&l, &row) {
+            if self.plan.left_candidate_matches(&l, &row) {
                 matches.push(left);
             }
         }
@@ -281,7 +281,7 @@ where
             .visit_evaluation(solution, &evaluation.0, &mut |left| {
                 let matched = self.plan.right_candidates(&indexes, &left).iter().any(|h| {
                     self.plan
-                        .candidate_matches(&left, &right_rows[h.slot() as usize])
+                        .right_candidate_matches(&left, &right_rows[h.slot() as usize])
                 });
                 if matched == self.exists {
                     visitor(left);

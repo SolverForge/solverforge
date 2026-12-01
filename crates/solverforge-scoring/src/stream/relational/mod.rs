@@ -27,9 +27,9 @@ pub(crate) use hash::{FastMap, FastSet};
 pub use identity::RowHandle;
 pub(crate) use identity::{BindingId, JoinedIdentity};
 pub(crate) use index::HashIndex;
-pub(crate) use key_table::KeyTable;
+pub(crate) use key_table::{hash_key, KeyTable};
 #[allow(unused_imports)]
 pub(crate) use row::Row;
 pub use row::{Concat, Leaf};
 pub(crate) use storage::DenseRowStore;
-pub use view_plan::{EntityKey, GroupKey, ViewKey};
+pub use view_plan::{EntityKey, GroupEqualPlan, GroupLeft, GroupRight, ViewKey};

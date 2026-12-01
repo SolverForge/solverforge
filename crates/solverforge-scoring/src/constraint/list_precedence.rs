@@ -185,7 +185,7 @@ where
         let mut change = state.take_route_change_scratch();
         state.flush_pending_retractions(&mut change, entity_index);
         state.replace_owner_route_scratch_with(&mut change, solution, entity_index, access);
-        let after = state.refresh_score_after_route_change(&change);
+        let after = state.refresh_score_after_route_change(&mut change);
         state.restore_route_change_scratch(change);
         after - before
     }

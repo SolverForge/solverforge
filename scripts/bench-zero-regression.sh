@@ -101,9 +101,10 @@ ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS=${ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITE
 TOOLCHAIN=${TOOLCHAIN:-1.95.0}
 RESULTS=${RESULTS:-"/tmp/solverforge-zero-regression-$(date +%Y%m%d-%H%M%S)"}
 # Opt-in scoring cases (not in the default selector set): BENCH_CASES="scoring
-# scoring_weights_one scoring_weights_mixed" measures incremental score-director
-# churn through uni, join, shared grouped, and balance constraints; see
-# crates/solverforge-solver/benches/selector_cursor_gate/scoring_cases.rs.
+# scoring_weights_one scoring_weights_mixed scoring_joins" measures incremental
+# score-director churn through uni, join, self-join, shared grouped, and balance
+# constraints; see crates/solverforge-solver/benches/selector_cursor_gate/
+# scoring_cases.rs and scoring_join_cases.rs.
 DEFAULT_CASES=(list_change list_swap nearby_change nearby_swap sublist_change sublist_swap union cartesian k_opt ruin scalar_change scalar_swap construction_full construction_first_fit assignment_required assignment_neighborhood route_rows group_ruin)
 if [[ -n ${BENCH_CASES:-} ]]; then
     read -r -a CASES <<<"$BENCH_CASES"

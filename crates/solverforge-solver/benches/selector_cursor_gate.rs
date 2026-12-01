@@ -62,7 +62,10 @@ const fn parse_data_pad(digits: &[u8]) -> usize {
     let mut value = 0;
     let mut position = 0;
     while position < digits.len() {
-        assert!(digits[position].is_ascii_digit(), "data pad is a decimal byte count");
+        assert!(
+            digits[position].is_ascii_digit(),
+            "data pad is a decimal byte count"
+        );
         value = value * 10 + (digits[position] - b'0') as usize;
         position += 1;
     }
@@ -174,6 +177,7 @@ include!("selector_cursor_gate/scalar_cases.rs");
 include!("selector_cursor_gate/construction_cases.rs");
 include!("selector_cursor_gate/assignment_cases.rs");
 include!("selector_cursor_gate/scoring_cases.rs");
+include!("selector_cursor_gate/scoring_join_cases.rs");
 include!("selector_cursor_gate/route_model.rs");
 include!("selector_cursor_gate/route_cases.rs");
 
@@ -224,6 +228,7 @@ fn main() {
     run_case!(case, matched, "route_rows", route_rows);
     run_case!(case, matched, "group_ruin", group_ruin);
     run_case!(case, matched, "scoring", scoring);
+    run_case!(case, matched, "scoring_joins", scoring_joins);
     run_case!(case, matched, "scoring_weights_one", scoring_weights_one);
     run_case!(
         case,

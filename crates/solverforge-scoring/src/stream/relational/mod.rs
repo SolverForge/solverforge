@@ -10,6 +10,7 @@ mod handle_map;
 pub(crate) mod hash;
 mod identity;
 pub(crate) mod index;
+mod key_table;
 pub(crate) mod keyed_plan;
 pub(crate) mod leaf_collector;
 pub mod operator;
@@ -26,6 +27,7 @@ pub(crate) use hash::{FastMap, FastSet};
 pub use identity::RowHandle;
 pub(crate) use identity::{BindingId, JoinedIdentity};
 pub(crate) use index::HashIndex;
+pub(crate) use key_table::KeyTable;
 #[allow(unused_imports)]
 pub(crate) use row::Row;
 pub use row::{Concat, Leaf};

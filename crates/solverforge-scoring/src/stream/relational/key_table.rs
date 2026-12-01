@@ -1,0 +1,207 @@
+//! Keys stored once, each in its own slot, addressed by a dense id.
+//!
+//! Relational state keyed by a join key (index buckets, existence counts) used
+//! to keep the key twice: once in its map and once per row, for retraction.
+//! A `KeyTable` owns every key exactly once: rows keep the slot id, insertion
+//! moves a new key in instead of cloning it, and retraction reaches the slot
+//! by id with no hashing at all. A vacated slot is reused by the next new key.
+
+use std::hash::{BuildHasher, BuildHasherDefault, Hash};
+
+use solverforge_core::fast_hash::FastHasher;
+
+use super::FastMap;
+
+const END: u32 = u32::MAX;
+
+struct Slot<K, V> {
+    key: K,
+    value: V,
+    hash: u64,
+    /// The next slot whose key has the same hash, or `END`.
+    next: u32,
+}
+
+pub(crate) struct KeyTable<K, V> {
+    slots: Vec<Option<Slot<K, V>>>,
+    /// First slot of each hash chain.
+    heads: FastMap<u64, u32>,
+    free: Vec<u32>,
+}
+
+impl<K, V> KeyTable<K, V> {
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            heads: FastMap::default(),
+            free: Vec::new(),
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.slots.clear();
+        self.heads.clear();
+        self.free.clear();
+    }
+}
+
+impl<K: Eq + Hash, V> KeyTable<K, V> {
+    #[inline]
+    fn hash(key: &K) -> u64 {
+        BuildHasherDefault::<FastHasher>::default().hash_one(key)
+    }
+
+    #[inline]
+    fn slot(&self, id: u32) -> &Slot<K, V> {
+        self.slots[id as usize].as_ref().expect("live key slot")
+    }
+
+    /// The id of `key`'s slot, if the table holds it.
+    #[inline]
+    pub(crate) fn find(&self, key: &K) -> Option<u32> {
+        let mut id = *self.heads.get(&Self::hash(key))?;
+        loop {
+            let slot = self.slot(id);
+            if slot.key == *key {
+                return Some(id);
+            }
+            if slot.next == END {
+                return None;
+            }
+            id = slot.next;
+        }
+    }
+
+    /// The id of `key`'s slot, moving `key` into a new slot holding
+    /// `make()` when the table does not hold it yet.
+    #[inline]
+    pub(crate) fn find_or_insert(&mut self, key: K, make: impl FnOnce() -> V) -> u32 {
+        let hash = Self::hash(&key);
+        let head = self.heads.get(&hash).copied();
+        let mut id = head.unwrap_or(END);
+        while id != END {
+            let slot = self.slot(id);
+            if slot.key == key {
+                return id;
+            }
+            id = slot.next;
+        }
+        let slot = Slot {
+            key,
+            value: make(),
+            hash,
+            next: head.unwrap_or(END),
+        };
+        let id = match self.free.pop() {
+            Some(id) => {
+                self.slots[id as usize] = Some(slot);
+                id
+            }
+            None => {
+                self.slots.push(Some(slot));
+                (self.slots.len() - 1) as u32
+            }
+        };
+        self.heads.insert(hash, id);
+        id
+    }
+
+    #[inline]
+    pub(crate) fn key(&self, id: u32) -> &K {
+        &self.slot(id).key
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, id: u32) -> &V {
+        &self.slot(id).value
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self, id: u32) -> &mut V {
+        &mut self.slots[id as usize]
+            .as_mut()
+            .expect("live key slot")
+            .value
+    }
+
+    /// Vacates `id`'s slot, dropping its key and returning its value.
+    pub(crate) fn remove(&mut self, id: u32) -> V {
+        let slot = self.slots[id as usize].take().expect("live key slot");
+        let head = self.heads.get_mut(&slot.hash).expect("key hash chain");
+        if *head == id {
+            if slot.next == END {
+                self.heads.remove(&slot.hash);
+            } else {
+                *head = slot.next;
+            }
+        } else {
+            let mut previous = *head;
+            loop {
+                let link = self.slots[previous as usize]
+                    .as_mut()
+                    .expect("live key slot");
+                if link.next == id {
+                    link.next = slot.next;
+                    break;
+                }
+                previous = link.next;
+            }
+        }
+        self.free.push(id);
+        slot.value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::hash::Hasher;
+
+    /// A key whose hash ignores its second field, to force shared chains.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Colliding(u32, u32);
+    impl Hash for Colliding {
+        fn hash<H: Hasher>(&self, hasher: &mut H) {
+            self.0.hash(hasher);
+        }
+    }
+
+    #[test]
+    fn colliding_keys_share_a_chain_and_unlink_from_any_position() {
+        let mut table = KeyTable::new();
+        let ids: Vec<u32> = (0..4)
+            .map(|n| table.find_or_insert(Colliding(7, n), || n))
+            .collect();
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(table.find(&Colliding(7, n as u32)), Some(*id));
+            assert_eq!(*table.get(*id), n as u32);
+        }
+        assert_eq!(table.remove(ids[1]), 1);
+        assert_eq!(table.remove(ids[3]), 3);
+        assert_eq!(table.find(&Colliding(7, 1)), None);
+        assert_eq!(table.find(&Colliding(7, 3)), None);
+        assert_eq!(table.find(&Colliding(7, 0)), Some(ids[0]));
+        assert_eq!(table.find(&Colliding(7, 2)), Some(ids[2]));
+        let reused = table.find_or_insert(Colliding(9, 0), || 9);
+        assert!(
+            reused == ids[1] || reused == ids[3],
+            "a vacated slot is reused"
+        );
+        assert_eq!(table.key(reused), &Colliding(9, 0));
+        assert_eq!(table.remove(ids[0]), 0);
+        assert_eq!(table.remove(ids[2]), 2);
+        assert_eq!(table.find(&Colliding(7, 0)), None);
+        assert_eq!(table.find(&Colliding(9, 0)), Some(reused));
+    }
+
+    #[test]
+    fn a_present_key_is_found_not_inserted() {
+        let mut table = KeyTable::new();
+        let first = table.find_or_insert(String::from("a"), || 1);
+        let again = table.find_or_insert(String::from("a"), || 2);
+        assert_eq!(first, again);
+        assert_eq!(*table.get(first), 1);
+        *table.get_mut(first) += 10;
+        assert_eq!(*table.get(first), 11);
+    }
+}

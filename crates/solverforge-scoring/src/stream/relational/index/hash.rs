@@ -30,7 +30,7 @@ mod tests {
     }
 
     #[test]
-    fn retract_from_surviving_bucket_probes_once() {
+    fn retract_from_surviving_bucket_does_not_hash() {
         let calls = Cell::new(0);
         let mut index = HashIndex::new();
         let first = RowHandle::new(0, 0);
@@ -39,7 +39,11 @@ mod tests {
         index.insert(second, Key(7, &calls));
         calls.set(0);
         index.remove(first);
-        assert_eq!(calls.get(), 1, "a surviving bucket must stay in the table");
+        assert_eq!(
+            calls.get(),
+            0,
+            "retraction reaches the bucket by id, without hashing"
+        );
         assert_eq!(index.lookup(&Key(7, &calls)), &[second]);
         index.remove(second);
         assert!(index.lookup(&Key(7, &calls)).is_empty());
@@ -50,90 +54,93 @@ mod tests {
     }
 }
 
-use super::super::{identity::RowHandle, FastMap, HandleMap};
+use super::super::{identity::RowHandle, HandleMap, KeyTable};
 
-#[derive(Clone, Debug)]
+/// Each key is stored once, in its bucket's slot; a row keeps that slot's id
+/// and its position in the bucket, so retraction reaches the bucket with no
+/// hashing and no key.
 pub struct HashIndex<K> {
-    by_key: FastMap<K, Vec<RowHandle>>,
-    key_of: HandleMap<(K, usize)>,
+    buckets: KeyTable<K, Vec<RowHandle>>,
+    members: HandleMap<(u32, usize)>,
     retired: Vec<Vec<RowHandle>>,
 }
 
 impl<K> HashIndex<K>
 where
-    K: Eq + Hash + Clone,
+    K: Eq + Hash,
 {
     pub fn new() -> HashIndex<K> {
         HashIndex {
-            by_key: FastMap::default(),
-            key_of: HandleMap::new(),
+            buckets: KeyTable::new(),
+            members: HandleMap::new(),
             retired: Vec::new(),
         }
     }
 
-    /// Keep occupied buckets in place. Only empty buckets relinquish their
-    /// allocation to the pool; entry access hashes the owned key once.
-    fn remove_from_bucket(&mut self, handle: RowHandle, key: K, position: usize) {
-        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
-            let bucket = entry.get_mut();
-            debug_assert_eq!(bucket[position], handle);
-            bucket.swap_remove(position);
-            if let Some(&moved) = bucket.get(position) {
-                self.key_of.get_mut(moved).expect("moved index member").1 = position;
-            }
-            if bucket.is_empty() {
-                self.retired.push(entry.remove());
-            }
-        }
-    }
-
     pub fn insert(&mut self, handle: RowHandle, key: K) {
-        // Refresh path reinserts live handles: drop the stale reverse link
-        // first so a changed key leaves no ghost bucket entry.
-        if self.key_of.get(handle).is_some_and(|(old, _)| *old == key) {
-            return;
+        // Refresh path reinserts live handles: an unchanged key is a no-op,
+        // and a changed key leaves no ghost bucket entry.
+        if let Some(&(id, _)) = self.members.get(handle) {
+            if *self.buckets.key(id) == key {
+                return;
+            }
+            self.remove(handle);
         }
-        self.remove(handle);
-        let bucket = self
-            .by_key
-            .entry(key.clone())
-            .or_insert_with(|| self.retired.pop().unwrap_or_default());
+        let retired = &mut self.retired;
+        let id = self
+            .buckets
+            .find_or_insert(key, || retired.pop().unwrap_or_default());
+        let bucket = self.buckets.get_mut(id);
         let position = bucket.len();
         bucket.push(handle);
-        self.key_of.insert(handle, (key, position));
+        self.members.insert(handle, (id, position));
     }
 
     /// Insert a fresh transient row without reverse retention.
     /// Only use for traversal indexes whose rows are never retracted.
     pub(crate) fn insert_transient(&mut self, handle: RowHandle, key: K) {
-        self.by_key
-            .entry(key)
-            .or_insert_with(|| self.retired.pop().unwrap_or_default())
-            .push(handle);
+        let retired = &mut self.retired;
+        let id = self
+            .buckets
+            .find_or_insert(key, || retired.pop().unwrap_or_default());
+        self.buckets.get_mut(id).push(handle);
     }
 
     pub fn remove(&mut self, handle: RowHandle) {
-        let Some((key, position)) = self.key_of.remove(handle) else {
+        let Some((id, position)) = self.members.remove(handle) else {
             return;
         };
-        self.remove_from_bucket(handle, key, position);
+        let bucket = self.buckets.get_mut(id);
+        debug_assert_eq!(bucket[position], handle);
+        bucket.swap_remove(position);
+        if let Some(&moved) = bucket.get(position) {
+            self.members.get_mut(moved).expect("moved index member").1 = position;
+        }
+        if bucket.is_empty() {
+            self.retired.push(self.buckets.remove(id));
+        }
     }
 
     pub fn clear(&mut self) {
-        self.by_key.clear();
-        self.key_of.clear();
+        self.buckets.clear();
+        self.members.clear();
         self.retired.clear();
     }
 
     #[inline]
     pub fn lookup(&self, key: &K) -> &[RowHandle] {
-        self.by_key.get(key).map(Vec::as_slice).unwrap_or(&[])
+        self.buckets
+            .find(key)
+            .map(|id| self.buckets.get(id).as_slice())
+            .unwrap_or(&[])
     }
 
     /// The retained key of one live row, for code that needs the key domain
-    /// (not just candidates) after the row is gone from other state.
+    /// (not just candidates) while the row is live.
     #[inline]
     pub fn key_of(&self, handle: RowHandle) -> Option<&K> {
-        self.key_of.get(handle).map(|(key, _)| key)
+        self.members
+            .get(handle)
+            .map(|&(id, _)| self.buckets.key(id))
     }
 }

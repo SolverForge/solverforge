@@ -4,7 +4,7 @@ use super::{Operator, PairDelta};
 use crate::api::analysis::EntityRef;
 use crate::stream::collection_extract::FlattenExtract;
 use crate::stream::collector::Accumulator;
-use crate::stream::relational::count_state::KeyState;
+use crate::stream::relational::count_state::{KeyId, KeyState};
 use crate::stream::relational::view_plan::ViewKey;
 use crate::stream::relational::{FastMap, HandleMap, Leaf, RowHandle};
 use std::hash::Hash;
@@ -35,7 +35,6 @@ impl<VK> UnitKeys<VK> {
 impl<V, VK, K> RightKeySet<V> for UnitKeys<VK>
 where
     VK: ViewKey<V, Key = K> + Send + Sync,
-    K: Clone,
 {
     type Key = K;
 
@@ -62,7 +61,6 @@ impl<P, B, KB, F, K> RightKeySet<Leaf<'_, P>> for ParentChildKeys<KB, F>
 where
     KB: Fn(&B) -> K + Send + Sync,
     F: FlattenExtract<P, Item = B> + Send + Sync,
-    K: Clone,
 {
     type Key = K;
 
@@ -89,7 +87,7 @@ impl<'a, S: 'static, O: Operator<S>, K, A: Accumulator<V, R>, V, R, RK>
     RightKeySet<GroupView<'a, S, O, K, A, V, R>> for GroupRightKeys<RK>
 where
     RK: Fn(&GroupView<'a, S, O, K, A, V, R>) -> K + Send + Sync,
-    K: Clone + 'static,
+    K: 'static,
 {
     type Key = K;
 
@@ -117,18 +115,18 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
     keys: KeyState<K>,
     /// Per-event keys whose counts changed, in first-touch order.
     /// Emptied by the membership pass at the end of every event.
-    touched: Vec<K>,
-    /// Each right row's stored key contribution, for retraction without
-    /// re-deriving keys from mutated values.
-    right_stored: HandleMap<Vec<K>>,
-    /// Each left row's current key.
-    left_keys: HandleMap<K>,
+    touched: Vec<KeyId>,
+    /// Each right row's stored key contribution, as key ids, for retraction
+    /// without re-deriving keys from mutated values.
+    right_stored: HandleMap<Vec<KeyId>>,
+    /// Each left row's key id and position in that key's bucket.
+    left_keys: HandleMap<(KeyId, usize)>,
     /// Whether each left row is published (its key alive matches `exists`),
     /// mirrored by membership in `accepted`.
     accepted: HandleMap<()>,
     /// Contribution buffers retired by a right retraction, reused by the next
     /// insert so each row keeps one buffer for the life of the search.
-    retired: Vec<Vec<K>>,
+    retired: Vec<Vec<KeyId>>,
     /// Per-event scratch for reading one row's key contribution.
     key_scratch: Vec<K>,
     /// Reused per-event notification buffers (left/right, removed/inserted)
@@ -148,7 +146,7 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
 }
 impl<S: 'static, L: Operator<S>, R: Operator<S>, K, LK, RK> ExistenceNode<S, L, R, K, LK, RK>
 where
-    K: Eq + Hash + Clone + 'static,
+    K: Eq + Hash + 'static,
     for<'a> LK: ViewKey<L::View<'a>, Key = K>,
     for<'a> RK: RightKeySet<R::View<'a>, Key = K>,
 {
@@ -249,9 +247,9 @@ where
     /// that flip, so an unchanged key's bucket is never copied.
     /// Applies one key's membership deltas to `self.accepted` and appends the
     /// flipped handles to the polarity scratch (`flip_ins` / `flip_rem`).
-    fn settle_key(&mut self, key: &K) {
+    fn settle_key(&mut self, key: KeyId) {
         let should = self.keys.alive(key) == self.exists;
-        let bucket: &[RowHandle] = self.keys.left_bucket(key).unwrap_or(&[]);
+        let bucket: &[RowHandle] = self.keys.left_bucket(key);
         for &h in bucket.iter() {
             let settled = self.accepted.get(h).is_some() == should;
             if !settled {
@@ -280,8 +278,13 @@ where
         } = delta;
         // Retract left rows first so the membership pass only touches live rows.
         for h in left_removed.iter().copied() {
-            if let Some(key) = self.left_keys.remove(h) {
-                self.keys.left_remove(&key, h);
+            if let Some((key, position)) = self.left_keys.remove(h) {
+                if let Some(moved) = self.keys.left_remove(key, position) {
+                    self.left_keys
+                        .get_mut(moved)
+                        .expect("moved existence row")
+                        .1 = position;
+                }
             }
             if self.accepted.remove(h).is_some() {
                 removed.push(h);
@@ -291,7 +294,7 @@ where
         for h in right_removed.iter().copied() {
             if let Some(mut keys) = self.right_stored.remove(h) {
                 for k in keys.drain(..) {
-                    self.keys.take(&k, 1);
+                    self.keys.take(k, 1);
                 }
                 keys.clear();
                 self.retired.push(keys);
@@ -303,9 +306,12 @@ where
             };
             let mut slot = self.retired.pop().unwrap_or_default();
             slot.clear();
-            self.right_keys.push_keys(&row, &mut slot);
-            for k in slot.iter() {
-                self.keys.add(k, 1);
+            self.key_scratch.clear();
+            self.right_keys.push_keys(&row, &mut self.key_scratch);
+            for k in self.key_scratch.drain(..) {
+                let id = self.keys.intern(k);
+                self.keys.add(id, 1);
+                slot.push(id);
             }
             self.right_stored.insert(h, slot);
         }
@@ -318,7 +324,8 @@ where
         self.flip_ins.clear();
         self.flip_rem.clear();
         for k in touched.drain(..) {
-            self.settle_key(&k);
+            self.settle_key(k);
+            self.keys.release_if_unused(k);
         }
         self.touched = touched;
         removed.extend_from_slice(&self.flip_rem);
@@ -327,10 +334,10 @@ where
             let Some(row) = self.left.resolve(solution, h) else {
                 continue;
             };
-            let key = self.left_key.key(&row);
-            self.keys.left_insert(&key, h);
-            self.left_keys.insert(h, key.clone());
-            if self.keys.alive(&key) == self.exists {
+            let key = self.keys.intern(self.left_key.key(&row));
+            let position = self.keys.left_insert(key, h);
+            self.left_keys.insert(h, (key, position));
+            if self.keys.alive(key) == self.exists {
                 self.accepted.insert(h, ());
                 inserted.push(h);
             }
@@ -340,7 +347,7 @@ where
 impl<S: 'static, L: Operator<S>, R: Operator<S>, K, LK, RK> Operator<S>
     for ExistenceNode<S, L, R, K, LK, RK>
 where
-    K: Eq + Hash + Clone + 'static,
+    K: Eq + Hash + 'static,
     LK: Send + Sync + 'static,
     RK: Send + Sync + 'static,
     for<'a> LK: ViewKey<L::View<'a>, Key = K>,
@@ -367,8 +374,8 @@ where
             .visit_evaluation(solution, &evaluation.1, &mut |row| {
                 scratch.clear();
                 right_keys.push_keys(&row, &mut scratch);
-                for k in scratch.iter() {
-                    *counts.entry(k.clone()).or_insert(0) += 1;
+                for k in scratch.drain(..) {
+                    *counts.entry(k).or_insert(0) += 1;
                 }
             });
         let left_key = &self.left_key;
@@ -463,7 +470,7 @@ where
 impl<S: 'static, L: ExplainOperator<S>, R: Operator<S>, K, LK, RK> ExplainOperator<S>
     for ExistenceNode<S, L, R, K, LK, RK>
 where
-    K: Eq + Hash + Clone + 'static,
+    K: Eq + Hash + 'static,
     LK: Send + Sync + 'static,
     RK: Send + Sync + 'static,
     for<'a> LK: ViewKey<L::View<'a>, Key = K>,

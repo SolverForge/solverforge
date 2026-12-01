@@ -54,6 +54,8 @@ pub struct ComplementNode<
     default_outputs: HandleMap<RowHandle>,
     left_outputs: Links<RowHandle>,
     right_outputs: Links<RowHandle>,
+    /// Targets that may regain their default in the current event.
+    regain: Vec<RowHandle>,
     /// Child notification scratch, reused across events (targets/results).
     child_l_removed: Vec<RowHandle>,
     child_l_inserted: Vec<RowHandle>,
@@ -89,6 +91,7 @@ where
             default_outputs: HandleMap::new(),
             left_outputs: Links::new(),
             right_outputs: Links::new(),
+            regain: Vec::new(),
             child_l_removed: Vec::new(),
             child_l_inserted: Vec::new(),
             child_r_removed: Vec::new(),
@@ -166,14 +169,17 @@ where
                 self.left_outputs.restore(handle, outputs);
             }
         }
-        // Keys of the result rows this event removes, read back from the
-        // index before it drops them; their targets may regain a default
-        // after the removals and re-probes below.
-        let removed_keys: Vec<<P as KeyOf>::Key> = right
-            .iter()
-            .copied()
-            .filter_map(|handle| self.plan.right_row_key(&self.indexes, handle).cloned())
-            .collect();
+        // Targets sharing a key with a result row this event removes, read
+        // from the live indexes before the row leaves them: such a target may
+        // regain its default below. Targets inserted later in this event take
+        // their default from their own probe.
+        let mut regain = std::mem::take(&mut self.regain);
+        regain.clear();
+        for handle in right.iter().copied() {
+            if let Some(key) = self.plan.right_row_key(&self.indexes, handle) {
+                regain.extend_from_slice(&self.plan.left_candidates_by_key(&self.indexes, key));
+            }
+        }
         for handle in right.iter().copied() {
             self.plan.remove_right(&mut self.indexes, handle);
             if let Some(mut outputs) = self.right_outputs.take(handle) {
@@ -251,26 +257,17 @@ where
                 );
             }
         }
-        // A target that lost its last real row regains its default. The
-        // candidates are re-derived from the live left index under the removed
-        // result rows' keys, so every current target generation is seen.
-        for key in removed_keys {
-            let owned: Vec<RowHandle> = self
-                .plan
-                .left_candidates_by_key(&self.indexes, &key)
-                .iter()
-                .copied()
-                .collect();
-            for left in owned {
-                let has_output = self
-                    .left_outputs
-                    .get(left)
-                    .is_some_and(|outs| !outs.is_empty());
-                if !has_output && self.targets.resolve(solution, left).is_some() {
-                    self.emit_default(solution, left, inserted);
-                }
+        // A target that lost its last real row regains its default.
+        for left in regain.drain(..) {
+            let has_output = self
+                .left_outputs
+                .get(left)
+                .is_some_and(|outs| !outs.is_empty());
+            if !has_output && self.targets.resolve(solution, left).is_some() {
+                self.emit_default(solution, left, inserted);
             }
         }
+        self.regain = regain;
     }
     fn target_candidates(&self, handle: &RowHandle, solution: &S) -> Vec<RowHandle> {
         let Some(row) = self.targets.resolve(solution, *handle) else {

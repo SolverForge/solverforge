@@ -14,7 +14,7 @@ use super::{AcceptAll, FilterPredicate, Operator};
 use super::{ExplainOperator, RowOrigin};
 use crate::api::analysis::EntityRef;
 use crate::stream::key_extract::KeyExtract;
-use crate::stream::relational::{DenseRowStore, FastMap, HandleMap, Leaf, RowHandle};
+use crate::stream::relational::{DenseRowStore, FastMap, HandleMap, KeyTable, Leaf, RowHandle};
 use std::marker::PhantomData;
 
 /// Enumerates every increasing `N`-combination of `items` (already index-sorted).
@@ -100,11 +100,12 @@ pub struct SelfJoinNode<S, A, O, K, KE, const N: usize, F = AcceptAll> {
     input: O,
     key: KE,
     filter: F,
-    /* Key bucket: source index plus handle, kept sorted by index. */
-    by_key: FastMap<K, Vec<(usize, RowHandle)>>,
-    /// Retained key and source index of each live input row, so retraction
-    /// finds its bucket entry without re-deriving the key.
-    members: HandleMap<(K, usize)>,
+    /* Key bucket: source index plus handle, kept sorted by index. Each key
+    is stored once, in its bucket's slot. */
+    by_key: KeyTable<K, Vec<(usize, RowHandle)>>,
+    /// Bucket slot and source index of each live input row, so retraction
+    /// reaches its bucket entry without re-deriving or hashing the key.
+    members: HandleMap<(u32, usize)>,
     /// Emptied buckets, reused by the next new key.
     retired: Vec<Vec<(usize, RowHandle)>>,
     rows: DenseRowStore<SelfRow<N>>,
@@ -132,7 +133,7 @@ impl<S, A, O, K, KE, const N: usize, F> SelfJoinNode<S, A, O, K, KE, N, F> {
             input,
             key,
             filter,
-            by_key: FastMap::default(),
+            by_key: KeyTable::new(),
             members: HandleMap::new(),
             retired: Vec::new(),
             rows: DenseRowStore::new(),
@@ -301,7 +302,7 @@ where
     /// Removes one input row's combinations, unlinks them from their other
     /// members, and records the retracted handles.
     fn retract_row(&mut self, handle: RowHandle, removed: &mut Vec<RowHandle>) {
-        let Some((key, index)) = self.members.remove(handle) else {
+        let Some((id, index)) = self.members.remove(handle) else {
             return;
         };
         if let Some(mut outputs) = self.of_input.take(handle) {
@@ -329,14 +330,12 @@ where
             }
             self.of_input.restore(handle, outputs);
         }
-        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
-            let bucket = entry.get_mut();
-            let at = bucket.partition_point(|(i, _)| *i < index);
-            debug_assert_eq!(bucket[at].1, handle);
-            bucket.remove(at);
-            if bucket.is_empty() {
-                self.retired.push(entry.remove());
-            }
+        let bucket = self.by_key.get_mut(id);
+        let at = bucket.partition_point(|(i, _)| *i < index);
+        debug_assert_eq!(bucket[at].1, handle);
+        bucket.remove(at);
+        if bucket.is_empty() {
+            self.retired.push(self.by_key.remove(id));
         }
     }
 
@@ -354,16 +353,16 @@ where
         let index = leaf.index;
         let key = self.key.extract(solution, leaf.entity, index);
         let retired = &mut self.retired;
-        let bucket = self
+        let id = self
             .by_key
-            .entry(key.clone())
-            .or_insert_with(|| retired.pop().unwrap_or_default());
+            .find_or_insert(key, || retired.pop().unwrap_or_default());
+        let bucket = self.by_key.get_mut(id);
         let target = bucket.partition_point(|(i, _)| *i < index);
         bucket.insert(target, (index, handle));
         let mut handles = std::mem::take(&mut self.bucket_scratch);
         handles.clear();
         handles.extend(bucket.iter().map(|(_, h)| *h));
-        self.members.insert(handle, (key, index));
+        self.members.insert(handle, (id, index));
         let rows = &mut self.rows;
         let links = &mut self.of_input;
         let input = &self.input;

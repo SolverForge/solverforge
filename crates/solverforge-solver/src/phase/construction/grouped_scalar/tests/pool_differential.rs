@@ -140,8 +140,7 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
             let pooled_rows = pooled_stream(&mut pooled_cursor, director.working_solution());
             pool = pooled_cursor
                 .into_pooled_assignment()
-                .filter(|state| state.row_count() == director.working_solution().values.len())
-                .map(Box::new);
+                .filter(|state| state.row_count() == director.working_solution().values.len());
 
             let rebuilt = ScalarAssignmentState::new(binding, director.working_solution());
             if let Some(state) = &pool {

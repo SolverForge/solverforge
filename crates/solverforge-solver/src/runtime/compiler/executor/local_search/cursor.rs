@@ -243,7 +243,7 @@ where
             ) = (&mut leaf_cursor.inner, slot)
             {
                 if let Some(grouped) = grouped.take() {
-                    *pooled = grouped.into_pooled_assignment().map(Box::new);
+                    *pooled = grouped.into_pooled_assignment();
                 }
             }
         }

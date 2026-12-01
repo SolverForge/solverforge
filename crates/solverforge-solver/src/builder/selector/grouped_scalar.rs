@@ -73,7 +73,11 @@ where
     activation: Option<GroupedScalarActivation<'a, S>>,
     assignment_cursor:
         Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
-    pooled_assignment: Option<crate::phase::construction::grouped_scalar::ScalarAssignmentState>,
+    /* The solve-owned assignment base, kept boxed until activation moves it
+    into the assignment cursor, so every leaf cursor carries one pointer for
+    it instead of the whole state. */
+    pooled_assignment:
+        Option<Box<crate::phase::construction::grouped_scalar::ScalarAssignmentState>>,
     require_hard_improvement: bool,
 }
 
@@ -169,7 +173,7 @@ where
                                 pooled.refresh_rows(assignment, solution, rows);
                             }
                             crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(
-                                assignment, solution, options, pooled,
+                                assignment, solution, options, *pooled,
                             )
                         }
                         // Structural change (entity count moved): the sparse
@@ -234,11 +238,12 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
     /// Hands the assignment base back to the solve-owned slot when the step
     /// closes. Steps that never activated keep the returned pool as retained
     /// state; steps after activation move the maintained base back.
-    pub(crate) fn into_pooled_assignment(mut self) -> Option<ScalarAssignmentState> {
+    pub(crate) fn into_pooled_assignment(mut self) -> Option<Box<ScalarAssignmentState>> {
         let returned = self
             .assignment_cursor
             .take()
-            .map(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::into_state);
+            .map(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::into_state)
+            .map(Box::new);
         let pooled = returned.or_else(|| self.pooled_assignment.take());
         drop(self);
         pooled
@@ -350,7 +355,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarSelector<S> {
         context: MoveStreamContext,
     ) -> GroupedScalarCursor<'a, S> {
         let mut cursor = self.open_cursor_with_context(score_director, context);
-        cursor.pooled_assignment = state.take().map(|boxed| *boxed);
+        cursor.pooled_assignment = state.take();
         cursor
     }
 }

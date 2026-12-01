@@ -46,29 +46,47 @@ fn combinations_with<T: Copy, const N: usize>(
     target: usize,
     mut emit: impl FnMut([T; N]),
 ) {
-    let others: Vec<usize> = (0..items.len()).filter(|p| *p != target).collect();
-    let mut picks: [usize; N] = [0; N];
-    picks[N - 1] = target;
     fn rec<T: Copy, const N: usize>(
         items: &[T],
-        others: &[usize],
+        target: usize,
         start: usize,
         depth: usize,
         picks: &mut [usize; N],
         emit: &mut impl FnMut([T; N]),
     ) {
-        if depth == N - 1 {
-            let mut ordered = *picks;
-            ordered.sort_unstable();
+        if depth + 1 == N {
+            let mut ordered = [target; N];
+            let mut placed = false;
+            let mut at = 0;
+            for &pick in &picks[..N - 1] {
+                if !placed && target < pick {
+                    ordered[at] = target;
+                    at += 1;
+                    placed = true;
+                }
+                ordered[at] = pick;
+                at += 1;
+            }
             emit(std::array::from_fn(|i| items[ordered[i]]));
             return;
         }
-        for i in start..others.len() {
-            picks[depth] = others[i];
-            rec(items, others, i + 1, depth + 1, picks, emit);
+        for position in start..items.len() {
+            if position == target {
+                continue;
+            }
+            picks[depth] = position;
+            rec(items, target, position + 1, depth + 1, picks, emit);
         }
     }
-    rec(items, &others, 0, 0, &mut picks, &mut emit);
+    let mut picks = [0; N];
+    rec(items, target, 0, 0, &mut picks, &mut emit);
+}
+
+/// One retained combination: its member handles in index order, and the
+/// position of this row in each member's link list.
+struct SelfRow<const N: usize> {
+    tuple: [RowHandle; N],
+    positions: [usize; N],
 }
 
 /// Same-collection join of arity `N`: one row per increasing index
@@ -80,10 +98,15 @@ pub struct SelfJoinNode<S, A, O, K, KE, const N: usize> {
     key: KE,
     /* Key bucket: source index plus handle, kept sorted by index. */
     by_key: FastMap<K, Vec<(usize, RowHandle)>>,
-    handle_index: HandleMap<usize>,
-    rows: DenseRowStore<[RowHandle; N]>,
-    combos: FastMap<[RowHandle; N], RowHandle>,
-    of_input: Links<[RowHandle; N]>,
+    /// Retained key and source index of each live input row, so retraction
+    /// finds its bucket entry without re-deriving the key.
+    members: HandleMap<(K, usize)>,
+    /// Emptied buckets, reused by the next new key.
+    retired: Vec<Vec<(usize, RowHandle)>>,
+    rows: DenseRowStore<SelfRow<N>>,
+    of_input: Links<RowHandle>,
+    /// Bucket handles of the row being inserted, reused across events.
+    bucket_scratch: Vec<RowHandle>,
     /// Child notification scratch, reused across events.
     child_removed: Vec<RowHandle>,
     child_inserted: Vec<RowHandle>,
@@ -97,10 +120,11 @@ impl<S, A, O, K, KE, const N: usize> SelfJoinNode<S, A, O, K, KE, N> {
             input,
             key,
             by_key: FastMap::default(),
-            handle_index: HandleMap::new(),
+            members: HandleMap::new(),
+            retired: Vec::new(),
             rows: DenseRowStore::new(),
-            combos: FastMap::default(),
             of_input: Links::new(),
+            bucket_scratch: Vec::new(),
             child_removed: Vec::new(),
             child_inserted: Vec::new(),
             marker: PhantomData,
@@ -151,9 +175,9 @@ where
     fn clear(&mut self) {
         self.input.clear();
         self.by_key.clear();
-        self.handle_index.clear();
+        self.members.clear();
+        self.retired.clear();
         self.rows.clear();
-        self.combos.clear();
         self.of_input.clear();
         self.child_removed.clear();
         self.child_inserted.clear();
@@ -163,7 +187,7 @@ where
         self.clear();
         self.input.initialize(solution);
         for handle in self.input.handles() {
-            self.insert_row(solution, handle);
+            self.insert_row(solution, handle, &mut |_| {});
         }
     }
 
@@ -172,15 +196,15 @@ where
     }
 
     fn resolve<'a>(&'a self, solution: &'a S, handle: RowHandle) -> Option<Self::View<'a>> {
-        let tuple = *self.rows.get(handle)?;
+        let tuple = self.rows.get(handle)?.tuple;
         self.view(solution, &tuple)
     }
 
     fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
-        let Some(tuple) = self.rows.get(handle) else {
+        let Some(row) = self.rows.get(handle) else {
             return;
         };
-        for input in tuple {
+        for input in &row.tuple {
             self.input.visit_provenance(*input, visitor);
         }
     }
@@ -206,7 +230,7 @@ where
             &mut in_inserted,
         );
         for handle in in_removed.drain(..) {
-            removed.extend(self.retract_row(handle));
+            self.retract_row(handle, removed);
         }
         self.child_removed = in_removed;
         self.child_inserted = in_inserted;
@@ -233,7 +257,7 @@ where
             &mut in_inserted,
         );
         for handle in in_inserted.drain(..) {
-            inserted.extend(self.insert_row(solution, handle));
+            self.insert_row(solution, handle, &mut |h| inserted.push(h));
         }
         self.child_removed = in_removed;
         self.child_inserted = in_inserted;
@@ -257,76 +281,83 @@ where
         out.try_into().ok()
     }
 
-    /// Removes one input row's combinations, unlinks its tuples, and returns
-    /// the retracted handles.
-    fn retract_row(&mut self, handle: RowHandle) -> Vec<RowHandle> {
-        let mut removed = Vec::new();
-        let mut tuples = self.of_input.take(handle).unwrap_or_default();
-        for tuple in tuples.drain(..) {
-            if let Some(output) = self.combos.remove(&tuple) {
-                self.rows.retract(output);
-                for member in tuple {
-                    if member != handle {
-                        if let Some(list) = self.of_input.get_mut(member) {
-                            list.retain(|t| *t != tuple);
-                        }
+    /// Removes one input row's combinations, unlinks them from their other
+    /// members, and records the retracted handles.
+    fn retract_row(&mut self, handle: RowHandle, removed: &mut Vec<RowHandle>) {
+        let Some((key, index)) = self.members.remove(handle) else {
+            return;
+        };
+        if let Some(mut outputs) = self.of_input.take(handle) {
+            for output in outputs.drain(..) {
+                let Some(row) = self.rows.retract(output) else {
+                    continue;
+                };
+                for (at, member) in row.tuple.iter().copied().enumerate() {
+                    if member == handle {
+                        continue;
+                    }
+                    if let Some(moved) =
+                        self.of_input.remove_link(member, output, row.positions[at])
+                    {
+                        let moved_row = self.rows.get_mut(moved).expect("moved self-join output");
+                        let slot = moved_row
+                            .tuple
+                            .iter()
+                            .position(|m| *m == member)
+                            .expect("moved output keeps its member");
+                        moved_row.positions[slot] = row.positions[at];
                     }
                 }
                 removed.push(output);
             }
+            self.of_input.restore(handle, outputs);
         }
-        self.of_input.restore(handle, tuples);
-        if let Some(index) = self.handle_index.remove(handle) {
-            if let Some(key) = self
-                .by_key
-                .keys()
-                .find(|k| {
-                    self.by_key
-                        .get(*k)
-                        .is_some_and(|b| b.iter().any(|(i, _)| *i == index))
-                })
-                .cloned()
-            {
-                if let Some(bucket) = self.by_key.get_mut(&key) {
-                    bucket.retain(|(i, _)| *i != index);
-                    if bucket.is_empty() {
-                        self.by_key.remove(&key);
-                    }
-                }
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
+            let bucket = entry.get_mut();
+            let at = bucket.partition_point(|(i, _)| *i < index);
+            debug_assert_eq!(bucket[at].1, handle);
+            bucket.remove(at);
+            if bucket.is_empty() {
+                self.retired.push(entry.remove());
             }
         }
-        removed
     }
 
-    fn insert_row(&mut self, solution: &S, handle: RowHandle) -> Vec<RowHandle> {
+    /// Indexes one input row and emits every combination it completes. Rows
+    /// inserted earlier in the same event are already in the bucket and rows
+    /// inserted later are not, so each combination is emitted exactly once; a
+    /// row that is already live is a no-op.
+    fn insert_row(&mut self, solution: &S, handle: RowHandle, emit: &mut impl FnMut(RowHandle)) {
+        if self.members.get(handle).is_some() {
+            return;
+        }
         let Some(leaf) = self.input.resolve(solution, handle) else {
-            return Vec::new();
+            return;
         };
         let index = leaf.index;
         let key = self.key.extract(solution, leaf.entity, index);
-        self.handle_index.insert(handle, index);
-        let bucket = self.by_key.entry(key).or_default();
-        let at = bucket.partition_point(|(i, _)| *i < index);
-        bucket.insert(at, (index, handle));
-        let handles: Vec<RowHandle> = bucket.iter().map(|(_, h)| *h).collect();
-        let target = at;
-
-        let mut found: Vec<[RowHandle; N]> = Vec::new();
-        combinations_with(&handles, target, |tuple| found.push(tuple));
-
-        let mut inserted = Vec::new();
-        for tuple in found {
-            if self.combos.contains_key(&tuple) {
-                continue;
-            }
-            let output = self.rows.insert(tuple);
-            self.combos.insert(tuple, output);
+        let retired = &mut self.retired;
+        let bucket = self
+            .by_key
+            .entry(key.clone())
+            .or_insert_with(|| retired.pop().unwrap_or_default());
+        let target = bucket.partition_point(|(i, _)| *i < index);
+        bucket.insert(target, (index, handle));
+        let mut handles = std::mem::take(&mut self.bucket_scratch);
+        handles.clear();
+        handles.extend(bucket.iter().map(|(_, h)| *h));
+        self.members.insert(handle, (key, index));
+        let rows = &mut self.rows;
+        let links = &mut self.of_input;
+        combinations_with(&handles, target, |tuple: [RowHandle; N]| {
+            let positions = tuple.map(|member| links.bucket(member).len());
+            let output = rows.insert(SelfRow { tuple, positions });
             for member in tuple {
-                self.of_input.bucket(member).push(tuple);
+                links.bucket(member).push(output);
             }
-            inserted.push(output);
-        }
-        inserted
+            emit(output);
+        });
+        self.bucket_scratch = handles;
     }
 }
 
@@ -348,7 +379,7 @@ where
     ) {
         let inputs = match origin {
             RowOrigin::Retained(handle) => match self.rows.get(handle) {
-                Some(inputs) => inputs.map(RowOrigin::Retained),
+                Some(row) => row.tuple.map(RowOrigin::Retained),
                 None => return,
             },
             RowOrigin::Evaluation(evaluation) => [RowOrigin::Evaluation(evaluation); N],

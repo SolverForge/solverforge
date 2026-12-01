@@ -26,10 +26,6 @@ impl<T> Links<T> {
         self.buckets.get(input)
     }
 
-    pub(super) fn get_mut(&mut self, input: RowHandle) -> Option<&mut Vec<T>> {
-        self.buckets.get_mut(input)
-    }
-
     /// The bucket of `input`, taking over the bucket a stale handle of the
     /// same slot left behind.
     #[inline]

@@ -150,3 +150,87 @@ fn triple_incremental_matches_full_evaluation() {
     assert_eq!(n.handles().len(), 1); // C(3,3)=1 remains
     assert_eq!(n.handles().len(), tri_rows(&n, &m));
 }
+
+fn retained_indexes<const N: usize>(
+    n: &SelfJoinNode<
+        Model,
+        Item,
+        CollectionNode<Model, Source>,
+        u32,
+        fn(&Model, &Item, usize) -> u32,
+        N,
+    >,
+    m: &Model,
+) -> Vec<[usize; N]> {
+    let mut out: Vec<[usize; N]> = n
+        .handles()
+        .into_iter()
+        .map(|h| n.resolve(m, h).expect("live row").map(|leaf| leaf.index))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn evaluated_indexes<const N: usize>(
+    n: &SelfJoinNode<
+        Model,
+        Item,
+        CollectionNode<Model, Source>,
+        u32,
+        fn(&Model, &Item, usize) -> u32,
+        N,
+    >,
+    m: &Model,
+) -> Vec<[usize; N]> {
+    let mut out = Vec::new();
+    n.visit_all(m, &mut |row: [Leaf<'_, Item>; N]| {
+        out.push(row.map(|leaf| leaf.index))
+    });
+    out.sort_unstable();
+    out
+}
+
+fn churn<const N: usize>(
+    mut n: SelfJoinNode<
+        Model,
+        Item,
+        CollectionNode<Model, Source>,
+        u32,
+        fn(&Model, &Item, usize) -> u32,
+        N,
+    >,
+) {
+    let mut rm = Vec::new();
+    let mut ins = Vec::new();
+    let mut m = Model {
+        items: (0..12).map(|i| Item { key: i % 3 }).collect(),
+    };
+    n.initialize(&m);
+    assert_eq!(retained_indexes(&n, &m), evaluated_indexes(&n, &m));
+    let mut state = 0x9e37_79b9_u32;
+    for _ in 0..400 {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let index = (state % 12) as usize;
+        let key = (state >> 8) % 4;
+        n.retract(&m, 0, index, &mut rm, &mut ins);
+        m.items[index].key = key;
+        n.insert(&m, 0, index, &mut rm, &mut ins);
+        let inserted = ins.len();
+        n.insert(&m, 0, index, &mut rm, &mut ins);
+        assert!(ins.is_empty(), "repeated insertion is a no-op");
+        assert_eq!(retained_indexes(&n, &m), evaluated_indexes(&n, &m));
+        assert!(inserted <= n.handles().len());
+    }
+}
+
+#[test]
+fn key_churn_keeps_pairs_equal_to_full_evaluation() {
+    churn(node());
+}
+
+#[test]
+fn key_churn_keeps_triples_equal_to_full_evaluation() {
+    churn(tri_node());
+}

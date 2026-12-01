@@ -1,6 +1,27 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [0.31.5](https://github.com/SolverForge/solverforge/compare/v0.31.4...v0.31.5) (2026-12-01)
+
+
+### Bug Fixes
+
+* **solver:** give the optional assignment pass its exact time share ([80697e7](https://github.com/SolverForge/solverforge/commit/80697e780da17abf34265a775085ae9c4e56c930))
+* **solver:** index pending assignments by key in the path overlay ([9ab0b17](https://github.com/SolverForge/solverforge/commit/9ab0b17c56e5beaa48693e94233bb950d04f36a9)), closes #283
+* **solver:** keep required construction's buffers across placements ([29d7770](https://github.com/SolverForge/solverforge/commit/29d77708d3d7d6d027267805eb7c0ca694b2a7e7))
+* **solver:** keep the pooled assignment state boxed in the grouped cursor ([08879ee](https://github.com/SolverForge/solverforge/commit/08879eeace08d82ad981276504612de9ee05ebb7)), references #286
+* **solver:** place required assignments through the construction cursor ([f4cc2fa](https://github.com/SolverForge/solverforge/commit/f4cc2fa2873ce1da8d7ae3a8f20844769112f412)), references #283
+* **solver:** place required rows in a direct pass, then an augmenting pass ([c2e7f4e](https://github.com/SolverForge/solverforge/commit/c2e7f4e4733b3c53e4245d026cfbc73e2a9367b2))
+
+
+### Performance Improvements
+
+* **solver:** keep list kernels' candidate tables across steps ([3a55af5](https://github.com/SolverForge/solverforge/commit/3a55af5aad56784eda624db5859206b31757f89d)), references #289
+* **solver:** keep short assignment index member lists inline ([2f9aadf](https://github.com/SolverForge/solverforge/commit/2f9aadf77dc6031b0dec3c5b614b620657e0f190))
+* **solver:** lend a single-entity compound move's index from its edit ([8bdbf9b](https://github.com/SolverForge/solverforge/commit/8bdbf9b8882bc26ef82c81bf69838c49fdfd7b3a))
+* **solver:** size a cartesian cursor's row and pair lists from the last step ([632b469](https://github.com/SolverForge/solverforge/commit/632b46904378954dc0bf6e552e00b2e4d0bdc381)), references #289
+
+
 ## [0.31.4](https://github.com/SolverForge/solverforge/compare/v0.31.3...v0.31.4) (2026-11-28)
 
 

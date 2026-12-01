@@ -24,24 +24,25 @@ impl<'x, S, A, B, C, D, F>
 where
     F: QuadFilter<S, A, B, C, D>,
 {
+    const ACCEPTS_ALL: bool = F::ACCEPTS_ALL;
+
     #[inline(always)]
     fn accepts(
         &self,
         solution: &S,
         row: &Pair<Pair<Pair<Leaf<'x, A>, Leaf<'x, B>>, Leaf<'x, C>>, Leaf<'x, D>>,
     ) -> bool {
-        F::ACCEPTS_ALL
-            || self.filter.test(
-                solution,
-                row.left.left.left.entity,
-                row.left.left.right.entity,
-                row.left.right.entity,
-                row.right.entity,
-                row.left.left.left.index,
-                row.left.left.right.index,
-                row.left.right.index,
-                row.right.index,
-            )
+        self.filter.test(
+            solution,
+            row.left.left.left.entity,
+            row.left.left.right.entity,
+            row.left.right.entity,
+            row.right.entity,
+            row.left.left.left.index,
+            row.left.left.right.index,
+            row.left.right.index,
+            row.right.index,
+        )
     }
 }
 

@@ -87,10 +87,14 @@ migration of the fluent stream families:
   result bindings; unmatched targets own their default payloads. `ComplementView`
   is `Real(Pair<L, R>)` or `Default(ProjectView<'a, L, T>)`. Duplicate target
   rows preserve bag multiplicity, and grouped results have one accumulator owner.
-- `JoinNode<S, L, R, P>::new(left, right, condition)` compiles a condition and
-  produces `Pair<L::View<'a>, R::View<'a>>`; either input can itself be a join.
-  `Pair<L, R>` has public `left` and `right` fields. Depth is recursive rather
-  than fixed to a named arity.
+- `JoinNode<S, L, R, P, F = AcceptAll>::new(left, right, condition)` compiles a
+  condition and produces `Pair<L::View<'a>, R::View<'a>>`; either input can
+  itself be a join. `JoinNode::filtered(left, right, condition, filter)` adds a
+  row filter `F: FilterPredicate<S, Pair<..>>` that runs when a pair is found,
+  before it is retained, so a rejected pair is never stored. A pair is emitted
+  once per change without an identity table: the right probe skips left rows
+  inserted by the same change. `Pair<L, R>` has public `left` and `right`
+  fields. Depth is recursive rather than fixed to a named arity.
 - `stream::chain::{Chain<S, O, Sc>, ChainBuilder}` is the arity-free fluent continuation:
   `stream::cross::Penta::join` returns one, and `Chain::join` nests further `JoinNode`s with no
   ceiling; `Chain::filter` wraps the tree in an identity-preserving
@@ -144,7 +148,10 @@ migration of the fluent stream families:
   own key; and `ViewEqualPlan` is the typed hash-equality plan
   over two named view keys.
 - `stream::relational::operator::FilterPredicate<S, V>` is the named predicate
-  `FilterNode` evaluates; `FlattenSource<S, O>` names a flatten extractor over
+  `FilterNode`, `JoinNode` and `SelfJoinNode` evaluate. Its
+  `const ACCEPTS_ALL: bool = false` lets an operator skip resolving rows only
+  to test them; `AcceptAll` is the predicate that sets it and the default row
+  filter of both joins; `FlattenSource<S, O>` names a flatten extractor over
   an operator view, and `ParentFlatten<Inner>` adapts an entity-level child
   extractor to it.
 - `stream::cross::QuadBuilder` and `stream::cross::PentaBuilder` are the
@@ -154,7 +161,8 @@ migration of the fluent stream families:
 New file map: `stream/relational/operator.rs`,
 `stream/relational/operator/{analysis,collection,complement,complement_view,
 existence,filter,flatten,group,group_view,join,joiner_existence,merge,project,
-self_join}.rs`,
+self_join}.rs`, `stream/relational/operator/join/incremental.rs` (a join's
+retained-pair maintenance),
 `stream/relational/{count_state,keyed_plan,view_plan}.rs`,
 `stream/joiner/plan.rs`, `stream/joiner/plan/{executable,hash_scan,conjunction,
 composite,mixed_equality,ordered_interval}.rs`, `stream/joiner/row_key.rs`,
@@ -281,7 +289,7 @@ src/
 │   ├── cross.rs                                    — Public `stream::cross` re-exports of the cross-join streams and builders
 │   ├── projected.rs                                — Public `stream::projected` re-exports of the projected streams and builders
 │   ├── cross_penta_stream.rs                       — stream::cross::Penta and its Penta::join → Chain
-│   ├── cross_penta_stream/scored.rs                — PentaScored operator (tree plus authored filter)
+│   ├── cross_penta_stream/scored.rs                — PentaRowFilter and the filtered penta tree
 │   ├── grouped_stream.rs                           — Re-exports
 │   ├── grouped_stream/base.rs                      — GroupedConstraintStream
 │   ├── grouped_stream/weighting.rs                 — GroupedConstraintBuilder
@@ -290,17 +298,18 @@ src/
 │   ├── complemented_stream.rs                      — ComplementedConstraintStream, ComplementedConstraintBuilder
 │   ├── cross_bi_stream.rs                          — Re-exports
 │   ├── cross_bi_stream/base.rs                     — stream::cross::Bi
-│   ├── cross_bi_stream/scored.rs                   — BiUnaryPlan, BiPredicatePlan, BiScored (first-join execution)
+│   ├── cross_bi_stream/scored.rs                   — BiUnaryPlan, BiPredicatePlan, BiRowFilter (first-join execution)
 │   ├── cross_bi_stream/view_comparison.rs          — ViewComparisonPlan, ViewOverlapPlan (entity conditions over leaf views)
 │   ├── cross_bi_stream/grouped.rs                  — stream::cross::Grouped and builder
 │   ├── cross_bi_stream/complemented_grouped.rs     — stream::cross::ComplementedGrouped and builder
 │   ├── cross_bi_stream/weighting.rs                — stream::cross::Builder
 │   ├── cross_tri_stream.rs                         — Re-exports
 │   ├── cross_tri_stream/base.rs                    — stream::cross::Tri and builder
-│   ├── cross_tri_stream/base/scored.rs               — TriScored operator (tree plus authored filter)
+│   ├── cross_tri_stream/base/scored.rs               — TriRowFilter and the filtered tri tree
 │   ├── flattened_bi_stream.rs                      — Re-exports
 │   ├── flattened_bi_stream/base.rs                 — FlattenedBiConstraintStream
 │   ├── flattened_bi_stream/builder.rs              — FlattenedBiConstraintBuilder
+│   ├── flattened_bi_stream/scored.rs               — FlattenedBiRowFilter, the join's row filter
 │   ├── flattened_bi_stream/weighting.rs            — Weighting helpers for flattened streams
 │   ├── existence_stream.rs                         — ExistsConstraintStream, ExistsConstraintBuilder, ExistenceMode
 │   ├── existence_target.rs                         — ExistenceTarget trait for direct and flattened existence targets
@@ -338,7 +347,7 @@ src/
 │   │   ├── mod.rs                                  — Re-exports filter types
 │   │   ├── traits.rs                               — UniFilter, BiFilter, TriFilter, QuadFilter, PentaFilter traits
 │   │   ├── wrappers.rs                             — TrueFilter, FnUniFilter, FnBiFilter, FnTriFilter, FnQuadFilter, FnPentaFilter
-│   │   ├── adapters.rs                             — UniBiFilter, UniLeftBiFilter, UniPairFilter, and hidden PairFilter adapters
+│   │   ├── adapters.rs                             — UniBiFilter, UniLeftBiFilter, UniPairFilter, SelfJoinRowFilter, and hidden PairFilter adapters
 │   │   ├── composition.rs                          — AndUniFilter, AndBiFilter, AndTriFilter, AndQuadFilter, AndPentaFilter
 │   │   └── tests/
 │   │       ├── mod.rs                              — Test module declarations
@@ -565,8 +574,8 @@ All `Send + Sync`:
 `BiFilter`, `TriFilter`, `QuadFilter` and `PentaFilter` also carry
 `const ACCEPTS_ALL: bool = false`. `TrueFilter` sets it, the `And*` filters
 set it when both sides do, and the arity-lifting adapters forward it. The
-penta boundary (`PentaScored`) passes rows straight through when it holds, so
-an unfiltered chain pays no accepted-row bookkeeping.
+row filters built from them forward it to `FilterPredicate::ACCEPTS_ALL`, so an
+unfiltered self-join never resolves a combination just to test it.
 
 Joined filter indexes are semantic source indexes, not builder-local
 placeholders. Same-source joins pass canonical entity indexes; cross-bi passes
@@ -715,7 +724,8 @@ collection (`stream::projected::ComplementedGroupedBuilder::named()`, including
 complement targets keep default rows until matched and each terminal scores
 independently.
 
-Flattened bi streams finalize into `OperatorTerminal` over `FlattenedBiScored`;
+Flattened bi streams finalize into `OperatorTerminal` over a `JoinNode` whose
+row filter is the authored bi filter;
 filters receive the A source index and the owning B source index for each
 flattened C row. Existence streams finalize into `OperatorTerminal` over
 `ExistenceNode`, the pure-key, count-backed semi/anti join; conditions with a
@@ -884,7 +894,7 @@ ConstraintFactory::<Plan, HardSoftScore>::new()
 - Operations: `filter()`, `join()` → `TriConstraintStream`, `penalize(weight_or_fn)`, `reward(weight_or_fn)`
 - Low-level constructors: `new_self_join()`, `new_self_join_with_filter()`
 
-**`BiConstraintBuilder<S, A, K, E, KE, F, W, Sc>`** — `named()` → `OperatorTerminal` over a `SelfJoinNode` + `FilterNode` tree
+**`BiConstraintBuilder<S, A, K, E, KE, F, W, Sc>`** — `named()` → `OperatorTerminal` over a `SelfJoinNode` whose row filter is the authored filter
 
 **`TriConstraintStream/Builder`** — Same pattern, tri-arity. `join()` →
 `QuadConstraintStream`; low-level constructors are `new_self_join()` and
@@ -923,7 +933,7 @@ further joins); low-level constructors are `new_self_join()` and
 
 **`stream::projected::ComplementedGrouped/Builder`** — Projected grouped complement stream. `penalize(weight_or_fn)`, `reward(weight_or_fn)`, `named()` → `SharedOperatorTerminal` over `ComplementNode(CollectionNode, GroupNode)`. Complement defaults are produced from the complement entity and weighted by key plus collector result.
 
-**`FlattenedBiConstraintStream/Builder`** — Flattened bi stream. `filter()`, `penalize(weight_or_fn)`, `reward(weight_or_fn)`, `named()` → `OperatorTerminal` over `FlattenedBiScored`. Low-level filters receive the A source index and the B owner index for the flattened C row.
+**`FlattenedBiConstraintStream/Builder`** — Flattened bi stream. `filter()`, `penalize(weight_or_fn)`, `reward(weight_or_fn)`, `named()` → `OperatorTerminal` over a filtered `JoinNode`. Low-level filters receive the A source index and the B owner index for the flattened C row.
 
 **`ExistsConstraintStream/ExistsConstraintBuilder`** — Existence stream over source-aware direct or flattened collection targets. `penalize(weight_or_fn)`, `reward(weight_or_fn)`, `named()` → `OperatorTerminal` over `ExistenceNode<S, L, R, K, LK, RK>`. There is no separate public indexed existence stream.
 
@@ -1061,13 +1071,16 @@ The `ScoreDirector` delegates to `ConstraintSet::on_retract_all()` / `on_insert_
 
 ### Self-Join Operator
 
-Same-collection n-ary streams build a `SelfJoinNode<S, A, O, K, KE, N>` over
+Same-collection n-ary streams build a `SelfJoinNode<S, A, O, K, KE, N, F>` over
 their collection source. It buckets input rows by key, emits every increasing
 handle tuple of arity `N` per bucket (unique ordered combinations, so a triple
-is `i < j < k` for one key), and maintains exact insert/retract deltas over a
-retained combo set. The view is `[Leaf<'a, A>; N]` in canonical index order.
-The authored filter runs in a `FilterNode` on top, and the terminal is the
-shared `OperatorTerminal`. No per-arity incremental engine remains.
+is `i < j < k` for one key), and maintains exact insert/retract deltas: each
+input row keeps its key and bucket position and each combination its link
+positions, so retraction touches only that row's bucket and combinations.
+The view is `[Leaf<'a, A>; N]` in canonical index order.
+`SelfJoinNode::filtered(input, key, filter)` applies the authored filter
+(`SelfJoinRowFilter`) before a combination is retained, and the terminal is
+the shared `OperatorTerminal`. No per-arity incremental engine remains.
 
 ### Stream Arity Macros
 

@@ -10,7 +10,7 @@
 //! each member's own provenance.
 
 use super::links::Links;
-use super::Operator;
+use super::{AcceptAll, FilterPredicate, Operator};
 use super::{ExplainOperator, RowOrigin};
 use crate::api::analysis::EntityRef;
 use crate::stream::key_extract::KeyExtract;
@@ -90,12 +90,16 @@ struct SelfRow<const N: usize> {
 }
 
 /// Same-collection join of arity `N`: one row per increasing index
-/// combination of `N` input rows whose keys `KE` are equal.
+/// combination of `N` input rows whose keys `KE` are equal and that the row
+/// filter `F` accepts.
 ///
-/// The view is `[Leaf<'a, A>; N]` in index order.
-pub struct SelfJoinNode<S, A, O, K, KE, const N: usize> {
+/// The view is `[Leaf<'a, A>; N]` in index order. The filter runs when a
+/// combination is found, before it is retained, so a rejected combination is
+/// never stored.
+pub struct SelfJoinNode<S, A, O, K, KE, const N: usize, F = AcceptAll> {
     input: O,
     key: KE,
+    filter: F,
     /* Key bucket: source index plus handle, kept sorted by index. */
     by_key: FastMap<K, Vec<(usize, RowHandle)>>,
     /// Retained key and source index of each live input row, so retraction
@@ -116,9 +120,18 @@ pub struct SelfJoinNode<S, A, O, K, KE, const N: usize> {
 impl<S, A, O, K, KE, const N: usize> SelfJoinNode<S, A, O, K, KE, N> {
     /// Creates the node over `input`, keying rows with `key`.
     pub fn new(input: O, key: KE) -> Self {
+        Self::filtered(input, key, AcceptAll)
+    }
+}
+
+impl<S, A, O, K, KE, const N: usize, F> SelfJoinNode<S, A, O, K, KE, N, F> {
+    /// Creates the node over `input`, keying rows with `key` and retaining
+    /// only the combinations `filter` accepts.
+    pub fn filtered(input: O, key: KE, filter: F) -> Self {
         Self {
             input,
             key,
+            filter,
             by_key: FastMap::default(),
             members: HandleMap::new(),
             retired: Vec::new(),
@@ -132,7 +145,7 @@ impl<S, A, O, K, KE, const N: usize> SelfJoinNode<S, A, O, K, KE, N> {
     }
 }
 
-impl<S, A, O, K, KE, const N: usize> Operator<S> for SelfJoinNode<S, A, O, K, KE, N>
+impl<S, A, O, K, KE, const N: usize, F> Operator<S> for SelfJoinNode<S, A, O, K, KE, N, F>
 where
     S: Send + Sync + 'static,
     A: 'static,
@@ -140,6 +153,7 @@ where
     for<'a> O: Operator<S, View<'a> = Leaf<'a, A>>,
     K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
     KE: KeyExtract<S, A, K> + 'static,
+    F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
 {
     type View<'a> = [Leaf<'a, A>; N];
     type Evaluation = O::Evaluation;
@@ -167,7 +181,9 @@ where
             let mut found: Vec<[Leaf<'a, A>; N]> = Vec::new();
             all_combinations(bucket, |tuple| found.push(tuple));
             for tuple in found {
-                visitor(tuple);
+                if self.filter.accepts(solution, &tuple) {
+                    visitor(tuple);
+                }
             }
         }
     }
@@ -264,7 +280,7 @@ where
     }
 }
 
-impl<S, A, O, K, KE, const N: usize> SelfJoinNode<S, A, O, K, KE, N>
+impl<S, A, O, K, KE, const N: usize, F> SelfJoinNode<S, A, O, K, KE, N, F>
 where
     S: Send + Sync + 'static,
     A: 'static,
@@ -272,6 +288,7 @@ where
     for<'a> O: Operator<S, View<'a> = Leaf<'a, A>>,
     K: Eq + std::hash::Hash + Clone + Send + Sync + 'static,
     KE: KeyExtract<S, A, K> + 'static,
+    F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
 {
     fn view<'a>(&'a self, solution: &'a S, tuple: &[RowHandle; N]) -> Option<[Leaf<'a, A>; N]> {
         let mut out = Vec::with_capacity(N);
@@ -349,7 +366,19 @@ where
         self.members.insert(handle, (key, index));
         let rows = &mut self.rows;
         let links = &mut self.of_input;
+        let input = &self.input;
+        let filter = &self.filter;
         combinations_with(&handles, target, |tuple: [RowHandle; N]| {
+            if !F::ACCEPTS_ALL {
+                let mut views = [None; N];
+                for (view, member) in views.iter_mut().zip(tuple) {
+                    *view = input.resolve(solution, member);
+                }
+                let views = views.map(|view| view.expect("live combination member"));
+                if !filter.accepts(solution, &views) {
+                    return;
+                }
+            }
             let positions = tuple.map(|member| links.bucket(member).len());
             let output = rows.insert(SelfRow { tuple, positions });
             for member in tuple {
@@ -361,8 +390,9 @@ where
     }
 }
 
-impl<S, A, O, K, KE, const N: usize> ExplainOperator<S> for SelfJoinNode<S, A, O, K, KE, N>
+impl<S, A, O, K, KE, const N: usize, F> ExplainOperator<S> for SelfJoinNode<S, A, O, K, KE, N, F>
 where
+    F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
     S: Send + Sync + 'static,
     A: 'static,
     O: ExplainOperator<S>,

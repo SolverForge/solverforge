@@ -23,22 +23,23 @@ impl<'x, S, A, B, C, F> FilterPredicate<S, Pair<Pair<Leaf<'x, A>, Leaf<'x, B>>, 
 where
     F: TriFilter<S, A, B, C>,
 {
+    const ACCEPTS_ALL: bool = F::ACCEPTS_ALL;
+
     #[inline(always)]
     fn accepts(
         &self,
         solution: &S,
         row: &Pair<Pair<Leaf<'x, A>, Leaf<'x, B>>, Leaf<'x, C>>,
     ) -> bool {
-        F::ACCEPTS_ALL
-            || self.filter.test(
-                solution,
-                row.left.left.entity,
-                row.left.right.entity,
-                row.right.entity,
-                row.left.left.index,
-                row.left.right.index,
-                row.right.index,
-            )
+        self.filter.test(
+            solution,
+            row.left.left.entity,
+            row.left.right.entity,
+            row.right.entity,
+            row.left.left.index,
+            row.left.right.index,
+            row.right.index,
+        )
     }
 }
 

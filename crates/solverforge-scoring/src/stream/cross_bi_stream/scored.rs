@@ -198,15 +198,16 @@ impl<'x, S, A, B, F> FilterPredicate<S, Pair<Leaf<'x, A>, Leaf<'x, B>>> for BiRo
 where
     F: BiFilter<S, A, B>,
 {
+    const ACCEPTS_ALL: bool = F::ACCEPTS_ALL;
+
     #[inline(always)]
     fn accepts(&self, solution: &S, row: &Pair<Leaf<'x, A>, Leaf<'x, B>>) -> bool {
-        F::ACCEPTS_ALL
-            || self.filter.test(
-                solution,
-                row.left.entity,
-                row.right.entity,
-                row.left.index,
-                row.right.index,
-            )
+        self.filter.test(
+            solution,
+            row.left.entity,
+            row.right.entity,
+            row.left.index,
+            row.right.index,
+        )
     }
 }

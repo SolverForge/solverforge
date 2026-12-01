@@ -10,7 +10,7 @@ use super::super::relational::operator::FlattenView;
 use super::super::relational::operator::{CollectionNode, FlattenNode, Pair};
 use super::super::relational::view_plan::{EntityKey, FlattenedPairKey, PairKey, ViewEqualPlan};
 use super::super::relational::Leaf;
-use super::scored::FlattenedBiScored;
+use super::scored::FlattenedBiRowFilter;
 use crate::constraint::relational::OperatorTerminal;
 
 /// Finalizes a flattened bi-constraint onto the shared operator tree: a
@@ -102,25 +102,19 @@ where
         name: &str,
     ) -> OperatorTerminal<
         S,
-        FlattenedBiScored<
+        super::super::relational::operator::JoinNode<
             S,
-            A,
-            B,
-            C,
-            super::super::relational::operator::JoinNode<
-                S,
-                CollectionNode<S, EA>,
-                FlattenNode<
-                    CollectionNode<S, EB>,
-                    super::super::relational::operator::ParentFlatten<Flatten>,
-                >,
-                ViewEqualPlan<
-                    (K, CK),
-                    PairKey<EntityKey<KA>, EntityKey<ALookup>>,
-                    FlattenedPairKey<KB, CKeyFn>,
-                >,
+            CollectionNode<S, EA>,
+            FlattenNode<
+                CollectionNode<S, EB>,
+                super::super::relational::operator::ParentFlatten<Flatten>,
             >,
-            F,
+            ViewEqualPlan<
+                (K, CK),
+                PairKey<EntityKey<KA>, EntityKey<ALookup>>,
+                FlattenedPairKey<KB, CKeyFn>,
+            >,
+            FlattenedBiRowFilter<F, A, B, C>,
         >,
         impl for<'a> Fn(&S, &Pair<Leaf<'a, A>, FlattenView<'a, Leaf<'a, B>, C>>) -> Sc + Send + Sync,
         Sc,
@@ -134,8 +128,12 @@ where
             CollectionNode::new(self.extractor_b, 0),
             super::super::relational::operator::ParentFlatten::new(self.flatten),
         );
-        let tree = super::super::relational::operator::JoinNode::new(left, right, plan);
-        let scored = FlattenedBiScored::new(tree, self.filter);
+        let scored = super::super::relational::operator::JoinNode::filtered(
+            left,
+            right,
+            plan,
+            FlattenedBiRowFilter::new(self.filter),
+        );
         let weight = self.weight;
         let weight_fn = crate::stream::closures::flattened_row_weight::<S, A, B, C, Sc, _>(weight);
         OperatorTerminal::new(

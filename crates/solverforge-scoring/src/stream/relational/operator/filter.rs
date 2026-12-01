@@ -3,6 +3,10 @@ use super::Operator;
 /// A row predicate over a borrowed operator view. Named as a trait so a filter
 /// node's predicate type need not be a bare closure in an operator's type.
 pub trait FilterPredicate<S, V>: Send + Sync {
+    /// `true` only for a predicate that accepts every row. An operator over
+    /// such a predicate skips resolving rows just to test them.
+    const ACCEPTS_ALL: bool = false;
+
     /// Returns `true` when `row` passes.
     fn accepts(&self, solution: &S, row: &V) -> bool;
 }
@@ -12,6 +16,8 @@ pub trait FilterPredicate<S, V>: Send + Sync {
 pub struct AcceptAll;
 
 impl<S, V> FilterPredicate<S, V> for AcceptAll {
+    const ACCEPTS_ALL: bool = true;
+
     #[inline(always)]
     fn accepts(&self, _: &S, _: &V) -> bool {
         true

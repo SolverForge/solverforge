@@ -9,8 +9,8 @@ mod traits;
 mod wrappers;
 
 pub use adapters::{
-    PairFilter, QuadAsPentaFilter, TriAsBiFilter, TriAsQuadFilter, UniBiFilter, UniLeftBiFilter,
-    UniPairFilter,
+    PairFilter, QuadAsPentaFilter, SelfJoinRowFilter, TriAsBiFilter, TriAsQuadFilter, UniBiFilter,
+    UniLeftBiFilter, UniPairFilter,
 };
 pub use composition::{AndBiFilter, AndPentaFilter, AndQuadFilter, AndTriFilter, AndUniFilter};
 pub use traits::{BiFilter, PentaFilter, QuadFilter, TriFilter, UniFilter};

@@ -55,6 +55,29 @@ macro_rules! impl_nary_arity_stream_common {
         weight_indices = [$($weight_idx:ident),+],
         filter_indices = [$($filter_idx:ident),*]
     ) => {
+        impl<'x, S, A, F> crate::stream::relational::operator::FilterPredicate<
+            S,
+            [crate::stream::relational::Leaf<'x, A>; $arity],
+        > for super::filter::SelfJoinRowFilter<F, A>
+        where
+            F: super::filter::$filter_trait<S, $(repeat_tokens!($entity => A)),+>,
+        {
+            const ACCEPTS_ALL: bool = F::ACCEPTS_ALL;
+
+            #[inline(always)]
+            fn accepts(
+                &self,
+                s: &S,
+                row: &[crate::stream::relational::Leaf<'x, A>; $arity],
+            ) -> bool {
+                self.inner().test(
+                    s,
+                    $(row[repeat_nary_arity_position!($entity)].entity,)+
+                    $(row[repeat_nary_arity_position!($filter_idx)].index),+
+                )
+            }
+        }
+
         /// Same-collection constraint stream over tuples of `A` entities whose keys are
         /// equal.
         ///
@@ -188,10 +211,9 @@ macro_rules! impl_nary_arity_stream_common {
             /// Groups each matching tuple, preserving upstream filters.
             pub fn group_by<GK, GF, Co, V, R, Acc>(self, key: GF, collector: Co)
                 -> super::JoinedGroupedStream<S,
-                    crate::stream::relational::operator::FilterNode<
-                        crate::stream::relational::operator::SelfJoinNode<S, A,
-                            crate::stream::relational::operator::CollectionNode<S, E>, K, KE, $arity>,
-                        impl Fn(&S, &[crate::stream::relational::Leaf<'_, A>; $arity]) -> bool + Send + Sync>,
+                    crate::stream::relational::operator::SelfJoinNode<S, A,
+                        crate::stream::relational::operator::CollectionNode<S, E>, K, KE, $arity,
+                        super::filter::SelfJoinRowFilter<F, A>>,
                     impl Fn(&[crate::stream::relational::Leaf<'_, A>; $arity]) -> GK + Send + Sync,
                     crate::stream::relational::TupleCollector<Co, V, R, Acc>, GK, V, R, Acc, Sc>
             where
@@ -209,17 +231,6 @@ macro_rules! impl_nary_arity_stream_common {
                 for<'i> crate::stream::relational::TupleCollector<Co, V, R, Acc>:
                     super::collector::Collector<[crate::stream::relational::Leaf<'i, A>; $arity], Value = V, Result = R, Accumulator = Acc>,
             {
-                fn narrow_filter<S, A, F>(
-                    filter: F,
-                ) -> impl Fn(&S, &[crate::stream::relational::Leaf<'_, A>; $arity]) -> bool + Send + Sync
-                where
-                    F: super::filter::$filter_trait<S, $(repeat_tokens!($entity => A)),+>,
-                {
-                    move |s: &S, row: &[crate::stream::relational::Leaf<'_, A>; $arity]| {
-                        filter.test(s, $(row[repeat_nary_arity_position!($entity)].entity,)+
-                            $(row[repeat_nary_arity_position!($filter_idx)].index),+)
-                    }
-                }
                 fn narrow_key<A, GK, GF>(
                     key: GF,
                 ) -> impl Fn(&[crate::stream::relational::Leaf<'_, A>; $arity]) -> GK + Send + Sync
@@ -230,10 +241,11 @@ macro_rules! impl_nary_arity_stream_common {
                         key($(row[repeat_nary_arity_position!($entity)].entity),+)
                     }
                 }
-                let input = crate::stream::relational::operator::SelfJoinNode::new(
-                    crate::stream::relational::operator::CollectionNode::new(self.extractor, 0), self.key_extractor);
-                let filtered = crate::stream::relational::operator::FilterNode::new(input,
-                    narrow_filter::<S, A, F>(self.filter));
+                let filtered = crate::stream::relational::operator::SelfJoinNode::filtered(
+                    crate::stream::relational::operator::CollectionNode::new(self.extractor, 0),
+                    self.key_extractor,
+                    super::filter::SelfJoinRowFilter::new(self.filter),
+                );
                 super::JoinedGroupedStream::new(filtered,
                     narrow_key::<A, GK, GF>(key), crate::stream::relational::TupleCollector::new(collector))
             }
@@ -373,21 +385,14 @@ macro_rules! impl_nary_arity_stream_common {
                 name: &str,
             ) -> crate::constraint::relational::OperatorTerminal<
                 S,
-                crate::stream::relational::operator::FilterNode<
-                    crate::stream::relational::operator::SelfJoinNode<
-                        S,
-                        A,
-                        crate::stream::relational::operator::CollectionNode<S, E>,
-                        K,
-                        KE,
-                        $arity,
-                    >,
-                    impl for<'a, 'b> Fn(
-                            &'a S,
-                            &[crate::stream::relational::Leaf<'b, A>; $arity],
-                        ) -> bool
-                        + Send
-                        + Sync,
+                crate::stream::relational::operator::SelfJoinNode<
+                    S,
+                    A,
+                    crate::stream::relational::operator::CollectionNode<S, E>,
+                    K,
+                    KE,
+                    $arity,
+                    super::filter::SelfJoinRowFilter<F, A>,
                 >,
                 impl for<'a, 'b> Fn(
                         &'a S,
@@ -397,21 +402,6 @@ macro_rules! impl_nary_arity_stream_common {
                     + Sync,
                 Sc,
             > {
-                fn narrow_filter<S, A, F>(
-                    filter: F,
-                ) -> impl for<'a, 'b> Fn(&'a S, &[crate::stream::relational::Leaf<'b, A>; $arity]) -> bool + Send + Sync
-                where
-                    F: super::filter::$filter_trait<S, $(repeat_tokens!($entity => A)),+>,
-                {
-                    move |s: &S, view: &[crate::stream::relational::Leaf<'_, A>; $arity]| {
-                        let arr = view;
-                        filter.test(
-                            s,
-                            $(&arr[repeat_nary_arity_position!($entity)].entity,)+
-                            $(arr[repeat_nary_arity_position!($filter_idx)].index),+
-                        )
-                    }
-                }
                 fn narrow_weight<S, A, Sc, W>(
                     user_weight: W,
                 ) -> impl for<'a, 'b> Fn(&'a S, &[crate::stream::relational::Leaf<'b, A>; $arity]) -> Sc + Send + Sync
@@ -423,14 +413,10 @@ macro_rules! impl_nary_arity_stream_common {
                         user_weight($(&arr[repeat_nary_arity_position!($entity)].entity),+)
                     }
                 }
-                let input = crate::stream::relational::operator::CollectionNode::new(self.extractor, 0);
-                let node = crate::stream::relational::operator::SelfJoinNode::new(
-                    input,
+                let scored = crate::stream::relational::operator::SelfJoinNode::filtered(
+                    crate::stream::relational::operator::CollectionNode::new(self.extractor, 0),
                     self.key_extractor,
-                );
-                let scored = crate::stream::relational::operator::FilterNode::new(
-                    node,
-                    narrow_filter::<S, A, F>(self.filter),
+                    super::filter::SelfJoinRowFilter::new(self.filter),
                 );
                 let weight_fn = narrow_weight::<S, A, Sc, W>(self.weight);
                 crate::constraint::relational::OperatorTerminal::new(

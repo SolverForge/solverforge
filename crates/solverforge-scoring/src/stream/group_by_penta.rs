@@ -1,7 +1,7 @@
 use super::collector::{Accumulator, Collector};
 use super::filter::PentaFilter;
 use super::joiner::plan::{CompileCondition, IndexedPlan};
-use super::relational::operator::{FilterNode, Operator, Pair};
+use super::relational::operator::{Operator, Pair};
 use super::relational::{Leaf, TupleCollector};
 use super::JoinedGroupedStream;
 use solverforge_core::score::Score;
@@ -40,9 +40,23 @@ where
         collector: Co,
     ) -> JoinedGroupedStream<
         S,
-        FilterNode<
-            super::cross_penta_stream::BuiltPenta<S, EA, EB, EC, ED, EE, P1, P2, P3, P4>,
-            impl Fn(&S, &Row<'_, A, B, C, D, E>) -> bool + Send + Sync,
+        super::cross_penta_stream::PentaScored<
+            S,
+            A,
+            B,
+            C,
+            D,
+            E,
+            EA,
+            EB,
+            EC,
+            ED,
+            EE,
+            P1,
+            P2,
+            P3,
+            P4,
+            F,
         >,
         impl Fn(&Row<'_, A, B, C, D, E>) -> GK + Send + Sync,
         TupleCollector<Co, V, R, Acc>,
@@ -65,10 +79,9 @@ where
         R: Send + Sync + 'static,
         Acc: Accumulator<V, R> + 'static,
     {
-        let input = FilterNode::new(
-            self.tree,
-            crate::stream::closures::penta_row_filter::<S, A, B, C, D, E, _>(self.filter),
-        );
+        let input = self
+            .tree
+            .with_filter(super::cross_penta_stream::PentaRowFilter::new(self.filter));
         JoinedGroupedStream::new(
             input,
             crate::stream::closures::penta_row_key::<A, B, C, D, E, GK, _>(key),

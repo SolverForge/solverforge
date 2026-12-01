@@ -10,7 +10,7 @@
 
 use solverforge_core::score::Score;
 
-use super::filter::{BiFilter, PentaFilter, QuadFilter, TriFilter, UniFilter};
+use super::filter::{BiFilter, QuadFilter, TriFilter, UniFilter};
 use super::joiner::Joiner;
 use super::relational::operator::{FlattenView, Pair};
 use super::relational::Leaf;
@@ -271,27 +271,6 @@ where
     }
 }
 
-/// A tri filter tested on a joined triple row.
-#[allow(clippy::type_complexity)]
-pub(crate) fn triple_row_filter<S, A, B, C, F>(
-    filter: F,
-) -> impl Fn(&S, &Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>) -> bool + Send + Sync
-where
-    F: TriFilter<S, A, B, C>,
-{
-    move |s: &S, row: &Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>| {
-        filter.test(
-            s,
-            row.left.left.entity,
-            row.left.right.entity,
-            row.right.entity,
-            row.left.left.index,
-            row.left.right.index,
-            row.right.index,
-        )
-    }
-}
-
 /// `key` applied to the three entities of a joined triple row.
 #[allow(clippy::type_complexity)]
 pub(crate) fn triple_row_key<A, B, C, K, G>(
@@ -305,31 +284,6 @@ where
             row.left.left.entity,
             row.left.right.entity,
             row.right.entity,
-        )
-    }
-}
-
-/// A quad filter tested on a joined quadruple row.
-#[allow(clippy::type_complexity)]
-pub(crate) fn quad_row_filter<S, A, B, C, D, F>(
-    filter: F,
-) -> impl Fn(&S, &Pair<Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>, Leaf<'_, D>>) -> bool
-       + Send
-       + Sync
-where
-    F: QuadFilter<S, A, B, C, D>,
-{
-    move |s: &S, row: &Pair<Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>, Leaf<'_, D>>| {
-        filter.test(
-            s,
-            row.left.left.left.entity,
-            row.left.left.right.entity,
-            row.left.right.entity,
-            row.right.entity,
-            row.left.left.left.index,
-            row.left.left.right.index,
-            row.left.right.index,
-            row.right.index,
         )
     }
 }
@@ -348,40 +302,6 @@ where
             row.left.left.right.entity,
             row.left.right.entity,
             row.right.entity,
-        )
-    }
-}
-
-/// A penta filter tested on a joined quintuple row.
-#[allow(clippy::type_complexity)]
-pub(crate) fn penta_row_filter<S, A, B, C, D, E, F>(
-    filter: F,
-) -> impl Fn(
-    &S,
-    &Pair<Pair<Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>, Leaf<'_, D>>, Leaf<'_, E>>,
-) -> bool
-       + Send
-       + Sync
-where
-    F: PentaFilter<S, A, B, C, D, E>,
-{
-    move |s: &S,
-          row: &Pair<
-        Pair<Pair<Pair<Leaf<'_, A>, Leaf<'_, B>>, Leaf<'_, C>>, Leaf<'_, D>>,
-        Leaf<'_, E>,
-    >| {
-        filter.test(
-            s,
-            row.left.left.left.left.entity,
-            row.left.left.left.right.entity,
-            row.left.left.right.entity,
-            row.left.right.entity,
-            row.right.entity,
-            row.left.left.left.left.index,
-            row.left.left.left.right.index,
-            row.left.left.right.index,
-            row.left.right.index,
-            row.right.index,
         )
     }
 }

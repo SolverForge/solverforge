@@ -77,8 +77,12 @@ lifetimes for keys over nested pair rows — a closure annotated over a nested
 row fixes the borrow lifetime and fails the higher-ranked `ExecutablePlan`
 bound. `Chain::filter` wraps the tree in an identity-preserving `FilterNode`.
 Every filter authored on the cross `Bi`, `Tri`, `Quad` or `Penta` stream is
-applied once by `PentaScored` at the penta boundary, and `Penta::join` builds
-the `Chain` over that filtered producer. Same-source `PentaConstraintStream` is
+the row filter of the stream's top `JoinNode`, applied once when a row is
+found and before it is retained, and `Penta::join` builds the `Chain` over
+that filtered producer. Put a stateless filter on the join it reads
+(`JoinNode::filtered`, `SelfJoinNode::filtered`) rather than in a
+`FilterNode` over it: the join then never stores the rows the filter
+rejects. Same-source `PentaConstraintStream` is
 terminal. Fluent right-hand targets implement `CollectionExtract`, including
 filtered unary streams; arbitrary derived producers are inputs to low-level
 `JoinNode`, not interchangeable fluent targets.

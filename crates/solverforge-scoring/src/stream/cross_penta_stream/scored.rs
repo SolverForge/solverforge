@@ -10,7 +10,7 @@ pub struct PentaRowFilter<F, A, B, C, D, E> {
 }
 
 impl<F, A, B, C, D, E> PentaRowFilter<F, A, B, C, D, E> {
-    pub(super) fn new(filter: F) -> Self {
+    pub(crate) fn new(filter: F) -> Self {
         Self {
             filter,
             marker: PhantomData,
@@ -26,6 +26,8 @@ impl<'x, S, A, B, C, D, E, F>
 where
     F: PentaFilter<S, A, B, C, D, E>,
 {
+    const ACCEPTS_ALL: bool = F::ACCEPTS_ALL;
+
     #[inline(always)]
     fn accepts(
         &self,
@@ -35,20 +37,19 @@ where
             Leaf<'x, E>,
         >,
     ) -> bool {
-        F::ACCEPTS_ALL
-            || self.filter.test(
-                solution,
-                row.left.left.left.left.entity,
-                row.left.left.left.right.entity,
-                row.left.left.right.entity,
-                row.left.right.entity,
-                row.right.entity,
-                row.left.left.left.left.index,
-                row.left.left.left.right.index,
-                row.left.left.right.index,
-                row.left.right.index,
-                row.right.index,
-            )
+        self.filter.test(
+            solution,
+            row.left.left.left.left.entity,
+            row.left.left.left.right.entity,
+            row.left.left.right.entity,
+            row.left.right.entity,
+            row.right.entity,
+            row.left.left.left.left.index,
+            row.left.left.left.right.index,
+            row.left.left.right.index,
+            row.left.right.index,
+            row.right.index,
+        )
     }
 }
 

@@ -1,7 +1,7 @@
 use super::collector::{Accumulator, Collector};
 use super::filter::TriFilter;
 use super::joiner::plan::{CompileCondition, IndexedPlan};
-use super::relational::operator::{FilterNode, Operator, Pair};
+use super::relational::operator::{Operator, Pair};
 use super::relational::{Leaf, TupleCollector};
 use super::JoinedGroupedStream;
 use solverforge_core::score::Score;
@@ -32,10 +32,7 @@ where
         collector: Co,
     ) -> JoinedGroupedStream<
         S,
-        FilterNode<
-            super::cross_tri_stream::base::BuiltTri<S, EA, EB, EC, P1, P2>,
-            impl Fn(&S, &Row<'_, A, B, C>) -> bool + Send + Sync,
-        >,
+        super::cross_tri_stream::base::TriScored<S, A, B, C, EA, EB, EC, P1, P2, F>,
         impl Fn(&Row<'_, A, B, C>) -> GK + Send + Sync,
         TupleCollector<Co, V, R, Acc>,
         GK,
@@ -53,10 +50,11 @@ where
         R: Send + Sync + 'static,
         Acc: Accumulator<V, R> + 'static,
     {
-        let input = FilterNode::new(
-            self.tree,
-            crate::stream::closures::triple_row_filter::<S, A, B, C, _>(self.filter),
-        );
+        let input = self
+            .tree
+            .with_filter(super::cross_tri_stream::base::TriRowFilter::new(
+                self.filter,
+            ));
         JoinedGroupedStream::new(
             input,
             crate::stream::closures::triple_row_key::<A, B, C, GK, _>(key),

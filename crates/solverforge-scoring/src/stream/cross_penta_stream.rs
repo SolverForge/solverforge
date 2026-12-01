@@ -1,5 +1,5 @@
 mod scored;
-pub(super) use scored::{PentaRowFilter, PentaScored};
+pub(crate) use scored::{PentaRowFilter, PentaScored};
 
 /* Canonical five-source fluent join: one operator tree, no per-arity engine.
 

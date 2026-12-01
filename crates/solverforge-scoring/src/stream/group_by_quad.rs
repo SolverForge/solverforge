@@ -1,7 +1,7 @@
 use super::collector::{Accumulator, Collector};
 use super::filter::QuadFilter;
 use super::joiner::plan::{CompileCondition, IndexedPlan};
-use super::relational::operator::{FilterNode, Operator, Pair};
+use super::relational::operator::{Operator, Pair};
 use super::relational::{Leaf, TupleCollector};
 use super::JoinedGroupedStream;
 use solverforge_core::score::Score;
@@ -36,10 +36,7 @@ where
         collector: Co,
     ) -> JoinedGroupedStream<
         S,
-        FilterNode<
-            super::cross_quad_stream::BuiltQuad<S, EA, EB, EC, ED, P1, P2, P3>,
-            impl Fn(&S, &Row<'_, A, B, C, D>) -> bool + Send + Sync,
-        >,
+        super::cross_quad_stream::QuadScored<S, A, B, C, D, EA, EB, EC, ED, P1, P2, P3, F>,
         impl Fn(&Row<'_, A, B, C, D>) -> GK + Send + Sync,
         TupleCollector<Co, V, R, Acc>,
         GK,
@@ -61,10 +58,9 @@ where
         R: Send + Sync + 'static,
         Acc: Accumulator<V, R> + 'static,
     {
-        let input = FilterNode::new(
-            self.tree,
-            crate::stream::closures::quad_row_filter::<S, A, B, C, D, _>(self.filter),
-        );
+        let input = self
+            .tree
+            .with_filter(super::cross_quad_stream::QuadRowFilter::new(self.filter));
         JoinedGroupedStream::new(
             input,
             crate::stream::closures::quad_row_key::<A, B, C, D, GK, _>(key),

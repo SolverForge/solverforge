@@ -4,6 +4,31 @@ use std::marker::PhantomData;
 
 use super::traits::{BiFilter, TriFilter, UniFilter};
 
+/// A same-collection stream's authored filter as its self-join's row filter:
+/// it runs when the join finds a combination, so a rejected combination is
+/// never retained.
+pub struct SelfJoinRowFilter<F, A> {
+    filter: F,
+    _phantom: PhantomData<fn() -> A>,
+}
+
+impl<F, A> SelfJoinRowFilter<F, A> {
+    /// Wraps the authored filter.
+    #[inline]
+    pub fn new(filter: F) -> Self {
+        Self {
+            filter,
+            _phantom: PhantomData,
+        }
+    }
+
+    /// The authored filter.
+    #[inline]
+    pub(crate) fn inner(&self) -> &F {
+        &self.filter
+    }
+}
+
 /// Applies a uni-filter to both elements of a pair (for self-joins).
 pub struct UniBiFilter<F, A> {
     filter: F,

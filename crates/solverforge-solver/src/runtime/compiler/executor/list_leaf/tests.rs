@@ -8,4 +8,5 @@ mod leaf_adapter;
 mod moves;
 mod parity;
 mod ruin_access;
+mod stream_pools;
 mod support;

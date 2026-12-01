@@ -15,7 +15,7 @@ use crate::heuristic::selector::list_kernel::{
     STATIC_SUBLIST_SWAP_ENTITY_SALT, STATIC_SWAP_SALTS,
 };
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveCursor, MoveStreamContext,
+    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
@@ -118,6 +118,41 @@ where
             Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),
             Self::GroupChange(cursor) => cursor.next_owned_candidate(solution),
             Self::GroupSwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::Empty => None,
+        }
+    }
+}
+
+impl<'a, S, V, DM, IDM> RuntimeListSlotCursor<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
+    DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    /// The kernel's candidate store, `None` for an empty slot.
+    pub(super) fn store_mut(
+        &mut self,
+    ) -> Option<&mut CandidateStore<S, RuntimeListMove<'a, S, V, DM, IDM>>> {
+        match self {
+            Self::Change(cursor) => Some(&mut cursor.store),
+            Self::NearbyChange(cursor) => Some(&mut cursor.store),
+            Self::Swap(cursor) => Some(&mut cursor.store),
+            Self::Permute(cursor) => Some(&mut cursor.store),
+            Self::Precedence(cursor) => Some(&mut cursor.store),
+            Self::NearbySwap(cursor) => Some(&mut cursor.store),
+            Self::SublistChange(cursor) => Some(&mut cursor.store),
+            Self::SublistSwap(cursor) => Some(&mut cursor.store),
+            Self::Reverse(cursor) => Some(&mut cursor.store),
+            Self::KOpt(cursor) => Some(&mut cursor.store),
+            Self::NearbyKOpt(cursor) => Some(&mut cursor.store),
+            Self::Ruin(cursor) => Some(&mut cursor.store),
+            Self::GroupRuin(cursor) => Some(&mut cursor.store),
+            Self::ContiguousRuin(cursor) => Some(&mut cursor.store),
+            Self::ContiguousGroupRuin(cursor) => Some(&mut cursor.store),
+            Self::GroupChange(cursor) => Some(&mut cursor.store),
+            Self::GroupSwap(cursor) => Some(&mut cursor.store),
             Self::Empty => None,
         }
     }

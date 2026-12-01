@@ -237,14 +237,20 @@ where
             .zip(stream_state.positions.iter_mut())
         {
             *positions = leaf_cursor.store.take_position_pool();
-            if let (
-                RuntimeNeighborhoodLeafCursorInner::Grouped(grouped),
-                super::leaf::RuntimeNeighborhoodLeafStreamState::Grouped(pooled),
-            ) = (&mut leaf_cursor.inner, slot)
-            {
-                if let Some(grouped) = grouped.take() {
-                    *pooled = grouped.into_pooled_assignment();
+            match (&mut leaf_cursor.inner, slot) {
+                (
+                    RuntimeNeighborhoodLeafCursorInner::Grouped(grouped),
+                    super::leaf::RuntimeNeighborhoodLeafStreamState::Grouped(pooled),
+                ) => {
+                    if let Some(grouped) = grouped.take() {
+                        *pooled = grouped.into_pooled_assignment();
+                    }
                 }
+                (
+                    RuntimeNeighborhoodLeafCursorInner::List(cursor),
+                    super::leaf::RuntimeNeighborhoodLeafStreamState::List(state),
+                ) => state.reclaim(cursor),
+                _ => {}
             }
         }
     }

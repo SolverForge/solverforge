@@ -83,7 +83,7 @@ where
     S: PlanningSolution,
     E: MultiRuinEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     probe: P,
     rng: SmallRng,

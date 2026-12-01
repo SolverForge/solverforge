@@ -16,7 +16,7 @@ use solverforge_scoring::Director;
 use crate::builder::context::list_access::ListAccess;
 use crate::heuristic::selector::decorator::VecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveCursor, MoveStreamContext,
+    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::seed::scoped_seed;
@@ -101,6 +101,15 @@ where
                 )
             })
             .collect::<Vec<_>>();
+        let mut slot_cursors = slot_cursors;
+        for (cursor, positions) in slot_cursors
+            .iter_mut()
+            .zip(stream_state.slot_positions_mut(self.plan.slots.len()))
+        {
+            if let Some(store) = cursor.store_mut() {
+                *store = CandidateStore::with_position_pool(std::mem::take(positions));
+            }
+        }
         let slot_count = slot_cursors.len();
         let selection_order = match context.selection_order() {
             SelectionOrder::Random | SelectionOrder::Shuffled => {
@@ -116,7 +125,8 @@ where
                 selection_order,
                 context,
                 vec![1; slot_count],
-            ),
+            )
+            .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
         }
     }
 }
@@ -126,6 +136,11 @@ where
 /// interior mutability on the selector definition.
 pub(crate) struct RuntimeListNeighborhoodStreamState {
     ruin_rngs: Vec<SmallRng>,
+    /// Each slot kernel's candidate-ID table, handed back when the step's
+    /// cursor closes so the next step's kernel does not regrow it.
+    slot_positions: Vec<Vec<Option<usize>>>,
+    /// The slot union's discovered-candidate table, likewise.
+    discovered: Vec<(usize, CandidateId)>,
 }
 
 impl RuntimeListNeighborhoodStreamState {
@@ -155,7 +170,55 @@ impl RuntimeListNeighborhoodStreamState {
                 .collect(),
             _ => Vec::new(),
         };
-        Self { ruin_rngs }
+        Self {
+            ruin_rngs,
+            slot_positions: plan.slots.iter().map(|_| Vec::new()).collect(),
+            discovered: Vec::new(),
+        }
+    }
+
+    fn slot_positions_mut(&mut self, expected_slots: usize) -> &mut [Vec<Option<usize>>] {
+        assert_eq!(
+            self.slot_positions.len(),
+            expected_slots,
+            "list stream state must belong to its frozen leaf"
+        );
+        &mut self.slot_positions
+    }
+
+    /// Capacity of the slot tables (summed) and of the union table held for
+    /// the next open.
+    #[cfg(test)]
+    pub(crate) fn pool_capacities(&self) -> (usize, usize) {
+        (
+            self.slot_positions.iter().map(Vec::capacity).sum(),
+            self.discovered.capacity(),
+        )
+    }
+
+    /// Takes the slot kernels' candidate-ID tables back from a closing
+    /// cursor.
+    pub(crate) fn reclaim<S, V, DM, IDM>(
+        &mut self,
+        cursor: &mut RuntimeListNeighborhoodCursor<'_, S, V, DM, IDM>,
+    ) where
+        S: PlanningSolution + Clone + Send + Sync + 'static,
+        S::Score: Score,
+        V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+        DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+        IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    {
+        self.discovered = cursor.inner.take_discovered_pool();
+        for (slot, positions) in cursor
+            .inner
+            .child_cursors_mut()
+            .iter_mut()
+            .zip(self.slot_positions.iter_mut())
+        {
+            if let Some(store) = slot.store_mut() {
+                *positions = store.take_position_pool();
+            }
+        }
     }
 
     fn ruin_rngs_mut(&mut self, expected_slots: usize) -> &mut [SmallRng] {

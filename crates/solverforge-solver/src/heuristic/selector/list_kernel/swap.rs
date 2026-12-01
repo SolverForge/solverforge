@@ -42,7 +42,7 @@ where
     S: PlanningSolution,
     E: SwapEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     entities: Vec<usize>,
     route_lens: Vec<usize>,

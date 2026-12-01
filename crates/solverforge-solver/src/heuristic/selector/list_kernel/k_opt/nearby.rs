@@ -18,7 +18,7 @@ where
     E: KOptEmitter<S>,
     P: KOptDistanceProbe<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     distance: P,
     entity_lens: Vec<(usize, usize)>,

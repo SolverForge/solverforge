@@ -24,7 +24,7 @@ where
     S: PlanningSolution,
     E: PrecedenceEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     blocks: Vec<CriticalBlock>,
     route_graph: PrecedenceRouteGraph,
     context: MoveStreamContext,

@@ -22,7 +22,7 @@ where
     E: SwapEmitter<S>,
     P: NearbySwapProbe<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     probe: P,
     entities: Vec<usize>,

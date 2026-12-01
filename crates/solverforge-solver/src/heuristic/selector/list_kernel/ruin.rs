@@ -91,7 +91,7 @@ where
     S: PlanningSolution,
     E: RuinEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     rng: SmallRng,
     source_pool: RuinSourcePool,

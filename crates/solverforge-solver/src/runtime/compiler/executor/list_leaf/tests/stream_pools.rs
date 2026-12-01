@@ -1,0 +1,67 @@
+//! A list leaf's stream state keeps its kernels' candidate tables across
+//! steps.
+
+use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+
+use super::super::super::super::graph::ListLeafKind;
+use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
+use super::support::{config, director, initial_plan, static_slot_for};
+
+#[test]
+fn closing_a_step_hands_the_candidate_tables_to_the_next() {
+    let selector = RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Change,
+            &config(ListLeafKind::Change),
+            vec![static_slot_for(ListLeafKind::Change)],
+            Some(7),
+        )
+        .expect("test list plan compiles"),
+    );
+    let score_director = director(initial_plan());
+    let mut stream_state = selector.new_stream_state();
+
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut stream_state,
+        &score_director,
+        MoveStreamContext::default(),
+    );
+    let mut first = 0;
+    while cursor
+        .next_candidate(score_director.working_solution())
+        .is_some()
+    {
+        first += 1;
+    }
+    assert!(first > 0, "list change emits candidates");
+    stream_state.reclaim(&mut cursor);
+    drop(cursor);
+    let (slot_capacity, discovered_capacity) = stream_state.pool_capacities();
+    assert!(
+        slot_capacity >= first,
+        "slot table kept {slot_capacity} of {first}"
+    );
+    assert!(
+        discovered_capacity >= first,
+        "union table kept {discovered_capacity} of {first}"
+    );
+
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut stream_state,
+        &score_director,
+        MoveStreamContext::default(),
+    );
+    assert_eq!(
+        stream_state.pool_capacities(),
+        (0, 0),
+        "an open cursor holds the tables"
+    );
+    let mut second = 0;
+    while cursor
+        .next_candidate(score_director.working_solution())
+        .is_some()
+    {
+        second += 1;
+    }
+    assert_eq!(second, first, "a reused table yields the same stream");
+}

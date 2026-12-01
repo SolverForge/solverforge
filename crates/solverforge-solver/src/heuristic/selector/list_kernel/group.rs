@@ -156,7 +156,7 @@ where
     S: PlanningSolution,
     E: GroupChangeEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     groups: Vec<GroupSnapshot>,
     entity_lens: Vec<usize>,
@@ -266,7 +266,7 @@ where
     S: PlanningSolution,
     E: GroupSwapEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     groups: Vec<GroupSnapshot>,
     owners: Vec<Option<usize>>,

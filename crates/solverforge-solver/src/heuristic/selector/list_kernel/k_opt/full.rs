@@ -19,7 +19,7 @@ where
     S: PlanningSolution,
     E: KOptEmitter<S>,
 {
-    store: CandidateStore<S, E::Move>,
+    pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
     entity_lens: Vec<(usize, usize)>,
     entity_offset: usize,

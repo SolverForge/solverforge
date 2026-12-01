@@ -512,6 +512,7 @@ dependencies = [
 name = "solverforge-scoring"
 version = "0.31.5"
 dependencies = [
+ "smallvec",
  "solverforge-core",
 ]
 

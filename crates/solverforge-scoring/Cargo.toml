@@ -12,6 +12,7 @@ description = "Incremental constraint scoring for SolverForge"
 
 [dependencies]
 solverforge-core = { version = "=0.31.5", path = "../solverforge-core" }
+smallvec.workspace = true
 
 [lints.rust]
 unreachable_pub = "warn"

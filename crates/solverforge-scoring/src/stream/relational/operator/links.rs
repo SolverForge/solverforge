@@ -1,4 +1,10 @@
+use smallvec::SmallVec;
+
 use crate::stream::relational::{HandleMap, RowHandle};
+
+/// One input row's output links. Most rows link to one or two outputs, which
+/// live inline, so a row's first links allocate nothing.
+pub(super) type LinkBucket<T> = SmallVec<[T; 2]>;
 
 /// Output links of each input row, kept in place across notifications.
 ///
@@ -8,7 +14,7 @@ use crate::stream::relational::{HandleMap, RowHandle};
 /// takes the bucket over, so steady-state notification allocates nothing and
 /// holds no memory beyond one bucket per slot.
 pub(super) struct Links<T> {
-    buckets: HandleMap<Vec<T>>,
+    buckets: HandleMap<LinkBucket<T>>,
 }
 
 impl<T> Links<T> {
@@ -22,27 +28,28 @@ impl<T> Links<T> {
         self.buckets.clear();
     }
 
-    pub(super) fn get(&self, input: RowHandle) -> Option<&Vec<T>> {
+    pub(super) fn get(&self, input: RowHandle) -> Option<&LinkBucket<T>> {
         self.buckets.get(input)
     }
 
     /// The bucket of `input`, taking over the bucket a stale handle of the
     /// same slot left behind.
     #[inline]
-    pub(super) fn bucket(&mut self, input: RowHandle) -> &mut Vec<T> {
-        self.buckets.get_or_reuse(input, Vec::new, Vec::clear)
+    pub(super) fn bucket(&mut self, input: RowHandle) -> &mut LinkBucket<T> {
+        self.buckets
+            .get_or_reuse(input, SmallVec::new, SmallVec::clear)
     }
 
     /// Detaches the links of `input`, leaving its slot empty until
     /// [`Links::restore`] hands the bucket back.
     #[inline]
-    pub(super) fn take(&mut self, input: RowHandle) -> Option<Vec<T>> {
+    pub(super) fn take(&mut self, input: RowHandle) -> Option<LinkBucket<T>> {
         self.buckets.get_mut(input).map(std::mem::take)
     }
 
     /// Puts a detached bucket back into the slot of `input`, emptied.
     #[inline]
-    pub(super) fn restore(&mut self, input: RowHandle, mut bucket: Vec<T>) {
+    pub(super) fn restore(&mut self, input: RowHandle, mut bucket: LinkBucket<T>) {
         bucket.clear();
         if let Some(slot) = self.buckets.get_mut(input) {
             *slot = bucket;

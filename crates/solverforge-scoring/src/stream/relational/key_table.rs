@@ -29,12 +29,21 @@ struct Slot<K, V> {
     next: u32,
 }
 
+/// A live slot, or a vacated one linking to the next vacated slot.
+#[derive(Clone)]
+enum Entry<K, V> {
+    Live(Slot<K, V>),
+    Vacant(u32),
+}
+
 #[derive(Clone)]
 pub(crate) struct KeyTable<K, V> {
-    slots: Vec<Option<Slot<K, V>>>,
+    slots: Vec<Entry<K, V>>,
     /// First slot of each hash chain.
     heads: FastMap<u64, u32>,
-    free: Vec<u32>,
+    /// First vacated slot, threaded through the vacated entries, or `END`.
+    free: u32,
+    live: usize,
 }
 
 impl<K, V> KeyTable<K, V> {
@@ -42,22 +51,40 @@ impl<K, V> KeyTable<K, V> {
         Self {
             slots: Vec::new(),
             heads: FastMap::default(),
-            free: Vec::new(),
+            free: END,
+            live: 0,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.heads.clear();
-        self.free.clear();
+        self.free = END;
+        self.live = 0;
+    }
+
+    #[inline]
+    fn slot(&self, id: u32) -> &Slot<K, V> {
+        match &self.slots[id as usize] {
+            Entry::Live(slot) => slot,
+            Entry::Vacant(_) => panic!("live key slot"),
+        }
+    }
+
+    #[inline]
+    fn slot_mut(&mut self, id: u32) -> &mut Slot<K, V> {
+        match &mut self.slots[id as usize] {
+            Entry::Live(slot) => slot,
+            Entry::Vacant(_) => panic!("live key slot"),
+        }
     }
 
     /// Every stored key with its value, in slot order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.slots
-            .iter()
-            .flatten()
-            .map(|slot| (&slot.key, &slot.value))
+        self.slots.iter().filter_map(|entry| match entry {
+            Entry::Live(slot) => Some((&slot.key, &slot.value)),
+            Entry::Vacant(_) => None,
+        })
     }
 
     /// Every value whose key hashes to `hash`.
@@ -67,7 +94,7 @@ impl<K, V> KeyTable<K, V> {
             if next == END {
                 return None;
             }
-            let slot = self.slots[next as usize].as_ref().expect("live key slot");
+            let slot = self.slot(next);
             next = slot.next;
             Some(&slot.value)
         })
@@ -75,7 +102,7 @@ impl<K, V> KeyTable<K, V> {
 
     /// The number of stored keys.
     pub(crate) fn len(&self) -> usize {
-        self.slots.len() - self.free.len()
+        self.live
     }
 }
 
@@ -89,11 +116,6 @@ impl<K: Eq + Hash, V> KeyTable<K, V> {
     #[inline]
     fn hash(key: &K) -> u64 {
         hash_key(key)
-    }
-
-    #[inline]
-    fn slot(&self, id: u32) -> &Slot<K, V> {
-        self.slots[id as usize].as_ref().expect("live key slot")
     }
 
     /// The id of `key`'s slot, if the table holds it.
@@ -132,16 +154,20 @@ impl<K: Eq + Hash, V> KeyTable<K, V> {
             hash,
             next: head.unwrap_or(END),
         };
-        let id = match self.free.pop() {
-            Some(id) => {
-                self.slots[id as usize] = Some(slot);
-                id
-            }
-            None => {
-                self.slots.push(Some(slot));
-                (self.slots.len() - 1) as u32
-            }
+        let id = if self.free == END {
+            self.slots.push(Entry::Live(slot));
+            (self.slots.len() - 1) as u32
+        } else {
+            let id = self.free;
+            let Entry::Vacant(next_free) =
+                std::mem::replace(&mut self.slots[id as usize], Entry::Live(slot))
+            else {
+                unreachable!("free list holds vacated slots")
+            };
+            self.free = next_free;
+            id
         };
+        self.live += 1;
         self.heads.insert(hash, id);
         id
     }
@@ -158,15 +184,18 @@ impl<K: Eq + Hash, V> KeyTable<K, V> {
 
     #[inline]
     pub(crate) fn get_mut(&mut self, id: u32) -> &mut V {
-        &mut self.slots[id as usize]
-            .as_mut()
-            .expect("live key slot")
-            .value
+        &mut self.slot_mut(id).value
     }
 
     /// Vacates `id`'s slot, dropping its key and returning its value.
     pub(crate) fn remove(&mut self, id: u32) -> V {
-        let slot = self.slots[id as usize].take().expect("live key slot");
+        let Entry::Live(slot) =
+            std::mem::replace(&mut self.slots[id as usize], Entry::Vacant(self.free))
+        else {
+            panic!("live key slot")
+        };
+        self.free = id;
+        self.live -= 1;
         let head = self.heads.get_mut(&slot.hash).expect("key hash chain");
         if *head == id {
             if slot.next == END {
@@ -177,9 +206,7 @@ impl<K: Eq + Hash, V> KeyTable<K, V> {
         } else {
             let mut previous = *head;
             loop {
-                let link = self.slots[previous as usize]
-                    .as_mut()
-                    .expect("live key slot");
+                let link = self.slot_mut(previous);
                 if link.next == id {
                     link.next = slot.next;
                     break;
@@ -187,7 +214,6 @@ impl<K: Eq + Hash, V> KeyTable<K, V> {
                 previous = link.next;
             }
         }
-        self.free.push(id);
         slot.value
     }
 }

@@ -139,12 +139,13 @@ fixed fleet.
 After list construction, a slot with route hooks and a non-empty route runs
 `ListKOpt` (`route_hooks_declared_and_route_non_empty`).
 
-Required assignment rows are placed one move at a time by the required cursor,
-which tries a direct assignment and then bounded augmenting rematches. Keeping an
-optional assignment unassigned completes that decision without ending the
-optional pass. Completed optional roots are skipped before candidate-domain
-reads or move generation, so the candidate budget stays available for later
-rows.
+Required assignment rows are placed one move at a time by the required cursor
+in two passes over the rows, scarcest first: a direct pass gives each row its
+first free value, then an augmenting pass places the rows left over with
+bounded augmenting rematches. Keeping an optional assignment unassigned
+completes that decision without ending the optional pass. Completed optional
+roots are skipped before candidate-domain reads or move generation, so the
+candidate budget stays available for later rows.
 
 Construction and local search share a time-limited budget. Required work is
 not capped: every list element, required assignment and non-optional scalar

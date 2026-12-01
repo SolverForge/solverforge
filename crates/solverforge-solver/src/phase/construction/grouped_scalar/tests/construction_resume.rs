@@ -2,8 +2,9 @@
 
 The placement cursor keeps its assignment state and row order from one
 placement to the next, so a construction reads each row's domain a bounded
-number of times instead of once per placement, and a required row takes a
-free value before any value that needs an augmenting rematch. */
+number of times instead of once per placement. Required rows take free
+values in a direct pass, with the value degrees that pass started with,
+before an augmenting pass rematches rows for the rest. */
 
 use std::cell::Cell;
 
@@ -79,4 +80,23 @@ fn required_rows_take_a_free_value_before_a_rematch() {
         },
     );
     assert_eq!(solved.assignments, vec![Some(0), Some(1)]);
+}
+
+#[test]
+fn direct_pass_orders_values_by_the_degrees_it_started_with() {
+    let group = assignment_group(&descriptor(), ScalarGroupLimits::new());
+    let solved = construct(
+        group,
+        AssignmentPlan {
+            score: None,
+            // Values 0 and 1 are listed once, value 2 three times and values
+            // 3 and 4 twice. Rows 0 and 1 take their scarcer value, so row 2
+            // ranks value 3 (two rows) before value 2 (three rows) and row 3
+            // then takes value 4. Recounting value 2 once rows 0 and 1 hold
+            // values would hand row 2 value 2 and row 3 value 3.
+            assignments: vec![None; 4],
+            candidates: vec![vec![0, 2], vec![1, 2], vec![2, 3], vec![3, 4]],
+        },
+    );
+    assert_eq!(solved.assignments, vec![Some(0), Some(1), Some(3), Some(4)]);
 }

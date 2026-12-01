@@ -6,7 +6,7 @@ use super::assignment_candidate::{
 use super::assignment_path::{
     assignment_move_for_entity_value, move_from_edits, AssignmentRequest,
 };
-use super::assignment_scarcity::sort_values_by_required_scarcity;
+use super::assignment_scarcity::{required_value_degrees, sort_values_by_required_scarcity};
 use super::assignment_state::{CapacityConflict, ScalarAssignmentState};
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
@@ -21,9 +21,14 @@ pub(super) struct EntityValueCursor {
     pub(super) value_degrees: FastMap<usize, usize>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) kind: AssignmentMoveKind,
-    /* Required rows try every value directly (search depth 0) before any
-    value with augmenting rematches, so a row with a free value never pays
-    for a rematch search. False during the direct pass. */
+    /* Required rows are placed in two passes over the scarcity order. The
+    direct pass gives each row its first value that is free (search depth
+    0), with the value degrees of every row the pass started with; the
+    augmenting pass then places the rows left over with rematches, its
+    degrees counting only the rows that still need a value. A row with a
+    free value never pays for a rematch search, and one row's rematch never
+    takes the value a later row would have had free. False during the direct
+    pass. */
     pub(super) augmenting: bool,
 }
 
@@ -41,7 +46,13 @@ impl EntityValueCursor {
         ShouldStop: FnMut() -> bool,
     {
         let intent = self.kind.intent();
-        while self.entity_pos < self.entities.len() {
+        loop {
+            if self.entity_pos == self.entities.len() {
+                if !self.begin_augmenting_pass(group, solution, state, should_stop)? {
+                    return None;
+                }
+                continue;
+            }
             if should_stop() {
                 return None;
             }
@@ -52,7 +63,6 @@ impl EntityValueCursor {
                 self.entity_pos += 1;
                 self.values.clear();
                 self.value_pos = 0;
-                self.augmenting = false;
                 continue;
             }
             if self.values.is_empty() {
@@ -102,20 +112,52 @@ impl EntityValueCursor {
                     return Some(mov);
                 }
             }
-            if self.kind == AssignmentMoveKind::Required
-                && !self.augmenting
-                && self.options.max_depth > 0
-            {
-                self.augmenting = true;
-                self.value_pos = 0;
-                continue;
-            }
             self.entity_pos += 1;
             self.values.clear();
             self.value_pos = 0;
-            self.augmenting = false;
         }
-        None
+    }
+
+    /* Ends the direct pass of a required cursor: generation restarts at the
+    first row with rematches allowed, and the value degrees are recounted
+    over the rows still unassigned. `Some(false)` when there is no
+    augmenting pass to run, `None` when stopped while recounting. */
+    fn begin_augmenting_pass<S, ShouldStop>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        state: &ScalarAssignmentState,
+        should_stop: &mut ShouldStop,
+    ) -> Option<bool>
+    where
+        S: PlanningSolution,
+        ShouldStop: FnMut() -> bool,
+    {
+        if self.kind != AssignmentMoveKind::Required
+            || self.augmenting
+            || self.options.max_depth == 0
+        {
+            return Some(false);
+        }
+        self.entities
+            .retain(|entity_index| state.current_value(*entity_index).is_none());
+        if self.entities.is_empty() {
+            return Some(false);
+        }
+        if self.options.required_scarcity_ordering {
+            self.value_degrees = required_value_degrees(
+                group,
+                solution,
+                &self.entities,
+                self.options.value_candidate_limit,
+                should_stop,
+            )?;
+        }
+        self.augmenting = true;
+        self.entity_pos = 0;
+        self.values.clear();
+        self.value_pos = 0;
+        Some(true)
     }
 
     fn request_depth(&self) -> usize {
@@ -135,11 +177,11 @@ impl EntityValueCursor {
         }
         self.values.clear();
         self.value_pos = 0;
-        self.augmenting = false;
     }
 
-    /* Drops a newly assigned required row from the value degrees, so the
-    degrees keep counting only the rows that still need a value. */
+    /* Drops a required row the augmenting pass assigned from the value
+    degrees, so they keep counting only the rows that still need a value.
+    The direct pass keeps the degrees it started with. */
     pub(super) fn retire_required_row<S>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -147,7 +189,7 @@ impl EntityValueCursor {
         entity_index: usize,
         values: &mut Vec<usize>,
     ) {
-        if self.value_degrees.is_empty() {
+        if !self.augmenting || self.value_degrees.is_empty() {
             return;
         }
         group.candidate_values_into(

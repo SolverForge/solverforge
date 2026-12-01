@@ -11,7 +11,6 @@ where
         if let Some(row) = self.rows.retract(h) {
             match row.value {
                 OutputValue::Real(id) => {
-                    self.real_outputs.remove(&id);
                     if let Some(moved) =
                         self.left_outputs
                             .remove_link(id.left(), h, row.left_position)
@@ -47,17 +46,13 @@ where
 
     pub(super) fn emit_real(
         rows: &mut DenseRowStore<Output<T>>,
-        outputs: &mut FastMap<JoinedIdentity, RowHandle>,
         left_outputs: &mut Links<RowHandle>,
         right_outputs: &mut Links<RowHandle>,
         left: RowHandle,
         right: RowHandle,
         inserted: &mut Vec<RowHandle>,
-    ) -> Option<RowHandle> {
+    ) {
         let id = JoinedIdentity::new(left, right, 0);
-        if outputs.contains_key(&id) {
-            return None;
-        }
         let left_bucket = left_outputs.bucket(left);
         let right_bucket = right_outputs.bucket(right);
         let h = rows.insert(Output {
@@ -65,11 +60,9 @@ where
             left_position: left_bucket.len(),
             right_position: right_bucket.len(),
         });
-        outputs.insert(id, h);
         left_bucket.push(h);
         right_bucket.push(h);
         inserted.push(h);
-        Some(h)
     }
 
     pub(super) fn emit_default(

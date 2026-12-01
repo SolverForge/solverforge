@@ -206,3 +206,78 @@ fn complemented_rows_remain_joinable_through_repeated_target_descriptor_churn() 
         );
     }
 }
+
+struct Keys {
+    keys: Vec<u32>,
+}
+fn keys(m: &Keys) -> &[u32] {
+    &m.keys
+}
+fn own_key(row: &Leaf<'_, u32>) -> u32 {
+    *row.entity
+}
+fn keys_group_key<O: Operator<Keys>>(
+    row: &GroupView<'_, Keys, O, u32, CountAccumulator, (), usize>,
+) -> u32 {
+    *row.key
+}
+fn keys_default(_: &Keys, _: &Leaf<'_, u32>) -> Payload {
+    Payload(-1000)
+}
+fn keys_weight<O: Operator<Keys>>(
+    _: &Keys,
+    row: &ComplementView<
+        '_,
+        Leaf<'_, u32>,
+        GroupView<'_, Keys, O, u32, CountAccumulator, (), usize>,
+        Payload,
+    >,
+) -> SoftScore {
+    match row {
+        ComplementView::Real(pair) => pair
+            .right
+            .with_result(|r| SoftScore::of(*r as i64 * 7 + *pair.left.entity as i64)),
+        ComplementView::Default(projected) => SoftScore::of(projected.value.0),
+    }
+}
+
+#[test]
+fn one_change_inserting_a_target_and_its_result_emits_the_pair_once() {
+    let rows = || {
+        CollectionNode::new(
+            source(keys as fn(&Keys) -> &[u32], ChangeSource::Descriptor(0)),
+            0,
+        )
+    };
+    let group = GroupNode::new(rows(), own_key, count());
+    let tree = ComplementNode::new(
+        rows(),
+        group,
+        equal_bi(own_key, keys_group_key),
+        keys_default,
+    );
+    let mut c = OperatorTerminal::new(
+        ConstraintRef::new("test", "self_complement"),
+        ImpactType::Reward,
+        tree,
+        keys_weight,
+        false,
+    );
+    let mut m = Keys {
+        keys: vec![1, 1, 2, 3, 3, 3],
+    };
+    let mut score = c.initialize(&m);
+    assert_eq!(score, c.evaluate(&m));
+    let mut state = 0x2545_f491_u32;
+    for _ in 0..200 {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let index = (state % 6) as usize;
+        score = score + c.on_retract(&m, index, 0);
+        m.keys[index] = (state >> 8) % 4;
+        score = score + c.on_insert(&m, index, 0);
+        assert_eq!(score, c.evaluate(&m));
+        assert_eq!(c.get_matches(&m).len(), c.match_count(&m));
+    }
+}

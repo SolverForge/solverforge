@@ -1,7 +1,6 @@
 use super::links::Links;
 use super::{ComplementView, GroupedOperator, Operator, Pair, PairDelta, ProjectView};
 use crate::stream::joiner::plan::{CompileCondition, ExecutablePlan, IndexedPlan};
-use crate::stream::relational::hash::FastMap;
 use crate::stream::relational::keyed_plan::{KeyOf, RightKeyOf};
 use crate::stream::relational::{DenseRowStore, HandleMap, JoinedIdentity, RowHandle};
 use std::marker::PhantomData;
@@ -47,7 +46,11 @@ pub struct ComplementNode<
     indexes: P::Indexes,
     default: F,
     rows: DenseRowStore<Output<T>>,
-    real_outputs: FastMap<JoinedIdentity, RowHandle>,
+    /// The change that inserted each live target. A result row inserted by
+    /// the same change skips those targets: their own probe already paired
+    /// them with every indexed result, this one included.
+    target_changes: HandleMap<u64>,
+    change: u64,
     default_outputs: HandleMap<RowHandle>,
     left_outputs: Links<RowHandle>,
     right_outputs: Links<RowHandle>,
@@ -81,7 +84,8 @@ where
             indexes,
             default,
             rows: DenseRowStore::new(),
-            real_outputs: FastMap::default(),
+            target_changes: HandleMap::new(),
+            change: 0,
             default_outputs: HandleMap::new(),
             left_outputs: Links::new(),
             right_outputs: Links::new(),
@@ -151,6 +155,7 @@ where
         } = delta;
         for handle in left.iter().copied() {
             self.plan.remove_left(&mut self.indexes, handle);
+            self.target_changes.remove(handle);
             if let Some(mut outputs) = self.left_outputs.take(handle) {
                 for h in outputs.drain(..) {
                     if self.rows.get(h).is_some() {
@@ -181,9 +186,12 @@ where
                 self.right_outputs.restore(handle, outputs);
             }
         }
+        self.change += 1;
+        let change = self.change;
         for handle in left_inserted.iter().copied() {
             if let Some(row) = self.targets.resolve(solution, handle) {
                 self.plan.insert_left(&mut self.indexes, handle, &row);
+                self.target_changes.insert(handle, change);
             }
         }
         for handle in right_inserted.iter().copied() {
@@ -194,21 +202,16 @@ where
         for handle in left_inserted.iter().copied() {
             // New target: emit its matching real rows, or its default.
             let candidates = self.target_candidates(&handle, solution);
-            let mut emitted = false;
+            let emitted = !candidates.is_empty();
             for right in candidates {
-                if Self::emit_real(
+                Self::emit_real(
                     &mut self.rows,
-                    &mut self.real_outputs,
                     &mut self.left_outputs,
                     &mut self.right_outputs,
                     handle,
                     right,
                     inserted,
-                )
-                .is_some()
-                {
-                    emitted = true;
-                }
+                );
             }
             if !emitted {
                 self.emit_default(solution, handle, inserted);
@@ -225,9 +228,11 @@ where
                 .iter()
                 .copied()
                 .filter(|&left| {
-                    self.targets
-                        .resolve(solution, left)
-                        .is_some_and(|lrow| self.plan.candidate_matches(&lrow, &row))
+                    self.target_changes.get(left) != Some(&change)
+                        && self
+                            .targets
+                            .resolve(solution, left)
+                            .is_some_and(|lrow| self.plan.candidate_matches(&lrow, &row))
                 })
                 .collect();
             for left in matches {
@@ -238,7 +243,6 @@ where
                 }
                 Self::emit_real(
                     &mut self.rows,
-                    &mut self.real_outputs,
                     &mut self.left_outputs,
                     &mut self.right_outputs,
                     left,
@@ -351,7 +355,8 @@ where
         self.results.clear();
         self.indexes = self.plan.new_indexes();
         self.rows.clear();
-        self.real_outputs.clear();
+        self.target_changes.clear();
+        self.change = 0;
         self.default_outputs.clear();
         self.left_outputs.clear();
         self.right_outputs.clear();
@@ -373,21 +378,16 @@ where
         for handle in self.targets.handles() {
             let candidates = self.target_candidates(&handle, solution);
             let mut inserted = Vec::new();
-            let mut emitted = false;
+            let emitted = !candidates.is_empty();
             for right in candidates {
-                if Self::emit_real(
+                Self::emit_real(
                     &mut self.rows,
-                    &mut self.real_outputs,
                     &mut self.left_outputs,
                     &mut self.right_outputs,
                     handle,
                     right,
                     &mut inserted,
-                )
-                .is_some()
-                {
-                    emitted = true;
-                }
+                );
             }
             if !emitted {
                 self.emit_default(solution, handle, &mut inserted);

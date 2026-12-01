@@ -1,6 +1,6 @@
 //! Indexed mutable cursor arena over one immutable declaration arena.
 
-use super::cartesian::SelectorCompositionCartesianCursor;
+use super::cartesian::{CartesianSizes, SelectorCompositionCartesianCursor};
 use super::{
     ComposedFlat, CompositionNodeId, SelectorComposition, SelectorCompositionNode,
     SequentialMoveCarrier, StatefulComposedFlat,
@@ -20,6 +20,10 @@ use union::SelectorCompositionUnionCursor;
 /// duplicate state graph; their edges remain in the immutable declaration.
 pub(super) struct SelectorCompositionStreamState<FlatState> {
     pub(super) leaves: Vec<Option<FlatState>>,
+    /// Per cartesian node, the row and pair counts its last cursor reached,
+    /// so the next step's cursor allocates its row and pair lists once at
+    /// that size instead of regrowing them pull by pull.
+    pub(super) cartesian_sizes: Vec<CartesianSizes>,
 }
 
 pub(super) fn new_stream_state<S, Flat, FlatState>(
@@ -39,6 +43,7 @@ where
                 _ => None,
             })
             .collect(),
+        cartesian_sizes: vec![CartesianSizes::default(); selector.nodes.len()],
     }
 }
 
@@ -115,6 +120,11 @@ where
             }
         }
         drop(this.flats);
+        for (id, node) in this.nodes.iter().enumerate() {
+            if let Some(CursorNode::Cartesian(cursor)) = node {
+                this.stream_state.cartesian_sizes[id] = cursor.sizes();
+            }
+        }
         drop(this.nodes);
         this.stream_state
     }
@@ -193,7 +203,11 @@ where
                 self.validate_cursor(right, director);
                 self.open_node(left, resources, director, context);
                 CursorNode::Cartesian(SelectorCompositionCartesianCursor::new(
-                    require, left, right, context,
+                    require,
+                    left,
+                    right,
+                    context,
+                    self.stream_state.cartesian_sizes[id.index()],
                 ))
             }
         };
@@ -218,6 +232,7 @@ where
                 }
             }
             CursorNode::Cartesian(cursor) => {
+                self.stream_state.cartesian_sizes[id.index()] = cursor.sizes();
                 self.close_node(cursor.left());
                 self.close_node(cursor.right());
             }

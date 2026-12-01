@@ -38,6 +38,13 @@ struct CartesianPair {
     tabu_signature: MoveTabuSignature,
 }
 
+/// How many rows and pairs a cartesian cursor held when it closed.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CartesianSizes {
+    rows: usize,
+    pairs: usize,
+}
+
 /// Cartesian payloads own selected child carriers; graph edges are stable IDs.
 /// Right cursors open only after left preview application, using the same arena.
 pub(super) struct SelectorCompositionCartesianCursor<S, M>
@@ -64,15 +71,23 @@ where
         left: CompositionNodeId,
         right: CompositionNodeId,
         context: MoveStreamContext,
+        sizes: CartesianSizes,
     ) -> Self {
         Self {
             require_hard_improvement,
             left,
             right,
-            rows: Vec::new(),
+            rows: Vec::with_capacity(sizes.rows),
             active_row: None,
-            pairs: Vec::new(),
+            pairs: Vec::with_capacity(sizes.pairs),
             context,
+        }
+    }
+
+    pub(super) fn sizes(&self) -> CartesianSizes {
+        CartesianSizes {
+            rows: self.rows.len(),
+            pairs: self.pairs.len(),
         }
     }
     pub(super) fn left(&self) -> CompositionNodeId {

@@ -310,3 +310,28 @@ fn compound_scalar_rejects_noop_and_illegal_edits() {
     let illegal = CompoundScalarMove::new("illegal", vec![illegal_edit]);
     assert!(!illegal.is_doable(&director));
 }
+
+#[test]
+fn compound_move_lists_each_edited_entity_once_in_order() {
+    let single = CompoundScalarMove::new(
+        "test",
+        vec![
+            compound_edit(0, 4, 0, "left", Some(3), get_left, set_left),
+            compound_edit(0, 4, 1, "right", Some(3), get_right, set_right),
+        ],
+    );
+    assert_eq!(single.entity_indices(), &[4]);
+
+    let several = CompoundScalarMove::new(
+        "test",
+        vec![
+            compound_edit(0, 2, 0, "left", Some(3), get_left, set_left),
+            compound_edit(0, 0, 0, "left", Some(3), get_left, set_left),
+            compound_edit(0, 2, 1, "right", Some(3), get_right, set_right),
+        ],
+    );
+    assert_eq!(several.entity_indices(), &[0, 2]);
+
+    let empty = CompoundScalarMove::<CompoundSolution>::new("test", Vec::new());
+    assert!(empty.entity_indices().is_empty());
+}

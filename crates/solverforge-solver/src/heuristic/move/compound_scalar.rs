@@ -160,6 +160,10 @@ pub(crate) struct CompoundScalarMove<S> {
     reason: &'static str,
     variable_label: &'static str,
     edits: Vec<CompoundScalarEdit<S>>,
+    /* The sorted, distinct entities of a move that edits more than one;
+    empty when every edit names the first edit's entity, which
+    `entity_indices` then lends from that edit, so a single-entity move
+    allocates no index list. */
     entity_indices: Vec<usize>,
     require_hard_improvement: bool,
     construction_value_order_key: Option<i64>,
@@ -175,12 +179,21 @@ impl<S> CompoundScalarMove<S> {
         variable_label: &'static str,
         edits: Vec<CompoundScalarEdit<S>>,
     ) -> Self {
-        let mut entity_indices = edits
-            .iter()
-            .map(|edit| edit.entity_index)
-            .collect::<Vec<_>>();
-        entity_indices.sort_unstable();
-        entity_indices.dedup();
+        let single_entity = edits.split_first().is_none_or(|(first, rest)| {
+            rest.iter()
+                .all(|edit| edit.entity_index == first.entity_index)
+        });
+        let entity_indices = if single_entity {
+            Vec::new()
+        } else {
+            let mut entity_indices = edits
+                .iter()
+                .map(|edit| edit.entity_index)
+                .collect::<Vec<_>>();
+            entity_indices.sort_unstable();
+            entity_indices.dedup();
+            entity_indices
+        };
         Self {
             reason,
             variable_label,
@@ -309,7 +322,12 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        &self.entity_indices
+        match self.edits.first() {
+            Some(first) if self.entity_indices.is_empty() => {
+                std::slice::from_ref(&first.entity_index)
+            }
+            _ => &self.entity_indices,
+        }
     }
 
     fn variable_name(&self) -> &str {

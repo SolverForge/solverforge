@@ -7,6 +7,17 @@ pub trait FilterPredicate<S, V>: Send + Sync {
     fn accepts(&self, solution: &S, row: &V) -> bool;
 }
 
+/// The row filter that accepts every row: an unfiltered join.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AcceptAll;
+
+impl<S, V> FilterPredicate<S, V> for AcceptAll {
+    #[inline(always)]
+    fn accepts(&self, _: &S, _: &V) -> bool {
+        true
+    }
+}
+
 impl<S, V, F> FilterPredicate<S, V> for F
 where
     F: Fn(&S, &V) -> bool + Send + Sync,

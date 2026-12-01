@@ -11,15 +11,12 @@ use std::borrow::Cow;
 use std::hash::Hash;
 use std::marker::PhantomData;
 
-use super::super::collection_extract::CollectionExtract;
 use super::super::filter::BiFilter;
 use super::super::joiner::plan::{CompileCondition, EqualityKind, ExecutablePlan, IndexedPlan};
 use super::super::joiner::Joiner;
 use super::super::relational::index::HashIndex;
-use super::super::relational::operator::{CollectionNode, JoinNode, Operator, Pair};
-use super::super::relational::{HandleMap, Leaf, RowHandle};
-use crate::api::analysis::EntityRef;
-use crate::stream::relational::operator::{ExplainOperator, RowOrigin};
+use super::super::relational::operator::{FilterPredicate, Pair};
+use super::super::relational::{Leaf, RowHandle};
 
 /// The predicate first-join plan: an explicit opposite-input scan.
 ///
@@ -180,259 +177,36 @@ where
     }
 }
 
-/// Borrowed (A, B) entity pair off a bi row view.
-pub(super) trait BiEntities<'a, A, B> {
-    fn entities(&self) -> (&'a A, &'a B);
-    fn indexes(&self) -> (usize, usize);
-}
-
-impl<'a, A, B> BiEntities<'a, A, B> for Pair<Leaf<'a, A>, Leaf<'a, B>> {
-    #[inline]
-    fn entities(&self) -> (&'a A, &'a B) {
-        (self.left.entity, self.right.entity)
-    }
-    #[inline]
-    fn indexes(&self) -> (usize, usize) {
-        (self.left.index, self.right.index)
-    }
-}
-
-/// Scored bi operator: the join tree plus the authored filter as one row producer.
-///
-/// The terminal's weight closure receives filtered rows only. Filters never run
-/// twice: stateless evaluation applies them here, and retained mutations publish
-/// post-filter deltas through the same predicate.
-pub struct BiScored<S, A, B, EA, EB, P, F>
-where
-    P: IndexedPlan,
-    JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>: Operator<S>,
-{
-    inner: JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>,
+/// The authored bi filter as a join's row filter: it runs when the join finds
+/// a pair, so a rejected pair is never retained, and evaluate, match_count,
+/// initialize, and mutations all honor it exactly once.
+pub struct BiRowFilter<F, A, B> {
     filter: F,
-    accepted: HandleMap<()>,
-    /// Child notification scratch, reused across events.
-    child_removed: Vec<RowHandle>,
-    child_inserted: Vec<RowHandle>,
     marker: PhantomData<fn() -> (A, B)>,
 }
 
-impl<S, A, B, EA, EB, P, F> BiScored<S, A, B, EA, EB, P, F>
-where
-    P: IndexedPlan,
-    JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>: Operator<S>,
-{
-    pub(super) fn new(
-        inner: JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>,
-        filter: F,
-    ) -> Self {
+impl<F, A, B> BiRowFilter<F, A, B> {
+    pub(super) fn new(filter: F) -> Self {
         Self {
-            inner,
             filter,
-            accepted: HandleMap::new(),
-            child_removed: Vec::new(),
-            child_inserted: Vec::new(),
             marker: PhantomData,
         }
     }
 }
 
-impl<S, A, B, EA, EB, P, F> Operator<S> for BiScored<S, A, B, EA, EB, P, F>
+impl<'x, S, A, B, F> FilterPredicate<S, Pair<Leaf<'x, A>, Leaf<'x, B>>> for BiRowFilter<F, A, B>
 where
-    S: Send + Sync + 'static,
-    A: Send + Sync + 'static,
-    B: Send + Sync + 'static,
-    P: IndexedPlan + 'static,
-    EA: CollectionExtract<S, Item = A>,
-    EB: CollectionExtract<S, Item = B>,
-    for<'a> P: ExecutablePlan<Leaf<'a, A>, Leaf<'a, B>>,
-    for<'a> JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>:
-        Operator<S, View<'a> = Pair<Leaf<'a, A>, Leaf<'a, B>>>,
-    F: BiFilter<S, A, B> + 'static,
-{
-    type View<'a> = Pair<Leaf<'a, A>, Leaf<'a, B>>;
-    type Evaluation =
-        <JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P> as Operator<S>>::Evaluation;
-
-    #[inline]
-    fn prepare_evaluation(&self, solution: &S) -> Self::Evaluation {
-        self.inner.prepare_evaluation(solution)
-    }
-
-    #[inline]
-    fn visit_evaluation<'a>(
-        &'a self,
-        solution: &'a S,
-        evaluation: &'a Self::Evaluation,
-        visitor: &mut impl FnMut(Self::View<'a>),
-    ) {
-        self.inner
-            .visit_evaluation(solution, evaluation, &mut |row| {
-                let (a, b) = row.entities();
-                let (ai, bi) = row.indexes();
-                if self.filter.test(solution, a, b, ai, bi) {
-                    visitor(row);
-                }
-            });
-    }
-
-    fn clear(&mut self) {
-        self.inner.clear();
-        self.accepted.clear();
-        self.child_removed.clear();
-        self.child_inserted.clear();
-    }
-
-    #[inline(always)]
-    fn initialize(&mut self, solution: &S) {
-        self.inner.initialize(solution);
-        self.accepted.clear();
-        self.child_removed.clear();
-        self.child_inserted.clear();
-        for handle in self.inner.handles() {
-            let row = self.inner.resolve(solution, handle).expect("live bi row");
-            if self.test(solution, row) {
-                self.accepted.insert(handle, ());
-            }
-        }
-    }
-
-    fn handles(&self) -> Vec<RowHandle> {
-        self.inner
-            .handles()
-            .into_iter()
-            .filter(|h| self.accepted.get(*h).is_some())
-            .collect()
-    }
-
-    fn resolve<'a>(&'a self, solution: &'a S, handle: RowHandle) -> Option<Self::View<'a>> {
-        self.accepted.get(handle)?;
-        self.inner.resolve(solution, handle)
-    }
-
-    fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
-        if self.accepted.get(handle).is_some() {
-            self.inner.visit_provenance(handle, visitor);
-        }
-    }
-
-    #[inline(always)]
-    fn retract(
-        &mut self,
-        solution: &S,
-        descriptor: usize,
-        index: usize,
-        removed: &mut Vec<RowHandle>,
-        _inserted: &mut Vec<RowHandle>,
-    ) {
-        removed.clear();
-        let inner_removed = std::mem::take(&mut self.child_removed);
-        let inner_inserted = std::mem::take(&mut self.child_inserted);
-        let mut inner_removed = inner_removed;
-        let mut inner_inserted = inner_inserted;
-        inner_removed.clear();
-        inner_inserted.clear();
-        self.inner.retract(
-            solution,
-            descriptor,
-            index,
-            &mut inner_removed,
-            &mut inner_inserted,
-        );
-        for h in inner_removed.drain(..) {
-            if self.accepted.remove(h).is_some() {
-                removed.push(h);
-            }
-        }
-        self.child_removed = inner_removed;
-        self.child_inserted = inner_inserted;
-    }
-
-    #[inline(always)]
-    fn insert(
-        &mut self,
-        solution: &S,
-        descriptor: usize,
-        index: usize,
-        _removed: &mut Vec<RowHandle>,
-        inserted: &mut Vec<RowHandle>,
-    ) {
-        let mut inner_removed = std::mem::take(&mut self.child_removed);
-        let mut inner_inserted = std::mem::take(&mut self.child_inserted);
-        inner_removed.clear();
-        inner_inserted.clear();
-        self.inner.insert(
-            solution,
-            descriptor,
-            index,
-            &mut inner_removed,
-            &mut inner_inserted,
-        );
-        for handle in inner_inserted.drain(..) {
-            let row = self
-                .inner
-                .resolve(solution, handle)
-                .expect("live scored row");
-            if self.test(solution, row) {
-                self.accepted.insert(handle, ());
-                inserted.push(handle);
-            }
-        }
-        self.child_removed = inner_removed;
-        self.child_inserted = inner_inserted;
-    }
-}
-
-impl<S, A, B, EA, EB, P, F> BiScored<S, A, B, EA, EB, P, F>
-where
-    S: Send + Sync + 'static,
-    A: Send + Sync + 'static,
-    B: Send + Sync + 'static,
-    P: IndexedPlan,
     F: BiFilter<S, A, B>,
-    JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>: Operator<S>,
 {
-    #[inline]
-    fn test<'a>(&self, solution: &S, row: Pair<Leaf<'a, A>, Leaf<'a, B>>) -> bool
-    where
-        A: 'a,
-        B: 'a,
-    {
-        let (a, b) = row.entities();
-        let (ai, bi) = row.indexes();
-        self.filter.test(solution, a, b, ai, bi)
-    }
-}
-
-impl<S, A, B, EA, EB, P, F> std::fmt::Debug for BiScored<S, A, B, EA, EB, P, F>
-where
-    P: IndexedPlan,
-    JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>: Operator<S>,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BiScored").finish()
-    }
-}
-
-impl<S, A, B, EA, EB, P, F> ExplainOperator<S> for BiScored<S, A, B, EA, EB, P, F>
-where
-    S: Send + Sync + 'static,
-    A: Send + Sync + 'static,
-    B: Send + Sync + 'static,
-    P: IndexedPlan + 'static,
-    EA: CollectionExtract<S, Item = A>,
-    EB: CollectionExtract<S, Item = B>,
-    for<'a> P: ExecutablePlan<Leaf<'a, A>, Leaf<'a, B>>,
-    for<'a> JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P>:
-        ExplainOperator<S, View<'a> = Pair<Leaf<'a, A>, Leaf<'a, B>>>,
-    F: BiFilter<S, A, B> + 'static,
-{
-    fn explain(
-        &self,
-        solution: &S,
-        row: &Self::View<'_>,
-        origin: RowOrigin<'_, Self::Evaluation>,
-        entities: &mut Vec<EntityRef>,
-    ) {
-        self.inner.explain(solution, row, origin, entities);
+    #[inline(always)]
+    fn accepts(&self, solution: &S, row: &Pair<Leaf<'x, A>, Leaf<'x, B>>) -> bool {
+        F::ACCEPTS_ALL
+            || self.filter.test(
+                solution,
+                row.left.entity,
+                row.right.entity,
+                row.left.index,
+                row.right.index,
+            )
     }
 }

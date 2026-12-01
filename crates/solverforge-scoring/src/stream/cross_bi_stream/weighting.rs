@@ -10,7 +10,7 @@ use super::super::relational::operator::{CollectionNode, JoinNode, Operator, Pai
 use super::super::relational::Leaf;
 use super::super::weighting_support::ConstraintWeight;
 use super::base::Bi;
-use super::scored::BiScored;
+use super::scored::BiRowFilter;
 use crate::constraint::relational::OperatorTerminal;
 
 impl<S, A, B, P, EA, EB, F, Sc> Bi<S, A, B, P, EA, EB, F, Sc>
@@ -128,7 +128,7 @@ where
         name: &str,
     ) -> OperatorTerminal<
         S,
-        BiScored<S, A, B, EA, EB, P::Plan, F>,
+        JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P::Plan, BiRowFilter<F, A, B>>,
         impl Fn(&S, &Pair<Leaf<'_, A>, Leaf<'_, B>>) -> Sc + Send + Sync,
         Sc,
     >
@@ -136,12 +136,12 @@ where
         for<'a> JoinNode<S, CollectionNode<S, EA>, CollectionNode<S, EB>, P::Plan>:
             Operator<S, View<'a> = Pair<Leaf<'a, A>, Leaf<'a, B>>>,
     {
-        let tree = JoinNode::new(
+        let scored = JoinNode::filtered(
             CollectionNode::new(self.extractor_a, 1),
             CollectionNode::new(self.extractor_b, 0),
             self.plan,
+            BiRowFilter::new(self.filter),
         );
-        let scored = BiScored::new(tree, self.filter);
         let weight = self.weight;
         let weight_fn = crate::stream::closures::pair_row_weight::<S, A, B, Sc, _>(weight);
         OperatorTerminal::new(

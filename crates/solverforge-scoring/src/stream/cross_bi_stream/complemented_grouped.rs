@@ -18,10 +18,15 @@ use crate::stream::relational::view_plan::{EntityKey, GroupKey, ViewEqualPlan};
 use crate::stream::relational::{Leaf, TupleCollector};
 use crate::stream::weighting_support::ConstraintWeight;
 
-use super::scored::{BiScored, BiUnaryPlan};
+use super::scored::{BiRowFilter, BiUnaryPlan};
 
-type BiInput<S, A, B, EA, EB, JK, KA, KB, F> =
-    BiScored<S, A, B, EA, EB, BiUnaryPlan<JK, KA, KB>, F>;
+type BiInput<S, A, B, EA, EB, JK, KA, KB, F> = JoinNode<
+    S,
+    CollectionNode<S, EA>,
+    CollectionNode<S, EB>,
+    BiUnaryPlan<JK, KA, KB>,
+    BiRowFilter<F, A, B>,
+>;
 
 /// Grouped cross-join stream complemented with target entities `T`.
 ///
@@ -368,13 +373,11 @@ where
         OperatorScorer<DirectComplementWeight<W, KT>, Sc>,
         Sc,
     > {
-        let input = BiScored::new(
-            JoinNode::new(
-                CollectionNode::new(self.extractor_a, 0),
-                CollectionNode::new(self.extractor_b, 1),
-                BiUnaryPlan::new(self.key_a, self.key_b),
-            ),
-            self.filter,
+        let input = JoinNode::filtered(
+            CollectionNode::new(self.extractor_a, 0),
+            CollectionNode::new(self.extractor_b, 1),
+            BiUnaryPlan::new(self.key_a, self.key_b),
+            BiRowFilter::new(self.filter),
         );
         let group_key = self.group_key_fn;
         let group = GroupNode::new(

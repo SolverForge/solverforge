@@ -1,5 +1,5 @@
 mod scored;
-pub(crate) use scored::TriScored;
+pub(crate) use scored::{TriRowFilter, TriScored};
 
 /* Canonical three-source fluent join: one operator tree, no per-arity engine.
 
@@ -22,7 +22,7 @@ use super::super::joiner::plan::{CompileCondition, ExecutablePlan, IndexedPlan};
 use super::super::relational::operator::{
     CollectionNode, ExplainOperator, JoinNode, Operator, Pair,
 };
-use super::super::relational::{HandleMap, Leaf, RowHandle};
+use super::super::relational::Leaf;
 use super::super::weighting_support::ConstraintWeight;
 use crate::constraint::relational::OperatorTerminal;
 
@@ -368,40 +368,8 @@ where
         let weight = self.weight;
         let is_hard = self.is_hard;
         let constraint_ref = ConstraintRef::new("", name);
-        let scored = TriScored {
-            inner: self.tree,
-            filter: self.filter,
-            accepted: HandleMap::new(),
-            child_removed: Vec::new(),
-            child_inserted: Vec::new(),
-            marker: PhantomData,
-        };
+        let scored = self.tree.with_filter(TriRowFilter::new(self.filter));
         let weight_fn = crate::stream::closures::triple_row_weight::<S, A, B, C, Sc, _>(weight);
         OperatorTerminal::new(constraint_ref, self.impact_type, scored, weight_fn, is_hard)
-    }
-}
-
-/// Borrowed (A, B, C) entity triple off a tri row view.
-pub(crate) trait TriEntities<'a, A, B, C> {
-    fn entities(&self) -> (&'a A, &'a B, &'a C);
-    fn indexes(&self) -> (usize, usize, usize);
-}
-
-impl<'a, A, B, C> TriEntities<'a, A, B, C> for Pair<Pair<Leaf<'a, A>, Leaf<'a, B>>, Leaf<'a, C>> {
-    #[inline]
-    fn entities(&self) -> (&'a A, &'a B, &'a C) {
-        (
-            self.left.left.entity,
-            self.left.right.entity,
-            self.right.entity,
-        )
-    }
-    #[inline]
-    fn indexes(&self) -> (usize, usize, usize) {
-        (
-            self.left.left.index,
-            self.left.right.index,
-            self.right.index,
-        )
     }
 }

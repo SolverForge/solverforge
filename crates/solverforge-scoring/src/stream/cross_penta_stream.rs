@@ -1,5 +1,5 @@
 mod scored;
-pub(super) use scored::PentaScored;
+pub(super) use scored::{PentaRowFilter, PentaScored};
 
 /* Canonical five-source fluent join: one operator tree, no per-arity engine.
 
@@ -18,7 +18,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use super::filter::{AndPentaFilter, FnPentaFilter, PentaFilter};
 use super::joiner::plan::{CompileCondition, IndexedPlan};
 use super::relational::operator::{CollectionNode, ExplainOperator, JoinNode, Operator, Pair};
-use super::relational::{HandleMap, Leaf, RowHandle};
+use super::relational::Leaf;
 use super::weighting_support::ConstraintWeight;
 use crate::constraint::relational::OperatorTerminal;
 
@@ -49,37 +49,6 @@ pub(super) type BuiltPenta<S, EA, EB, EC, ED, EE, P1, P2, P3, P4> = JoinNode<
 /// Leaf<C>>, Leaf<D>>, Leaf<E>>`.
 pub(super) type PentaRow<'a, S, EA, EB, EC, ED, EE, P1, P2, P3, P4> =
     <BuiltPenta<S, EA, EB, EC, ED, EE, P1, P2, P3, P4> as Operator<S>>::View<'a>;
-
-/// Borrowed (A, B, C, D, E) entity quintuple off a penta row view.
-pub(super) trait PentaEntities<'a, A, B, C, D, E> {
-    fn entities(&self) -> (&'a A, &'a B, &'a C, &'a D, &'a E);
-    fn indexes(&self) -> (usize, usize, usize, usize, usize);
-}
-
-impl<'a, A, B, C, D, E> PentaEntities<'a, A, B, C, D, E>
-    for Pair<Pair<Pair<Pair<Leaf<'a, A>, Leaf<'a, B>>, Leaf<'a, C>>, Leaf<'a, D>>, Leaf<'a, E>>
-{
-    #[inline]
-    fn entities(&self) -> (&'a A, &'a B, &'a C, &'a D, &'a E) {
-        (
-            self.left.left.left.left.entity,
-            self.left.left.left.right.entity,
-            self.left.left.right.entity,
-            self.left.right.entity,
-            self.right.entity,
-        )
-    }
-    #[inline]
-    fn indexes(&self) -> (usize, usize, usize, usize, usize) {
-        (
-            self.left.left.left.left.index,
-            self.left.left.left.right.index,
-            self.left.left.right.index,
-            self.left.right.index,
-            self.right.index,
-        )
-    }
-}
 
 /// Five-collection join stream: the tri join extended with `D` through `P3` and
 /// then `E` through `P4`, each step compiled into its own plan over the row
@@ -341,8 +310,19 @@ where
             CollectionNode<S, EG>,
             <P5 as CompileCondition>::Plan,
         >: Operator<S>,
+        for<'a> PentaScored<S, A, B, C, D, E, EA, EB, EC, ED, EE, P1, P2, P3, P4, F>: Operator<
+            S,
+            View<'a> = Pair<
+                Pair<Pair<Pair<Leaf<'a, A>, Leaf<'a, B>>, Leaf<'a, C>>, Leaf<'a, D>>,
+                Leaf<'a, E>,
+            >,
+        >,
+        PentaScored<S, A, B, C, D, E, EA, EB, EC, ED, EE, P1, P2, P3, P4, F>: Send + Sync,
     {
-        let chain = super::chain_stream::Chain::new(PentaScored::new(self.tree, self.filter), 5);
+        let chain = super::chain_stream::Chain::new(
+            self.tree.with_filter(PentaRowFilter::new(self.filter)),
+            5,
+        );
         chain.join(target)
     }
 }
@@ -411,7 +391,7 @@ where
         let weight = self.weight;
         let is_hard = self.is_hard;
         let constraint_ref = ConstraintRef::new("", name);
-        let scored = PentaScored::new(self.tree, self.filter);
+        let scored = self.tree.with_filter(PentaRowFilter::new(self.filter));
         let weight_fn =
             crate::stream::closures::penta_row_weight::<S, A, B, C, D, E, Sc, _>(weight);
         OperatorTerminal::new(constraint_ref, self.impact_type, scored, weight_fn, is_hard)

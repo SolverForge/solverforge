@@ -1,5 +1,5 @@
 mod scored;
-pub(crate) use scored::QuadScored;
+pub(crate) use scored::{QuadRowFilter, QuadScored};
 
 /* Canonical four-source fluent join: one operator tree, no per-arity engine.
 
@@ -18,7 +18,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use super::filter::{AndQuadFilter, FnQuadFilter, QuadAsPentaFilter, QuadFilter};
 use super::joiner::plan::{CompileCondition, IndexedPlan};
 use super::relational::operator::{CollectionNode, ExplainOperator, JoinNode, Operator, Pair};
-use super::relational::{HandleMap, Leaf, RowHandle};
+use super::relational::Leaf;
 use super::weighting_support::ConstraintWeight;
 use crate::constraint::relational::OperatorTerminal;
 
@@ -38,35 +38,6 @@ pub(crate) type BuiltQuad<S, EA, EB, EC, ED, P1, P2, P3> = JoinNode<
 /// The quad tree's borrowed row: `Pair<Pair<Pair<Leaf<A>, Leaf<B>>, Leaf<C>>, Leaf<D>>`.
 pub(crate) type QuadRow<'a, S, EA, EB, EC, ED, P1, P2, P3> =
     <BuiltQuad<S, EA, EB, EC, ED, P1, P2, P3> as Operator<S>>::View<'a>;
-
-/// Borrowed (A, B, C, D) entity quadruple off a quad row view.
-pub(crate) trait QuadEntities<'a, A, B, C, D> {
-    fn entities(&self) -> (&'a A, &'a B, &'a C, &'a D);
-    fn indexes(&self) -> (usize, usize, usize, usize);
-}
-
-impl<'a, A, B, C, D> QuadEntities<'a, A, B, C, D>
-    for Pair<Pair<Pair<Leaf<'a, A>, Leaf<'a, B>>, Leaf<'a, C>>, Leaf<'a, D>>
-{
-    #[inline]
-    fn entities(&self) -> (&'a A, &'a B, &'a C, &'a D) {
-        (
-            self.left.left.left.entity,
-            self.left.left.right.entity,
-            self.left.right.entity,
-            self.right.entity,
-        )
-    }
-    #[inline]
-    fn indexes(&self) -> (usize, usize, usize, usize) {
-        (
-            self.left.left.left.index,
-            self.left.left.right.index,
-            self.left.right.index,
-            self.right.index,
-        )
-    }
-}
 
 /// Four-collection join stream: `((A ⋈ B) ⋈ C) ⋈ D`, each relationship
 /// compiled from its own joiner (`P1`, `P2`, `P3`), so each left key reads the
@@ -355,14 +326,7 @@ where
         let weight = self.weight;
         let is_hard = self.is_hard;
         let constraint_ref = ConstraintRef::new("", name);
-        let scored = QuadScored {
-            inner: self.tree,
-            filter: self.filter,
-            accepted: HandleMap::new(),
-            child_removed: Vec::new(),
-            child_inserted: Vec::new(),
-            marker: PhantomData,
-        };
+        let scored = self.tree.with_filter(QuadRowFilter::new(self.filter));
         let weight_fn = crate::stream::closures::quad_row_weight::<S, A, B, C, D, Sc, _>(weight);
         OperatorTerminal::new(constraint_ref, self.impact_type, scored, weight_fn, is_hard)
     }

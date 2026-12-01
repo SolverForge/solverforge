@@ -7,6 +7,7 @@
 //! savings/merge/completion path.
 
 use std::fmt;
+use std::time::Duration;
 
 use solverforge_config::ConstructionHeuristicConfig;
 use solverforge_core::domain::PlanningSolution;
@@ -48,6 +49,7 @@ pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, Progres
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     construction: &PreparedConstruction<S, V, DM, IDM>,
     required_only: bool,
+    time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<ConstructionExecution, RuntimeInstantiationError>
 where
@@ -70,6 +72,7 @@ where
         } => execute_with_construction_termination(
             config,
             control_policy,
+            time_budget,
             solver_scope,
             |solver_scope| {
                 if control_policy.should_terminate_construction(solver_scope) {
@@ -128,6 +131,7 @@ where
             execute_with_construction_termination(
                 config,
                 control_policy,
+                time_budget,
                 solver_scope,
                 |solver_scope| {
                     execute_list_slots(
@@ -144,6 +148,7 @@ where
             execute_with_construction_termination(
                 config,
                 control_policy,
+                time_budget,
                 solver_scope,
                 |solver_scope| {
                     execute_list_slots(
@@ -169,6 +174,7 @@ where
             execute_with_construction_termination(
                 config,
                 control_policy,
+                time_budget,
                 solver_scope,
                 |solver_scope| {
                     execute_list_slots(
@@ -194,6 +200,7 @@ where
             execute_with_construction_termination(
                 config,
                 control_policy,
+                time_budget,
                 solver_scope,
                 |solver_scope| {
                     execute_list_slots(
@@ -220,6 +227,7 @@ where
         PreparedConstruction::KOpt { config, slots } => execute_with_construction_termination(
             config,
             control_policy,
+            time_budget,
             solver_scope,
             |solver_scope| {
                 for slot in slots {
@@ -239,6 +247,7 @@ where
         } => execute_with_construction_termination(
             config,
             control_policy,
+            time_budget,
             solver_scope,
             |solver_scope| {
                 if control_policy.should_terminate_construction(solver_scope) {
@@ -270,6 +279,7 @@ where
 fn execute_with_construction_termination<S, D, ProgressCb>(
     config: &ConstructionHeuristicConfig,
     control_policy: StepControlPolicy,
+    time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     work: impl FnOnce(&mut SolverScope<'_, S, D, ProgressCb>) -> Result<bool, RuntimeInstantiationError>,
 ) -> Result<ConstructionExecution, RuntimeInstantiationError>
@@ -279,7 +289,7 @@ where
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
-    solver_scope.with_phase_termination(config.termination.as_ref(), |solver_scope| {
+    solver_scope.with_phase_termination(config.termination.as_ref(), time_budget, |solver_scope| {
         if control_policy.should_terminate_construction(solver_scope) {
             return Ok(ConstructionExecution::skipped_terminated());
         }

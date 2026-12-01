@@ -261,7 +261,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     let mut scope = SolverScope::new(director);
 
     assert!(
-        execute_prepared_construction(&mut prepared, &first, false, &mut scope)
+        execute_prepared_construction(&mut prepared, &first, false, None, &mut scope)
             .expect("first reached construction binds its source")
             .ran()
     );
@@ -270,7 +270,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
 
     scope.mutate(|director| director.working_solution_mut().routes = vec![Vec::new()]);
     assert!(
-        execute_prepared_construction(&mut prepared, &second, false, &mut scope)
+        execute_prepared_construction(&mut prepared, &second, false, None, &mut scope)
             .expect("second construction reuses its solve-owned binding")
             .ran()
     );
@@ -303,7 +303,7 @@ fn reached_construction_binds_the_current_source_once() {
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert!(
-        execute_prepared_construction(&mut prepared, &construction, false, &mut scope)
+        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
             .expect("reached source should bind and execute")
             .ran()
     );
@@ -341,7 +341,7 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert!(
-        execute_prepared_construction(&mut prepared, &construction, false, &mut scope)
+        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
             .expect("CW source binds only at its reached construction boundary")
             .ran()
     );
@@ -407,7 +407,7 @@ fn phase_terminated_construction_does_not_bind_a_source() {
     let mut scope = SolverScope::new(director);
 
     assert!(
-        !execute_prepared_construction(&mut prepared, &construction, false, &mut scope)
+        !execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
             .expect("an expired phase boundary should skip construction")
             .ran()
     );

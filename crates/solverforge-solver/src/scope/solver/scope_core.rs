@@ -202,20 +202,22 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     /// The overlay is intentionally independent from solver-wide termination:
     /// it starts at this phase boundary, applies every supported
     /// `TerminationConfig` limit, and is restored before the next phase runs.
+    /// `time_budget` caps the phase's time below any configured limit at
+    /// full `Duration` precision.
     /// Mandatory default construction deliberately does not install this
     /// overlay, so its required-completion pass remains interruptible only by
     /// lifecycle control.
     pub(crate) fn with_phase_termination<T>(
         &mut self,
         config: Option<&TerminationConfig>,
+        time_budget: Option<Duration>,
         work: impl FnOnce(&mut Self) -> T,
     ) -> T
     where
         S::Score: ParseableScore,
     {
         let previous = self.phase_termination.take();
-        self.phase_termination =
-            config.and_then(|config| ScopedPhaseTermination::from_config(self, config));
+        self.phase_termination = ScopedPhaseTermination::from_config(self, config, time_budget);
         let result = work(self);
         self.phase_termination = previous;
         result

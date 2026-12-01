@@ -24,7 +24,7 @@ fn executed_stage(
             required_only: false,
             target: None,
             list_policies: None,
-            time_budget_seconds: None,
+            time_budget_ms: None,
             outcome: ResolvedConstructionExecutionOutcome::Executed,
         }],
     }
@@ -98,7 +98,7 @@ fn default_trace_reports_the_optional_pass_time_budget() {
         DefaultConstructionStepKind::AssignmentOptional,
         DefaultConstructionReason::OnlyOptionalAssignmentsRemain,
     );
-    stage.steps[0].time_budget_seconds = Some(2);
+    stage.steps[0].time_budget_ms = Some(2000);
     let execution = DefaultRuntimeConstructionExecution {
         ran_child_phase: true,
         stages: vec![stage],
@@ -112,9 +112,9 @@ fn default_trace_reports_the_optional_pass_time_budget() {
         .filter_map(|step| {
             step.attributes
                 .iter()
-                .find(|attribute| attribute.key == "time_budget_seconds")
+                .find(|attribute| attribute.key == "time_budget_ms")
                 .map(|attribute| attribute.value.as_str())
         })
         .collect::<Vec<_>>();
-    assert_eq!(budget, ["2"]);
+    assert_eq!(budget, ["2000"]);
 }

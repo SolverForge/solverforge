@@ -91,18 +91,24 @@ where
 {
     fn from_config<D, ProgressCb>(
         scope: &SolverScope<'_, S, D, ProgressCb>,
-        config: &TerminationConfig,
+        config: Option<&TerminationConfig>,
+        time_budget: Option<Duration>,
     ) -> Option<Self>
     where
         D: Director<S>,
         ProgressCb: ProgressCallback<S>,
         S::Score: ParseableScore,
     {
-        let best_score_limit = crate::run::configured_best_score_limit::<S::Score>(config);
-        let time_limit = config.time_limit();
-        let step_count_limit = config.step_count_limit;
-        let unimproved_step_count_limit = config.unimproved_step_count_limit;
-        let unimproved_time_limit = config.unimproved_time_limit();
+        let best_score_limit =
+            config.and_then(crate::run::configured_best_score_limit::<S::Score>);
+        let time_limit = match (config.and_then(TerminationConfig::time_limit), time_budget) {
+            (Some(limit), Some(budget)) => Some(limit.min(budget)),
+            (limit, budget) => limit.or(budget),
+        };
+        let step_count_limit = config.and_then(|config| config.step_count_limit);
+        let unimproved_step_count_limit =
+            config.and_then(|config| config.unimproved_step_count_limit);
+        let unimproved_time_limit = config.and_then(TerminationConfig::unimproved_time_limit);
         if time_limit.is_none()
             && step_count_limit.is_none()
             && best_score_limit.is_none()

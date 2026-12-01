@@ -93,17 +93,21 @@ where
                 );
                 let evaluation_policy = resolve_evaluation_policy(move_thread_count);
                 let mut source = selector.borrowed_source();
-                solver_scope.with_phase_termination(phase_termination.as_ref(), |solver_scope| {
-                    solve_local_search_with_resources(
-                        &mut source,
-                        resources,
-                        &mut acceptor,
-                        &mut forager,
-                        None,
-                        evaluation_policy,
-                        solver_scope,
-                    );
-                });
+                solver_scope.with_phase_termination(
+                    phase_termination.as_ref(),
+                    None,
+                    |solver_scope| {
+                        solve_local_search_with_resources(
+                            &mut source,
+                            resources,
+                            &mut acceptor,
+                            &mut forager,
+                            None,
+                            evaluation_policy,
+                            solver_scope,
+                        );
+                    },
+                );
             }
             Self::VariableNeighborhoodDescent {
                 phase_termination,
@@ -114,15 +118,19 @@ where
                     .iter_mut()
                     .map(RuntimeNeighborhoodState::borrowed_source)
                     .collect::<Vec<_>>();
-                solver_scope.with_phase_termination(phase_termination.as_ref(), |solver_scope| {
-                    solve_vnd_with_resources(
-                        &mut sources,
-                        resources,
-                        None,
-                        *score_tie_break,
-                        solver_scope,
-                    );
-                });
+                solver_scope.with_phase_termination(
+                    phase_termination.as_ref(),
+                    None,
+                    |solver_scope| {
+                        solve_vnd_with_resources(
+                            &mut sources,
+                            resources,
+                            None,
+                            *score_tie_break,
+                            solver_scope,
+                        );
+                    },
+                );
             }
         }
     }

@@ -152,9 +152,9 @@ not capped: every list element, required assignment and non-optional scalar
 must be placed before local search starts, and a solve whose limits end first
 fails rather than publish a partial plan. The optional assignment pass is the
 one construction step that can run long without being needed, so it stops once
-a fifth of the solve's time limit has passed (rounded up to whole seconds) and
-leaves the rest to local search, whose optional-assignment moves keep filling
-optional rows. The step reports the share it got as `time_budget_seconds`. On
+a fifth of the solve's time limit has passed and leaves the rest to local
+search, whose optional-assignment moves keep filling optional rows. The step
+reports the share it got, in milliseconds, as `time_budget_ms`. On
 the rostering bench the pass needs about 7 s: uncapped it leaves a 10 s solve
 2 s of search, and capped at a tenth it costs a 60 s solve quality; a fifth
 does neither. A partition's construction takes a fifth of the time its

@@ -131,7 +131,7 @@ fn scoped_phase_termination_is_relative_complete_and_restored() {
             ..TerminationConfig::default()
         },
     ] {
-        scope.with_phase_termination(Some(&termination), |scope| {
+        scope.with_phase_termination(Some(&termination), None, |scope| {
             assert!(scope.config_control_polling_required());
             assert_eq!(
                 scope.pending_control(),
@@ -146,10 +146,21 @@ fn scoped_phase_termination_is_relative_complete_and_restored() {
         seconds_spent_limit: Some(1),
         ..TerminationConfig::default()
     };
-    scope.with_phase_termination(Some(&time_limited), |scope| {
+    scope.with_phase_termination(Some(&time_limited), None, |scope| {
         assert!(scope.config_control_polling_required());
         assert_eq!(scope.pending_control(), PendingControl::Continue);
     });
+    let spent = std::time::Duration::ZERO;
+    for config in [None, Some(&time_limited)] {
+        scope.with_phase_termination(config, Some(spent), |scope| {
+            assert_eq!(
+                scope.pending_control(),
+                PendingControl::ConfigTerminationRequested,
+                "a sub-second time budget binds below any configured limit"
+            );
+        });
+        assert_eq!(scope.pending_control(), PendingControl::Continue);
+    }
     assert_eq!(scope.terminal_reason(), SolverTerminalReason::Completed);
 }
 

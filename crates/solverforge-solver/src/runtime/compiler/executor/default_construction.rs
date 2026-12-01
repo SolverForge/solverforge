@@ -4,6 +4,7 @@
 //! and run through the same prepared dispatcher as explicit construction.
 
 use std::fmt;
+use std::time::Duration;
 
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{ParseableScore, Score};
@@ -142,14 +143,13 @@ where
 /// Optional rows stay reachable to local search's optional-assignment moves.
 const OPTIONAL_CONSTRUCTION_BUDGET_PERCENT: u32 = 20;
 
-/// The optional pass's remaining share of the scope's time span, rounded up
-/// to whole seconds, or `None` when no time limit applies. The span is the
-/// solver-active time so far plus the remaining time, so a top-level solve
-/// shares its time limit and a partition shares the time its inherited
-/// deadline leaves it.
-pub(super) fn optional_construction_termination<S, D, ProgressCb>(
+/// The optional pass's remaining share of the scope's time span, or `None`
+/// when no time limit applies. The span is the solver-active time so far plus
+/// the remaining time, so a top-level solve shares its time limit and a
+/// partition shares the time its inherited deadline leaves it.
+pub(super) fn optional_construction_budget<S, D, ProgressCb>(
     solver_scope: &SolverScope<'_, S, D, ProgressCb>,
-) -> Option<solverforge_config::TerminationConfig>
+) -> Option<Duration>
 where
     S: PlanningSolution,
     D: Director<S>,
@@ -158,11 +158,7 @@ where
     let elapsed = solver_scope.elapsed().unwrap_or_default();
     let span = elapsed + solver_scope.remaining_time()?;
     let share = span * OPTIONAL_CONSTRUCTION_BUDGET_PERCENT / 100;
-    let remaining = share.saturating_sub(elapsed);
-    Some(solverforge_config::TerminationConfig {
-        seconds_spent_limit: Some(remaining.as_millis().div_ceil(1000) as u64),
-        ..solverforge_config::TerminationConfig::default()
-    })
+    Some(share.saturating_sub(elapsed))
 }
 
 fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, ProgressCb>(
@@ -182,22 +178,17 @@ where
 {
     let mut steps = Vec::with_capacity(resolved.steps.len());
     for step in &resolved.steps {
-        let mut construction =
+        let construction =
             execution.prepare_resolved_construction(default.phase_index, &step.construction)?;
-        let mut time_budget_seconds = None;
-        if step.kind == DefaultConstructionStepKind::AssignmentOptional {
-            if let PreparedConstruction::GroupedScalar { config, .. } = &mut construction {
-                config.termination = optional_construction_termination(solver_scope);
-                time_budget_seconds = config
-                    .termination
-                    .as_ref()
-                    .and_then(|termination| termination.seconds_spent_limit);
-            }
-        }
+        let time_budget = (step.kind == DefaultConstructionStepKind::AssignmentOptional
+            && matches!(construction, PreparedConstruction::GroupedScalar { .. }))
+        .then(|| optional_construction_budget(solver_scope))
+        .flatten();
         let execution = execute_prepared_construction(
             execution,
             &construction,
             step.required_only,
+            time_budget,
             solver_scope,
         )?;
         steps.push(ResolvedConstructionExecutionStep {
@@ -206,7 +197,7 @@ where
             required_only: step.required_only,
             target: step.target.clone(),
             list_policies: step.list_policies.clone(),
-            time_budget_seconds,
+            time_budget_ms: time_budget.map(|budget| budget.as_millis() as u64),
             outcome: execution.outcome,
         });
     }

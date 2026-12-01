@@ -215,8 +215,9 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
     let input = plan(vec![9, 9], vec![Vec::new()]);
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
-    let error = execute_prepared_construction(&mut prepared, &construction, false, &mut scope)
-        .expect_err("the reached malformed source must fail at its own boundary");
+    let error =
+        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
+            .expect_err("the reached malformed source must fail at its own boundary");
 
     assert!(matches!(
         error.kind,
@@ -227,32 +228,32 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
 
 #[test]
 fn optional_construction_keeps_its_share_of_a_time_limited_solve() {
-    use crate::runtime::compiler::executor::default_construction::optional_construction_termination;
+    use crate::runtime::compiler::executor::default_construction::optional_construction_budget;
 
     let input = plan(vec![7], vec![Vec::new()]);
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
     assert!(
-        optional_construction_termination(&scope).is_none(),
+        optional_construction_budget(&scope).is_none(),
         "a solve without a time limit leaves the optional pass unbounded"
     );
     scope.set_time_limit(std::time::Duration::from_secs(60));
     assert_eq!(
-        optional_construction_termination(&scope).and_then(|config| config.seconds_spent_limit),
-        Some(12),
+        optional_construction_budget(&scope),
+        Some(std::time::Duration::from_secs(12)),
         "a fifth of a 60 s solve"
     );
     scope.set_time_limit(std::time::Duration::from_secs(4));
     assert_eq!(
-        optional_construction_termination(&scope).and_then(|config| config.seconds_spent_limit),
-        Some(1),
-        "the 0.8 s share rounds up to whole seconds"
+        optional_construction_budget(&scope),
+        Some(std::time::Duration::from_millis(800)),
+        "a fifth of a 4 s solve, not rounded to whole seconds"
     );
 }
 
 #[test]
 fn optional_construction_in_a_partition_shares_the_inherited_deadline() {
-    use crate::runtime::compiler::executor::default_construction::optional_construction_termination;
+    use crate::runtime::compiler::executor::default_construction::optional_construction_budget;
 
     let director =
         ScoreDirector::simple(plan(vec![7], vec![Vec::new()]), descriptor(), |plan, _| {
@@ -270,9 +271,10 @@ fn optional_construction_in_a_partition_shares_the_inherited_deadline() {
         .child_config(Some(&budget))
         .build_scope(child_director, 7);
     child.start_solving();
-    assert_eq!(
-        optional_construction_termination(&child).and_then(|config| config.seconds_spent_limit),
-        Some(12),
-        "a fifth of the 60 s the partition inherits"
+    let share = optional_construction_budget(&child).expect("the partition inherits a deadline");
+    assert!(
+        share > std::time::Duration::from_millis(11_900)
+            && share <= std::time::Duration::from_secs(12),
+        "a fifth of the 60 s the partition inherits, less the time already spent: {share:?}"
     );
 }

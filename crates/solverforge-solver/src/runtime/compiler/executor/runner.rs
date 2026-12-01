@@ -245,6 +245,7 @@ where
                     execution,
                     construction,
                     false,
+                    None,
                     solver_scope,
                 )
                 .unwrap_or_else(|error| panic_execution_error(error));

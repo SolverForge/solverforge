@@ -33,11 +33,15 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
         let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
         let mut scope = SolverScope::new(director);
 
-        assert!(
-            execute_prepared_construction(&mut prepared, &construction, false, &mut scope)
-                .expect("explicit list construction executes until its phase limit")
-                .ran()
-        );
+        assert!(execute_prepared_construction(
+            &mut prepared,
+            &construction,
+            false,
+            None,
+            &mut scope
+        )
+        .expect("explicit list construction executes until its phase limit")
+        .ran());
         assert_eq!(
             scope.working_solution().routes.iter().flatten().count(),
             1,
@@ -74,8 +78,9 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    let execution = execute_prepared_construction(&mut prepared, &construction, true, &mut scope)
-        .expect("required construction observes ordinary phase limits");
+    let execution =
+        execute_prepared_construction(&mut prepared, &construction, true, None, &mut scope)
+            .expect("required construction observes ordinary phase limits");
     assert!(!execution.ran());
     assert_eq!(scope.working_solution().routes.iter().flatten().count(), 0);
 }

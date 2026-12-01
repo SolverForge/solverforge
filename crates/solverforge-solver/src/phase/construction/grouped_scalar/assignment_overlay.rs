@@ -129,7 +129,7 @@ impl OverlayScratch {
         value: usize,
     ) -> bool {
         if let Some(key) = group.capacity_key(solution, entity, value) {
-            let count = state.occupancy.get(&key).map_or(0, Vec::len);
+            let count = state.occupancy.get(&key).map_or(0, |members| members.len());
             let delta = self.capacity_deltas.get(&key).copied().unwrap_or(0);
             if !count.checked_add_signed(delta).is_some_and(|n| n <= 1) {
                 return false;
@@ -164,7 +164,7 @@ impl OverlayScratch {
 
     fn capacity_feasible(&self, state: &ScalarAssignmentState) -> bool {
         self.capacity_deltas.iter().all(|(key, delta)| {
-            let count = state.occupancy.get(key).map_or(0, Vec::len);
+            let count = state.occupancy.get(key).map_or(0, |members| members.len());
             count.checked_add_signed(*delta).is_some_and(|n| n <= 1)
         })
     }

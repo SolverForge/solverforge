@@ -59,7 +59,7 @@ impl ScalarAssignmentState {
     }
 }
 
-fn remove_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Vec<usize>>, key: K, entity: usize) {
+fn remove_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Members>, key: K, entity: usize) {
     let Some(members) = map.get_mut(&key) else {
         return;
     };
@@ -71,7 +71,7 @@ fn remove_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Vec<usize>>, key:
     }
 }
 
-fn insert_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Vec<usize>>, key: K, entity: usize) {
+fn insert_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Members>, key: K, entity: usize) {
     let members = map.entry(key).or_default();
     if let Err(position) = members.binary_search(&entity) {
         members.insert(position, entity);

@@ -8,6 +8,7 @@ mod pressure;
 use super::assignment_path_overlay::AssignmentPathOverlay;
 use overlay::OverlayScratch;
 
+use smallvec::SmallVec;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 mod membership;
@@ -16,14 +17,19 @@ mod membership;
 #[path = "tests/membership_keys.rs"]
 mod membership_keys;
 
+/* The sorted rows of one index key. A capacity or sequence key holds one row
+in a feasible plan, so its members stay inline and placing a row allocates
+no member list. */
+type Members = SmallVec<[usize; 2]>;
+
 pub(crate) struct ScalarAssignmentState {
     values: Vec<Option<usize>>,
     capacity_keys: Vec<Option<usize>>,
     sequence_keys: Vec<Option<usize>>,
     required: Vec<bool>,
-    occupancy: FastMap<usize, Vec<usize>>,
-    assigned_by_value: FastMap<usize, Vec<usize>>,
-    assigned_by_sequence: FastMap<(usize, usize), Vec<usize>>,
+    occupancy: FastMap<usize, Members>,
+    assigned_by_value: FastMap<usize, Members>,
+    assigned_by_sequence: FastMap<(usize, usize), Members>,
     /* Pooled scratch for the hot per-candidate feasibility path; each field
     serves one nesting level (take/restore, allocated once grown). */
     overlay: OverlayScratch,
@@ -59,19 +65,19 @@ impl ScalarAssignmentState {
         let mut occupancy = self
             .occupancy
             .iter()
-            .map(|(key, entities)| (*key, entities.clone()))
+            .map(|(key, entities)| (*key, entities.to_vec()))
             .collect::<Vec<_>>();
         occupancy.sort_by_key(|(key, _)| *key);
         let mut assigned_by_value = self
             .assigned_by_value
             .iter()
-            .map(|(key, entities)| (*key, entities.clone()))
+            .map(|(key, entities)| (*key, entities.to_vec()))
             .collect::<Vec<_>>();
         assigned_by_value.sort_by_key(|(key, _)| *key);
         let mut assigned_by_sequence = self
             .assigned_by_sequence
             .iter()
-            .map(|(key, entities)| (*key, entities.clone()))
+            .map(|(key, entities)| (*key, entities.to_vec()))
             .collect::<Vec<_>>();
         assigned_by_sequence.sort_by_key(|(key, _)| *key);
         AssignmentIndexSnapshot {
@@ -124,7 +130,7 @@ impl ScalarAssignmentState {
     pub(super) fn assigned_count(&self, value: usize) -> usize {
         self.assigned_by_value
             .get(&value)
-            .map(Vec::len)
+            .map(Members::len)
             .unwrap_or(0)
     }
 
@@ -161,13 +167,16 @@ impl ScalarAssignmentState {
     }
 
     pub(super) fn capacity_occupants(&self, key: usize) -> &[usize] {
-        self.occupancy.get(&key).map(Vec::as_slice).unwrap_or(&[])
+        self.occupancy
+            .get(&key)
+            .map(Members::as_slice)
+            .unwrap_or(&[])
     }
 
     pub(super) fn sequence_members(&self, value: usize, sequence: usize) -> &[usize] {
         self.assigned_by_sequence
             .get(&(value, sequence))
-            .map(Vec::as_slice)
+            .map(Members::as_slice)
             .unwrap_or(&[])
     }
 

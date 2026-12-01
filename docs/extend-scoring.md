@@ -87,7 +87,9 @@ filtered unary streams; arbitrary derived producers are inputs to low-level
 
 Route each descriptor notification through every applicable binding. A binary
 join retracts affected outputs once, updates both input branches before insertion
-probing, and deduplicates outputs by joined identity. Repeated insertion and
+probing, and emits each pair once without an identity table: the right probe
+skips left rows inserted by the same change, which the left probe already
+paired. Repeated insertion and
 retraction are no-ops. A `Static` source ignores every descriptor notification, and a
 `Descriptor(idx)` source reacts only to its own descriptor; there is no
 unlocalized source and no rebuild fallback.

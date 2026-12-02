@@ -3,7 +3,7 @@
 Zero-erasure incremental constraint scoring infrastructure for SolverForge.
 
 **Location:** `crates/solverforge-scoring/`
-**Workspace Release:** `0.31.5`
+**Workspace Release:** `0.32.0`
 
 ## Joined grouping fluent surface
 

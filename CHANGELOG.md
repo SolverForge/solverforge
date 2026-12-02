@@ -1,6 +1,21 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [0.32.0](https://github.com/SolverForge/solverforge/compare/v0.31.5...v0.32.0) (2026-12-02)
+
+
+### Performance Improvements
+
+* **scoring:** emit join pairs once without an identity table ([1d6b305](https://github.com/SolverForge/solverforge/commit/1d6b305bcc98f6c453b70ff6640a43b0906576a3))
+* **scoring:** keep one or two output links inline and thread vacated key slots ([41d4205](https://github.com/SolverForge/solverforge/commit/41d4205fe731238938aaaec96f4ada8305bb0530))
+* **scoring:** pair complement rows once without an identity table ([9bf50d8](https://github.com/SolverForge/solverforge/commit/9bf50d8536bb99879b54139d02c83adb8eac2814))
+* **scoring:** retain only filter-accepted rows in fluent join streams ([2afca51](https://github.com/SolverForge/solverforge/commit/2afca5184049edad7b6b198d7306f4258a6c98c1))
+* **scoring:** retain self-join keys and link positions instead of scanning ([1031661](https://github.com/SolverForge/solverforge/commit/1031661de943a1fb1827da7b1b19890fa023bb4a))
+* **scoring:** run stream filters inside flattened, grouped and self joins ([27e8727](https://github.com/SolverForge/solverforge/commit/27e872755cbb21b8f4907cd4b9ca8d29da50f52f))
+* **scoring:** store each join key once and address it by slot, without cloning ([c6b501d](https://github.com/SolverForge/solverforge/commit/c6b501d069b8ab3c997187e71ec869987a6bf55b))
+* **scoring:** store every retained key once and address it by slot, never cloning it ([b679292](https://github.com/SolverForge/solverforge/commit/b679292c1d778946dfdcb3fb09e2f49a6d8d2e6a))
+
+
 ## [0.31.5](https://github.com/SolverForge/solverforge/compare/v0.31.4...v0.31.5) (2026-12-01)
 
 

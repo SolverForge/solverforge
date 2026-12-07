@@ -50,6 +50,8 @@ pub struct ListVariableMetadata<S, DM, IDM> {
     /// Whether `savings_feasible_fn` answers the same for every entity of one
     /// savings metric class.
     pub savings_feasible_shared_by_metric_class: bool,
+    /// Whether a list edit changes the score only through the lists it edits.
+    pub owner_local_score: bool,
     /// Nearest neighbours for bounded Clarke-Wright savings.
     pub savings_neighbors_fn: Option<fn(&S, usize, &[usize], usize, &mut Vec<usize>)>,
     /// The entity whose list must hold an element; `None` means any.
@@ -110,6 +112,7 @@ impl<S, DM, IDM> ListVariableMetadata<S, DM, IDM> {
             savings_distance_fn,
             savings_feasible_fn,
             savings_feasible_shared_by_metric_class: false,
+            owner_local_score: false,
             savings_neighbors_fn: None,
             element_owner_fn: None,
             _phantom: PhantomData,
@@ -120,6 +123,14 @@ impl<S, DM, IDM> ListVariableMetadata<S, DM, IDM> {
     /// entity of one savings metric class, as the stock CVRP hooks do.
     pub fn with_savings_feasible_shared_by_metric_class(mut self, shared: bool) -> Self {
         self.savings_feasible_shared_by_metric_class = shared;
+        self
+    }
+
+    /// Declares whether a list edit changes the score only through the lists
+    /// it edits, so ruin-and-recreate keeps an element's best insertion into
+    /// an unchanged list across placement rounds.
+    pub fn with_owner_local_score(mut self, owner_local: bool) -> Self {
+        self.owner_local_score = owner_local;
         self
     }
 

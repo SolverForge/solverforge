@@ -112,9 +112,17 @@ impl<S, V> ListRuinMove<S, V> {
                 precedence_successors_fn: None,
                 variable_name,
                 descriptor_index,
+                owner_local_score: false,
             },
             skip_empty_destinations: false,
         }
+    }
+
+    /// Declares owner-local scoring, so recreate keeps each element's best
+    /// insertion into an unchanged list across rounds.
+    pub(crate) fn with_owner_local_score(mut self, owner_local_score: bool) -> Self {
+        self.access.owner_local_score = owner_local_score;
+        self
     }
 
     pub(crate) fn with_element_owner_fn(

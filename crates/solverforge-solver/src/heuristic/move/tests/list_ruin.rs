@@ -490,6 +490,7 @@ fn precedence_ruin_restores_original_when_recreate_has_no_safe_position() {
     assert_eq!(director.working_solution().routes[0].stops, vec![1, 2]);
 }
 
+mod owner_local;
 mod pinning;
 mod rollback;
 mod transfer;

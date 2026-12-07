@@ -86,6 +86,9 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     /// Whether `savings_feasible_fn` answers the same for every entity of one
     /// savings metric class; Clarke-Wright then asks one entity per class.
     pub savings_feasible_shared_by_metric_class: bool,
+    /// Whether a list edit changes the score only through the lists it edits;
+    /// ruin-and-recreate then re-trials only the list a placement changed.
+    pub owner_local_score: bool,
     /// Nearest neighbours for bounded Clarke-Wright savings: given an entity,
     /// element values and `k`, appends for each value, in order, the indexes
     /// (into the values) of its `min(k, len - 1)` nearest other values by
@@ -145,6 +148,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for ListVariableSlot<S, V, DM, IDM> {
             savings_distance_fn: self.savings_distance_fn,
             savings_feasible_fn: self.savings_feasible_fn,
             savings_feasible_shared_by_metric_class: self.savings_feasible_shared_by_metric_class,
+            owner_local_score: self.owner_local_score,
             savings_neighbors_fn: self.savings_neighbors_fn,
             element_owner_fn: self.element_owner_fn,
             construction_element_order_key: self.construction_element_order_key,
@@ -223,6 +227,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             savings_distance_fn,
             savings_feasible_fn,
             savings_feasible_shared_by_metric_class: false,
+            owner_local_score: false,
             savings_neighbors_fn: None,
             element_owner_fn: None,
             construction_element_order_key: None,
@@ -237,6 +242,13 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
     /// entity of one savings metric class.
     pub fn with_savings_feasible_shared_by_metric_class(mut self, shared: bool) -> Self {
         self.savings_feasible_shared_by_metric_class = shared;
+        self
+    }
+
+    /// Declares whether a list edit changes the score only through the lists
+    /// it edits.
+    pub fn with_owner_local_score(mut self, owner_local: bool) -> Self {
+        self.owner_local_score = owner_local;
         self
     }
 

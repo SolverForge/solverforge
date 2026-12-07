@@ -1,0 +1,236 @@
+//! Greedy recreate of ruined elements.
+//!
+//! Each round places the remaining element whose best insertion scores
+//! highest, at that insertion; ties go to the first element, then the first
+//! owner, then the first position. When the access declares owner-local
+//! scoring and no precedence graph applies, an insertion's score change
+//! depends only on its destination list, so a round keeps each element's best
+//! from the previous round and re-trials only the list the previous placement
+//! changed. Both paths place the same elements at the same positions.
+
+use smallvec::SmallVec;
+use solverforge_core::domain::PlanningSolution;
+use solverforge_scoring::Director;
+
+use crate::heuristic::selector::precedence_route::{node_index, PrecedenceRouteGraph};
+
+use super::ruin::{restore_remaining_elements, RuinUndo};
+use super::ListRuinAccess;
+
+/// Removed elements awaiting placement: original order index, source entity,
+/// original position, and the element while it is unplaced.
+pub(super) type Remaining<E> = SmallVec<[(usize, usize, usize, Option<E>); 8]>;
+
+type PrecedenceGraph<E> = Option<(Vec<E>, PrecedenceRouteGraph)>;
+
+/// One element's best insertion: owner, position and its score (cached
+/// path: its score change from the round's base score).
+type Best<Sc> = Option<(usize, usize, Sc)>;
+
+pub(super) fn recreate<S, A, D>(
+    access: &A,
+    remaining: &mut Remaining<A::Element>,
+    skip_empty_destinations: bool,
+    score_director: &mut D,
+) -> RuinUndo
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    let descriptor_index = access.descriptor_index();
+    let entity_count = access.entity_count(score_director.working_solution());
+    let mut placements = RuinUndo::new();
+    let mut precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
+    let cached = access.owner_local_score() && precedence_graph.is_none();
+    let mut bests: SmallVec<[Best<S::Score>; 8]> = SmallVec::from_elem(None, remaining.len());
+    // The owner the previous placement changed; `None` re-trials every owner.
+    let mut changed: Option<usize> = None;
+
+    while remaining.iter().any(|entry| entry.3.is_some()) {
+        if !placements.is_empty() && !cached {
+            precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
+        }
+        let base = cached.then(|| score_director.calculate_score());
+        for remaining_index in 0..remaining.len() {
+            let Some(mut element) = remaining[remaining_index].3.take() else {
+                continue;
+            };
+            let restriction =
+                access.owner_restriction(score_director.working_solution(), entity_count, &element);
+            let allowed = |destination: usize, director: &D| {
+                restriction.allows(destination)
+                    && !crate::pinning::entity_is_pinned(director, descriptor_index, destination)
+            };
+            match (changed, bests[remaining_index]) {
+                (Some(changed), Some((best_entity, _, best_value)))
+                    if best_entity != changed && allowed(best_entity, score_director) =>
+                {
+                    if allowed(changed, score_director) {
+                        let trial;
+                        (element, trial) = best_on_entity(
+                            access,
+                            score_director,
+                            &mut precedence_graph,
+                            skip_empty_destinations,
+                            changed,
+                            element,
+                        );
+                        if let (Some((position, score)), Some(base)) = (trial, base) {
+                            let value = score - base;
+                            if value > best_value || (value == best_value && changed < best_entity)
+                            {
+                                bests[remaining_index] = Some((changed, position, value));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let mut best: Best<S::Score> = None;
+                    for destination in 0..entity_count {
+                        if !allowed(destination, score_director) {
+                            continue;
+                        }
+                        let trial;
+                        (element, trial) = best_on_entity(
+                            access,
+                            score_director,
+                            &mut precedence_graph,
+                            skip_empty_destinations,
+                            destination,
+                            element,
+                        );
+                        if let Some((position, score)) = trial {
+                            let value = base.map_or(score, |base| score - base);
+                            if best.is_none_or(|(_, _, best_value)| value > best_value) {
+                                best = Some((destination, position, value));
+                            }
+                        }
+                    }
+                    bests[remaining_index] = best;
+                }
+            }
+            remaining[remaining_index].3 = Some(element);
+        }
+
+        let mut winner: Option<(usize, usize, usize, S::Score)> = None;
+        for (remaining_index, best) in bests.iter().enumerate() {
+            if remaining[remaining_index].3.is_none() {
+                continue;
+            }
+            if let Some((entity, position, value)) = *best {
+                if winner.is_none_or(|(_, _, _, winner_value)| value > winner_value) {
+                    winner = Some((remaining_index, entity, position, value));
+                }
+            }
+        }
+        let Some((winner_index, entity, position, _)) = winner else {
+            restore_remaining_elements(access, &placements, remaining, score_director);
+            return RuinUndo::new();
+        };
+        let (removed_index, _, _, element) = &mut remaining[winner_index];
+        let Some(transferred) = element.take() else {
+            unreachable!("the winning element must remain in its Option slot");
+        };
+        let removed_index = *removed_index;
+        bests[winner_index] = None;
+        score_director.before_variable_changed(descriptor_index, entity);
+        access.list_insert(
+            score_director.working_solution_mut(),
+            entity,
+            position,
+            transferred,
+        );
+        score_director.after_variable_changed(descriptor_index, entity);
+        placements.push((entity, position, removed_index));
+        changed = cached.then_some(entity);
+    }
+    placements
+}
+
+/// The first best insertion of `element` into `destination`: each position
+/// is inserted, scored and removed again, circulating the owned element.
+fn best_on_entity<S, A, D>(
+    access: &A,
+    score_director: &mut D,
+    precedence_graph: &mut PrecedenceGraph<A::Element>,
+    skip_empty_destinations: bool,
+    destination: usize,
+    mut element: A::Element,
+) -> (A::Element, Option<(usize, S::Score)>)
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    let descriptor_index = access.descriptor_index();
+    let destination_len = access.list_len(score_director.working_solution(), destination);
+    if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
+        return (element, None);
+    }
+    let mut best: Option<(usize, S::Score)> = None;
+    for position in 0..=destination_len {
+        if precedence_rejects(
+            access,
+            score_director,
+            precedence_graph,
+            destination,
+            destination_len,
+            position,
+            &element,
+        ) {
+            continue;
+        }
+        score_director.before_variable_changed(descriptor_index, destination);
+        access.list_insert(
+            score_director.working_solution_mut(),
+            destination,
+            position,
+            element,
+        );
+        score_director.after_variable_changed(descriptor_index, destination);
+        let score = score_director.calculate_score();
+        if best.is_none_or(|(_, best_score)| score > best_score) {
+            best = Some((position, score));
+        }
+        score_director.before_variable_changed(descriptor_index, destination);
+        element = access.list_remove(score_director.working_solution_mut(), destination, position);
+        score_director.after_variable_changed(descriptor_index, destination);
+    }
+    (element, best)
+}
+
+fn precedence_rejects<S, A, D>(
+    access: &A,
+    score_director: &D,
+    precedence_graph: &mut PrecedenceGraph<A::Element>,
+    destination: usize,
+    destination_len: usize,
+    position: usize,
+    element: &A::Element,
+) -> bool
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    precedence_graph.as_mut().is_some_and(|(elements, graph)| {
+        let Some(element_node) = node_index(elements, element) else {
+            return false;
+        };
+        let solution = score_director.working_solution();
+        let previous = (position > 0)
+            .then(|| access.list_get(solution, destination, position - 1))
+            .flatten();
+        let next = (position < destination_len)
+            .then(|| access.list_get(solution, destination, position))
+            .flatten();
+        graph.insertion_introduces_cycle(
+            previous
+                .as_ref()
+                .and_then(|value| node_index(elements, value)),
+            element_node,
+            next.as_ref().and_then(|value| node_index(elements, value)),
+        )
+    })
+}

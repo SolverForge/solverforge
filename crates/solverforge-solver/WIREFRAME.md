@@ -1056,6 +1056,12 @@ Runtime helpers:
   feasibility and reuses the answer for the class; the `domain = "cvrp"`
   profile declares it because the stock hook reads only the owner's
   `ProblemData`, which is what the stock metric class groups by.
+  `owner_local_score` starts `false` and is declared with
+  `with_owner_local_score(bool)`; declared `true`, list ruin-and-recreate keeps
+  each element's best insertion into an unchanged list across placement
+  rounds and re-trials only the list the last placement changed.
+  `ListVariableSlot` carries the same `owner_local_score` field and
+  `with_owner_local_score(bool)` builder.
   `savings_neighbors_fn`, `Option<fn(&S, usize, &[usize], usize, &mut Vec<usize>)>`,
   starts absent and is attached with `with_savings_neighbors_fn(...)`; it is
   the nearest-neighbour source bounded Clarke-Wright (`savings_neighbors`)

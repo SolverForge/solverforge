@@ -93,6 +93,7 @@ const PLANNING_LIST_VARIABLE_ARGS: &[AttributeArgSpec] = &[
     AttributeArgSpec::string("savings_metric_class_fn"),
     AttributeArgSpec::string("savings_neighbors_fn"),
     AttributeArgSpec::bool("savings_feasible_shared_by_metric_class"),
+    AttributeArgSpec::bool("owner_local_score"),
     AttributeArgSpec::string("element_owner_fn"),
     AttributeArgSpec::string("construction_element_order_key"),
     AttributeArgSpec::string("precedence_duration_fn"),

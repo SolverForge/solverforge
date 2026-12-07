@@ -8,8 +8,8 @@ use crate::heuristic::r#move::metadata::{
     encode_usize, hash_str, MoveTabuScope, ScopedValueTabuToken,
 };
 use crate::heuristic::r#move::MoveTabuSignature;
-use crate::heuristic::selector::precedence_route::node_index;
 
+use super::ruin_recreate::{recreate, Remaining};
 use super::{ListMoveAccess, ListRuinAccess, RuinSources};
 
 pub(crate) type RuinUndo = SmallVec<[(usize, usize, usize); 8]>;
@@ -150,134 +150,24 @@ where
         score_director.after_variable_changed(descriptor_index, source);
     }
 
-    let mut placements = RuinUndo::new();
-    // `removed` owns every displaced element. The placement loop takes one
-    // element out into an Option slot at a time, circulates that owned value
-    // through every trial insert/remove, and transfers the winning insert by
+    // `removed` owns every displaced element. Recreate takes one element out
+    // into an Option slot at a time, circulates that owned value through
+    // every trial insert/remove, and transfers the winning insert by
     // ownership. No element is ever cloned; the original-order entry keeps
     // its identity for the undo bookkeeping.
-    let mut remaining = removed
+    let mut remaining: Remaining<A::Element> = removed
         .into_iter()
         .enumerate()
         .map(|(index, (source, original_position, value))| {
             (index, source, original_position, Some(value))
         })
-        .collect::<SmallVec<[(usize, usize, usize, Option<A::Element>); 8]>>();
-    let entity_count = access.entity_count(score_director.working_solution());
-
-    while remaining.iter().any(|entry| entry.3.is_some()) {
-        let mut precedence_graph =
-            access.recreate_precedence_graph(score_director.working_solution());
-        let mut best_choice: Option<(usize, usize, usize, S::Score)> = None;
-
-        for remaining_index in 0..remaining.len() {
-            let Some(mut element) = remaining[remaining_index].3.take() else {
-                continue;
-            };
-            let restriction =
-                access.owner_restriction(score_director.working_solution(), entity_count, &element);
-            for destination_entity in 0..entity_count {
-                if !restriction.allows(destination_entity)
-                    || crate::pinning::entity_is_pinned(
-                        score_director,
-                        descriptor_index,
-                        destination_entity,
-                    )
-                {
-                    continue;
-                }
-                let destination_len =
-                    access.list_len(score_director.working_solution(), destination_entity);
-                if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
-                    continue;
-                }
-                for destination_position in 0..=destination_len {
-                    if precedence_graph.as_mut().is_some_and(|(elements, graph)| {
-                        let Some(element_node) = node_index(elements, &element) else {
-                            return false;
-                        };
-                        let previous = (destination_position > 0)
-                            .then(|| {
-                                access.list_get(
-                                    score_director.working_solution(),
-                                    destination_entity,
-                                    destination_position - 1,
-                                )
-                            })
-                            .flatten();
-                        let next = (destination_position < destination_len)
-                            .then(|| {
-                                access.list_get(
-                                    score_director.working_solution(),
-                                    destination_entity,
-                                    destination_position,
-                                )
-                            })
-                            .flatten();
-                        graph.insertion_introduces_cycle(
-                            previous
-                                .as_ref()
-                                .and_then(|value| node_index(elements, value)),
-                            element_node,
-                            next.as_ref().and_then(|value| node_index(elements, value)),
-                        )
-                    }) {
-                        continue;
-                    }
-
-                    score_director.before_variable_changed(descriptor_index, destination_entity);
-                    access.list_insert(
-                        score_director.working_solution_mut(),
-                        destination_entity,
-                        destination_position,
-                        element,
-                    );
-                    score_director.after_variable_changed(descriptor_index, destination_entity);
-
-                    let candidate_score = score_director.calculate_score();
-                    if best_choice.is_none_or(|(_, _, _, best_score)| candidate_score > best_score)
-                    {
-                        best_choice = Some((
-                            remaining_index,
-                            destination_entity,
-                            destination_position,
-                            candidate_score,
-                        ));
-                    }
-
-                    score_director.before_variable_changed(descriptor_index, destination_entity);
-                    let recovered = access.list_remove(
-                        score_director.working_solution_mut(),
-                        destination_entity,
-                        destination_position,
-                    );
-                    score_director.after_variable_changed(descriptor_index, destination_entity);
-                    element = recovered;
-                }
-            }
-            remaining[remaining_index].3 = Some(element);
-        }
-
-        let Some((best_index, entity, position, _)) = best_choice else {
-            restore_remaining_elements(access, &placements, &mut remaining, score_director);
-            return RuinUndo::new();
-        };
-        let (removed_index, _, _, element) = &mut remaining[best_index];
-        let Some(transferred) = element.take() else {
-            unreachable!("the winning element must remain in its Option slot");
-        };
-        let removed_index = *removed_index;
-        score_director.before_variable_changed(descriptor_index, entity);
-        access.list_insert(
-            score_director.working_solution_mut(),
-            entity,
-            position,
-            transferred,
-        );
-        score_director.after_variable_changed(descriptor_index, entity);
-        placements.push((entity, position, removed_index));
-    }
-    placements
+        .collect();
+    recreate(
+        access,
+        &mut remaining,
+        skip_empty_destinations,
+        score_director,
+    )
 }
 
 pub(crate) fn ruin_undo_move<S, A, D>(
@@ -364,10 +254,10 @@ where
         .with_destination_value_tokens(destination_value_tokens)
 }
 
-fn restore_remaining_elements<S, A, D>(
+pub(super) fn restore_remaining_elements<S, A, D>(
     access: &A,
     placements: &RuinUndo,
-    remaining: &mut SmallVec<[(usize, usize, usize, Option<A::Element>); 8]>,
+    remaining: &mut Remaining<A::Element>,
     score_director: &mut D,
 ) where
     S: PlanningSolution,

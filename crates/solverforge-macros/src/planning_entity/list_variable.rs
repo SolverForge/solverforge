@@ -77,6 +77,8 @@ pub(super) fn generate_list_metadata(
         Some(ListVariableDomain::Cvrp) => true,
         None => declared_shared.unwrap_or(false),
     };
+    // A claim about the model's constraints, so only the model states it.
+    let owner_local_score = parse_attribute_bool(attr, "owner_local_score").unwrap_or(false);
     let element_owner_path = parse_optional_path(
         parse_attribute_string(attr, "element_owner_fn"),
         "element_owner_fn",
@@ -179,6 +181,7 @@ pub(super) fn generate_list_metadata(
             )
             .with_element_owner_fn(#element_owner)
             .with_savings_feasible_shared_by_metric_class(#savings_feasible_shared_by_metric_class)
+            .with_owner_local_score(#owner_local_score)
             .with_savings_neighbors_fn(#savings_neighbors)
         }
 

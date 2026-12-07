@@ -38,6 +38,10 @@ pub(crate) trait ListRuinAccess<S>: ListMoveAccess<S> {
         &self,
         solution: &S,
     ) -> Option<(Vec<Self::Element>, PrecedenceRouteGraph)>;
+    /// Whether a list edit changes the score only through the lists it
+    /// edits, so recreate may keep an element's best insertion into an
+    /// unchanged list across rounds.
+    fn owner_local_score(&self) -> bool;
 }
 
 #[cfg(test)]
@@ -54,6 +58,7 @@ pub(crate) struct StaticListRuinAccess<S, V> {
     pub(crate) precedence_successors_fn: Option<fn(&S, V, &mut Vec<V>)>,
     pub(crate) variable_name: &'static str,
     pub(crate) descriptor_index: usize,
+    pub(crate) owner_local_score: bool,
 }
 
 #[cfg(test)]
@@ -136,6 +141,10 @@ where
         owner_restriction(self.element_owner_fn, solution, entity_count, element)
     }
 
+    fn owner_local_score(&self) -> bool {
+        self.owner_local_score
+    }
+
     fn recreate_precedence_graph(
         &self,
         solution: &S,
@@ -199,6 +208,13 @@ where
             Some(owner) if owner < entity_count => OwnerRestriction::Fixed(owner),
             Some(_) => OwnerRestriction::Invalid,
             None => OwnerRestriction::Unrestricted,
+        }
+    }
+
+    fn owner_local_score(&self) -> bool {
+        match self {
+            RuntimeListSlot::Static { slot, .. } => slot.owner_local_score,
+            RuntimeListSlot::Dynamic(_) => false,
         }
     }
 

@@ -69,13 +69,10 @@ where
             slot.has_capability(crate::builder::ScalarAccessCapability::SearchEntityOrder);
         let value_guided =
             slot.has_capability(crate::builder::ScalarAccessCapability::SearchValueOrder);
+        let entity_permutation = context.source_permutation(entity_count, entity_salt ^ identity);
         let mut entity_order = (0..entity_count)
             .map(|entity_offset| {
-                let entity_index = context.selection_index_without_replacement(
-                    entity_offset,
-                    entity_count,
-                    entity_salt ^ identity,
-                );
+                let entity_index = entity_permutation.index(entity_offset);
                 // Guided enumeration reuses the slot's search order key:
                 // entities with a lower key are tried first; equal keys keep
                 // the seeded-random order. Models without the key enumerate

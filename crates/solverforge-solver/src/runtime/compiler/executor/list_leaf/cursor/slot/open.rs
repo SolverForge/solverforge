@@ -386,18 +386,15 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    let canonical_entities = (0..ListAccess::entity_count(slot, solution)).collect::<Vec<_>>();
-    let entities = match rotation_salt {
-        Some(salt) => (0..canonical_entities.len())
-            .map(|offset| {
-                canonical_entities[context.selection_index_without_replacement(
-                    offset,
-                    canonical_entities.len(),
-                    salt,
-                )]
-            })
-            .collect(),
-        None => canonical_entities,
+    let entity_count = ListAccess::entity_count(slot, solution);
+    let entities: Vec<usize> = match rotation_salt {
+        Some(salt) => {
+            let permutation = context.source_permutation(entity_count, salt);
+            (0..entity_count)
+                .map(|offset| permutation.index(offset))
+                .collect()
+        }
+        None => (0..entity_count).collect(),
     };
     let route_lens = entities
         .iter()

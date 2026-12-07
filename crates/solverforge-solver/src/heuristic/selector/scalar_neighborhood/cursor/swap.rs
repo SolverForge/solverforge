@@ -117,13 +117,10 @@ where
             return (0..count).collect();
         }
         let identity = slot_identity(slot);
+        let permutation = context.source_permutation(count, SWAP_LEFT_SALT ^ identity);
         let mut order = (0..count)
             .map(|offset| {
-                let entity_index = context.selection_index_without_replacement(
-                    offset,
-                    count,
-                    SWAP_LEFT_SALT ^ identity,
-                );
+                let entity_index = permutation.index(offset);
                 (
                     slot.search_entity_order_key(solution, entity_index)
                         .unwrap_or(i64::MAX),

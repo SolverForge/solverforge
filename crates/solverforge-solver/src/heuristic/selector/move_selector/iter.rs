@@ -145,33 +145,24 @@ impl MoveStreamContext {
                 len,
                 salt ^ (offset as u64).wrapping_mul(0xD1B5_4A32_D192_ED03),
             ),
-            SelectionOrder::Shuffled => {
-                let start = self.random_index(len, salt);
-                let stride = self.random_stride(len, salt ^ 0xA24B_AED4_963E_E407);
-                (start + offset * stride) % len
-            }
+            SelectionOrder::Shuffled => self.source_permutation(len, salt).index(offset),
         }
     }
 
-    /// Orders an outer source dimension without revisiting an expensive row.
-    /// `Random` remains with-replacement at the candidate coordinate level,
-    /// while source rows are traversed once in a seeded permutation.
-    pub(crate) fn selection_index_without_replacement(
-        self,
-        offset: usize,
-        len: usize,
-        salt: u64,
-    ) -> usize {
-        debug_assert!(offset < len);
-        match self.selection_order {
-            SelectionOrder::Original | SelectionOrder::Sorted | SelectionOrder::Probabilistic => {
-                offset
-            }
-            SelectionOrder::Random | SelectionOrder::Shuffled => {
-                let start = self.random_index(len, salt);
-                let stride = self.random_stride(len, salt ^ 0xA24B_AED4_963E_E407);
-                (start + offset * stride) % len
-            }
+    /// The seeded source permutation of `len` items for `salt`, resolved once
+    /// so a loop over the items pays one multiply-add per index instead of
+    /// re-deriving the start and the coprime stride. Identity in canonical
+    /// orders.
+    #[inline]
+    pub(crate) fn source_permutation(self, len: usize, salt: u64) -> SourcePermutation {
+        if self.is_canonical() {
+            return SourcePermutation::IDENTITY;
+        }
+        SourcePermutation {
+            start: self.random_index(len, salt),
+            stride: self.random_stride(len, salt ^ 0xA24B_AED4_963E_E407),
+            len,
+            identity: false,
         }
     }
 
@@ -180,6 +171,13 @@ impl MoveStreamContext {
             return;
         }
         let canonical = values.to_vec();
+        if matches!(self.selection_order, SelectionOrder::Shuffled) {
+            let permutation = self.source_permutation(canonical.len(), salt);
+            for (offset, value) in values.iter_mut().enumerate() {
+                *value = canonical[permutation.index(offset)].clone();
+            }
+            return;
+        }
         for (offset, value) in values.iter_mut().enumerate() {
             *value = canonical[self.selection_index(offset, canonical.len(), salt)].clone();
         }
@@ -245,10 +243,9 @@ impl MoveStreamContext {
             return;
         }
         let canonical = values.to_vec();
+        let permutation = self.source_permutation(canonical.len(), salt);
         for (offset, value) in values.iter_mut().enumerate() {
-            *value = canonical
-                [self.selection_index_without_replacement(offset, canonical.len(), salt)]
-                .clone();
+            *value = canonical[permutation.index(offset)].clone();
         }
     }
 
@@ -267,6 +264,34 @@ impl MoveStreamContext {
 impl Default for MoveStreamContext {
     fn default() -> Self {
         Self::new(0, 0, None)
+    }
+}
+
+/// A seeded source permutation: `index(offset)` is the source position at
+/// `offset`, `(start + offset * stride) % len` with a stride coprime to `len`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SourcePermutation {
+    start: usize,
+    stride: usize,
+    len: usize,
+    identity: bool,
+}
+
+impl SourcePermutation {
+    const IDENTITY: Self = Self {
+        start: 0,
+        stride: 1,
+        len: 0,
+        identity: true,
+    };
+
+    #[inline]
+    pub(crate) fn index(self, offset: usize) -> usize {
+        if self.identity {
+            offset
+        } else {
+            (self.start + offset * self.stride) % self.len
+        }
     }
 }
 

@@ -71,7 +71,12 @@ migration of the fluent stream families:
   `ParentChildKeys` to expand flattened children in place, `GroupRightKeys`
   for grouped rows keyed off their accumulator result). Right-side children
   never become rows and never receive handles; only left rows are published
-  for scoring.
+  for scoring. A `retract` that removes right rows stays open until the
+  `insert` of the same `(descriptor, index)`, and membership is settled once
+  no retraction is open, so a right row re-inserted around a variable change
+  publishes only the membership its change flips. Callers pair every such
+  retract with that insert before reading scores, as the score director's
+  before/after protocol does.
 - `JoinerExistenceNode<S, L, R, P>::new(left, right, condition, exists)` is
   the per-pair companion for relationships WITH a residual predicate
   (`.and(filtering(...))` over an `EqualJoiner`): it compiles the condition's

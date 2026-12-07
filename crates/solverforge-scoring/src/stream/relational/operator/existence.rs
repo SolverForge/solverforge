@@ -1,100 +1,15 @@
-use super::group_view::GroupView;
+mod right_keys;
+
+pub use right_keys::{GroupRightKeys, ParentChildKeys, RightKeySet, UnitKeys};
+
 use super::{ExplainOperator, RowOrigin};
 use super::{Operator, PairDelta};
 use crate::api::analysis::EntityRef;
-use crate::stream::collection_extract::FlattenExtract;
-use crate::stream::collector::Accumulator;
 use crate::stream::relational::count_state::{KeyId, KeyState};
 use crate::stream::relational::view_plan::ViewKey;
-use crate::stream::relational::{FastMap, HandleMap, Leaf, RowHandle};
+use crate::stream::relational::{FastMap, HandleMap, RowHandle};
 use std::hash::Hash;
 use std::marker::PhantomData;
-
-/// Membership key source for one right-side row.
-///
-/// Plain rows contribute their single equality key; a parent row contributes the
-/// multiset of its children's keys, read straight from the solution. Either way
-/// the contribution is pushed into the node's reused scratch buffer — right-side
-/// children never become rows and never receive handles.
-pub trait RightKeySet<V>: Send + Sync {
-    /// The key type contributed.
-    type Key;
-
-    /// Pushes the keys `view` contributes onto `out`.
-    fn push_keys(&self, view: &V, out: &mut Vec<Self::Key>);
-}
-
-/// One row, one key.
-pub struct UnitKeys<VK>(VK);
-impl<VK> UnitKeys<VK> {
-    /// Wraps the view key extractor `inner`.
-    pub fn new(inner: VK) -> Self {
-        Self(inner)
-    }
-}
-impl<V, VK, K> RightKeySet<V> for UnitKeys<VK>
-where
-    VK: ViewKey<V, Key = K> + Send + Sync,
-{
-    type Key = K;
-
-    fn push_keys(&self, view: &V, out: &mut Vec<K>) {
-        out.push(self.0.key(view));
-    }
-}
-
-/// One parent row, its children's keys. The children are read through the
-/// solution-borrowed flatten extractor, so a changed parent costs one pass over
-/// its own elements and nothing is materialized.
-pub struct ParentChildKeys<KB, F> {
-    key_b: KB,
-    flatten: F,
-}
-impl<KB, F> ParentChildKeys<KB, F> {
-    /// Contributes `key_b(child)` for every child that `flatten` borrows from a
-    /// parent row.
-    pub fn new(key_b: KB, flatten: F) -> Self {
-        Self { key_b, flatten }
-    }
-}
-impl<P, B, KB, F, K> RightKeySet<Leaf<'_, P>> for ParentChildKeys<KB, F>
-where
-    KB: Fn(&B) -> K + Send + Sync,
-    F: FlattenExtract<P, Item = B> + Send + Sync,
-{
-    type Key = K;
-
-    fn push_keys(&self, view: &Leaf<'_, P>, out: &mut Vec<K>) {
-        for child in self.flatten.extract(view.entity) {
-            out.push((self.key_b)(child));
-        }
-    }
-}
-
-/// Pushes one key per grouped row: the group's aggregated result, read through
-/// the accumulator so grouped-existence keys off the aggregate like any other view
-/// key.
-pub struct GroupRightKeys<RK>(RK);
-
-impl<RK> GroupRightKeys<RK> {
-    /// Wraps `inner`, which reads one key off a grouped row.
-    pub fn new(inner: RK) -> Self {
-        Self(inner)
-    }
-}
-
-impl<'a, S: 'static, O: Operator<S>, K, A: Accumulator<V, R>, V, R, RK>
-    RightKeySet<GroupView<'a, S, O, K, A, V, R>> for GroupRightKeys<RK>
-where
-    RK: Fn(&GroupView<'a, S, O, K, A, V, R>) -> K + Send + Sync,
-    K: 'static,
-{
-    type Key = K;
-
-    fn push_keys(&self, view: &GroupView<'a, S, O, K, A, V, R>, out: &mut Vec<K>) {
-        out.push((self.0)(view));
-    }
-}
 
 /// Semi/anti join over concrete row producers, answered from per-key counts.
 ///
@@ -141,6 +56,11 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
     /// keys never allocate.
     flip_ins: Vec<RowHandle>,
     flip_rem: Vec<RowHandle>,
+    /// `(descriptor, index)` of each retraction that removed right rows and
+    /// awaits the insert of the same entity. While one is open, the touched
+    /// keys stay unsettled, so a right row retracted and re-inserted around a
+    /// variable change publishes only the membership its change flips.
+    open_retractions: Vec<(usize, usize)>,
     exists: bool,
     marker: PhantomData<fn() -> S>,
 }
@@ -173,6 +93,7 @@ where
             inserted: Vec::new(),
             flip_ins: Vec::new(),
             flip_rem: Vec::new(),
+            open_retractions: Vec::new(),
             exists,
             marker: PhantomData,
         }
@@ -225,6 +146,25 @@ where
                 &mut right_inserted,
             );
         }
+        // The director retracts an entity before its variable changes and
+        // inserts it after, and every mutation ends on an insert. A right
+        // retraction therefore stays open until the same entity's insert, and
+        // the membership pass waits until no retraction is open: an unchanged
+        // child key is taken and re-added in one settle window and flips
+        // nothing.
+        let begins_window = self.open_retractions.is_empty();
+        if retract {
+            if !right_removed.is_empty() {
+                self.open_retractions.push((descriptor, index));
+            }
+        } else if let Some(position) = self
+            .open_retractions
+            .iter()
+            .position(|&open| open == (descriptor, index))
+        {
+            self.open_retractions.swap_remove(position);
+        }
+        let settle = self.open_retractions.is_empty();
         self.apply_changes(
             solution,
             PairDelta {
@@ -233,6 +173,8 @@ where
                 right_removed: &right_removed,
                 right_inserted: &right_inserted,
             },
+            begins_window,
+            settle,
             removed,
             inserted,
         );
@@ -263,10 +205,18 @@ where
             }
         }
     }
+    /// Applies one event. `begins_window` starts a fresh touched-key window;
+    /// `settle` runs the membership pass over every key touched since the
+    /// window began. Left rows inserted while a window is open are published
+    /// against the current counts; any of their keys whose count is still
+    /// moving is touched, so the closing pass re-evaluates it.
+    #[allow(clippy::too_many_arguments)]
     fn apply_changes(
         &mut self,
         solution: &S,
         delta: PairDelta<'_>,
+        begins_window: bool,
+        settle: bool,
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
@@ -290,7 +240,9 @@ where
                 removed.push(h);
             }
         }
-        self.keys.begin_event();
+        if begins_window {
+            self.keys.begin_event();
+        }
         for h in right_removed.iter().copied() {
             if let Some(mut keys) = self.right_stored.remove(h) {
                 for k in keys.drain(..) {
@@ -316,20 +268,22 @@ where
             self.right_stored.insert(h, slot);
         }
         // One membership pass per touched key: counts are final here, so a
-        // key removed and re-added inside one event settles on its final
+        // key removed and re-added inside one window settles on its final
         // state with no set bookkeeping.
-        let mut touched = std::mem::take(&mut self.touched);
-        touched.clear();
-        self.keys.drain_touched(&mut touched);
-        self.flip_ins.clear();
-        self.flip_rem.clear();
-        for k in touched.drain(..) {
-            self.settle_key(k);
-            self.keys.release_if_unused(k);
+        if settle {
+            let mut touched = std::mem::take(&mut self.touched);
+            touched.clear();
+            self.keys.drain_touched(&mut touched);
+            self.flip_ins.clear();
+            self.flip_rem.clear();
+            for k in touched.drain(..) {
+                self.settle_key(k);
+                self.keys.release_if_unused(k);
+            }
+            self.touched = touched;
+            removed.extend_from_slice(&self.flip_rem);
+            inserted.extend_from_slice(&self.flip_ins);
         }
-        self.touched = touched;
-        removed.extend_from_slice(&self.flip_rem);
-        inserted.extend_from_slice(&self.flip_ins);
         for h in left_inserted.iter().copied() {
             let Some(row) = self.left.resolve(solution, h) else {
                 continue;
@@ -398,6 +352,7 @@ where
         self.key_scratch.clear();
         self.flip_ins.clear();
         self.flip_rem.clear();
+        self.open_retractions.clear();
         self.left_removed.clear();
         self.left_inserted.clear();
         self.right_removed.clear();
@@ -421,6 +376,8 @@ where
                 right_removed: &[],
                 right_inserted: &right_inserted,
             },
+            true,
+            true,
             &mut sink_removed,
             &mut sink_inserted,
         );

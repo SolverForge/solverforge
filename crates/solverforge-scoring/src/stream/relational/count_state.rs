@@ -133,18 +133,18 @@ impl<K: Eq + std::hash::Hash + 'static> KeyState<K> {
     }
 
     /// Removes the left row at `position` of its key's bucket by swap removal
-    /// and returns the row moved into that position. Called between events,
-    /// when no key is pending in the touched list, so a hashed key left with
-    /// no rows and no count is released at once.
+    /// and returns the row moved into that position. A hashed key left with
+    /// no rows and no count is released at once unless it is pending in the
+    /// touched list, whose settle pass releases it instead.
     #[inline]
     pub(crate) fn left_remove(&mut self, id: KeyId, position: usize) -> Option<RowHandle> {
         match self {
             Self::Dense(state) => state.left_remove(id, position),
-            Self::Hashed { keys, .. } => {
+            Self::Hashed { keys, epoch, .. } => {
                 let entry = keys.get_mut(id as u32);
                 entry.left.swap_remove(position);
                 let moved = entry.left.get(position).copied();
-                if entry.left.is_empty() && entry.count == 0 {
+                if entry.left.is_empty() && entry.count == 0 && entry.touched_epoch != *epoch {
                     keys.remove(id as u32);
                 }
                 moved

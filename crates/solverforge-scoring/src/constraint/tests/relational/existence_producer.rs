@@ -63,21 +63,41 @@ fn semi_and_anti_joins_publish_only_zero_crossings_and_preserve_left_identity() 
         };
         tree.initialize(&m);
         let initial = tree.handles();
+        // Retracting and re-inserting both right rows unchanged takes the
+        // count 2 -> 0 -> 2 inside one window and publishes nothing.
         tree.retract(&m, 1, 0, &mut rm, &mut ins);
-        assert!(rm.is_empty() && ins.is_empty()); // 2 -> 1
+        assert!(rm.is_empty() && ins.is_empty());
+        tree.retract(&m, 1, 1, &mut rm, &mut ins);
+        assert!(rm.is_empty() && ins.is_empty());
+        tree.insert(&m, 1, 0, &mut rm, &mut ins);
+        assert!(rm.is_empty() && ins.is_empty());
+        tree.insert(&m, 1, 1, &mut rm, &mut ins);
+        assert!(rm.is_empty() && ins.is_empty());
+        assert_eq!(tree.handles(), initial);
+        // A real zero crossing publishes once, when the last open
+        // retraction's insert closes the window.
+        tree.retract(&m, 1, 0, &mut rm, &mut ins);
+        tree.retract(&m, 1, 1, &mut rm, &mut ins);
+        m.right[0].key = 7;
+        m.right[1].key = 7;
+        tree.insert(&m, 1, 0, &mut rm, &mut ins);
+        assert!(rm.is_empty() && ins.is_empty());
         let mut rm_delta: Vec<RowHandle> = Vec::new();
         let mut ins_delta: Vec<RowHandle> = Vec::new();
-        tree.retract(&m, 1, 1, &mut rm_delta, &mut ins_delta); // 1 -> 0
+        tree.insert(&m, 1, 1, &mut rm_delta, &mut ins_delta);
         assert_eq!(rm_delta.len() + ins_delta.len(), 1);
         if exists {
             assert_eq!(rm_delta, initial);
         } else {
             assert_eq!(ins_delta, tree.handles());
         }
-        tree.insert(&m, 1, 0, &mut rm_delta, &mut ins_delta); // 0 -> 1
+        tree.retract(&m, 1, 0, &mut rm, &mut ins);
+        tree.retract(&m, 1, 1, &mut rm, &mut ins);
+        m.right[0].key = 1;
+        m.right[1].key = 1;
+        tree.insert(&m, 1, 0, &mut rm, &mut ins);
+        tree.insert(&m, 1, 1, &mut rm_delta, &mut ins_delta);
         assert_eq!(rm_delta.len() + ins_delta.len(), 1);
-        tree.insert(&m, 1, 1, &mut rm, &mut ins);
-        assert!(rm.is_empty() && ins.is_empty()); // 1 -> 2
         assert_eq!(tree.handles(), initial);
         let mut c = OperatorTerminal::new(
             ConstraintRef::new("test", "exists"),
@@ -158,8 +178,8 @@ fn grouped_right_replacement_changes_semi_join_membership_during_retraction() {
     };
     assert_eq!(c.evaluate(&m), SoftScore::of(9));
     let mut score = c.initialize(&m);
+    // The retraction publishes when the same entity's insert closes it.
     score = score + c.on_retract(&m, 0, 1);
-    assert_eq!(score, SoftScore::of(5));
     m.right[0].key = 2;
     assert_eq!(c.evaluate(&m), SoftScore::of(5));
     score = score + c.on_insert(&m, 0, 1);

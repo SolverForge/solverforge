@@ -189,7 +189,11 @@ takes key extractors rather than a condition plan and keeps per-key counts, not
 pair rows. `JoinerExistenceNode` compiles a condition plan with a residual
 predicate and retains per-pair links. Neither retains scored pair rows.
 Only 0↔nonzero counts change left membership; right updates that keep a match
-present do not rescore an unchanged left row. Output lineage contains left
+present do not rescore an unchanged left row. `ExistenceNode` settles membership
+once per variable change: a retraction that removes right rows stays open until
+the insert of the same entity, so a route retracted and re-inserted around one
+list edit publishes only the customers that edit moved, not every customer of
+the route. Output lineage contains left
 bindings only, as the right relation is a membership test rather than a new
 binding. Grouped right replacements are processed atomically, including during
 contributor retraction.

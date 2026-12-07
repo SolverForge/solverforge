@@ -80,8 +80,11 @@ Use the scaffold as a thin starter, then model the real problem in your app.
   `savings_metric_class_fn = "path::metric_class"` only when owners share
   construction depot and distance behavior. Clarke-Wright then computes
   savings once per class but still asks every owner whether a merged route is
-  feasible; only the `domain = "cvrp"` profile, whose feasibility depends on
-  the class's shared data alone, asks one owner per class. Add
+  feasible. When the savings `feasible` hook reads only data the class shares,
+  as the `domain = "cvrp"` profile's does, add
+  `savings_feasible_shared_by_metric_class = true`: Clarke-Wright then asks
+  one owner per class, and a merge trial costs the same however many owners a
+  class holds. Add
   `savings_neighbors_fn = "path::neighbors"` to allow bounded savings
   (`savings_neighbors` in `solver.toml`): for an owner, element values and
   `k`, it appends each value's `min(k, len - 1)` nearest other values as

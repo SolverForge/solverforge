@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, Ident, Type};
 
-use crate::attr_parse::{get_attribute, parse_attribute_string};
+use crate::attr_parse::{get_attribute, parse_attribute_bool, parse_attribute_string};
 
 pub(super) fn generate_list_metadata(
     entity_name: &Ident,
@@ -63,11 +63,20 @@ pub(super) fn generate_list_metadata(
     )?;
     let solution_trait_bound = parse_solution_trait_bound(solution_trait, field)?;
     // The stock CVRP savings feasibility reads only the owner's problem data,
-    // and the stock metric class groups owners by that data.
-    let savings_feasible_shared_by_metric_class = matches!(
-        ListVariableDomain::from_attr(attr, field)?,
-        Some(ListVariableDomain::Cvrp)
-    );
+    // and the stock metric class groups owners by that data. Custom hooks
+    // declare the same property explicitly.
+    let declared_shared = parse_attribute_bool(attr, "savings_feasible_shared_by_metric_class");
+    let savings_feasible_shared_by_metric_class = match ListVariableDomain::from_attr(attr, field)?
+    {
+        Some(ListVariableDomain::Cvrp) if declared_shared == Some(false) => {
+            return Err(Error::new_spanned(
+                field,
+                "`domain = \"cvrp\"` shares savings feasibility by metric class; remove `savings_feasible_shared_by_metric_class = false`",
+            ));
+        }
+        Some(ListVariableDomain::Cvrp) => true,
+        None => declared_shared.unwrap_or(false),
+    };
     let element_owner_path = parse_optional_path(
         parse_attribute_string(attr, "element_owner_fn"),
         "element_owner_fn",

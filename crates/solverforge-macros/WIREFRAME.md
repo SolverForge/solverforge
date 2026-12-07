@@ -254,6 +254,7 @@ arguments are compile errors.
 - `route_hooks = "path"` — optional route-local hook module with `get`, `set`, `depot`, `distance`, and `feasible`; k-opt uses these hooks and Clarke-Wright uses only `set` for assignment
 - `savings_hooks = "path"` — optional Clarke-Wright construction hook module with `depot`, `distance`, and `feasible`
 - `savings_metric_class_fn = "path"` — optional Clarke-Wright metric-class hook, `fn(&Solution, entity_idx) -> usize`; owners in the same class must share construction depot and distance behavior
+- `savings_feasible_shared_by_metric_class = true` — optional declaration that the savings `feasible` hook answers alike for every owner of one savings metric class, so Clarke-Wright asks one owner per class; `domain = "cvrp"` implies it and rejects `false`
 - `savings_neighbors_fn = "path"` — optional nearest-neighbour hook for bounded Clarke-Wright savings (`savings_neighbors`), `fn(&Solution, entity_idx, values: &[usize], k, out: &mut Vec<usize>)`; appends for each value the indexes into `values` of its `min(k, len - 1)` nearest others by savings distance, nearest first, ties by lower index; `domain = "cvrp"` supplies `::solverforge::cvrp::savings_neighbors`
 - `solution_trait = "path"` — optional solution trait bound required by custom list helper hooks; `domain = "cvrp"` supplies `::solverforge::cvrp::VrpSolution`
 - `element_owner_fn = "path"` — optional partial fixed-owner hook, `fn(&Solution, element) -> Option<usize>`; `None` leaves that element unrestricted
@@ -268,8 +269,8 @@ coherent stock bundle. Overriding `distance_meter`, `intra_distance_meter`,
 `savings_neighbors_fn` is rejected unless the override repeats the exact stock path. Custom routing
 semantics should omit `domain = "cvrp"` and declare explicit hook paths instead.
 The profile also declares savings feasibility shared by metric class, so
-Clarke-Wright asks one owner per class; explicit hook paths keep asking every
-owner.
+Clarke-Wright asks one owner per class; explicit hook paths ask every owner
+unless they declare `savings_feasible_shared_by_metric_class = true`.
 
 **Generated code:**
 - `impl PlanningSolution for T` — `type Score`, `score()`, `set_score()`, `HAS_CONSTRAINT_WEIGHTS = true` plus `constraint_weights()` returning `Some(&self.field)` when a `#[constraint_weights]` field exists (otherwise both keep their unweighted defaults), plus `update_entity_shadows()` / `update_all_shadows()` / `list_shadow_elements()` / `clear_list_shadows()` / `list_shadow_source()` delegation to the manifest-owned support implementation when `#[shadow_variable_updates(...)]` configures list shadows.

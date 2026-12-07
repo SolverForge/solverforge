@@ -145,6 +145,33 @@ fn list_metadata_declares_shared_savings_feasibility_only_for_the_cvrp_profile()
 
     assert!(cvrp.contains(".with_savings_feasible_shared_by_metric_class(true)"));
     assert!(custom.contains(".with_savings_feasible_shared_by_metric_class(false)"));
+    let declared = expand(parse_quote! {
+        struct Route {
+            #[planning_id]
+            id: String,
+            #[planning_list_variable(
+                element_collection = "visits",
+                savings_hooks = "crate::hooks",
+                savings_metric_class_fn = "crate::hooks::metric_class",
+                savings_feasible_shared_by_metric_class = true
+            )]
+            visits: Vec<usize>,
+        }
+    });
+    assert!(declared.contains(".with_savings_feasible_shared_by_metric_class(true)"));
+    let contradicts_profile = expand_derive(parse_quote! {
+        struct Route {
+            #[planning_id]
+            id: String,
+            #[planning_list_variable(
+                element_collection = "visits",
+                domain = "cvrp",
+                savings_feasible_shared_by_metric_class = false
+            )]
+            visits: Vec<usize>,
+        }
+    });
+    assert!(contradicts_profile.is_err());
 }
 
 #[test]

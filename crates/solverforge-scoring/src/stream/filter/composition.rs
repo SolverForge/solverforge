@@ -23,6 +23,8 @@ macro_rules! impl_and_filter {
             F1: $trait<S, $($type_param),+>,
             F2: $trait<S, $($type_param),+>,
         {
+            const ACCEPTS_ALL: bool = F1::ACCEPTS_ALL && F2::ACCEPTS_ALL;
+
             #[inline]
             fn test(&self, solution: &S, $($var: &$type_param),+) -> bool {
                 self.first.test(solution, $($var),+) && self.second.test(solution, $($var),+)

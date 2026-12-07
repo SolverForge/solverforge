@@ -77,6 +77,19 @@ migration of the fluent stream families:
   publishes only the membership its change flips. Callers pair every such
   retract with that insert before reading scores, as the score director's
   before/after protocol does.
+- Edit coupling: `Operator::edit_coupling(solution, descriptor, list)` reports
+  how a node's rows couple list edits to different entities of one class
+  (default `EditCoupling::Coupled`); `Operator::rows_every_entity_of(descriptor)`
+  is `true` for a node holding one row per entity of that class in every
+  solution (default `false`). `CollectionNode` reports `Unaffected` over a
+  static source and `Independent` over an entity class, and holds every
+  entity when its source owns the class and `CollectionExtract::accepts_all`;
+  `FilterNode` forwards both, the latter only under an accept-all predicate.
+  `ExistenceNode` reports `HeldValues` when its left input is `Unaffected`,
+  its right input holds every entity of the class, and its right keys come
+  from the class's planning lists themselves
+  (`RightKeySet::keys_list_values`: `ParentChildKeys` answers by whether the
+  flattened children borrow the list's own buffer); otherwise `Coupled`.
 - `JoinerExistenceNode<S, L, R, P>::new(left, right, condition, exists)` is
   the per-pair companion for relationships WITH a residual predicate
   (`.and(filtering(...))` over an `EqualJoiner`): it compiles the condition's
@@ -170,7 +183,8 @@ New file map: `stream/relational/operator.rs`,
 `stream/relational/operator/{analysis,collection,complement,complement_view,
 existence,filter,flatten,group,group_view,join,joiner_existence,merge,project,
 self_join}.rs`, `stream/relational/operator/join/incremental.rs` (a join's
-retained-pair maintenance),
+retained-pair maintenance), `stream/relational/operator/existence/coupling.rs`
+(an existence node's edit coupling),
 `stream/relational/{count_state,key_table,keyed_plan,view_plan}.rs`,
 `stream/relational/view_plan/group.rs`,
 `stream/joiner/plan.rs`, `stream/joiner/plan/{executable,hash_scan,conjunction,
@@ -205,9 +219,12 @@ src/
 │   ├── analysis.rs                                 — EntityRef, ConstraintJustification, DetailedConstraintMatch, ConstraintAnalysis
 │   ├── node_sharing.rs                             — SharedNodeDiagnostics, SharedNodeId, SharedNodeOperation
 │   ├── constraint_set/
-│   │   ├── mod.rs                                  — Re-exports ConstraintSet, ConstraintSetChain, OrderedConstraintSetChain, ConstraintSetSource, IncrementalConstraint, SingleConstraint, ConstraintMetadata, ConstraintResult
-│   │   ├── chain.rs                                — ConstraintSetChain, OrderedConstraintSetChain, and authored-order source spans
-│   │   ├── incremental.rs                          — IncrementalConstraint trait, ConstraintSet trait, result and metadata types
+│   │   ├── mod.rs                                  — Re-exports ConstraintSet, ConstraintSetChain, OrderedConstraintSetChain, ConstraintSetSource, IncrementalConstraint, SingleConstraint, ConstraintMetadata, ConstraintResult, EditCoupling, ListField
+│   │   ├── chain.rs                                — ConstraintSetChain, OrderedConstraintSetChain, and authored-order source spans; ConstraintSet for ConstraintSetChain
+│   │   ├── chain/ordered.rs                        — ConstraintSet for OrderedConstraintSetChain
+│   │   ├── edit_coupling.rs                        — EditCoupling and ListField
+│   │   ├── incremental.rs                          — IncrementalConstraint trait, ConstraintSet trait
+│   │   ├── metadata.rs                             — ConstraintResult and ConstraintMetadata
 │   │   ├── blanket.rs                              — ConstraintSet for every IncrementalConstraint (singleton set)
 │   │   ├── tuple.rs                                — ConstraintSet for () and tuples (1..32)
 │   │   ├── weighting.rs                            — Crate-private per-constraint contribution scaling and weight-slot splitting
@@ -256,6 +273,7 @@ src/
 │       ├── cross_grouped.rs                        — Cross-join grouped stream tests
 │       ├── cross_complemented_grouped.rs           — Cross-join complemented grouped stream tests
 │       ├── cross_tri_stream_chain.rs               — Cross tri stream chain tests
+│       ├── edit_coupling.rs                        — Edit coupling of each constraint shape
 │       ├── overflow.rs                             — Score overflow detection in incremental deltas
 │       ├── projected.rs                            — Projected constraint test module root
 │       ├── projected/*.rs                          — Projected support fixtures, localization, update, grouping, merge, and self-join tests
@@ -394,8 +412,8 @@ pub use constraint::{IncrementalUniConstraint, ListPrecedenceMakespanConstraint}
 
 // Constraint Set
 pub use api::constraint_set::{
-    ConstraintMetadata, ConstraintResult, ConstraintSet, IncrementalConstraint,
-    SingleConstraint,
+    ConstraintMetadata, ConstraintResult, ConstraintSet, EditCoupling, IncrementalConstraint,
+    ListField, SingleConstraint,
 };
 pub use api::node_sharing::{SharedNodeDiagnostics, SharedNodeId, SharedNodeOperation};
 
@@ -440,6 +458,7 @@ pub use stream::{
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
+| `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
 | `snapshot_score_state` | `fn snapshot_score_state(&self) -> DirectorScoreState<S::Score>` | Snapshot committed score state for speculative evaluation |
 | `restore_score_state` | `fn restore_score_state(&mut self, state: DirectorScoreState<S::Score>)` | Restore a previously snapshotted committed score state |
 | `reset` | `fn reset(&mut self)` | Discard incremental state after an external working-solution rewrite; default: no-op |
@@ -471,6 +490,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 | `is_hard` | `fn is_hard(&self) -> bool` | Default: false |
 | `constraint_ref` | `fn constraint_ref(&self) -> &ConstraintRef` | Borrowed package-qualified identity owned by the constraint |
 | `get_matches` | `fn get_matches<'a>(&'a self, _solution: &S) -> Vec<DetailedConstraintMatch<'a, Sc>>` | Default: empty; unweighted match scores |
+| `edit_coupling` | `fn edit_coupling(&self, _solution: &S, _descriptor_index: usize, _list: ListField<S>) -> EditCoupling` | How the constraint couples list edits to different entities of the class; cold path. Default: `Coupled`, correct for every constraint. `IncrementalUniConstraint` reports `Unaffected` over a static source and `Independent` otherwise; `OperatorTerminal` asks its operator |
 | `evaluate_weighted` | `fn evaluate_weighted(&self, solution: &S, multiplier: u32) -> Sc` | Default: `evaluate` scaled by `multiplier` |
 | `initialize_weighted` | `fn initialize_weighted(&mut self, solution: &S, multiplier: u32) -> Sc` | Default: `initialize` scaled by `multiplier` |
 | `on_insert_weighted` | `fn on_insert_weighted(&mut self, solution: &S, entity_index: usize, descriptor_index: usize, multiplier: u32) -> Sc` | Default: `on_insert` delta scaled by `multiplier` |
@@ -484,6 +504,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 |--------|-----------|------|
 | `evaluate_all` | `fn evaluate_all(&self, solution: &S) -> Sc` | Sum all constraints |
 | `constraint_count` | `fn constraint_count(&self) -> usize` | Number of constraints |
+| `edit_coupling_all` | `fn edit_coupling_all(&self, _solution: &S, _descriptor_index: usize, _list: ListField<S>) -> EditCoupling` | The most coupled member's `edit_coupling`; `()` is `Unaffected`. Default: `Coupled` |
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Deduplicated borrowed ref/name/hardness metadata |
 | `constraint_metadata_entries` | `fn constraint_metadata_entries(&self) -> Vec<ConstraintMetadata<'_>>` | Required: one entry per constraint in authored order, duplicates kept; tuples and chains concatenate their members' entries and `constraint_metadata` deduplicates them |
 | `evaluate_each` | `fn evaluate_each<'a>(&'a self, solution: &S) -> Vec<ConstraintResult<'a, Sc>>` | Per-constraint results |
@@ -580,7 +601,7 @@ All `Send + Sync`:
 - `QuadFilter<S, A, B, C, D>` — `fn test(&self, solution: &S, a: &A, b: &B, c: &C, d: &D, a_idx: usize, b_idx: usize, c_idx: usize, d_idx: usize) -> bool`
 - `PentaFilter<S, A, B, C, D, E>` — `fn test(&self, solution: &S, a: &A, b: &B, c: &C, d: &D, e: &E, a_idx: usize, b_idx: usize, c_idx: usize, d_idx: usize, e_idx: usize) -> bool`
 
-`BiFilter`, `TriFilter`, `QuadFilter` and `PentaFilter` also carry
+Every filter trait also carries
 `const ACCEPTS_ALL: bool = false`. `TrueFilter` sets it, the `And*` filters
 set it when both sides do, and the arity-lifting adapters forward it. The
 row filters built from them forward it to `FilterPredicate::ACCEPTS_ALL`, so an
@@ -788,6 +809,10 @@ Constraints own their `ConstraintRef` once. Metadata and analysis types borrow t
 
 **`ConstraintResult<'a, Sc>`** — `{ name: &'a str, score: Sc, match_count: usize, is_hard: bool, weight_multiplier: u32 }`
 
+**`EditCoupling`** — How the score change of a list edit to one entity of a class depends on edits to other entities of the class, ordered least to most coupled: `Unaffected` (list edits never change the rows), `Independent` (each row is read from one entity), `HeldValues` (`Independent` plus a term set only by which values the class's lists hold, so inserting a value changes it by the same amount wherever it goes), `Coupled`. `and(other)` is the more coupled of two. List ruin-and-recreate reads it through `Director::edit_coupling`.
+
+**`ListField<S>`** — `for<'a> fn(&'a S, usize) -> &'a [usize]`: reads an entity's planning list of element indexes.
+
 **`ConstraintMetadata<'a>`** — `{ constraint_ref: &'a ConstraintRef, is_hard: bool }`; `name()` returns the short constraint name, and `full_name()` returns the package-qualified identity used for exact matching.
 
 **`EntityRef`** — `{ type_name: String, display: String, planning_id: Option<String> }`: the entity's type name, `Debug` rendering and planning id, taken when a match is explained. It keeps no copy of the entity.
@@ -953,6 +978,7 @@ further joins); low-level constructors are `new_self_join()` and
 - Method: `fn extract<'s>(&self, s: &'s S) -> &'s [Self::Item]`
 - Method: `fn contains(&self, s: &S, item: &Self::Item) -> bool` — source-level membership predicate; defaults to `true`, while `UniConstraintStream` delegates to its accumulated source filter.
 - Required method: `fn change_source(&self) -> ChangeSource` — the descriptor that owns the source's rows, or `Static`.
+- Provided method: `fn accepts_all(&self) -> bool` — whether `contains` accepts every item of every solution. Defaults to `true`, agreeing with the default `contains`; `FilteredExtract` and `UniConstraintStream` answer from their filter's `UniFilter::ACCEPTS_ALL`.
 - Provided method: `fn planning_id(&self, item: &Self::Item) -> Option<String>` — the planning id constraint analysis reports for `item` (see `EntityRef`); read only while explaining a match. Defaults to `None`.
 - Implemented by `SourceExtract` (generated accessors), `FilteredExtract` and `UniConstraintStream`.
 

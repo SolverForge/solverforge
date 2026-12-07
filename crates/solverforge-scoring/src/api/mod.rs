@@ -16,6 +16,6 @@ pub use analysis::{
     ConstraintAnalysis, ConstraintJustification, DetailedConstraintMatch, EntityRef,
 };
 pub use constraint_set::{
-    ConstraintMetadata, ConstraintSet, ConstraintSetChain, ConstraintSetSource,
-    IncrementalConstraint, OrderedConstraintSetChain, SingleConstraint,
+    ConstraintMetadata, ConstraintSet, ConstraintSetChain, ConstraintSetSource, EditCoupling,
+    IncrementalConstraint, ListField, OrderedConstraintSetChain, SingleConstraint,
 };

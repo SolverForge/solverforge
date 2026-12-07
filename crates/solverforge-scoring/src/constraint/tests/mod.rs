@@ -4,6 +4,7 @@ mod cross_bi_incr;
 mod cross_complemented_grouped;
 mod cross_grouped;
 mod cross_tri_stream_chain;
+mod edit_coupling;
 mod exists;
 mod flattened_bi;
 mod grouped;

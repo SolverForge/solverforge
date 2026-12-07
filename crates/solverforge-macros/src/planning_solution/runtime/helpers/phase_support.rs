@@ -113,6 +113,7 @@ pub(super) fn generate_runtime_phase_support(
                     <#field_type as ::solverforge::__internal::ListVariableEntity<#solution_name>>
                 };
                 let list_len_ident = format_ident!("__solverforge_list_len_{}", field_name);
+                let list_field_ident = format_ident!("__solverforge_list_field_{}", field_name);
                 let list_remove_ident = format_ident!("__solverforge_list_remove_{}", field_name);
                 let list_insert_ident = format_ident!("__solverforge_list_insert_{}", field_name);
                 let list_get_ident = format_ident!("__solverforge_list_get_{}", field_name);
@@ -180,7 +181,7 @@ pub(super) fn generate_runtime_phase_support(
                                 .with_savings_feasible_shared_by_metric_class(
                                     metadata.savings_feasible_shared_by_metric_class,
                                 )
-                                .with_owner_local_score(metadata.owner_local_score)
+                                .with_list_field(Self::#list_field_ident)
                                 .with_savings_neighbors_fn(metadata.savings_neighbors_fn)
                                 )
                             )

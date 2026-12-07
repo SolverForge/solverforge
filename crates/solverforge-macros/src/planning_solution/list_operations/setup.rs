@@ -55,6 +55,7 @@ macro_rules! __solverforge_list_setup {
             let list_trait =
                 quote! { <#entity_type as ::solverforge::__internal::ListVariableEntity<Self>> };
             let list_len_ident = format_ident!("__solverforge_list_len_{}", field_name);
+            let list_field_ident = format_ident!("__solverforge_list_field_{}", field_name);
             let list_remove_ident = format_ident!("__solverforge_list_remove_{}", field_name);
             let list_insert_ident = format_ident!("__solverforge_list_insert_{}", field_name);
             let list_get_ident = format_ident!("__solverforge_list_get_{}", field_name);
@@ -83,6 +84,13 @@ macro_rules! __solverforge_list_setup {
                     s.#field_ident
                         .get(entity_idx)
                         .map_or(0, |entity| #list_trait::list_field(entity).len())
+                }
+
+                #[inline]
+                fn #list_field_ident(s: &Self, entity_idx: usize) -> &[usize] {
+                    s.#field_ident
+                        .get(entity_idx)
+                        .map_or(&[], |entity| #list_trait::list_field(entity))
                 }
 
                 #[inline]

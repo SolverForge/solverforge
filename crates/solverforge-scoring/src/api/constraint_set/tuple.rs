@@ -8,7 +8,9 @@ use solverforge_core::score::Score;
 use solverforge_core::ConstraintRef;
 
 use super::super::analysis::ConstraintAnalysis;
-use super::incremental::{ConstraintMetadata, ConstraintResult, ConstraintSet};
+use super::edit_coupling::{EditCoupling, ListField};
+use super::incremental::ConstraintSet;
+use super::metadata::{ConstraintMetadata, ConstraintResult};
 use super::weighting::take_slots;
 
 /// Implement `ConstraintSet` for an empty tuple (no constraints).
@@ -21,6 +23,10 @@ impl<S: Send + Sync, Sc: Score> ConstraintSet<S, Sc> for () {
     #[inline]
     fn constraint_count(&self) -> usize {
         0
+    }
+
+    fn edit_coupling_all(&self, _: &S, _: usize, _: ListField<S>) -> EditCoupling {
+        EditCoupling::Unaffected
     }
 
     #[inline]
@@ -138,6 +144,17 @@ macro_rules! impl_constraint_set_for_tuple {
                 let mut count = 0;
                 $(count += self.$idx.constraint_count();)+
                 count
+            }
+
+            fn edit_coupling_all(
+                &self,
+                solution: &S,
+                descriptor_index: usize,
+                list: ListField<S>,
+            ) -> EditCoupling {
+                let mut coupling = EditCoupling::Unaffected;
+                $(coupling = coupling.and(self.$idx.edit_coupling_all(solution, descriptor_index, list));)+
+                coupling
             }
 
             fn constraint_metadata_entries(&self) -> Vec<ConstraintMetadata<'_>> {

@@ -1,6 +1,7 @@
 //! Concrete row producer protocol. Views never survive a solution/update borrow.
 
 use super::RowHandle;
+use crate::api::constraint_set::{EditCoupling, ListField};
 
 mod analysis;
 mod collection;
@@ -116,6 +117,24 @@ pub trait Operator<S: 'static>: 'static {
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     );
+    /// How this node's rows couple list edits to different entities of the
+    /// entity class `descriptor`, whose planning lists `list` reads. Read on
+    /// cold paths only; the default, [`EditCoupling::Coupled`], is always
+    /// correct.
+    fn edit_coupling(
+        &self,
+        _solution: &S,
+        _descriptor: usize,
+        _list: ListField<S>,
+    ) -> EditCoupling {
+        EditCoupling::Coupled
+    }
+    /// Whether this node holds exactly one row per entity of the entity class
+    /// `descriptor` in every solution, each row's view naming its entity.
+    /// The default is `false`.
+    fn rows_every_entity_of(&self, _descriptor: usize) -> bool {
+        false
+    }
 }
 
 /// An operator whose rows come from a group-by, so a notification changes a

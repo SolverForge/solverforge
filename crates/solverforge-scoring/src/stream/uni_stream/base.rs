@@ -222,6 +222,11 @@ where
     }
 
     #[inline]
+    fn accepts_all(&self) -> bool {
+        F::ACCEPTS_ALL
+    }
+
+    #[inline]
     fn change_source(&self) -> ChangeSource {
         self.extractor.change_source()
     }

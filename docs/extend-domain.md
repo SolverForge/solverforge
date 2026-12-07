@@ -89,12 +89,13 @@ Use the scaffold as a thin starter, then model the real problem in your app.
   (`savings_neighbors` in `solver.toml`): for an owner, element values and
   `k`, it appends each value's `min(k, len - 1)` nearest other values as
   indexes into the values, nearest first, ties by lower index.
-  Add `owner_local_score = true` when every constraint over the list variable
-  scores an edit only through the lists it edits (route distance, route load,
-  every element assigned once): ruin-and-recreate then re-trials only the list
-  its last placement changed instead of every list each round, and places
-  exactly what the full rounds place. Leave it out when a constraint compares
-  lists with each other, such as a balance across routes.
+  Ruin-and-recreate reads how the constraints couple edits to different
+  lists from the constraints themselves: when every constraint scores rows of
+  single entities (route distance, route load) or counts which values the
+  lists hold (every element assigned once), it re-trials only the list its
+  last placement changed instead of every list each round, and places exactly
+  what the full rounds place. A constraint that compares lists with each
+  other, such as a balance across routes, keeps the full rounds.
 - Add derived fields, validation helpers, and sample data beside the domain
   model, not in the scaffold templates.
 

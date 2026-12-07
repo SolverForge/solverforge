@@ -5,6 +5,7 @@ use crate::list_placement::owner_restriction;
 use std::fmt;
 
 use solverforge_core::domain::PlanningSolution;
+use solverforge_scoring::ListField;
 
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -38,10 +39,10 @@ pub(crate) trait ListRuinAccess<S>: ListMoveAccess<S> {
         &self,
         solution: &S,
     ) -> Option<(Vec<Self::Element>, PrecedenceRouteGraph)>;
-    /// Whether a list edit changes the score only through the lists it
-    /// edits, so recreate may keep an element's best insertion into an
-    /// unchanged list across rounds.
-    fn owner_local_score(&self) -> bool;
+    /// Reads an entity's planning list, so recreate can ask the score
+    /// director how list edits to different entities couple; `None` when the
+    /// lists are not `Vec<usize>` fields of the model.
+    fn list_field(&self) -> Option<ListField<S>>;
 }
 
 #[cfg(test)]
@@ -58,7 +59,7 @@ pub(crate) struct StaticListRuinAccess<S, V> {
     pub(crate) precedence_successors_fn: Option<fn(&S, V, &mut Vec<V>)>,
     pub(crate) variable_name: &'static str,
     pub(crate) descriptor_index: usize,
-    pub(crate) owner_local_score: bool,
+    pub(crate) list_field: Option<ListField<S>>,
 }
 
 #[cfg(test)]
@@ -141,8 +142,8 @@ where
         owner_restriction(self.element_owner_fn, solution, entity_count, element)
     }
 
-    fn owner_local_score(&self) -> bool {
-        self.owner_local_score
+    fn list_field(&self) -> Option<ListField<S>> {
+        self.list_field
     }
 
     fn recreate_precedence_graph(
@@ -211,10 +212,10 @@ where
         }
     }
 
-    fn owner_local_score(&self) -> bool {
+    fn list_field(&self) -> Option<ListField<S>> {
         match self {
-            RuntimeListSlot::Static { slot, .. } => slot.owner_local_score,
-            RuntimeListSlot::Dynamic(_) => false,
+            RuntimeListSlot::Static { slot, .. } => slot.list_field,
+            RuntimeListSlot::Dynamic(_) => None,
         }
     }
 

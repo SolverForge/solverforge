@@ -3,7 +3,7 @@
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::ConstraintRef;
 
-use crate::api::constraint_set::ConstraintMetadata;
+use crate::api::constraint_set::{ConstraintMetadata, EditCoupling, ListField};
 
 /// Snapshot of the director's committed score state.
 ///
@@ -82,6 +82,15 @@ pub trait Director<S: PlanningSolution>: Send {
     /// Returns true if this score director supports incremental scoring.
     fn is_incremental(&self) -> bool {
         false
+    }
+
+    /// How the score couples list edits to different entities of the entity
+    /// class `descriptor_index`, whose planning lists `list` reads, on the
+    /// current working solution. Read on cold paths only; the default,
+    /// [`EditCoupling::Coupled`], is correct for every director.
+    fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling {
+        let _ = (descriptor_index, list);
+        EditCoupling::Coupled
     }
 
     /// Snapshots the committed score state so speculative evaluation can roll

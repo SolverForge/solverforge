@@ -35,6 +35,7 @@ where
 }
 use super::{ExplainOperator, RowOrigin};
 use crate::api::analysis::EntityRef;
+use crate::api::constraint_set::{EditCoupling, ListField};
 use crate::stream::relational::{HandleMap, RowHandle};
 
 /// Membership filter retaining input identities, not copied row payloads.
@@ -143,6 +144,12 @@ where
     fn resolve<'a>(&'a self, solution: &'a S, handle: RowHandle) -> Option<Self::View<'a>> {
         self.accepted.get(handle)?;
         self.input.resolve(solution, handle)
+    }
+    fn edit_coupling(&self, solution: &S, descriptor: usize, list: ListField<S>) -> EditCoupling {
+        self.input.edit_coupling(solution, descriptor, list)
+    }
+    fn rows_every_entity_of(&self, descriptor: usize) -> bool {
+        F::ACCEPTS_ALL && self.input.rows_every_entity_of(descriptor)
     }
     fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
         if self.accepted.get(handle).is_some() {

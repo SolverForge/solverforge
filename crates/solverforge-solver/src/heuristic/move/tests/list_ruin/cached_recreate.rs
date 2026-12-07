@@ -1,4 +1,5 @@
 use super::*;
+use solverforge_scoring::{EditCoupling, ListField};
 
 /// Route-local cost: each route pays its stop-to-stop gaps, a load term and
 /// an owner-specific weight on its first stop, so owners are asymmetric and
@@ -21,7 +22,60 @@ fn route_local_cost(solution: &VrpSolution) -> SoftScore {
     SoftScore::of(-cost)
 }
 
-fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteScoreConstraint> {
+/// `route_local_cost`, declaring the coupling it has: a sum of per-route
+/// terms, so edits to different routes score independently.
+struct RouteLocalCost {
+    inner: RouteScoreConstraint,
+}
+
+impl SingleConstraint for RouteLocalCost {}
+
+impl IncrementalConstraint<VrpSolution, SoftScore> for RouteLocalCost {
+    fn evaluate(&self, solution: &VrpSolution) -> SoftScore {
+        self.inner.evaluate(solution)
+    }
+
+    fn match_count(&self, solution: &VrpSolution) -> usize {
+        self.inner.match_count(solution)
+    }
+
+    fn initialize(&mut self, solution: &VrpSolution) -> SoftScore {
+        self.inner.initialize(solution)
+    }
+
+    fn on_insert(&mut self, solution: &VrpSolution, entity: usize, descriptor: usize) -> SoftScore {
+        self.inner.on_insert(solution, entity, descriptor)
+    }
+
+    fn on_retract(
+        &mut self,
+        solution: &VrpSolution,
+        entity: usize,
+        descriptor: usize,
+    ) -> SoftScore {
+        self.inner.on_retract(solution, entity, descriptor)
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+
+    fn constraint_ref(&self) -> &ConstraintRef {
+        self.inner.constraint_ref()
+    }
+
+    fn edit_coupling(&self, _: &VrpSolution, _: usize, _: ListField<VrpSolution>) -> EditCoupling {
+        EditCoupling::Independent
+    }
+}
+
+/// The stops are `i32` values, not element indexes; the declared coupling
+/// never reads the lists.
+fn no_index_list(_: &VrpSolution, _: usize) -> &[usize] {
+    &[]
+}
+
+fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteLocalCost> {
     let solution = VrpSolution {
         routes: routes
             .iter()
@@ -34,7 +88,9 @@ fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteScoreCon
     };
     let mut director = ScoreDirector::with_descriptor(
         solution,
-        RouteScoreConstraint::new(route_local_cost),
+        RouteLocalCost {
+            inner: RouteScoreConstraint::new(route_local_cost),
+        },
         solution_descriptor(),
         |s, _| s.routes.len(),
     );
@@ -42,7 +98,9 @@ fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteScoreCon
     director
 }
 
-fn ruin(sources: &[(usize, Vec<usize>)], owner_local: bool) -> ListRuinMove<VrpSolution, i32> {
+/// With a list reader, recreate asks the director for the coupling; without
+/// one it runs full rounds.
+fn ruin(sources: &[(usize, Vec<usize>)], cached: bool) -> ListRuinMove<VrpSolution, i32> {
     ListRuinMove::<VrpSolution, i32>::new_multi_source(
         sources
             .iter()
@@ -56,11 +114,11 @@ fn ruin(sources: &[(usize, Vec<usize>)], owner_local: bool) -> ListRuinMove<VrpS
         "stops",
         0,
     )
-    .with_owner_local_score(owner_local)
+    .with_list_field(cached.then_some(no_index_list as ListField<VrpSolution>))
 }
 
 /// A small deterministic generator, so every case is reproducible.
-fn next(state: &mut u64) -> usize {
+pub(super) fn next(state: &mut u64) -> usize {
     *state = state
         .wrapping_mul(6_364_136_223_846_793_005)
         .wrapping_add(1_442_695_040_888_963_407);
@@ -68,7 +126,11 @@ fn next(state: &mut u64) -> usize {
 }
 
 #[test]
-fn owner_local_recreate_places_exactly_what_full_rounds_place() {
+fn independent_recreate_places_exactly_what_full_rounds_place() {
+    assert_eq!(
+        director_for(&[vec![1]]).edit_coupling(0, no_index_list),
+        EditCoupling::Independent
+    );
     let mut state = 17u64;
     for _ in 0..300 {
         let owner_count = 2 + next(&mut state) % 4;
@@ -93,7 +155,7 @@ fn owner_local_recreate_places_exactly_what_full_rounds_place() {
         let mut cached = director_for(&routes);
         let full_undo = ruin(&sources, false).do_move(&mut full);
         let cached_undo = ruin(&sources, true).do_move(&mut cached);
-        let placed = |director: &ScoreDirector<VrpSolution, RouteScoreConstraint>| {
+        let placed = |director: &ScoreDirector<VrpSolution, RouteLocalCost>| {
             director
                 .working_solution()
                 .routes

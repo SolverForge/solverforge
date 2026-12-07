@@ -7,6 +7,7 @@ use std::fmt::Debug;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
+use solverforge_scoring::ListField;
 
 use super::list_kernel::{
     merged_ruin_sources, ruin_count, ruin_do_move, ruin_entity_indices, ruin_is_doable,
@@ -112,16 +113,16 @@ impl<S, V> ListRuinMove<S, V> {
                 precedence_successors_fn: None,
                 variable_name,
                 descriptor_index,
-                owner_local_score: false,
+                list_field: None,
             },
             skip_empty_destinations: false,
         }
     }
 
-    /// Declares owner-local scoring, so recreate keeps each element's best
-    /// insertion into an unchanged list across rounds.
-    pub(crate) fn with_owner_local_score(mut self, owner_local_score: bool) -> Self {
-        self.access.owner_local_score = owner_local_score;
+    /// Sets how recreate reads an entity's planning list, so it can ask the
+    /// score director how list edits to different entities couple.
+    pub(crate) fn with_list_field(mut self, list_field: Option<ListField<S>>) -> Self {
+        self.access.list_field = list_field;
         self
     }
 

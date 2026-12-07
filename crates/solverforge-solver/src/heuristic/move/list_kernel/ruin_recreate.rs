@@ -2,15 +2,19 @@
 //!
 //! Each round places the remaining element whose best insertion scores
 //! highest, at that insertion; ties go to the first element, then the first
-//! owner, then the first position. When the access declares owner-local
-//! scoring and no precedence graph applies, an insertion's score change
-//! depends only on its destination list, so a round keeps each element's best
-//! from the previous round and re-trials only the list the previous placement
-//! changed. Both paths place the same elements at the same positions.
+//! owner, then the first position. When the score director reports that list
+//! edits to different entities score independently
+//! ([`EditCoupling::Independent`]) and no precedence graph applies, an
+//! insertion's score change depends only on its destination list, so a round
+//! keeps each element's best from the previous round and re-trials only the
+//! list the previous placement changed. Under [`EditCoupling::HeldValues`] a
+//! placement may also shift every insertion of another element by one amount,
+//! so the round re-scores that element's kept best once to pick up the shift.
+//! Every path places the same elements at the same positions.
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
-use solverforge_scoring::Director;
+use solverforge_scoring::{Director, EditCoupling};
 
 use crate::heuristic::selector::precedence_route::{node_index, PrecedenceRouteGraph};
 
@@ -42,7 +46,11 @@ where
     let entity_count = access.entity_count(score_director.working_solution());
     let mut placements = RuinUndo::new();
     let mut precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
-    let cached = access.owner_local_score() && precedence_graph.is_none();
+    let coupling = access.list_field().map_or(EditCoupling::Coupled, |list| {
+        score_director.edit_coupling(descriptor_index, list)
+    });
+    let cached = coupling < EditCoupling::Coupled && precedence_graph.is_none();
+    let shifts = coupling == EditCoupling::HeldValues;
     let mut bests: SmallVec<[Best<S::Score>; 8]> = SmallVec::from_elem(None, remaining.len());
     // The owner the previous placement changed; `None` re-trials every owner.
     let mut changed: Option<usize> = None;
@@ -63,9 +71,16 @@ where
                     && !crate::pinning::entity_is_pinned(director, descriptor_index, destination)
             };
             match (changed, bests[remaining_index]) {
-                (Some(changed), Some((best_entity, _, best_value)))
+                (Some(changed), Some((best_entity, best_position, mut best_value)))
                     if best_entity != changed && allowed(best_entity, score_director) =>
                 {
+                    if let (true, Some(base)) = (shifts, base) {
+                        let score;
+                        (element, score) =
+                            score_at(access, score_director, best_entity, best_position, element);
+                        best_value = score - base;
+                        bests[remaining_index] = Some((best_entity, best_position, best_value));
+                    }
                     if allowed(changed, score_director) {
                         let trial;
                         (element, trial) = best_on_entity(
@@ -148,6 +163,36 @@ where
     placements
 }
 
+/// The score with `element` inserted at `(destination, position)`; the
+/// element is removed again and handed back.
+fn score_at<S, A, D>(
+    access: &A,
+    score_director: &mut D,
+    destination: usize,
+    position: usize,
+    element: A::Element,
+) -> (A::Element, S::Score)
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    let descriptor_index = access.descriptor_index();
+    score_director.before_variable_changed(descriptor_index, destination);
+    access.list_insert(
+        score_director.working_solution_mut(),
+        destination,
+        position,
+        element,
+    );
+    score_director.after_variable_changed(descriptor_index, destination);
+    let score = score_director.calculate_score();
+    score_director.before_variable_changed(descriptor_index, destination);
+    let element = access.list_remove(score_director.working_solution_mut(), destination, position);
+    score_director.after_variable_changed(descriptor_index, destination);
+    (element, score)
+}
+
 /// The first best insertion of `element` into `destination`: each position
 /// is inserted, scored and removed again, circulating the owned element.
 fn best_on_entity<S, A, D>(
@@ -163,7 +208,6 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    let descriptor_index = access.descriptor_index();
     let destination_len = access.list_len(score_director.working_solution(), destination);
     if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
         return (element, None);
@@ -181,21 +225,11 @@ where
         ) {
             continue;
         }
-        score_director.before_variable_changed(descriptor_index, destination);
-        access.list_insert(
-            score_director.working_solution_mut(),
-            destination,
-            position,
-            element,
-        );
-        score_director.after_variable_changed(descriptor_index, destination);
-        let score = score_director.calculate_score();
+        let score;
+        (element, score) = score_at(access, score_director, destination, position, element);
         if best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((position, score));
         }
-        score_director.before_variable_changed(descriptor_index, destination);
-        element = access.list_remove(score_director.working_solution_mut(), destination, position);
-        score_director.after_variable_changed(descriptor_index, destination);
     }
     (element, best)
 }

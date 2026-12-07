@@ -156,9 +156,9 @@ Constraint API
 
 pub use solverforge_scoring::{
     fixed_weight, hard_weight, ConstraintMetadata, ConstraintResult, ConstraintSet,
-    ConstraintWeight, FixedWeight, HardWeight, IncrementalConstraint, IncrementalUniConstraint,
-    ListPrecedenceMakespanConstraint, Projection, ProjectionSink, SharedNodeDiagnostics,
-    SharedNodeId, SharedNodeOperation, SingleConstraint,
+    ConstraintWeight, EditCoupling, FixedWeight, HardWeight, IncrementalConstraint,
+    IncrementalUniConstraint, ListField, ListPrecedenceMakespanConstraint, Projection,
+    ProjectionSink, SharedNodeDiagnostics, SharedNodeId, SharedNodeOperation, SingleConstraint,
 };
 
 /* ============================================================================

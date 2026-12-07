@@ -4,7 +4,7 @@ use solverforge_core::score::Score;
 use super::descriptor::DirectorDescriptor;
 use super::incremental::ScoreDirector;
 use super::weight_mode::WeightMode;
-use crate::api::constraint_set::{ConstraintMetadata, ConstraintSet};
+use crate::api::constraint_set::{ConstraintMetadata, ConstraintSet, EditCoupling, ListField};
 use crate::director::Director;
 
 impl<S, C, Desc, M> std::fmt::Debug for ScoreDirector<S, C, Desc, M>
@@ -97,6 +97,11 @@ where
 
     fn is_incremental(&self) -> bool {
         true
+    }
+
+    fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling {
+        self.constraints
+            .edit_coupling_all(&self.working_solution, descriptor_index, list)
     }
 
     fn snapshot_score_state(&self) -> crate::director::DirectorScoreState<S::Score> {

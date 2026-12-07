@@ -26,6 +26,10 @@
 /// assert!(!filter.test(&(), &5));
 /// ```
 pub trait UniFilter<S, A>: Send + Sync {
+    /// `true` only for a filter whose `test` returns `true` for every entity;
+    /// the default is `false`.
+    const ACCEPTS_ALL: bool = false;
+
     /// Returns true if the entity passes the filter.
     fn test(&self, solution: &S, a: &A) -> bool;
 }

@@ -1,6 +1,8 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use solverforge_scoring::ListField;
+
 #[cfg(test)]
 /// Canonical source key for the built-in `usize` planning-list representation.
 /// Generated list models and dynamic bridge lists use their logical element ID
@@ -86,9 +88,10 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     /// Whether `savings_feasible_fn` answers the same for every entity of one
     /// savings metric class; Clarke-Wright then asks one entity per class.
     pub savings_feasible_shared_by_metric_class: bool,
-    /// Whether a list edit changes the score only through the lists it edits;
-    /// ruin-and-recreate then re-trials only the list a placement changed.
-    pub owner_local_score: bool,
+    /// Reads an entity's planning list; ruin-and-recreate passes it to the
+    /// score director to learn how list edits to different entities couple.
+    /// `None` until set with [`with_list_field`](Self::with_list_field).
+    pub list_field: Option<ListField<S>>,
     /// Nearest neighbours for bounded Clarke-Wright savings: given an entity,
     /// element values and `k`, appends for each value, in order, the indexes
     /// (into the values) of its `min(k, len - 1)` nearest other values by
@@ -148,7 +151,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for ListVariableSlot<S, V, DM, IDM> {
             savings_distance_fn: self.savings_distance_fn,
             savings_feasible_fn: self.savings_feasible_fn,
             savings_feasible_shared_by_metric_class: self.savings_feasible_shared_by_metric_class,
-            owner_local_score: self.owner_local_score,
+            list_field: self.list_field,
             savings_neighbors_fn: self.savings_neighbors_fn,
             element_owner_fn: self.element_owner_fn,
             construction_element_order_key: self.construction_element_order_key,
@@ -227,7 +230,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             savings_distance_fn,
             savings_feasible_fn,
             savings_feasible_shared_by_metric_class: false,
-            owner_local_score: false,
+            list_field: None,
             savings_neighbors_fn: None,
             element_owner_fn: None,
             construction_element_order_key: None,
@@ -245,10 +248,9 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
         self
     }
 
-    /// Declares whether a list edit changes the score only through the lists
-    /// it edits.
-    pub fn with_owner_local_score(mut self, owner_local: bool) -> Self {
-        self.owner_local_score = owner_local;
+    /// Sets the reader of an entity's planning list.
+    pub fn with_list_field(mut self, list_field: ListField<S>) -> Self {
+        self.list_field = Some(list_field);
         self
     }
 

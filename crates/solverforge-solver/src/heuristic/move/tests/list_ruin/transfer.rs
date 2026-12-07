@@ -126,7 +126,7 @@ fn static_access() -> StaticListRuinAccess<ClonePlan, CloneProbe> {
         precedence_successors_fn: None,
         variable_name: "stops",
         descriptor_index: 0,
-        owner_local_score: false,
+        list_field: None,
     }
 }
 

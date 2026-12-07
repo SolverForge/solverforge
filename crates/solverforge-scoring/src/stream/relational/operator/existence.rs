@@ -1,3 +1,4 @@
+mod coupling;
 mod right_keys;
 
 pub use right_keys::{GroupRightKeys, ParentChildKeys, RightKeySet, UnitKeys};
@@ -5,6 +6,7 @@ pub use right_keys::{GroupRightKeys, ParentChildKeys, RightKeySet, UnitKeys};
 use super::{ExplainOperator, RowOrigin};
 use super::{Operator, PairDelta};
 use crate::api::analysis::EntityRef;
+use crate::api::constraint_set::{EditCoupling, ListField};
 use crate::stream::relational::count_state::{KeyId, KeyState};
 use crate::stream::relational::view_plan::ViewKey;
 use crate::stream::relational::{FastMap, HandleMap, RowHandle};
@@ -392,6 +394,9 @@ where
     fn resolve<'a>(&'a self, solution: &'a S, h: RowHandle) -> Option<Self::View<'a>> {
         self.accepted.get(h)?;
         self.left.resolve(solution, h)
+    }
+    fn edit_coupling(&self, solution: &S, descriptor: usize, list: ListField<S>) -> EditCoupling {
+        self.held_values_coupling(solution, descriptor, list)
     }
     fn visit_provenance(&self, h: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
         if self.accepted.get(h).is_some() {

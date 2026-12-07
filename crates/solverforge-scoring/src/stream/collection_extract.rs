@@ -44,6 +44,13 @@ pub trait CollectionExtract<S>: Send + Sync {
     /// methods attach it through hidden internal support.
     fn change_source(&self) -> ChangeSource;
 
+    /// Whether [`contains`](Self::contains) accepts every item of every
+    /// solution. The default agrees with the default `contains`; an
+    /// extractor that overrides `contains` with a predicate overrides this.
+    fn accepts_all(&self) -> bool {
+        true
+    }
+
     /// The planning id constraint analysis reports for `item`, rendered as
     /// described on [`EntityRef::planning_id`](crate::api::analysis::EntityRef::planning_id).
     /// Read only while explaining a match, never while scoring. Planning-model
@@ -82,6 +89,10 @@ where
 
     fn contains(&self, s: &S, item: &Self::Item) -> bool {
         self.extractor.contains(s, item) && self.filter.test(s, item)
+    }
+
+    fn accepts_all(&self) -> bool {
+        self.extractor.accepts_all() && F::ACCEPTS_ALL
     }
 
     fn change_source(&self) -> ChangeSource {

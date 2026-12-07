@@ -119,6 +119,7 @@ Each module groups re-exports from one layer crate, so every type a facade signa
 - `SingleConstraint` (marker trait every hand-written `IncrementalConstraint` implements with an empty impl)
 - `IncrementalUniConstraint`
 - `ListPrecedenceMakespanConstraint`
+- `EditCoupling` (how a constraint couples list edits to different entities), `ListField` (planning-list reader it is asked with)
 - `Projection` (trait)
 - `ProjectionSink` (trait)
 

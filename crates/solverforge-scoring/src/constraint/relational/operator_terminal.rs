@@ -1,6 +1,6 @@
 use crate::api::{
     analysis::{ConstraintJustification, DetailedConstraintMatch},
-    constraint_set::IncrementalConstraint,
+    constraint_set::{EditCoupling, IncrementalConstraint, ListField},
 };
 use crate::constraint::score_sum::{checked, ScoreSum};
 use crate::stream::relational::{
@@ -116,6 +116,9 @@ where
             count += 1;
         });
         count
+    }
+    fn edit_coupling(&self, solution: &S, descriptor: usize, list: ListField<S>) -> EditCoupling {
+        self.operator.edit_coupling(solution, descriptor, list)
     }
     #[inline(always)]
     fn initialize(&mut self, solution: &S) -> Sc {

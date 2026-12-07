@@ -2,7 +2,8 @@ use super::super::{BindingId, DenseRowStore, Leaf, RowHandle};
 use super::Operator;
 use super::{ExplainOperator, RowOrigin};
 use crate::api::analysis::EntityRef;
-use crate::stream::collection_extract::CollectionExtract;
+use crate::api::constraint_set::{EditCoupling, ListField};
+use crate::stream::collection_extract::{ChangeSource, CollectionExtract};
 use std::marker::PhantomData;
 
 /// Leaf operator over one collection: one row per entity that the extractor
@@ -77,6 +78,15 @@ where
             self.extractor.extract(solution).get(index)?,
             index,
         ))
+    }
+    fn edit_coupling(&self, _: &S, _: usize, _: ListField<S>) -> EditCoupling {
+        match self.extractor.change_source() {
+            ChangeSource::Static => EditCoupling::Unaffected,
+            ChangeSource::Descriptor(_) => EditCoupling::Independent,
+        }
+    }
+    fn rows_every_entity_of(&self, descriptor: usize) -> bool {
+        self.extractor.change_source().owns_descriptor(descriptor) && self.extractor.accepts_all()
     }
     fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
         if let Some(index) = self.rows.get(handle) {

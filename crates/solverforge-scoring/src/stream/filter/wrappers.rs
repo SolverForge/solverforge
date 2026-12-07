@@ -9,6 +9,8 @@ pub struct TrueFilter;
 macro_rules! impl_true_filter {
     ($trait:ident, $($param:ident),+) => {
         impl<S, $($param),+> $trait<S, $($param),+> for TrueFilter {
+            const ACCEPTS_ALL: bool = true;
+
             #[inline]
             fn test(&self, _: &S, $(_: &$param),+) -> bool {
                 true

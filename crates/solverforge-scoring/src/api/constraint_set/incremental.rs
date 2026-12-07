@@ -7,6 +7,8 @@ use solverforge_core::score::Score;
 use solverforge_core::ConstraintRef;
 
 use super::super::analysis::{ConstraintAnalysis, DetailedConstraintMatch};
+use super::edit_coupling::{EditCoupling, ListField};
+use super::metadata::{ConstraintMetadata, ConstraintResult};
 use super::weighting::{scale_contribution, scale_contribution_parts};
 use crate::constraint::score_sum::checked;
 
@@ -129,6 +131,19 @@ pub trait IncrementalConstraint<S, Sc: Score>: SingleConstraint + Send + Sync {
         Vec::new()
     }
 
+    /// How this constraint couples list edits to different entities of the
+    /// entity class `descriptor_index`, whose planning lists `list` reads.
+    /// Read on cold paths only. The default,
+    /// [`EditCoupling::Coupled`], is correct for every constraint.
+    fn edit_coupling(
+        &self,
+        _solution: &S,
+        _descriptor_index: usize,
+        _list: ListField<S>,
+    ) -> EditCoupling {
+        EditCoupling::Coupled
+    }
+
     /// Weighted counterparts of the scoring methods.
     ///
     /// `WeightedMode` score directors call these instead of the unweighted
@@ -231,50 +246,6 @@ pub trait IncrementalConstraint<S, Sc: Score>: SingleConstraint + Send + Sync {
     }
 }
 
-/// Result of evaluating a single constraint.
-#[derive(Debug, Clone)]
-pub struct ConstraintResult<'a, Sc> {
-    /// Constraint name.
-    pub name: &'a str,
-    /// Score contribution from this constraint.
-    pub score: Sc,
-    /// Number of matches for this constraint.
-    pub match_count: usize,
-    /// Whether this is a hard constraint.
-    pub is_hard: bool,
-    /// Bound runtime weight multiplier; `0` means the constraint is disabled.
-    pub weight_multiplier: u32,
-}
-
-/// Immutable public metadata for a scoring constraint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConstraintMetadata<'a> {
-    /// The constraint's package-qualified identity, borrowed from the constraint.
-    pub constraint_ref: &'a ConstraintRef,
-    /// Whether the constraint is hard.
-    pub is_hard: bool,
-}
-
-impl<'a> ConstraintMetadata<'a> {
-    /// Creates metadata borrowing `constraint_ref`.
-    pub fn new(constraint_ref: &'a ConstraintRef, is_hard: bool) -> Self {
-        Self {
-            constraint_ref,
-            is_hard,
-        }
-    }
-
-    /// Returns the short constraint name.
-    pub fn name(&self) -> &str {
-        &self.constraint_ref.name
-    }
-
-    /// Returns the package-qualified name used for exact matching.
-    pub fn full_name(&self) -> String {
-        self.constraint_ref.full_name()
-    }
-}
-
 /// A set of constraints that can be evaluated together.
 ///
 /// `ConstraintSet` is implemented for each `IncrementalConstraint` as a singleton
@@ -286,6 +257,19 @@ pub trait ConstraintSet<S, Sc: Score>: Send + Sync {
 
     /// Returns the number of constraints in this set.
     fn constraint_count(&self) -> usize;
+
+    /// How the set's score couples list edits to different entities of the
+    /// entity class `descriptor_index`: its most coupled constraint's
+    /// [`IncrementalConstraint::edit_coupling`]. The default,
+    /// [`EditCoupling::Coupled`], is correct for every set.
+    fn edit_coupling_all(
+        &self,
+        _solution: &S,
+        _descriptor_index: usize,
+        _list: ListField<S>,
+    ) -> EditCoupling {
+        EditCoupling::Coupled
+    }
 
     /// Returns deduplicated immutable metadata for constraints in this set.
     fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>> {

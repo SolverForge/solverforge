@@ -35,8 +35,8 @@ Constraint Set (Tuple-Based, Zero-Erasure)
 */
 
 pub use api::constraint_set::{
-    ConstraintMetadata, ConstraintResult, ConstraintSet, ConstraintSetSource,
-    IncrementalConstraint, OrderedConstraintSetChain, SingleConstraint,
+    ConstraintMetadata, ConstraintResult, ConstraintSet, ConstraintSetSource, EditCoupling,
+    IncrementalConstraint, ListField, OrderedConstraintSetChain, SingleConstraint,
 };
 pub use api::node_sharing::{SharedNodeDiagnostics, SharedNodeId, SharedNodeOperation};
 

@@ -3,6 +3,7 @@
 use std::fmt;
 
 use solverforge_core::domain::PlanningSolution;
+use solverforge_scoring::ListField;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::builder::context::RuntimeListElement;
@@ -62,10 +63,10 @@ where
         }
     }
 
-    fn owner_local_score(&self) -> bool {
+    fn list_field(&self) -> Option<ListField<S>> {
         match self {
-            Self::Static(access) => access.owner_local_score,
-            Self::Dynamic { .. } => false,
+            Self::Static(access) => access.list_field,
+            Self::Dynamic { .. } => None,
         }
     }
 

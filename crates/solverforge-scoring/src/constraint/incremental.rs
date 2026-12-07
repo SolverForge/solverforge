@@ -10,7 +10,8 @@ use solverforge_core::score::Score;
 use solverforge_core::{ConstraintRef, ImpactType};
 
 use crate::api::analysis::{ConstraintJustification, DetailedConstraintMatch, EntityRef};
-use crate::api::constraint_set::IncrementalConstraint;
+use crate::api::constraint_set::{EditCoupling, IncrementalConstraint, ListField};
+use crate::stream::collection_extract::ChangeSource;
 
 /// Zero-erasure incremental uni-constraint.
 ///
@@ -123,6 +124,13 @@ where
 
     fn initialize(&mut self, solution: &S) -> Sc {
         self.evaluate(solution)
+    }
+
+    fn edit_coupling(&self, _: &S, _: usize, _: ListField<S>) -> EditCoupling {
+        match self.change_source {
+            ChangeSource::Static => EditCoupling::Unaffected,
+            ChangeSource::Descriptor(_) => EditCoupling::Independent,
+        }
     }
 
     fn on_insert(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {

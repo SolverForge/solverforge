@@ -10,6 +10,7 @@ mod ruin;
 use std::fmt;
 
 use solverforge_core::domain::DynamicListVariableSlot;
+use solverforge_scoring::ListField;
 
 use crate::builder::context::list_access::{ListAccess, ListAccessError};
 use crate::builder::context::{
@@ -51,7 +52,7 @@ pub(crate) struct StaticRuntimeListMoveAccess<S, V> {
     sublist_insert: fn(&mut S, usize, usize, Vec<V>),
     element_owner: Option<fn(&S, &V) -> Option<usize>>,
     precedence_successors: Option<fn(&S, V, &mut Vec<V>)>,
-    owner_local_score: bool,
+    list_field: Option<ListField<S>>,
 }
 
 impl<S, V> Copy for StaticRuntimeListMoveAccess<S, V> {}
@@ -88,7 +89,7 @@ impl<S, V> RuntimeListMoveAccess<S, V> {
                 sublist_insert: slot.sublist_insert,
                 element_owner: slot.element_owner_fn,
                 precedence_successors: slot.precedence_successors_fn(),
-                owner_local_score: slot.owner_local_score,
+                list_field: slot.list_field,
             }),
             RuntimeListSlot::Dynamic(dynamic) => Self::Dynamic {
                 slot: (**dynamic).clone(),

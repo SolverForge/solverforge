@@ -4,9 +4,9 @@ use solverforge_core::score::Score;
 use solverforge_core::ConstraintRef;
 
 use super::super::analysis::ConstraintAnalysis;
-use super::incremental::{
-    ConstraintMetadata, ConstraintResult, ConstraintSet, IncrementalConstraint,
-};
+use super::edit_coupling::{EditCoupling, ListField};
+use super::incremental::{ConstraintSet, IncrementalConstraint};
+use super::metadata::{ConstraintMetadata, ConstraintResult};
 
 impl<S, Sc, C> ConstraintSet<S, Sc> for C
 where
@@ -22,6 +22,15 @@ where
     #[inline]
     fn constraint_count(&self) -> usize {
         1
+    }
+
+    fn edit_coupling_all(
+        &self,
+        solution: &S,
+        descriptor_index: usize,
+        list: ListField<S>,
+    ) -> EditCoupling {
+        IncrementalConstraint::edit_coupling(self, solution, descriptor_index, list)
     }
 
     fn constraint_metadata_entries(&self) -> Vec<ConstraintMetadata<'_>> {

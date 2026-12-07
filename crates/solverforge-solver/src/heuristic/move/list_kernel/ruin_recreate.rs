@@ -195,6 +195,12 @@ where
 
 /// The first best insertion of `element` into `destination`: each position
 /// is inserted, scored and removed again, circulating the owned element.
+///
+/// The destination's original list is retracted once, before its first
+/// trial, and re-inserted once after its last: between two trials the
+/// director sees only the trial list leaving and the next one arriving, so
+/// each position costs one retraction and one insertion of the list rather
+/// than two of each.
 fn best_on_entity<S, A, D>(
     access: &A,
     score_director: &mut D,
@@ -212,7 +218,9 @@ where
     if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
         return (element, None);
     }
+    let descriptor_index = access.descriptor_index();
     let mut best: Option<(usize, S::Score)> = None;
+    let mut retracted = false;
     for position in 0..=destination_len {
         if precedence_rejects(
             access,
@@ -225,11 +233,26 @@ where
         ) {
             continue;
         }
-        let score;
-        (element, score) = score_at(access, score_director, destination, position, element);
+        if !retracted {
+            score_director.before_variable_changed(descriptor_index, destination);
+            retracted = true;
+        }
+        access.list_insert(
+            score_director.working_solution_mut(),
+            destination,
+            position,
+            element,
+        );
+        score_director.after_variable_changed(descriptor_index, destination);
+        let score = score_director.calculate_score();
+        score_director.before_variable_changed(descriptor_index, destination);
+        element = access.list_remove(score_director.working_solution_mut(), destination, position);
         if best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((position, score));
         }
+    }
+    if retracted {
+        score_director.after_variable_changed(descriptor_index, destination);
     }
     (element, best)
 }

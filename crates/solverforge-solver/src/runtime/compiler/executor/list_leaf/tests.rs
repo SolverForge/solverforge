@@ -5,6 +5,7 @@ mod clone_tracking;
 mod contiguous_ruin;
 mod groups;
 mod leaf_adapter;
+mod move_size;
 mod moves;
 mod parity;
 mod ruin_access;

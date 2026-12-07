@@ -17,6 +17,7 @@ mod range_static;
 mod reverse;
 mod ruin;
 mod ruin_access;
+mod ruin_sources;
 mod sublist_change;
 mod sublist_swap;
 mod swap;
@@ -64,11 +65,12 @@ pub(crate) use ruin::final_positions_after_insertions;
 pub(crate) use ruin::ruin_count;
 pub(crate) use ruin::{
     merged_ruin_sources, ruin_do_move, ruin_entity_indices, ruin_is_doable, ruin_tabu_signature,
-    ruin_undo_move, single_ruin_source, RuinSources, RuinUndo,
+    ruin_undo_move, single_ruin_source, RuinUndo,
 };
 pub(crate) use ruin_access::ListRuinAccess;
 #[cfg(test)]
 pub(crate) use ruin_access::StaticListRuinAccess;
+pub(crate) use ruin_sources::RuinSources;
 pub(crate) use sublist_change::{
     sublist_change_candidate_trace_identity, sublist_change_do_move, sublist_change_is_doable,
     sublist_change_tabu_signature, sublist_change_undo_move,

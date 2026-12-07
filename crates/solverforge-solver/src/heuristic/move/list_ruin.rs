@@ -143,13 +143,14 @@ impl<S, V> ListRuinMove<S, V> {
     }
 
     pub(crate) fn entity_index(&self) -> usize {
-        self.sources.first().map_or(0, |source| source.0)
+        self.sources.iter().next().map_or(0, |(entity, _)| entity)
     }
 
     pub(crate) fn element_indices(&self) -> &[usize] {
         self.sources
-            .first()
-            .map_or(&[], |source| source.1.as_slice())
+            .iter()
+            .next()
+            .map_or(&[], |(_, indices)| indices)
     }
 
     pub(crate) fn ruin_count(&self) -> usize {

@@ -337,10 +337,7 @@ fn ruin_recreate_restores_multiple_source_entities() {
     });
 
     let m = ListRuinMove::<VrpSolution, i32>::new_multi_source(
-        smallvec::smallvec![
-            (0, SmallVec::from_slice(&[1, 3])),
-            (1, SmallVec::from_slice(&[0, 2])),
-        ],
+        [(0, [1, 3]), (1, [0, 2])].into_iter().collect(),
         entity_count,
         list_len,
         list_get,

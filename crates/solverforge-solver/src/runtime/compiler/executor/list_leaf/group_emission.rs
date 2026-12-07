@@ -185,7 +185,11 @@ where
         max_routes: usize,
         eligible: impl Fn(usize, usize) -> bool,
     ) -> Option<Self::Move> {
-        let plan = self.group_ruin_plan(sources.into_iter());
+        let plan = self.group_ruin_plan(
+            sources
+                .iter()
+                .map(|(entity, indices)| (entity, SmallVec::from_slice(indices))),
+        );
         if plan.removed.len() > max_count || plan.entities().len() > max_routes {
             return None;
         }

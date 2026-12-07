@@ -57,7 +57,7 @@ fn exercise(
         };
         let sources: Vec<(usize, Vec<usize>)> = sources
             .iter()
-            .map(|(entity, indices)| (*entity, indices.to_vec()))
+            .map(|(entity, indices)| (entity, indices.to_vec()))
             .collect();
         for (_, indices) in &sources {
             assert!(

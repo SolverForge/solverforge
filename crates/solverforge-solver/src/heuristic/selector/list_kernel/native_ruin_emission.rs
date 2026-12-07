@@ -3,6 +3,7 @@ use smallvec::SmallVec;
 
 use super::RuinEmitter;
 
+use crate::heuristic::r#move::list_kernel::RuinSources;
 use crate::heuristic::r#move::ListRuinMove;
 
 use solverforge_core::domain::PlanningSolution;
@@ -71,7 +72,7 @@ where
 
     fn emit_ruin(&self, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         ListRuinMove::new_multi_source(
-            smallvec::smallvec![(entity, indices)],
+            RuinSources::single(entity, indices),
             self.entity_count,
             self.list_len,
             self.list_get,

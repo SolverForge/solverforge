@@ -198,16 +198,16 @@ where
         if removed < self.min_ruin_count {
             return None;
         }
-        let mut sources = segments
+        let sources = segments
             .iter()
             .map(|segment| {
                 (
                     self.source_pool.entity(segment.route),
-                    (segment.start..=segment.end).collect::<SmallVec<[usize; 8]>>(),
+                    segment.start..=segment.end,
                 )
             })
-            .collect::<RuinSources>();
-        sources.sort_unstable_by_key(|(entity, _)| *entity);
+            .collect::<RuinSources>()
+            .sorted_by_entity();
         self.emitter.emit_ruin_sources(
             sources,
             self.max_ruin_count,

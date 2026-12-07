@@ -160,7 +160,7 @@ where
             ListMoveAccess::variable_name(*access),
             "list_ruin",
             sources.iter().flat_map(|(entity, indices)| {
-                std::iter::once(*entity)
+                std::iter::once(entity)
                     .chain(std::iter::once(indices.len()))
                     .chain(indices.iter().copied())
             }),

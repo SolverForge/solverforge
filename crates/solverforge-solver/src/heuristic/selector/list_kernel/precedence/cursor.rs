@@ -1,7 +1,8 @@
 //! Streamed mixed move cursor for a precedence-critical neighborhood.
 
-use smallvec::smallvec;
 use solverforge_core::domain::PlanningSolution;
+
+use crate::heuristic::r#move::list_kernel::RuinSources;
 
 use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
@@ -124,9 +125,10 @@ where
                 block,
                 move_index - change_count - swap_count - reverse_count - sublist_swap_count,
             );
-            return self
-                .store
-                .push(self.emitter.emit_ruin(smallvec![(block.entity, indices)]));
+            return self.store.push(
+                self.emitter
+                    .emit_ruin(RuinSources::single(block.entity, indices)),
+            );
         }
         let sublist_change_count = block.sublist_change_move_count();
         if move_index

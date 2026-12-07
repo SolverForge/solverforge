@@ -97,8 +97,8 @@ fn signatures(
             ),
             RuntimeListRecipe::Ruin { sources, .. } => RecipeSignature::Ruin(
                 sources
-                    .into_iter()
-                    .map(|(entity, positions)| (entity, positions.into_vec()))
+                    .iter()
+                    .map(|(entity, positions)| (entity, positions.to_vec()))
                     .collect(),
             ),
             RuntimeListRecipe::MultiSwap { coordinates, .. } => {

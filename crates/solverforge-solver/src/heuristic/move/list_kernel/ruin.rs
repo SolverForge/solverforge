@@ -10,47 +10,27 @@ use crate::heuristic::r#move::metadata::{
 use crate::heuristic::r#move::MoveTabuSignature;
 use crate::heuristic::selector::precedence_route::node_index;
 
-use super::{ListMoveAccess, ListRuinAccess};
+use super::{ListMoveAccess, ListRuinAccess, RuinSources};
 
-pub(crate) type RuinSources = SmallVec<[(usize, SmallVec<[usize; 8]>); 4]>;
 pub(crate) type RuinUndo = SmallVec<[(usize, usize, usize); 8]>;
 
 pub(crate) fn single_ruin_source(entity: usize, mut indices: SmallVec<[usize; 8]>) -> RuinSources {
     indices.sort_unstable();
-    smallvec![(entity, indices)]
+    RuinSources::single(entity, indices)
 }
 
-/// Merges owned sources: one entry per entity, ascending, positions sorted
-/// and distinct, empty entries dropped.
+/// Merges sources: one entry per entity, ascending, positions sorted and
+/// distinct, empty entries dropped.
 pub(crate) fn merged_ruin_sources(sources: RuinSources) -> RuinSources {
-    let mut merged = RuinSources::new();
-    for (entity, mut indices) in sources {
-        indices.sort_unstable();
-        indices.dedup();
-        if indices.is_empty() {
-            continue;
-        }
-        if let Some((_, existing)) = merged
-            .iter_mut()
-            .find(|(candidate, _)| *candidate == entity)
-        {
-            existing.extend(indices);
-            existing.sort_unstable();
-            existing.dedup();
-        } else {
-            merged.push((entity, indices));
-        }
-    }
-    merged.sort_by_key(|(entity, _)| *entity);
-    merged
+    sources.canonical()
 }
 
 pub(crate) fn ruin_entity_indices(sources: &RuinSources) -> SmallVec<[usize; 8]> {
-    sources.iter().map(|(entity, _)| *entity).collect()
+    sources.iter().map(|(entity, _)| entity).collect()
 }
 
 pub(crate) fn ruin_count(sources: &RuinSources) -> usize {
-    sources.iter().map(|(_, indices)| indices.len()).sum()
+    sources.position_count()
 }
 
 #[cfg(test)]
@@ -99,7 +79,7 @@ where
     }
     let solution = score_director.working_solution();
     if sources.iter().any(|(entity, _)| {
-        crate::pinning::entity_is_pinned(score_director, access.descriptor_index(), *entity)
+        crate::pinning::entity_is_pinned(score_director, access.descriptor_index(), entity)
     }) {
         return false;
     }
@@ -112,18 +92,18 @@ where
                 destination,
             )
         }) && sources.iter().all(|(entity, indices)| {
-            let len = access.list_len(solution, *entity);
+            let len = access.list_len(solution, entity);
             indices.iter().all(|&index| index < len)
         });
     }
 
     sources.iter().all(|(entity, indices)| {
-        let len = access.list_len(solution, *entity);
+        let len = access.list_len(solution, entity);
         indices.iter().all(|&index| {
             if index >= len {
                 return false;
             }
-            let Some(element) = access.list_get(solution, *entity, index) else {
+            let Some(element) = access.list_get(solution, entity, index) else {
                 return false;
             };
             let restriction = access.owner_restriction(solution, entity_count, &element);
@@ -153,21 +133,21 @@ where
     let descriptor_index = access.descriptor_index();
     let mut removed = SmallVec::<[(usize, usize, A::Element); 8]>::new();
     for (source, indices) in sources {
-        score_director.before_variable_changed(descriptor_index, *source);
+        score_director.before_variable_changed(descriptor_index, source);
         let mut source_removed = SmallVec::<[(usize, A::Element); 8]>::new();
         for &index in indices.iter().rev() {
             source_removed.push((
                 index,
-                access.list_remove(score_director.working_solution_mut(), *source, index),
+                access.list_remove(score_director.working_solution_mut(), source, index),
             ));
         }
         source_removed.reverse();
         removed.extend(
             source_removed
                 .into_iter()
-                .map(|(index, value)| (*source, index, value)),
+                .map(|(index, value)| (source, index, value)),
         );
-        score_director.after_variable_changed(descriptor_index, *source);
+        score_director.after_variable_changed(descriptor_index, source);
     }
 
     let mut placements = RuinUndo::new();
@@ -351,7 +331,7 @@ where
     let mut value_ids = SmallVec::<[u64; 2]>::new();
     for (entity, indices) in sources {
         for &index in indices {
-            let value = access.list_get(score_director.working_solution(), *entity, index);
+            let value = access.list_get(score_director.working_solution(), entity, index);
             value_ids.push(access.tabu_value_id(score_director.working_solution(), value.as_ref()));
         }
     }
@@ -368,7 +348,7 @@ where
         encode_usize(ruin_count(sources))
     ];
     for (entity, indices) in sources {
-        move_id.push(encode_usize(*entity));
+        move_id.push(encode_usize(entity));
         move_id.push(encode_usize(indices.len()));
         move_id.extend(indices.iter().map(|&index| encode_usize(index)));
     }
@@ -460,7 +440,7 @@ fn removed_source_entry(sources: &RuinSources, target_index: usize) -> Option<(u
     let mut offset = 0usize;
     for (entity, indices) in sources {
         if target_index < offset + indices.len() {
-            return Some((*entity, indices[target_index - offset]));
+            return Some((entity, indices[target_index - offset]));
         }
         offset += indices.len();
     }

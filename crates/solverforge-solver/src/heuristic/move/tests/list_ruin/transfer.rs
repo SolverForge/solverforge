@@ -12,7 +12,7 @@ use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 
-use crate::heuristic::r#move::list_kernel::{ruin_do_move, single_ruin_source};
+use crate::heuristic::r#move::list_kernel::{ruin_do_move, single_ruin_source, RuinSources};
 use crate::heuristic::r#move::{ListRuinMove, Move};
 
 #[derive(Debug)]
@@ -135,7 +135,7 @@ fn native_ruin_move_keeps_the_owned_source_buffer() {
     assert!(indices.spilled());
     let original_storage = indices.as_ptr();
     let candidate = ListRuinMove::new_multi_source(
-        smallvec::smallvec![(0, indices)],
+        RuinSources::single(0, indices),
         clone_entity_count,
         clone_list_len,
         clone_list_get,

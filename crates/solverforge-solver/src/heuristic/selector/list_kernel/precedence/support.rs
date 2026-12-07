@@ -1,5 +1,6 @@
 //! Cross-block support swaps and multi-ruin coordinates.
 
+use crate::heuristic::r#move::list_kernel::RuinSources;
 use smallvec::{smallvec, SmallVec};
 
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
@@ -135,7 +136,7 @@ pub(crate) fn multi_critical_ruin_count(blocks: &[CriticalBlock]) -> usize {
 pub(super) fn multi_critical_ruin_sources(
     blocks: &[CriticalBlock],
     mut offset: usize,
-) -> SmallVec<[(usize, SmallVec<[usize; 8]>); 4]> {
+) -> RuinSources {
     for first_index in 0..blocks.len() {
         let first = blocks[first_index];
         let first_count = first.len();
@@ -149,16 +150,13 @@ pub(super) fn multi_critical_ruin_sources(
                 offset -= pair_count;
                 continue;
             }
-            return smallvec![
-                (first.entity, smallvec![first.start + offset / second_count]),
-                (
-                    second.entity,
-                    smallvec![second.start + offset % second_count]
-                )
-            ];
+            let mut sources = RuinSources::new();
+            sources.push(first.entity, [first.start + offset / second_count]);
+            sources.push(second.entity, [second.start + offset % second_count]);
+            return sources;
         }
     }
-    SmallVec::new()
+    RuinSources::new()
 }
 
 fn push_support_adjacent_swaps(

@@ -56,6 +56,8 @@ struct AssignmentPlan {
     score: Option<SoftScore>,
     assignments: Vec<Option<usize>>,
     candidates: Vec<Vec<usize>>,
+    /// Tasks assigned this value are pinned.
+    pinned_assignment: Option<usize>,
 }
 
 impl PlanningSolution for AssignmentPlan {
@@ -67,6 +69,14 @@ impl PlanningSolution for AssignmentPlan {
 
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
+    }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self.pinned_assignment.is_some()
+            && self.assignments.get(entity_index) == Some(&self.pinned_assignment)
     }
 }
 
@@ -216,6 +226,7 @@ fn required_construction_rematches_rows_it_assigned() {
         score: None,
         assignments: vec![None, None, None],
         candidates: vec![vec![0, 2], vec![1, 2], vec![0, 1]],
+        pinned_assignment: None,
     };
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
@@ -272,6 +283,7 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
         score: None,
         assignments: vec![None, None, None],
         candidates: vec![vec![0], vec![1], vec![2]],
+        pinned_assignment: None,
     };
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
@@ -292,10 +304,7 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
 
 #[test]
 fn required_construction_does_not_displace_a_pinned_assignment() {
-    let mut descriptor = descriptor();
-    descriptor.entity_descriptors[0] = descriptor.entity_descriptors[0]
-        .clone()
-        .with_pin_predicate(|entity| *entity.downcast_ref::<Option<usize>>().unwrap() == Some(0));
+    let descriptor = descriptor();
     let limits = ScalarGroupLimits {
         max_augmenting_depth: Some(4),
         max_rematch_size: Some(8),
@@ -310,6 +319,7 @@ fn required_construction_does_not_displace_a_pinned_assignment() {
         score: None,
         assignments: vec![Some(0), None, None],
         candidates: vec![vec![0, 1], vec![0], vec![2]],
+        pinned_assignment: Some(0),
     };
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
@@ -340,6 +350,7 @@ fn augmenting_assignment_restores_index_after_final_feasibility() {
         score: None,
         assignments: vec![Some(0), Some(1), None],
         candidates: vec![vec![0, 2], vec![1, 2], vec![0, 1]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&assignment, &solution);
     let before = state.index_snapshot();

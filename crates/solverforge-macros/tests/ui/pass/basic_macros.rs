@@ -13,5 +13,10 @@ fn main() {
         workers: Vec::new(),
         score: None,
     };
-    assert!(Plan::descriptor().entity_descriptors[0].is_pinned(&plan, 0));
+    const { assert!(<Plan as solverforge::__internal::PlanningSolution>::HAS_PINNED_ENTITIES) };
+    assert!(solverforge::__internal::PlanningSolution::is_entity_pinned(&plan, 0, 0));
+    assert_eq!(
+        Plan::descriptor().entity_descriptors[0].pin_field,
+        Some("pinned")
+    );
 }

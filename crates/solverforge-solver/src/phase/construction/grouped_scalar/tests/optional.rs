@@ -109,6 +109,7 @@ fn assert_later_optional_row_reached(group_candidate_limit: Option<usize>) {
         score: None,
         assignments: vec![None, None],
         candidates: vec![vec![0, 1], vec![2, 3]],
+        pinned_assignment: None,
     };
     let director = OptionalDirector {
         plan: input,
@@ -156,6 +157,7 @@ fn completed_optional_prefix_is_not_regenerated() {
         candidates: (0..64)
             .map(|row| (row * 32..(row + 1) * 32).collect())
             .collect(),
+        pinned_assignment: None,
     };
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
     let placer = super::super::placer::ScalarGroupPlacer::new(

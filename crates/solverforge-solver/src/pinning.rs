@@ -3,17 +3,18 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
 
+/// Whether an entity is pinned, read from the concrete solution. Models
+/// without pinnable entity types compile this to `false`.
 #[inline]
 pub(crate) fn entity_is_pinned<S: PlanningSolution, D: Director<S>>(
     director: &D,
     descriptor_index: usize,
     entity_index: usize,
 ) -> bool {
-    director
-        .solution_descriptor()
-        .entity_descriptors
-        .get(descriptor_index)
-        .is_some_and(|descriptor| descriptor.is_pinned(director.working_solution(), entity_index))
+    S::HAS_PINNED_ENTITIES
+        && director
+            .working_solution()
+            .is_entity_pinned(descriptor_index, entity_index)
 }
 
 #[inline]
@@ -21,12 +22,7 @@ pub(crate) fn move_changes_pinned<S: PlanningSolution, D: Director<S>, M: Move<S
     mov: &M,
     director: &D,
 ) -> bool {
-    if !director
-        .solution_descriptor()
-        .entity_descriptors
-        .iter()
-        .any(|descriptor| descriptor.has_pin_predicate())
-    {
+    if !S::HAS_PINNED_ENTITIES {
         return false;
     }
     let mut pinned = false;

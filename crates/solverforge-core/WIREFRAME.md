@@ -150,6 +150,8 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 | `set_score` | `fn set_score(&mut self, score: Option<Self::Score>)` | Set the score |
 | `update_entity_shadows` | `fn update_entity_shadows(&mut self, descriptor_index: usize, entity_index: usize)` | Default: no-op shadow update hook |
 | `update_all_shadows` | `fn update_all_shadows(&mut self)` | Default: no-op full shadow refresh hook |
+| `HAS_PINNED_ENTITIES` | `const HAS_PINNED_ENTITIES: bool` | Default: `false`; `true` when an entity collection's type sets `PlanningEntity::HAS_PIN`. Solver phases compile no pin check when it is `false` |
+| `is_entity_pinned` | `fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool` | Default: `false`; `#[planning_solution]` generates it from each entity collection's `PlanningEntity::is_pinned`. Solver phases read pins only through it; a manual implementation sets `HAS_PINNED_ENTITIES` with it |
 | `HAS_CONSTRAINT_WEIGHTS` | `const HAS_CONSTRAINT_WEIGHTS: bool` | Default: `false`; `true` exactly when the type carries runtime constraint weights. Solves pick a weighted-mode score director only when it is `true` and some multiplier differs from `1`; `#[planning_solution]` also routes such types through the weighted solve entrypoint; a manual `constraint_weights` override must set it |
 | `constraint_weights` | `fn constraint_weights(&self) -> Option<&ConstraintWeights>` | Default: `None`; generated for a `#[constraint_weights]` field. Weighted-mode score directors bind it on construction and before every (re)initialization; unweighted-mode directors never read it |
 | `list_shadow_elements` | `fn list_shadow_elements(&self, descriptor_index: usize, entity_index: usize) -> Option<(usize, &[usize])>` | Default: `None`; the elements an owner's shadow update writes, with the change source their stream rows use |
@@ -175,7 +177,8 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 
 | Method | Signature | Note |
 |--------|-----------|------|
-| `is_pinned` | `fn is_pinned(&self) -> bool` | Default: `false`; a manually assembled descriptor also needs `with_pin_predicate()` to expose this value to solver phases |
+| `HAS_PIN` | `const HAS_PIN: bool` | Default: `false`; `true` when the type can be pinned (`#[planning_pin]`) |
+| `is_pinned` | `fn is_pinned(&self) -> bool` | Default: `false`; solver phases read it through `PlanningSolution::is_entity_pinned` |
 | `as_any` | `fn as_any(&self) -> &dyn Any` | Dynamic typing support |
 | `as_any_mut` | `fn as_any_mut(&mut self) -> &mut dyn Any` | Mutable dynamic typing |
 
@@ -419,10 +422,10 @@ pub struct EntityDescriptor {
 }
 ```
 
-Builder methods: `with_extractor()`, `with_logical_id()`, `with_variable()`, `with_id_field()`, `with_pin_field()`, `with_pin_predicate()`.
-`is_pinned(solution, index)` reads the current entity pin state through the typed predicate; descriptors without one return `false`. Manually assembled descriptors must supply `with_pin_predicate()` to make a custom `PlanningEntity::is_pinned()` visible to the solver.
+Builder methods: `with_extractor()`, `with_logical_id()`, `with_variable()`, `with_id_field()`, `with_pin_field()`.
+`pin_field` names the pinning field as metadata only; solver phases read pins through `PlanningSolution::is_entity_pinned`, never through the descriptor.
 
-Query methods: `genuine_variable_descriptors()`, `shadow_variable_descriptors()`, `find_variable(&str)`, `has_genuine_variables()`, `has_extractor()`, `has_pin_predicate()`, `entity_count(&dyn Any)`, `is_pinned(&dyn Any, usize)`, `get_entity()`, `get_entity_mut()`, `entity_refs()`, `for_each_entity()`, `for_each_entity_mut()`
+Query methods: `genuine_variable_descriptors()`, `shadow_variable_descriptors()`, `find_variable(&str)`, `has_genuine_variables()`, `has_extractor()`, `entity_count(&dyn Any)`, `get_entity()`, `get_entity_mut()`, `entity_refs()`, `for_each_entity()`, `for_each_entity_mut()`
 
 Manual `Clone` and `Debug` impls.
 

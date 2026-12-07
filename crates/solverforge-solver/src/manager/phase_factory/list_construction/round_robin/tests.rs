@@ -18,6 +18,8 @@ use crate::scope::{SolverProgressKind, SolverProgressRef, SolverScope};
 struct Plan {
     elements: Vec<usize>,
     routes: Vec<Vec<usize>>,
+    /// A route holding this element is pinned.
+    pinned_element: Option<usize>,
     score: Option<SoftScore>,
 }
 
@@ -30,6 +32,17 @@ impl PlanningSolution for Plan {
 
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
+    }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self.pinned_element.is_some_and(|element| {
+                self.routes
+                    .get(entity_index)
+                    .is_some_and(|route| route.contains(&element))
+            })
     }
 }
 
@@ -50,17 +63,18 @@ fn round_robin_keeps_a_pinned_route_unchanged() {
     let plan = Plan {
         elements: vec![9, 0, 1],
         routes: vec![vec![9], vec![]],
+        pinned_element: Some(9),
         score: None,
     };
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
-        EntityDescriptor::new("Route", TypeId::of::<Vec<usize>>(), "routes")
-            .with_extractor(Box::new(EntityCollectionExtractor::new(
+        EntityDescriptor::new("Route", TypeId::of::<Vec<usize>>(), "routes").with_extractor(
+            Box::new(EntityCollectionExtractor::new(
                 "Route",
                 "routes",
                 |plan: &Plan| &plan.routes,
                 |plan: &mut Plan| &mut plan.routes,
-            )))
-            .with_pin_predicate(|entity| entity.downcast_ref::<Vec<usize>>().unwrap().contains(&9)),
+            )),
+        ),
     );
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
     let mut scope = SolverScope::new(director);
@@ -76,6 +90,7 @@ fn public_round_robin_observes_ordinary_limits() {
     let plan = Plan {
         elements: vec![0, 1, 2],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
@@ -99,6 +114,7 @@ fn public_round_robin_streams_progress_from_the_first_candidate() {
     let plan = Plan {
         elements: vec![0],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());

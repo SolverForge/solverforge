@@ -34,6 +34,16 @@ impl PlanningSolution for Plan {
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
     }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self
+                .routes
+                .get(entity_index)
+                .is_some_and(|route| route.pinned)
+    }
 }
 
 #[test]
@@ -53,14 +63,14 @@ fn clarke_wright_does_not_use_an_empty_pinned_owner() {
         score: None,
     };
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
-        EntityDescriptor::new("Route", TypeId::of::<Route>(), "routes")
-            .with_extractor(Box::new(EntityCollectionExtractor::new(
+        EntityDescriptor::new("Route", TypeId::of::<Route>(), "routes").with_extractor(Box::new(
+            EntityCollectionExtractor::new(
                 "Route",
                 "routes",
                 |plan: &Plan| &plan.routes,
                 |plan: &mut Plan| &mut plan.routes,
-            )))
-            .with_pin_predicate(|entity| entity.downcast_ref::<Route>().unwrap().pinned),
+            ),
+        )),
     );
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.routes.len());
     let mut scope = SolverScope::new(director);

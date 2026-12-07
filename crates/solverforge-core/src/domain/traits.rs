@@ -68,6 +68,18 @@ pub trait PlanningSolution: Clone + Send + Sync + 'static {
     /// this to refresh all cached values before initialization.
     fn update_all_shadows(&mut self) {}
 
+    /// Whether any entity collection's entity type can be pinned. When it is
+    /// `false` (the default) the solver compiles no pin check into its
+    /// candidate, construction and recreate loops.
+    const HAS_PINNED_ENTITIES: bool = false;
+
+    /// Whether entity `entity_index` of descriptor `descriptor_index` is
+    /// pinned. `#[planning_solution]` generates it from each entity type's
+    /// [`PlanningEntity::is_pinned`]; the default pins nothing.
+    fn is_entity_pinned(&self, _descriptor_index: usize, _entity_index: usize) -> bool {
+        false
+    }
+
     /// Whether this solution type carries runtime constraint weights.
     ///
     /// Whether a value's weights apply is decided by the score director's weight
@@ -242,9 +254,14 @@ pub trait PlanningSolution: Clone + Send + Sync + 'static {
 /// # Pinning
 ///
 /// Entities can be "pinned" to preserve their input genuine planning variables
-/// during solving. Override `is_pinned()` to return true for pinned entities;
-/// manually assembled entity descriptors must also supply a pin predicate.
+/// during solving. Override `is_pinned()` to return true for pinned entities
+/// and set [`Self::HAS_PIN`]; the solver reads pins through
+/// [`PlanningSolution::is_entity_pinned`].
 pub trait PlanningEntity: Clone + Send + Sync + Any + 'static {
+    /// Whether this entity type can be pinned. `false` (the default) lets
+    /// the solution's pin check compile away for collections of this type.
+    const HAS_PIN: bool = false;
+
     /// Returns true if this entity is pinned (should not be changed).
     ///
     /// Default implementation returns false (entity can be changed).

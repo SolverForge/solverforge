@@ -11,6 +11,7 @@ fn final_overlay_rejects_duplicate_entity_targets_without_changing_state() {
         score: None,
         assignments: vec![Some(0), Some(1)],
         candidates: vec![vec![0, 1, 2, 3], vec![0, 1, 2, 3]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     assert!(!state.assignment_feasible_after_edits(
@@ -31,6 +32,7 @@ fn final_overlay_does_not_unassign_a_required_entity() {
         score: None,
         assignments: vec![Some(0)],
         candidates: vec![vec![0, 1]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     assert!(!state.assignment_feasible_after_edits(&binding, &solution, &[(0, None)]));
@@ -74,6 +76,7 @@ fn ejection_discovery_does_not_rebuild_the_whole_assignment_state() {
         score: None,
         assignments: (0..100).map(Some).collect(),
         candidates: (0..100).map(|i| vec![i]).collect(),
+        pinned_assignment: None,
     };
     plan.candidates[0] = vec![1];
     plan.candidates[1] = vec![0];
@@ -101,6 +104,7 @@ fn simultaneous_swap_vacates_both_capacity_slots() {
         score: None,
         assignments: vec![Some(0), Some(1)],
         candidates: vec![vec![0, 1], vec![0, 1]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     let mut cursor = PairWindowCursor::swap(&binding, &solution, &state, options());
@@ -119,6 +123,7 @@ fn required_ejection_reinsert_produces_one_final_edit_per_entity() {
         score: None,
         assignments: vec![Some(0), Some(1)],
         candidates: vec![vec![1], vec![0]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     let mut cursor = CycleWindowCursor::ejection(&binding, &solution, &state, options());
@@ -140,6 +145,7 @@ fn reassignment_preserves_required_blocker_rematching() {
         score: None,
         assignments: vec![Some(0), Some(1)],
         candidates: vec![vec![0, 1], vec![1, 2]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     let mut cursor = EntityValueCursor {

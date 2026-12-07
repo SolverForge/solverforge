@@ -13,6 +13,7 @@ fn augmenting_assignment_observes_control_during_recursive_search() {
         score: None,
         assignments: vec![Some(0), Some(1), None],
         candidates: vec![vec![0, 2], vec![1, 2], vec![0, 1]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&assignment, &solution);
     let mut polls = 0;
@@ -47,6 +48,7 @@ fn required_value_degrees_bounds_control_polling_for_dense_rows() {
         score: None,
         assignments: vec![None],
         candidates: vec![(0..candidate_count).collect()],
+        pinned_assignment: None,
     };
     let mut polls = 0;
 

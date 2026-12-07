@@ -125,6 +125,7 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
                 score: None,
                 assignments: decoded(initial),
                 candidates: vec![vec![0, 1, 2]; 3],
+                pinned_assignment: None,
             };
             let mut state = ScalarAssignmentState::new(&binding, &plan);
             for mask in 1..8 {

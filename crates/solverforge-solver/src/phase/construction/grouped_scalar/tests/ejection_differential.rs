@@ -66,6 +66,7 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                     score: None,
                     assignments: assignments.clone(),
                     candidates: vec![vec![0, 1, 2]; 3],
+                    pinned_assignment: None,
                 };
                 let options = ScalarAssignmentMoveOptions::for_selector(
                     ScalarGroupLimits::new(),

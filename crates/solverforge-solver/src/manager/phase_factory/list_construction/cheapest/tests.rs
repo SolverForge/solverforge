@@ -21,6 +21,8 @@ mod parity;
 struct Plan {
     elements: Vec<usize>,
     routes: Vec<Vec<usize>>,
+    /// A route holding this element is pinned.
+    pinned_element: Option<usize>,
     score: Option<HardSoftScore>,
 }
 
@@ -33,6 +35,17 @@ impl PlanningSolution for Plan {
 
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
+    }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self.pinned_element.is_some_and(|element| {
+                self.routes
+                    .get(entity_index)
+                    .is_some_and(|route| route.contains(&element))
+            })
     }
 }
 
@@ -147,18 +160,19 @@ fn cheapest_insertion_excludes_pinned_owners_from_score_trials() {
     let plan = Plan {
         elements: vec![9, 0],
         routes: vec![vec![9], vec![]],
+        pinned_element: Some(9),
         score: None,
     };
     let mut director = director(plan, zero_score);
     director.descriptor = descriptor().with_entity(
-        EntityDescriptor::new("Route", TypeId::of::<Vec<usize>>(), "routes")
-            .with_extractor(Box::new(EntityCollectionExtractor::new(
+        EntityDescriptor::new("Route", TypeId::of::<Vec<usize>>(), "routes").with_extractor(
+            Box::new(EntityCollectionExtractor::new(
                 "Route",
                 "routes",
                 |plan: &Plan| &plan.routes,
                 |plan: &mut Plan| &mut plan.routes,
-            )))
-            .with_pin_predicate(|entity| entity.downcast_ref::<Vec<usize>>().unwrap().contains(&9)),
+            )),
+        ),
     );
     let mut scope = SolverScope::new(director);
     scope.start_solving();
@@ -191,6 +205,7 @@ fn duplicate_declared_source_key_fails_before_cheapest_construction() {
     let plan = Plan {
         elements: vec![7, 7],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     assert!(matches!(
@@ -207,6 +222,7 @@ fn public_cheapest_observes_ordinary_limits() {
     let plan = Plan {
         elements: vec![0, 1, 2],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     let mut scope = SolverScope::new(director(plan, zero_score));
@@ -228,6 +244,7 @@ fn public_cheapest_streams_progress_from_the_first_candidate() {
     let plan = Plan {
         elements: vec![0],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     let progress_events = Arc::new(Mutex::new(Vec::new()));
@@ -276,6 +293,7 @@ fn precedence_downstream_breaks_cheapest_ties_without_reconstructing_payload_ide
     let plan = Plan {
         elements: vec![1, 0],
         routes: vec![Vec::new()],
+        pinned_element: None,
         score: None,
     };
     let mut scope = SolverScope::new(director(plan, zero_score));

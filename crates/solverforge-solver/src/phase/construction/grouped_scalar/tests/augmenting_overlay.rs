@@ -55,6 +55,7 @@ fn failed_augmenting_search_does_not_reorder_committed_indexes() {
         score: None,
         assignments: vec![Some(0), None, Some(0)],
         candidates: vec![vec![0], vec![0], vec![0]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &plan);
     let before = state.index_snapshot();
@@ -86,6 +87,7 @@ fn interrupted_augmenting_search_does_not_reorder_committed_indexes() {
         score: None,
         assignments: vec![Some(0), Some(1), None, Some(0)],
         candidates: vec![vec![0, 2, 3], vec![1, 2], vec![0, 1], vec![0]],
+        pinned_assignment: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &plan);
     let before = state.index_snapshot();
@@ -432,6 +434,7 @@ fn sparse_augmenting_search_matches_small_reference_simulation() {
                 score: None,
                 assignments: decoded(initial),
                 candidates: vec![vec![0, 1, 2]; 3],
+                pinned_assignment: None,
             };
             for entity in 0..3 {
                 for value in 0..3 {

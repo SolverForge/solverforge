@@ -7,6 +7,8 @@ use std::any::TypeId;
 #[derive(Clone, Debug)]
 struct TestSolution {
     values: Vec<Option<i32>>,
+    /// Rows holding this value are pinned.
+    pinned_value: Option<i32>,
     score: Option<SoftScore>,
 }
 
@@ -19,6 +21,14 @@ impl PlanningSolution for TestSolution {
 
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
+    }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self.pinned_value.is_some()
+            && self.values.get(entity_index) == Some(&self.pinned_value)
     }
 }
 
@@ -46,6 +56,7 @@ fn simple_decider_replays_and_resets_assignment_nodes() {
     let mut director = ScoreDirector::simple(
         TestSolution {
             values: vec![Some(7), Some(8)],
+            pinned_value: None,
             score: None,
         },
         descriptor,
@@ -66,20 +77,19 @@ fn simple_decider_keeps_pinned_input_values_through_reset_and_replay() {
         SimpleDecider::new(0, "row", vec![10, 20], set_row);
     let descriptor = SolutionDescriptor::new("TestSolution", TypeId::of::<TestSolution>())
         .with_entity(
-            EntityDescriptor::new("Row", TypeId::of::<Option<i32>>(), "values")
-                .with_extractor(Box::new(EntityCollectionExtractor::new(
+            EntityDescriptor::new("Row", TypeId::of::<Option<i32>>(), "values").with_extractor(
+                Box::new(EntityCollectionExtractor::new(
                     "Row",
                     "values",
                     |solution: &TestSolution| &solution.values,
                     |solution: &mut TestSolution| &mut solution.values,
-                )))
-                .with_pin_predicate(|entity| {
-                    *entity.downcast_ref::<Option<i32>>().unwrap() == Some(7)
-                }),
+                )),
+            ),
         );
     let mut director = ScoreDirector::simple(
         TestSolution {
             values: vec![Some(7), Some(8)],
+            pinned_value: Some(7),
             score: None,
         },
         descriptor,

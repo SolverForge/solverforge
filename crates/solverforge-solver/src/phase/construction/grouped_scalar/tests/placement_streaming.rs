@@ -63,6 +63,7 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
         score: None,
         assignments: vec![None; 4],
         candidates: vec![vec![]; 4],
+        pinned_assignment: None,
     };
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
     let placer = super::super::placer::ScalarGroupPlacer::new(

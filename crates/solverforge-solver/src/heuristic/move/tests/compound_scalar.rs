@@ -4,6 +4,8 @@ use super::*;
 struct CompoundSolution {
     left: Vec<Option<usize>>,
     right: Vec<Option<usize>>,
+    /// Right rows holding this value are pinned.
+    pinned_right: Option<usize>,
     score: Option<SoftScore>,
 }
 
@@ -16,6 +18,14 @@ impl PlanningSolution for CompoundSolution {
 
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
+    }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 1
+            && self.pinned_right.is_some()
+            && self.right.get(entity_index) == Some(&self.pinned_right)
     }
 }
 
@@ -148,6 +158,7 @@ fn compound_scalar_applies_and_undoes_multiple_edits_atomically() {
     let solution = CompoundSolution {
         left: vec![Some(0); 8],
         right: vec![Some(1); 8],
+        pinned_right: None,
         score: None,
     };
     let mut director = ScoreDirector::simple_zero(solution);
@@ -175,6 +186,7 @@ fn compound_scalar_applies_all_edits_before_after_notifications() {
     let solution = CompoundSolution {
         left: vec![Some(0), Some(1)],
         right: vec![],
+        pinned_right: None,
         score: None,
     };
     let mut director = RecordingCompoundDirector::new(solution);
@@ -200,6 +212,7 @@ fn compound_scalar_reports_each_affected_scope_and_tabu_token() {
     let solution = CompoundSolution {
         left: vec![Some(0); 8],
         right: vec![Some(1); 8],
+        pinned_right: None,
         score: None,
     };
     let director = ScoreDirector::simple_zero(solution);
@@ -246,31 +259,29 @@ fn sequential_move_checks_pins_in_each_child_descriptor() {
     let solution = CompoundSolution {
         left: vec![Some(0)],
         right: vec![Some(1)],
+        pinned_right: Some(1),
         score: None,
     };
-    let descriptor = SolutionDescriptor::new("CompoundSolution", TypeId::of::<CompoundSolution>())
-        .with_entity(
-            EntityDescriptor::new("Left", TypeId::of::<Option<usize>>(), "left").with_extractor(
-                Box::new(EntityCollectionExtractor::new(
-                    "Left",
-                    "left",
-                    |solution: &CompoundSolution| &solution.left,
-                    |solution: &mut CompoundSolution| &mut solution.left,
-                )),
-            ),
-        )
-        .with_entity(
-            EntityDescriptor::new("Right", TypeId::of::<Option<usize>>(), "right")
-                .with_extractor(Box::new(EntityCollectionExtractor::new(
-                    "Right",
-                    "right",
-                    |solution: &CompoundSolution| &solution.right,
-                    |solution: &mut CompoundSolution| &mut solution.right,
-                )))
-                .with_pin_predicate(|entity| {
-                    *entity.downcast_ref::<Option<usize>>().unwrap() == Some(1)
-                }),
-        );
+    let descriptor =
+        SolutionDescriptor::new("CompoundSolution", TypeId::of::<CompoundSolution>())
+            .with_entity(
+                EntityDescriptor::new("Left", TypeId::of::<Option<usize>>(), "left")
+                    .with_extractor(Box::new(EntityCollectionExtractor::new(
+                        "Left",
+                        "left",
+                        |solution: &CompoundSolution| &solution.left,
+                        |solution: &mut CompoundSolution| &mut solution.left,
+                    ))),
+            )
+            .with_entity(
+                EntityDescriptor::new("Right", TypeId::of::<Option<usize>>(), "right")
+                    .with_extractor(Box::new(EntityCollectionExtractor::new(
+                        "Right",
+                        "right",
+                        |solution: &CompoundSolution| &solution.right,
+                        |solution: &mut CompoundSolution| &mut solution.right,
+                    ))),
+            );
     let director = ScoreDirector::simple(solution, descriptor, |solution, index| match index {
         0 => solution.left.len(),
         1 => solution.right.len(),
@@ -296,6 +307,7 @@ fn compound_scalar_rejects_noop_and_illegal_edits() {
     let solution = CompoundSolution {
         left: vec![Some(0)],
         right: vec![Some(1)],
+        pinned_right: None,
         score: None,
     };
     let director = ScoreDirector::simple_zero(solution);

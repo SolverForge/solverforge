@@ -162,6 +162,7 @@ fn initial_plan() -> Plan {
     Plan {
         elements: vec![1, 2, 3],
         routes: vec![Vec::new(), Vec::new()],
+        pinned_element: None,
         score: None,
     }
 }

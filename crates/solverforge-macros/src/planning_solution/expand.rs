@@ -135,6 +135,26 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
             quote! { #idx => this.#field_name.len(), }
         })
         .collect();
+    let pinned_entity_types: Vec<_> = fields
+        .iter()
+        .filter(|f| has_attribute(&f.attrs, "planning_entity_collection"))
+        .filter_map(|f| extract_collection_inner_type(&f.ty))
+        .collect();
+    let entity_pin_arms: Vec<_> = fields
+        .iter()
+        .filter(|f| has_attribute(&f.attrs, "planning_entity_collection"))
+        .enumerate()
+        .filter_map(|(idx, f)| {
+            let field_name = f.ident.as_ref()?;
+            let element_type = extract_collection_inner_type(&f.ty)?;
+            Some(quote! {
+                #idx => <#element_type as ::solverforge::__internal::PlanningEntity>::HAS_PIN
+                    && self.#field_name.get(entity_index).is_some_and(
+                        <#element_type as ::solverforge::__internal::PlanningEntity>::is_pinned,
+                    ),
+            })
+        })
+        .collect();
     let collection_accessors: Vec<_> = fields
         .iter()
         .filter(|f| {
@@ -198,6 +218,17 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
             fn set_score(&mut self, score: Option<Self::Score>) { self.#score_field_name = score; }
             #constraint_weights_accessor
             #shadow_support_impl
+
+            const HAS_PINNED_ENTITIES: bool = false
+                #(|| <#pinned_entity_types as ::solverforge::__internal::PlanningEntity>::HAS_PIN)*;
+
+            #[inline]
+            fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+                match descriptor_index {
+                    #(#entity_pin_arms)*
+                    _ => false,
+                }
+            }
         }
 
         impl #impl_generics #name #ty_generics #where_clause {

@@ -52,6 +52,7 @@ fn required_construction_reads_each_domain_a_bounded_number_of_times() {
             score: None,
             assignments: vec![None; rows],
             candidates: (0..rows).map(|entity| vec![entity]).collect(),
+            pinned_assignment: None,
         };
         DOMAIN_READS.with(|reads| reads.set(0));
         let solved = construct(group, input);
@@ -77,6 +78,7 @@ fn required_rows_take_a_free_value_before_a_rematch() {
             // would free it, but value 1 is free already.
             assignments: vec![Some(0), None],
             candidates: vec![vec![0, 2], vec![0, 1]],
+            pinned_assignment: None,
         },
     );
     assert_eq!(solved.assignments, vec![Some(0), Some(1)]);
@@ -96,6 +98,7 @@ fn direct_pass_orders_values_by_the_degrees_it_started_with() {
             // values would hand row 2 value 2 and row 3 value 3.
             assignments: vec![None; 4],
             candidates: vec![vec![0, 2], vec![1, 2], vec![2, 3], vec![3, 4]],
+            pinned_assignment: None,
         },
     );
     assert_eq!(solved.assignments, vec![Some(0), Some(1), Some(3), Some(4)]);

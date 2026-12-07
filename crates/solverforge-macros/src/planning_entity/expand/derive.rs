@@ -28,6 +28,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
         .iter()
         .find(|f| has_attribute(&f.attrs, "planning_pin"));
 
+    let has_pin = pin_field.is_some();
     let is_pinned_impl = if let Some(field) = pin_field {
         let field_name = field.ident.as_ref().unwrap();
         quote! { self.#field_name }
@@ -417,11 +418,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
     let pin_field_descriptor = if let Some(field) = pin_field {
         let field_name = field.ident.as_ref().unwrap();
         quote! {
-            desc = desc.with_pin_field(stringify!(#field_name)).with_pin_predicate(|entity| {
-                <Self as ::solverforge::__internal::PlanningEntity>::is_pinned(
-                    entity.downcast_ref::<Self>().expect("pin predicate entity type must match descriptor")
-                )
-            });
+            desc = desc.with_pin_field(stringify!(#field_name));
         }
     } else {
         TokenStream::new()
@@ -429,6 +426,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
 
     let expanded = quote! {
         impl #impl_generics ::solverforge::__internal::PlanningEntity for #name #ty_generics #where_clause {
+            const HAS_PIN: bool = #has_pin;
             fn is_pinned(&self) -> bool { #is_pinned_impl }
             fn as_any(&self) -> &dyn ::std::any::Any { self }
             fn as_any_mut(&mut self) -> &mut dyn ::std::any::Any { self }

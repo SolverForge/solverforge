@@ -26,6 +26,16 @@ impl PlanningSolution for VrpSolution {
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
     }
+
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool {
+        descriptor_index == 0
+            && self
+                .routes
+                .get(entity_index)
+                .is_some_and(|route| route.pinned)
+    }
 }
 
 fn get_routes(s: &VrpSolution) -> &Vec<Route> {
@@ -200,9 +210,8 @@ fn solution_descriptor() -> SolutionDescriptor {
         get_routes,
         get_routes_mut,
     ));
-    let entity_desc = EntityDescriptor::new("Route", TypeId::of::<Route>(), "routes")
-        .with_extractor(extractor)
-        .with_pin_predicate(|entity| entity.downcast_ref::<Route>().unwrap().pinned);
+    let entity_desc =
+        EntityDescriptor::new("Route", TypeId::of::<Route>(), "routes").with_extractor(extractor);
     SolutionDescriptor::new("VrpSolution", TypeId::of::<VrpSolution>()).with_entity(entity_desc)
 }
 

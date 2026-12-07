@@ -71,16 +71,13 @@ struct domain::DynamicScalarVariableSlot: pub struct DynamicScalarVariableSlot<S
 struct domain::EntityClassId: pub struct EntityClassId(pub usize);
 struct domain::EntityCollectionExtractor: pub struct EntityCollectionExtractor<S, E> { /* private fields */ }
     domain::EntityCollectionExtractor: pub fn new( type_name: &'static str, collection_field: &'static str, get_collection: fn(&S) -> &Vec<E>, get_collection_mut: fn(&mut S) -> &mut Vec<E>, ) -> Self
-struct domain::EntityDescriptor: pub struct EntityDescriptor { pub type_name: &'static str, pub type_id: TypeId, pub logical_id: Option<EntityClassId>, pub solution_field: &'static str, pub is_collection: bool, pub variable_descriptors: Vec<VariableDescriptor>, pub extractor: Option<Box<dyn EntityExtractor>>, pub id_field: Option<&'static str>, pub pin_field: Option<&'static str>, /* private fields */ }
+struct domain::EntityDescriptor: pub struct EntityDescriptor { pub type_name: &'static str, pub type_id: TypeId, pub logical_id: Option<EntityClassId>, pub solution_field: &'static str, pub is_collection: bool, pub variable_descriptors: Vec<VariableDescriptor>, pub extractor: Option<Box<dyn EntityExtractor>>, pub id_field: Option<&'static str>, pub pin_field: Option<&'static str>, }
     domain::EntityDescriptor: pub fn new( type_name: &'static str, type_id: TypeId, solution_field: &'static str, ) -> Self
     domain::EntityDescriptor: pub fn with_extractor(self, extractor: Box<dyn EntityExtractor>) -> Self
     domain::EntityDescriptor: pub fn with_logical_id(self, logical_id: EntityClassId) -> Self
     domain::EntityDescriptor: pub fn with_variable(self, descriptor: VariableDescriptor) -> Self
     domain::EntityDescriptor: pub fn with_id_field(self, field: &'static str) -> Self
     domain::EntityDescriptor: pub fn with_pin_field(self, field: &'static str) -> Self
-    domain::EntityDescriptor: pub fn with_pin_predicate(self, predicate: fn(&dyn Any) -> bool) -> Self
-    domain::EntityDescriptor: pub fn is_pinned(&self, solution: &dyn Any, index: usize) -> bool
-    domain::EntityDescriptor: pub fn has_pin_predicate(&self) -> bool
     domain::EntityDescriptor: pub fn genuine_variable_descriptors( &self, ) -> impl Iterator<Item = &VariableDescriptor>
     domain::EntityDescriptor: pub fn shadow_variable_descriptors( &self, ) -> impl Iterator<Item = &VariableDescriptor>
     domain::EntityDescriptor: pub fn find_variable(&self, name: &str) -> Option<&VariableDescriptor>
@@ -289,14 +286,16 @@ trait domain::EntityExtractor: pub trait EntityExtractor: Send + Sync { // Requi
     domain::EntityExtractor: fn clone_box(&self) -> Box<dyn EntityExtractor>
     domain::EntityExtractor: fn clone_entity_boxed( &self, solution: &dyn Any, index: usize, ) -> Option<Box<dyn Any + Send + Sync>>
     domain::EntityExtractor: fn entity_type_id(&self) -> TypeId
-trait domain::PlanningEntity: pub trait PlanningEntity: Clone + Send + Sync + Any + 'static { // Required methods fn as_any(&self) -> &dyn Any; fn as_any_mut(&mut self) -> &mut dyn Any; // Provided method fn is_pinned(&self) -> bool { ... } }
+trait domain::PlanningEntity: pub trait PlanningEntity: Clone + Send + Sync + Any + 'static { const HAS_PIN: bool = false; // Required methods fn as_any(&self) -> &dyn Any; fn as_any_mut(&mut self) -> &mut dyn Any; // Provided method fn is_pinned(&self) -> bool { ... } }
+    domain::PlanningEntity: const HAS_PIN: bool = false
     domain::PlanningEntity: fn as_any(&self) -> &dyn Any
     domain::PlanningEntity: fn as_any_mut(&mut self) -> &mut dyn Any
     domain::PlanningEntity: fn is_pinned(&self) -> bool
 trait domain::PlanningId: pub trait PlanningId { type Id: Eq + Hash + Clone + Send + Sync + 'static; // Required method fn planning_id(&self) -> Self::Id; }
     domain::PlanningId: type Id: Eq + Hash + Clone + Send + Sync + 'static
     domain::PlanningId: fn planning_id(&self) -> Self::Id
-trait domain::PlanningSolution: pub trait PlanningSolution: Clone + Send + Sync + 'static { type Score: Score; const HAS_CONSTRAINT_WEIGHTS: bool = false; const HAS_CASCADING_SHADOWS: bool = false; Show 18 methods // Required methods fn score(&self) -> Option<Self::Score>; fn set_score(&mut self, score: Option<Self::Score>); // Provided methods fn update_entity_shadows( &mut self, _descriptor_index: usize, _entity_index: usize, ) { ... } fn update_all_shadows(&mut self) { ... } fn constraint_weights(&self) -> Option<&ConstraintWeights> { ... } fn list_shadow_elements( &self, _descriptor_index: usize, _entity_index: usize, ) -> Option<(usize, &[usize])> { ... } fn clear_list_shadows(&mut self, _element: usize) { ... } fn list_shadow_source(_collection: &str) -> Option<usize> { ... } fn cascading_element_count(&self) -> usize { ... } fn cascading_assigned(&self, _element: usize) -> bool { ... } fn cascading_next(&self, _element: usize) -> Option<usize> { ... } fn cascading_dependencies( &self, _element: usize, _dependencies: &mut Vec<usize>, ) { ... } fn cascading_peers(&self, _element: usize, _peers: &mut Vec<usize>) { ... } fn list_structure_unchanged( &self, _element: usize, _owner_descriptor: usize, _owner_index: usize, _index: usize, _previous: Option<usize>, _next: Option<usize>, ) -> bool { ... } fn cascading_unset(&self, _element: usize) -> bool { ... } fn update_cascading_shadow<W: FnOnce(&Self)>( &mut self, _element: usize, _computable: bool, _before_write: W, ) -> bool { ... } fn update_list_structure_shadows( &mut self, descriptor_index: usize, entity_index: usize, ) { ... } fn is_initialized(&self) -> bool { ... } }
+trait domain::PlanningSolution: pub trait PlanningSolution: Clone + Send + Sync + 'static { type Score: Score; const HAS_PINNED_ENTITIES: bool = false; const HAS_CONSTRAINT_WEIGHTS: bool = false; const HAS_CASCADING_SHADOWS: bool = false; Show 19 methods // Required methods fn score(&self) -> Option<Self::Score>; fn set_score(&mut self, score: Option<Self::Score>); // Provided methods fn update_entity_shadows( &mut self, _descriptor_index: usize, _entity_index: usize, ) { ... } fn update_all_shadows(&mut self) { ... } fn is_entity_pinned( &self, _descriptor_index: usize, _entity_index: usize, ) -> bool { ... } fn constraint_weights(&self) -> Option<&ConstraintWeights> { ... } fn list_shadow_elements( &self, _descriptor_index: usize, _entity_index: usize, ) -> Option<(usize, &[usize])> { ... } fn clear_list_shadows(&mut self, _element: usize) { ... } fn list_shadow_source(_collection: &str) -> Option<usize> { ... } fn cascading_element_count(&self) -> usize { ... } fn cascading_assigned(&self, _element: usize) -> bool { ... } fn cascading_next(&self, _element: usize) -> Option<usize> { ... } fn cascading_dependencies( &self, _element: usize, _dependencies: &mut Vec<usize>, ) { ... } fn cascading_peers(&self, _element: usize, _peers: &mut Vec<usize>) { ... } fn list_structure_unchanged( &self, _element: usize, _owner_descriptor: usize, _owner_index: usize, _index: usize, _previous: Option<usize>, _next: Option<usize>, ) -> bool { ... } fn cascading_unset(&self, _element: usize) -> bool { ... } fn update_cascading_shadow<W: FnOnce(&Self)>( &mut self, _element: usize, _computable: bool, _before_write: W, ) -> bool { ... } fn update_list_structure_shadows( &mut self, descriptor_index: usize, entity_index: usize, ) { ... } fn is_initialized(&self) -> bool { ... } }
+    domain::PlanningSolution: const HAS_PINNED_ENTITIES: bool = false
     domain::PlanningSolution: const HAS_CONSTRAINT_WEIGHTS: bool = false
     domain::PlanningSolution: const HAS_CASCADING_SHADOWS: bool = false
     domain::PlanningSolution: type Score: Score
@@ -304,6 +303,7 @@ trait domain::PlanningSolution: pub trait PlanningSolution: Clone + Send + Sync 
     domain::PlanningSolution: fn set_score(&mut self, score: Option<Self::Score>)
     domain::PlanningSolution: fn update_entity_shadows( &mut self, _descriptor_index: usize, _entity_index: usize, )
     domain::PlanningSolution: fn update_all_shadows(&mut self)
+    domain::PlanningSolution: fn is_entity_pinned( &self, _descriptor_index: usize, _entity_index: usize, ) -> bool
     domain::PlanningSolution: fn constraint_weights(&self) -> Option<&ConstraintWeights>
     domain::PlanningSolution: fn list_shadow_elements( &self, _descriptor_index: usize, _entity_index: usize, ) -> Option<(usize, &[usize])>
     domain::PlanningSolution: fn clear_list_shadows(&mut self, _element: usize)

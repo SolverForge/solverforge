@@ -40,6 +40,7 @@ fn test_problem_fact_derives_correctly() {
 fn test_planning_entity_derives_correctly() {
     let shift = Shift {
         id: 42,
+        pinned: false,
         employee_id: Some(1),
     };
     assert_eq!(PlanningId::planning_id(&shift), 42);
@@ -54,6 +55,7 @@ fn test_planning_solution_derives_correctly() {
         }],
         shifts: vec![Shift {
             id: 42,
+            pinned: false,
             employee_id: None,
         }],
         score: Some(HardSoftScore::of(0, 0)),
@@ -69,6 +71,32 @@ fn test_planning_solution_derives_correctly() {
         PlanningSolutionTrait::score(&schedule2),
         Some(HardSoftScore::of(-1, -5))
     );
+}
+
+#[test]
+fn planning_pin_generates_the_concrete_solution_pin_check() {
+    let schedule = Schedule {
+        employees: Vec::new(),
+        shifts: vec![
+            Shift {
+                id: 1,
+                pinned: true,
+                employee_id: Some(0),
+            },
+            Shift {
+                id: 2,
+                pinned: false,
+                employee_id: None,
+            },
+        ],
+        score: None,
+    };
+    const { assert!(<Schedule as PlanningSolutionTrait>::HAS_PINNED_ENTITIES) };
+    const { assert!(!<RoutePlan as PlanningSolutionTrait>::HAS_PINNED_ENTITIES) };
+    assert!(schedule.is_entity_pinned(0, 0));
+    assert!(!schedule.is_entity_pinned(0, 1));
+    assert!(!schedule.is_entity_pinned(0, 2));
+    assert!(!schedule.is_entity_pinned(1, 0));
 }
 
 #[test]

@@ -390,6 +390,23 @@ impl SolverStats {
         );
     }
 
+    /// Per-candidate form of [`Self::record_selector_generated_with_label`]:
+    /// the label is built only while the selector has none.
+    pub(crate) fn record_selector_generated_lazy(
+        &mut self,
+        selector_index: usize,
+        selector_label: impl FnOnce() -> String,
+        count: u64,
+        duration: Duration,
+    ) {
+        self.active().record_selector_generated_lazy(
+            selector_index,
+            selector_label,
+            count,
+            duration,
+        );
+    }
+
     /// Records the required rows a scalar-assignment group still leaves
     /// unassigned. The run value sums the latest count of every group; the
     /// running phase keeps the latest count it saw.

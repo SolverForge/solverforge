@@ -228,7 +228,6 @@ where
             .candidate(candidate_index)
             .expect("discovered candidate id must remain borrowable");
         let selector_index = cursor.selector_index(candidate_index);
-        let selector_label = selector_index.map(|_| candidate_selector_label(&mov));
         let trace_token = step_scope.phase_scope_mut().record_candidate_pull(
             CandidateTraceSource::VariableNeighborhoodDescent,
             selector_index,
@@ -239,9 +238,9 @@ where
         if let Some(selector_index) = selector_index {
             step_scope
                 .phase_scope_mut()
-                .record_selector_generated_move_with_label(
+                .record_selector_generated_move_lazy(
                     selector_index,
-                    selector_label.as_deref().unwrap_or("selector"),
+                    || candidate_selector_label(&mov),
                     generation_elapsed,
                 );
         } else {

@@ -198,7 +198,9 @@ impl PhaseStats {
     }
 
     fn selector_stats_entry(&mut self, selector_index: usize) -> &mut SelectorTelemetry {
-        self.selector_stats_entry_with_label(selector_index, format!("selector-{selector_index}"))
+        self.selector_stats_entry_lazy(selector_index, false, || {
+            format!("selector-{selector_index}")
+        })
     }
 
     fn selector_stats_entry_with_label(
@@ -207,23 +209,53 @@ impl PhaseStats {
         selector_label: impl Into<String>,
     ) -> &mut SelectorTelemetry {
         let selector_label = selector_label.into();
+        self.selector_stats_entry_lazy(selector_index, true, move || selector_label)
+    }
+
+    /// Records `count` generated moves for `selector_index`, building its
+    /// descriptive label only while the selector has none: per-candidate
+    /// callers pass a closure, so a labelled selector costs no allocation.
+    pub(crate) fn record_selector_generated_lazy(
+        &mut self,
+        selector_index: usize,
+        selector_label: impl FnOnce() -> String,
+        count: u64,
+        duration: Duration,
+    ) {
+        self.record_generated_batch(count, duration);
+        let selector = self.selector_stats_entry_lazy(selector_index, true, selector_label);
+        selector.moves_generated += count;
+        selector.generation_time += duration;
+    }
+
+    /// The entry for `selector_index`. `label` runs only to create the entry
+    /// or, when `descriptive`, to replace a `selector-N` placeholder.
+    fn selector_stats_entry_lazy(
+        &mut self,
+        selector_index: usize,
+        descriptive: bool,
+        label: impl FnOnce() -> String,
+    ) -> &mut SelectorTelemetry {
         if let Some(position) = self
             .selector_stats
             .iter()
             .position(|entry| entry.selector_index == selector_index)
         {
-            if self.selector_stats[position]
-                .selector_label
-                .starts_with("selector-")
-                && !selector_label.starts_with("selector-")
+            if descriptive
+                && self.selector_stats[position]
+                    .selector_label
+                    .starts_with("selector-")
             {
-                self.selector_stats[position].selector_label = selector_label;
+                let selector_label = label();
+                if !selector_label.starts_with("selector-") {
+                    self.selector_stats[position].selector_label = selector_label;
+                }
             }
             return &mut self.selector_stats[position];
         }
         self.selector_stats.push(SelectorTelemetry {
             selector_index,
-            selector_label,
+            selector_label: label(),
             ..SelectorTelemetry::default()
         });
         self.selector_stats

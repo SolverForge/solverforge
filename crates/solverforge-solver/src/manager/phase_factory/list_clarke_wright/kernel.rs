@@ -9,8 +9,8 @@ use super::commit::{commit_complete_routes, try_commit_balanced_assignment};
 use super::completion::{complete_routes_by_insertion, CompletionSelection};
 use super::owner_admission::{MergeProposal, OwnerAdmission, OwnerQuery};
 use super::owner_assignment::{
-    assign_buffered_routes, feasible_owners_for_scored_elements, match_route_owners, owner_slots,
-    representative_owner_slots, SavingsFeasibility,
+    assign_buffered_routes, match_route_owners, owner_slots, representative_owner_slots,
+    ClassOwners, SavingsFeasibility,
 };
 use super::route_state::{route_elements_into, route_values, route_values_into, ConstructedRoute};
 use super::savings::{generate_savings, sort_savings};
@@ -176,6 +176,8 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
     let mut candidate_indices = Vec::new();
     let mut candidate_route = Vec::new();
     let mut candidate_elements = Vec::new();
+    let class_owners = ClassOwners::new(&owner_slots);
+    let mut candidate_owner_scratch = Vec::new();
 
     let mut merge_pass = 0usize;
     loop {
@@ -272,15 +274,16 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 &mut candidate_route,
             );
             route_elements_into::<S, A>(source_index, &candidate_indices, &mut candidate_elements);
-            let candidate_feasible_owners = feasible_owners_for_scored_elements(
+            let candidate_feasible_owners = feasibility.class_owners_admitting(
                 access,
                 solution,
                 &owner_slots,
-                &mut feasibility,
+                &class_owners,
                 &candidate_route,
                 &candidate_elements,
-                Some(entry.metric_class),
+                entry.metric_class,
                 n_entities,
+                &mut candidate_owner_scratch,
             );
             if candidate_feasible_owners.is_empty() {
                 if let Some(token) = trace_token {
@@ -297,7 +300,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 metric_class: entry.metric_class,
                 feasible_for_all_metric_class_owners: candidate_feasible_owners.len()
                     == admission.class_owner_count(entry.metric_class),
-                feasible_owners: &candidate_feasible_owners,
+                feasible_owners: candidate_feasible_owners,
             };
             let query = OwnerQuery {
                 access,

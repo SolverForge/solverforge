@@ -219,11 +219,16 @@ fn clarke_wright_checks_owner_matching_inside_shared_metric_class() {
     }));
 }
 
-fn solve_counting_feasibility(shared_by_metric_class: bool) -> (Vec<Vec<usize>>, usize) {
+fn solve_counting_feasibility(
+    shared_by_metric_class: bool,
+    owner_count: usize,
+) -> (Vec<Vec<usize>>, usize) {
     FEASIBLE_CALLS.with(|calls| calls.set(0));
     let plan = Plan {
         customer_values: vec![1, 2, 3, 4, 5, 6],
-        routes: (0..4).map(|_| Route { visits: Vec::new() }).collect(),
+        routes: (0..owner_count)
+            .map(|_| Route { visits: Vec::new() })
+            .collect(),
         score: None,
     };
     let director = ScoreDirector::simple(
@@ -267,12 +272,29 @@ fn solve_counting_feasibility(shared_by_metric_class: bool) -> (Vec<Vec<usize>>,
 
 #[test]
 fn shared_savings_feasibility_asks_one_owner_per_metric_class() {
-    let (per_owner_routes, per_owner_calls) = solve_counting_feasibility(false);
-    let (shared_routes, shared_calls) = solve_counting_feasibility(true);
+    let (per_owner_routes, per_owner_calls) = solve_counting_feasibility(false, 4);
+    let (shared_routes, shared_calls) = solve_counting_feasibility(true, 4);
 
     assert_eq!(shared_routes, per_owner_routes);
     assert!(
         shared_calls * 2 < per_owner_calls,
         "shared {shared_calls} vs per-owner {per_owner_calls}"
     );
+}
+
+#[test]
+fn shared_savings_feasibility_cost_does_not_grow_with_the_owner_count() {
+    let (few_owner_routes, few_owner_calls) = solve_counting_feasibility(true, 6);
+    let (many_owner_routes, many_owner_calls) = solve_counting_feasibility(true, 600);
+    let (per_owner_routes, _) = solve_counting_feasibility(false, 600);
+
+    assert_eq!(many_owner_routes, per_owner_routes);
+    let non_empty = |routes: Vec<Vec<usize>>| {
+        routes
+            .into_iter()
+            .filter(|route| !route.is_empty())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(non_empty(many_owner_routes), non_empty(few_owner_routes));
+    assert_eq!(many_owner_calls, few_owner_calls);
 }

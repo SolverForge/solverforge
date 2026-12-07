@@ -4,6 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 
 use super::route_state::{route_values, ConstructedRoute};
 use super::{route_restriction, ClarkeWrightAccess, RuntimeListSourceIndex};
+use crate::list_placement::OwnerRestriction;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OwnerSlot {
@@ -102,6 +103,156 @@ impl SavingsFeasibility {
         }
         let answer = &mut self.answers[self.class_position[slot_position]];
         *answer.get_or_insert_with(|| access.savings_feasible(solution, owner_idx, route))
+    }
+}
+
+/// Owner slots grouped by metric class, each class's owners in slot order.
+pub(crate) struct ClassOwners {
+    by_class: BTreeMap<usize, ClassMembers>,
+}
+
+struct ClassMembers {
+    first_slot_position: usize,
+    owners: Vec<usize>,
+}
+
+impl ClassOwners {
+    /// Groups `owner_slots`, which list owners in ascending entity order, so
+    /// each class's owner list is sorted.
+    pub(crate) fn new(owner_slots: &[OwnerSlot]) -> Self {
+        debug_assert!(owner_slots
+            .windows(2)
+            .all(|pair| pair[0].owner_idx < pair[1].owner_idx));
+        let mut by_class: BTreeMap<usize, ClassMembers> = BTreeMap::new();
+        for (slot_position, slot) in owner_slots.iter().enumerate() {
+            by_class
+                .entry(slot.metric_class)
+                .or_insert_with(|| ClassMembers {
+                    first_slot_position: slot_position,
+                    owners: Vec::new(),
+                })
+                .owners
+                .push(slot.owner_idx);
+        }
+        Self { by_class }
+    }
+}
+
+impl SavingsFeasibility {
+    /// The owners of `metric_class` that admit a route, in slot order: the
+    /// metric-class form of [`feasible_owners_for_scored_elements`].
+    ///
+    /// When feasibility is shared by metric class, one answer decides the
+    /// whole class, so the owners are the class's precomputed list (or the
+    /// one owner a fixed restriction names) and the cost does not grow with
+    /// the owner count. Otherwise every owner of the class is asked, into
+    /// `scratch`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn class_owners_admitting<'a, S, A>(
+        &mut self,
+        access: &A,
+        solution: &S,
+        owner_slots: &[OwnerSlot],
+        class_owners: &'a ClassOwners,
+        route_values: &[usize],
+        route_elements: &[&A::Element],
+        metric_class: usize,
+        entity_count: usize,
+        scratch: &'a mut Vec<usize>,
+    ) -> &'a [usize]
+    where
+        S: PlanningSolution,
+        A: ClarkeWrightAccess<S>,
+    {
+        self.begin_route();
+        scratch.clear();
+        let restriction = route_restriction(access, solution, entity_count, route_elements);
+        let Some(members) = class_owners.by_class.get(&metric_class) else {
+            return scratch;
+        };
+        if restriction == OwnerRestriction::Invalid {
+            return scratch;
+        }
+        if self.shared_by_metric_class {
+            if !self.feasible(
+                access,
+                solution,
+                owner_slots,
+                members.first_slot_position,
+                route_values,
+            ) {
+                return scratch;
+            }
+            return match restriction {
+                OwnerRestriction::Unrestricted => &members.owners,
+                OwnerRestriction::Fixed(owner_idx) => {
+                    if members.owners.binary_search(&owner_idx).is_ok() {
+                        scratch.push(owner_idx);
+                    }
+                    scratch
+                }
+                OwnerRestriction::Invalid => scratch,
+            };
+        }
+        for (slot_position, slot) in owner_slots.iter().enumerate() {
+            if slot.metric_class == metric_class
+                && restriction.allows(slot.owner_idx)
+                && self.feasible(access, solution, owner_slots, slot_position, route_values)
+            {
+                scratch.push(slot.owner_idx);
+            }
+        }
+        scratch
+    }
+
+    /// How many owners admit a route under `restriction`; with feasibility
+    /// shared by metric class, one answer per class decides the count.
+    pub(crate) fn count_owners_admitting<S, A>(
+        &mut self,
+        access: &A,
+        solution: &S,
+        owner_slots: &[OwnerSlot],
+        class_owners: &ClassOwners,
+        route_values: &[usize],
+        restriction: OwnerRestriction,
+    ) -> usize
+    where
+        A: ClarkeWrightAccess<S>,
+    {
+        self.begin_route();
+        if restriction == OwnerRestriction::Invalid {
+            return 0;
+        }
+        if !self.shared_by_metric_class {
+            return (0..owner_slots.len())
+                .filter(|&slot_position| {
+                    restriction.allows(owner_slots[slot_position].owner_idx)
+                        && self.feasible(access, solution, owner_slots, slot_position, route_values)
+                })
+                .count();
+        }
+        let mut count = 0;
+        for members in class_owners.by_class.values() {
+            let admitted = match restriction {
+                OwnerRestriction::Unrestricted => members.owners.len(),
+                OwnerRestriction::Fixed(owner_idx) => {
+                    usize::from(members.owners.binary_search(&owner_idx).is_ok())
+                }
+                OwnerRestriction::Invalid => 0,
+            };
+            if admitted > 0
+                && self.feasible(
+                    access,
+                    solution,
+                    owner_slots,
+                    members.first_slot_position,
+                    route_values,
+                )
+            {
+                count += admitted;
+            }
+        }
+        count
     }
 }
 

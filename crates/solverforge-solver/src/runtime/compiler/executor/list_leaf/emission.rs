@@ -33,6 +33,8 @@ use super::{RuntimeListMove, RuntimeListRecipe};
 pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
     move_access: &'a RuntimeListMoveAccess<S, V>,
     variable_name: &'static str,
+    /// `hash_str(variable_name)`, resolved once for every emitted K-opt move.
+    variable_id: u64,
     skip_empty_destinations: bool,
     _phantom: PhantomData<fn() -> (S, DM, IDM)>,
 }
@@ -49,9 +51,11 @@ where
         move_access: &'a RuntimeListMoveAccess<S, V>,
         skip_empty_destinations: bool,
     ) -> Self {
+        let variable_name = slot.variable_name();
         Self {
             move_access,
-            variable_name: slot.variable_name(),
+            variable_name,
+            variable_id: hash_str(variable_name),
             skip_empty_destinations,
             _phantom: PhantomData,
         }
@@ -273,7 +277,7 @@ where
             entity,
             cuts: cuts.iter().copied().collect(),
             reconnection: *reconnection,
-            variable_id: hash_str(self.variable_name),
+            variable_id: self.variable_id,
         })
     }
 }

@@ -92,25 +92,17 @@ pub(crate) fn k_opt_do_move_into<S, A, D>(
     boundaries.extend(cuts.iter().map(CutPoint::position));
     boundaries.push(len);
 
-    let mut segments: SmallVec<[ListUndoJournal<A::Element>; 6]> =
-        SmallVec::with_capacity(cuts.len() + 1);
-    for boundary in boundaries.windows(2) {
-        segments.push(
-            all_elements[boundary[0]..boundary[1]]
-                .iter()
-                .cloned()
-                .collect(),
-        );
-    }
-
-    let mut new_elements: ListUndoJournal<A::Element> = ListUndoJournal::with_capacity(route_len);
+    // Each element is cloned once, straight from the removed route into the
+    // reconnected one; segments are index ranges, never buffers.
+    let mut new_elements = Vec::with_capacity(route_len);
     for position in 0..reconnection.segment_count() {
         let segment_index = reconnection.segment_at(position);
-        let mut segment = std::mem::take(&mut segments[segment_index]);
+        let segment = &all_elements[boundaries[segment_index]..boundaries[segment_index + 1]];
         if reconnection.should_reverse(segment_index) {
-            segment.reverse();
+            new_elements.extend(segment.iter().rev().cloned());
+        } else {
+            new_elements.extend(segment.iter().cloned());
         }
-        new_elements.extend(segment);
     }
 
     access
@@ -118,7 +110,7 @@ pub(crate) fn k_opt_do_move_into<S, A, D>(
             score_director.working_solution_mut(),
             entity,
             0,
-            new_elements.into_vec(),
+            new_elements,
         )
         .expect("validated list window access should insert the reconnected K-opt route");
     score_director.after_variable_changed(descriptor_index, entity);

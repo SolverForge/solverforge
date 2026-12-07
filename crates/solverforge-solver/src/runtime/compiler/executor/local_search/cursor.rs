@@ -98,28 +98,35 @@ where
         self
     }
 
-    fn next_move(
+    /// Stores the leaf's next move. Each arm wraps its concrete move at the
+    /// push, so a small scalar move is not first returned as a full-size
+    /// carrier value and copied again into the store.
+    fn push_next(
         &mut self,
         solution: &S,
         resources: &mut ProviderExecutionResources<S>,
-    ) -> Option<RuntimeNeighborhoodMove<'a, S, V, DM, IDM>> {
+    ) -> Option<CandidateId> {
+        let store = &mut self.store;
         match &mut self.inner {
-            RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => cursor
-                .next_owned_candidate(solution)
-                .map(RuntimeNeighborhoodMove::Scalar),
-            RuntimeNeighborhoodLeafCursorInner::List(cursor) => cursor
-                .next_owned_candidate(solution)
-                .map(RuntimeNeighborhoodMove::List),
-            RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => cursor
-                .as_mut()
-                .expect("grouped leaf cursor must remain live during the step")
-                .next_owned_candidate(solution)
-                .map(RuntimeNeighborhoodMove::Grouped),
+            RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
+                let mov = cursor.next_owned_candidate(solution)?;
+                Some(store.push(RuntimeNeighborhoodMove::Scalar(mov)))
+            }
+            RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
+                let mov = cursor.next_owned_candidate(solution)?;
+                Some(store.push(RuntimeNeighborhoodMove::List(mov)))
+            }
+            RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {
+                let mov = cursor
+                    .as_mut()
+                    .expect("grouped leaf cursor must remain live during the step")
+                    .next_owned_candidate(solution)?;
+                Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))
+            }
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
                 let candidate = cursor.next_candidate(solution, resources)?;
-                Some(RuntimeNeighborhoodMove::Provider(
-                    cursor.cursor_mut().take_candidate(candidate),
-                ))
+                let mov = cursor.cursor_mut().take_candidate(candidate);
+                Some(store.push(RuntimeNeighborhoodMove::Provider(mov)))
             }
         }
     }
@@ -140,8 +147,7 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
-        self.next_move(director.working_solution(), resources)
-            .map(|mov| self.store.push(mov))
+        self.push_next(director.working_solution(), resources)
     }
 
     fn candidate(

@@ -98,14 +98,19 @@ where
     }
 
     pub(crate) fn release_candidate(&mut self, id: CandidateId) -> bool {
-        if self
-            .positions
-            .get(id.index())
-            .is_none_or(Option::is_none)
-        {
+        let Some(position) = self.positions.get_mut(id.index()).and_then(Option::take) else {
             return false;
+        };
+        debug_assert_eq!(self.live[position].id, id);
+        // Search releases the candidate it just evaluated, the last one
+        // stored: drop it in place instead of moving it out to drop it.
+        if position + 1 == self.live.len() {
+            self.live.truncate(position);
+            return true;
         }
-        drop(self.take_candidate(id));
+        drop(self.live.swap_remove(position));
+        let moved = self.live[position].id;
+        self.positions[moved.index()] = Some(position);
         true
     }
 

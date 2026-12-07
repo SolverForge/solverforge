@@ -51,6 +51,9 @@ where
     });
     let cached = coupling < EditCoupling::Coupled && precedence_graph.is_none();
     let shifts = coupling == EditCoupling::HeldValues;
+    // Owner-local scores can still distinguish identical lists on different
+    // owners. Only prune when the score is unaffected and no graph applies.
+    let interchangeable_empty = coupling == EditCoupling::Unaffected && cached;
     let mut bests: SmallVec<[Best<S::Score>; 8]> = SmallVec::from_elem(None, remaining.len());
     // The owner the previous placement changed; `None` re-trials every owner.
     let mut changed: Option<usize> = None;
@@ -82,6 +85,8 @@ where
                         bests[remaining_index] = Some((best_entity, best_position, best_value));
                     }
                     if allowed(changed, score_director) {
+                        let destination_len =
+                            access.list_len(score_director.working_solution(), changed);
                         let trial;
                         (element, trial) = best_on_entity(
                             access,
@@ -89,6 +94,7 @@ where
                             &mut precedence_graph,
                             skip_empty_destinations,
                             changed,
+                            destination_len,
                             element,
                         );
                         if let (Some((position, score)), Some(base)) = (trial, base) {
@@ -102,8 +108,19 @@ where
                 }
                 _ => {
                     let mut best: Best<S::Score> = None;
-                    for destination in 0..entity_count {
-                        if !allowed(destination, score_director) {
+                    let mut tried_empty = false;
+                    for destination in restriction.candidates(entity_count) {
+                        if crate::pinning::entity_is_pinned(
+                            score_director,
+                            descriptor_index,
+                            destination,
+                        ) {
+                            continue;
+                        }
+                        let destination_len =
+                            access.list_len(score_director.working_solution(), destination);
+                        let coalesce = interchangeable_empty && destination_len == 0;
+                        if coalesce && tried_empty {
                             continue;
                         }
                         let trial;
@@ -113,9 +130,11 @@ where
                             &mut precedence_graph,
                             skip_empty_destinations,
                             destination,
+                            destination_len,
                             element,
                         );
                         if let Some((position, score)) = trial {
+                            tried_empty |= coalesce;
                             let value = base.map_or(score, |base| score - base);
                             if best.is_none_or(|(_, _, best_value)| value > best_value) {
                                 best = Some((destination, position, value));
@@ -207,6 +226,7 @@ fn best_on_entity<S, A, D>(
     precedence_graph: &mut PrecedenceGraph<A::Element>,
     skip_empty_destinations: bool,
     destination: usize,
+    destination_len: usize,
     mut element: A::Element,
 ) -> (A::Element, Option<(usize, S::Score)>)
 where
@@ -214,7 +234,6 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    let destination_len = access.list_len(score_director.working_solution(), destination);
     if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
         return (element, None);
     }

@@ -176,3 +176,53 @@ fn independent_recreate_places_exactly_what_full_rounds_place() {
         assert_eq!(placed(&full), routes);
     }
 }
+
+#[test]
+fn unaffected_recreate_trials_only_the_first_eligible_empty_owner() {
+    fn insert(solution: &mut VrpSolution, owner: usize, position: usize, stop: i32) {
+        assert_ne!(owner, 2, "later interchangeable empty owner was trialed");
+        list_insert(solution, owner, position, stop);
+    }
+
+    let plan = VrpSolution {
+        routes: vec![
+            Route {
+                stops: vec![],
+                pinned: true,
+            },
+            Route {
+                stops: vec![],
+                pinned: false,
+            },
+            Route {
+                stops: vec![],
+                pinned: false,
+            },
+            Route {
+                stops: vec![7],
+                pinned: false,
+            },
+        ],
+        score: None,
+    };
+    let mut director = ScoreDirector::simple(plan, solution_descriptor(), |s, _| s.routes.len());
+    assert_eq!(
+        director.edit_coupling(0, no_index_list),
+        EditCoupling::Unaffected
+    );
+    let mov = ListRuinMove::<VrpSolution, i32>::new_multi_source(
+        [(3, [0usize].into_iter())].into_iter().collect(),
+        entity_count,
+        list_len,
+        list_get,
+        list_remove,
+        insert,
+        "stops",
+        0,
+    )
+    .with_list_field(Some(no_index_list));
+    let undo = mov.do_move(&mut director);
+    assert_eq!(director.working_solution().routes[1].stops, [7]);
+    mov.undo_move(&mut director, undo);
+    assert_eq!(director.working_solution().routes[3].stops, [7]);
+}

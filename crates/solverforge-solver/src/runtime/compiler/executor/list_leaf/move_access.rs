@@ -5,7 +5,12 @@
 //! identity, tabu, ownership, and ruin-recreate access. The frozen selector
 //! builds one meter-free carrier per slot; its candidates borrow that carrier.
 
+mod generated;
 mod ruin;
+
+use generated::GeneratedListMoveAccess;
+
+pub(super) use ruin::DynamicRuinAccess;
 
 use std::fmt;
 
@@ -13,20 +18,16 @@ use solverforge_core::domain::DynamicListVariableSlot;
 use solverforge_scoring::ListField;
 
 use crate::builder::context::list_access::{ListAccess, ListAccessError};
-use crate::builder::context::{
-    OwnershipPolicy, PrecedencePolicy, RuntimeListElement, RuntimeListSlot,
-};
+use crate::builder::context::{OwnershipPolicy, PrecedencePolicy, RuntimeListSlot};
 use crate::heuristic::r#move::list_kernel::{
     ListChangeAccess, ListMoveAccess, ListRangeAccess, ListReverseAccess, ListSwapAccess,
     ListWindowAccess,
-};
-use crate::heuristic::r#move::metadata::{
-    encode_option_debug, encode_runtime_dynamic_list_source, NONE_ID,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
 pub(crate) enum RuntimeListMoveAccess<S, V> {
     Static(StaticRuntimeListMoveAccess<S, V>),
+    Generated(GeneratedListMoveAccess<S>),
     Dynamic {
         slot: DynamicListVariableSlot<S>,
         ownership_policy: OwnershipPolicy,
@@ -72,6 +73,15 @@ impl<S, V> RuntimeListMoveAccess<S, V> {
         IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     {
         match slot {
+            RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
+                Self::Generated(GeneratedListMoveAccess {
+                    descriptor: slot.descriptor_index,
+                    name: slot.variable_name,
+                    hooks: slot.generated.expect("generated slot carries its hooks"),
+                    element_count: slot.element_count,
+                    list_field: slot.list_field,
+                })
+            }
             RuntimeListSlot::Static { slot, .. } => Self::Static(StaticRuntimeListMoveAccess {
                 entity_type_name: slot.entity_type_name,
                 variable_name: slot.variable_name,
@@ -99,51 +109,16 @@ impl<S, V> RuntimeListMoveAccess<S, V> {
             },
         }
     }
-
-    fn entity_count(&self, solution: &S) -> usize
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        match self {
-            Self::Static(access) => (access.entity_count)(solution),
-            Self::Dynamic { slot, .. } => ListAccess::entity_count(slot, solution),
-        }
-    }
-
-    fn ownership_policy(&self) -> OwnershipPolicy {
-        match self {
-            Self::Static(access) => {
-                if access.element_owner.is_some() {
-                    OwnershipPolicy::ExplicitStaticProvider
-                } else {
-                    OwnershipPolicy::DeclaredUnrestricted
-                }
-            }
-            Self::Dynamic {
-                ownership_policy, ..
-            } => *ownership_policy,
-        }
-    }
-
-    fn precedence_policy(&self) -> PrecedencePolicy {
-        match self {
-            Self::Static(access) => {
-                if access.precedence_successors.is_some() {
-                    PrecedencePolicy::SuccessorsOnly
-                } else {
-                    PrecedencePolicy::Absent
-                }
-            }
-            Self::Dynamic {
-                precedence_policy, ..
-            } => *precedence_policy,
-        }
-    }
 }
 
 impl<S, V> fmt::Debug for RuntimeListMoveAccess<S, V> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Generated(access) => formatter
+                .debug_struct("RuntimeListMoveAccess::Generated")
+                .field("variable_name", &access.name)
+                .field("descriptor_index", &access.descriptor)
+                .finish(),
             Self::Static(access) => formatter
                 .debug_struct("RuntimeListMoveAccess::Static")
                 .field("entity_type_name", &access.entity_type_name)
@@ -158,117 +133,62 @@ impl<S, V> fmt::Debug for RuntimeListMoveAccess<S, V> {
     }
 }
 
-fn static_element_ref<V>(element: &RuntimeListElement<V>) -> &V {
-    match element {
-        RuntimeListElement::Static(value) => value,
-        RuntimeListElement::Dynamic(_) => {
-            panic!("runtime list move element does not belong to its selected slot")
-        }
-    }
-}
-
-fn static_element<V>(element: RuntimeListElement<V>) -> V {
-    match element {
-        RuntimeListElement::Static(value) => value,
-        RuntimeListElement::Dynamic(_) => {
-            panic!("runtime list move element does not belong to its selected slot")
-        }
-    }
-}
-
-fn dynamic_element(element: &RuntimeListElement<impl Sized>) -> usize {
-    match element {
-        RuntimeListElement::Dynamic(value) => *value,
-        RuntimeListElement::Static(_) => {
-            panic!("runtime list move element does not belong to its selected slot")
-        }
-    }
-}
-
-impl<S, V> ListMoveAccess<S> for RuntimeListMoveAccess<S, V>
-where
-    S: Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-{
-    type Element = RuntimeListElement<V>;
-
-    fn descriptor_index(&self) -> usize {
+impl<S, V> RuntimeListMoveAccess<S, V> {
+    pub(super) fn descriptor_index(&self) -> usize {
         match self {
             Self::Static(access) => access.descriptor_index,
-            Self::Dynamic { slot, .. } => ListAccess::descriptor_index(slot),
+            Self::Generated(access) => access.descriptor,
+            Self::Dynamic { slot, .. } => slot.descriptor_index(),
         }
     }
 
-    fn variable_name(&self) -> &'static str {
+    pub(super) fn variable_name(&self) -> &'static str {
         match self {
             Self::Static(access) => access.variable_name,
+            Self::Generated(access) => access.name,
             Self::Dynamic { variable_name, .. } => variable_name,
         }
     }
-
-    fn list_len(&self, solution: &S, entity: usize) -> usize {
-        match self {
-            Self::Static(access) => (access.list_len)(solution, entity),
-            Self::Dynamic { slot, .. } => ListAccess::list_len(slot, solution, entity),
-        }
-    }
-
-    fn list_get(&self, solution: &S, entity: usize, position: usize) -> Option<Self::Element> {
-        match self {
-            Self::Static(access) => {
-                (access.list_get)(solution, entity, position).map(RuntimeListElement::Static)
-            }
-            Self::Dynamic { slot, .. } => ListAccess::list_get(slot, solution, entity, position)
-                .map(RuntimeListElement::Dynamic),
-        }
-    }
-
-    fn tabu_value_id(&self, _solution: &S, value: Option<&Self::Element>) -> u64 {
-        let Some(value) = value else {
-            return NONE_ID;
-        };
-        match self {
-            Self::Static(_) => encode_option_debug(Some(static_element_ref(value))),
-            Self::Dynamic { .. } => encode_runtime_dynamic_list_source(dynamic_element(value)),
-        }
-    }
 }
 
-impl<S, V> ListChangeAccess<S> for RuntimeListMoveAccess<S, V>
+impl<S, V> ListMoveAccess<S> for StaticRuntimeListMoveAccess<S, V>
 where
-    S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
-    fn list_remove(
-        &self,
-        solution: &mut S,
-        entity: usize,
-        position: usize,
-    ) -> Option<Self::Element> {
-        match self {
-            Self::Static(access) => {
-                (access.list_remove)(solution, entity, position).map(RuntimeListElement::Static)
-            }
-            Self::Dynamic { slot, .. } => ListAccess::list_remove(slot, solution, entity, position)
-                .map(RuntimeListElement::Dynamic),
-        }
+    type Element = V;
+
+    fn descriptor_index(&self) -> usize {
+        self.descriptor_index
     }
 
-    fn list_insert(&self, solution: &mut S, entity: usize, position: usize, value: Self::Element) {
-        match self {
-            Self::Static(access) => {
-                (access.list_insert)(solution, entity, position, static_element(value));
-            }
-            Self::Dynamic { slot, .. } => {
-                ListAccess::list_insert(slot, solution, entity, position, dynamic_element(&value));
-            }
-        }
+    fn variable_name(&self) -> &'static str {
+        self.variable_name
+    }
+
+    fn list_len(&self, solution: &S, entity: usize) -> usize {
+        (self.list_len)(solution, entity)
+    }
+
+    fn list_get(&self, solution: &S, entity: usize, position: usize) -> Option<V> {
+        (self.list_get)(solution, entity, position)
     }
 }
 
-impl<S, V> ListSwapAccess<S> for RuntimeListMoveAccess<S, V>
+impl<S, V> ListChangeAccess<S> for StaticRuntimeListMoveAccess<S, V>
 where
-    S: Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+{
+    fn list_remove(&self, solution: &mut S, entity: usize, position: usize) -> Option<V> {
+        (self.list_remove)(solution, entity, position)
+    }
+
+    fn list_insert(&self, solution: &mut S, entity: usize, position: usize, value: V) {
+        (self.list_insert)(solution, entity, position, value);
+    }
+}
+
+impl<S, V> ListSwapAccess<S> for StaticRuntimeListMoveAccess<S, V>
+where
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
     fn list_set(
@@ -276,51 +196,38 @@ where
         solution: &mut S,
         entity: usize,
         position: usize,
-        value: Self::Element,
+        value: V,
     ) -> Result<(), ListAccessError> {
-        match self {
-            Self::Static(access) => {
-                (access.list_set)(solution, entity, position, static_element(value));
-                Ok(())
-            }
-            Self::Dynamic { slot, .. } => {
-                ListAccess::list_set(slot, solution, entity, position, dynamic_element(&value))
-            }
-        }
+        (self.list_set)(solution, entity, position, value);
+        Ok(())
     }
 }
 
-impl<S, V> ListRangeAccess<S> for RuntimeListMoveAccess<S, V>
+impl<S, V> ListRangeAccess<S> for StaticRuntimeListMoveAccess<S, V>
 where
-    S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
-    type Element = RuntimeListElement<V>;
+    type Element = V;
 
     fn descriptor_index(&self) -> usize {
-        ListMoveAccess::descriptor_index(self)
+        self.descriptor_index
     }
 
     fn variable_name(&self) -> &'static str {
-        ListMoveAccess::variable_name(self)
+        self.variable_name
     }
 
     fn list_len(&self, solution: &S, entity: usize) -> usize {
-        ListMoveAccess::list_len(self, solution, entity)
+        (self.list_len)(solution, entity)
     }
 
-    fn list_get(&self, solution: &S, entity: usize, position: usize) -> Option<Self::Element> {
-        ListMoveAccess::list_get(self, solution, entity, position)
-    }
-
-    fn tabu_value_id(&self, solution: &S, value: Option<&Self::Element>) -> u64 {
-        ListMoveAccess::tabu_value_id(self, solution, value)
+    fn list_get(&self, solution: &S, entity: usize, position: usize) -> Option<V> {
+        (self.list_get)(solution, entity, position)
     }
 }
 
-impl<S, V> ListReverseAccess<S> for RuntimeListMoveAccess<S, V>
+impl<S, V> ListReverseAccess<S> for StaticRuntimeListMoveAccess<S, V>
 where
-    S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
     fn list_reverse(
@@ -330,21 +237,13 @@ where
         start: usize,
         end: usize,
     ) -> Result<(), ListAccessError> {
-        match self {
-            Self::Static(access) => {
-                (access.list_reverse)(solution, entity, start, end);
-                Ok(())
-            }
-            Self::Dynamic { slot, .. } => {
-                ListAccess::list_reverse(slot, solution, entity, start, end)
-            }
-        }
+        (self.list_reverse)(solution, entity, start, end);
+        Ok(())
     }
 }
 
-impl<S, V> ListWindowAccess<S> for RuntimeListMoveAccess<S, V>
+impl<S, V> ListWindowAccess<S> for StaticRuntimeListMoveAccess<S, V>
 where
-    S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
     fn sublist_remove(
@@ -353,19 +252,8 @@ where
         entity: usize,
         start: usize,
         end: usize,
-    ) -> Result<Vec<Self::Element>, ListAccessError> {
-        match self {
-            Self::Static(access) => Ok((access.sublist_remove)(solution, entity, start, end)
-                .into_iter()
-                .map(RuntimeListElement::Static)
-                .collect()),
-            Self::Dynamic { slot, .. } => Ok(ListAccess::sublist_remove(
-                slot, solution, entity, start, end,
-            )?
-            .into_iter()
-            .map(RuntimeListElement::Dynamic)
-            .collect()),
-        }
+    ) -> Result<Vec<V>, ListAccessError> {
+        Ok((self.sublist_remove)(solution, entity, start, end))
     }
 
     fn sublist_insert(
@@ -373,25 +261,9 @@ where
         solution: &mut S,
         entity: usize,
         position: usize,
-        values: Vec<Self::Element>,
+        values: Vec<V>,
     ) -> Result<(), ListAccessError> {
-        match self {
-            Self::Static(access) => {
-                (access.sublist_insert)(
-                    solution,
-                    entity,
-                    position,
-                    values.into_iter().map(static_element).collect(),
-                );
-                Ok(())
-            }
-            Self::Dynamic { slot, .. } => ListAccess::sublist_insert(
-                slot,
-                solution,
-                entity,
-                position,
-                values.iter().map(dynamic_element).collect(),
-            ),
-        }
+        (self.sublist_insert)(solution, entity, position, values);
+        Ok(())
     }
 }

@@ -27,7 +27,7 @@ where
 
 struct ActiveCartesianRow {
     row_index: usize,
-    left_signature: MoveTabuSignature,
+    left_signature: Option<MoveTabuSignature>,
     right_open: bool,
 }
 
@@ -35,7 +35,7 @@ struct CartesianPair {
     row_index: usize,
     right_id: CandidateId,
     entity_indices: SmallVec<[usize; 8]>,
-    tabu_signature: MoveTabuSignature,
+    tabu_signature: Option<MoveTabuSignature>,
 }
 
 /// How many rows and pairs a cartesian cursor held when it closed.
@@ -112,13 +112,13 @@ where
             "cartesian_product"
         };
         Some(MoveCandidateRef::Sequential(
-            SequentialCompositeMoveRef::new(
+            SequentialCompositeMoveRef::from_parts(
                 &row.left,
                 right,
                 row.left.descriptor_index(),
                 pair.entity_indices.as_slice(),
                 variable_name,
-                &pair.tabu_signature,
+                pair.tabu_signature.as_ref(),
                 self.require_hard_improvement,
             ),
         ))
@@ -157,11 +157,11 @@ where
         self.release_row_if_unused(row_index);
     }
 
-    pub(super) fn take<'a, Flat, FlatState, Resources>(
+    fn take_pair<'a, Flat, FlatState, Resources>(
         &mut self,
         arena: &mut SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>,
         index: CandidateId,
-    ) -> M
+    ) -> (M, M, CartesianPair)
     where
         Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
     {
@@ -201,18 +201,38 @@ where
 
         let left = row.left;
         let right = row.right_moves.take_candidate(pair.right_id);
+        (left, right, pair)
+    }
+
+    pub(super) fn apply<'a, Flat, FlatState, Resources, D>(
+        &mut self,
+        arena: &mut SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>,
+        index: CandidateId,
+        director: &mut D,
+    ) where
+        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
+        D: Director<S>,
+    {
+        let (left, right, _) = self.take_pair(arena, index);
+        left.apply_owned(director);
+        right.apply_owned(director);
+    }
+
+    pub(super) fn take<'a, Flat, FlatState, Resources>(
+        &mut self,
+        arena: &mut SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>,
+        index: CandidateId,
+    ) -> M
+    where
+        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
+    {
+        let (left, right, pair) = self.take_pair(arena, index);
         let descriptor_index = left.descriptor_index();
-        let variable_name = if left.variable_name() == right.variable_name() {
-            left.variable_name().to_string()
-        } else {
-            "cartesian_product".to_string()
-        };
         let selected = SequentialCompositeMove::new(
             left,
             right,
             descriptor_index,
             pair.entity_indices,
-            variable_name,
             pair.tabu_signature,
         )
         .with_require_hard_improvement(self.require_hard_improvement);
@@ -257,11 +277,13 @@ where
                                     row.left.entity_indices(),
                                     right.entity_indices(),
                                 ),
-                                compose_sequential_tabu_signature(
-                                    "cartesian_product",
-                                    &active.left_signature,
-                                    &right.tabu_signature(director),
-                                ),
+                                active.left_signature.as_ref().map(|left_signature| {
+                                    compose_sequential_tabu_signature(
+                                        "cartesian_product",
+                                        left_signature,
+                                        &right.tabu_signature(director),
+                                    )
+                                }),
                             ))
                         }
                     };
@@ -291,10 +313,10 @@ where
                 let left = arena
                     .candidate_at(self.left, left_id)
                     .expect("left cartesian candidate must remain valid");
-                (
-                    left.is_doable_with_working_preview(director),
-                    left.tabu_signature(director).into_owned(),
-                )
+                let doable = left.is_doable_with_working_preview(director);
+                let signature = (doable && self.context.requires_move_signatures())
+                    .then(|| left.tabu_signature(director).into_owned());
+                (doable, signature)
             };
             if !left_is_doable {
                 assert!(arena.release_at(self.left, left_id));

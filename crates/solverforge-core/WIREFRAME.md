@@ -171,6 +171,10 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 
 **Associated type:** `type Score: Score`
 
+Generated slot access uses the hidden solution hooks `generated_list_owner_count`,
+`generated_list`, and `generated_list_mut`. They address owners by descriptor
+and collection index; they are macro plumbing, not manual modeling APIs.
+
 ### `PlanningEntity`
 
 **Bounds:** `Clone + Send + Sync + Any + 'static`

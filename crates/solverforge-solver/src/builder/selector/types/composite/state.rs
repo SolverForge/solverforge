@@ -401,9 +401,7 @@ where
                     .expect("selected union candidate must exist");
                 self.apply_at(child, id, director);
             }
-            CursorNode::Cartesian(cursor) => {
-                cursor.take(self, id).do_move(director);
-            }
+            CursorNode::Cartesian(cursor) => cursor.apply(self, id, director),
         }
         self.nodes[node_id.index()] = Some(node);
     }

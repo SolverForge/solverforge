@@ -6,10 +6,9 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::k_opt_reconnection::KOptReconnection;
 use crate::heuristic::r#move::metadata::{encode_usize, MoveTabuScope, ScopedValueTabuToken};
-use crate::heuristic::r#move::ListUndoJournal;
 use crate::heuristic::r#move::{CutPoint, MoveTabuSignature};
 
-use super::{ListRangeAccess, ListWindowAccess};
+use super::{ListRangeAccess, ListReverseAccess};
 
 pub(crate) fn k_opt_is_doable<S, A, D>(
     access: &A,
@@ -20,7 +19,7 @@ pub(crate) fn k_opt_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListRangeAccess<S>,
     D: Director<S>,
 {
     let k = cuts.len();
@@ -39,110 +38,107 @@ where
             .all(|pair| pair[1].position() > pair[0].position())
 }
 
+/// The in-place reversals a K-opt move applied to its route, in order: each
+/// `(start, end)` reversed the elements in `start..end`. A reversal is its own
+/// inverse, so the undo replays them backwards. At most two per segment.
+pub(crate) type KOptUndo = SmallVec<[(usize, usize); 12]>;
+
+/// Reconnects the route in place: segments are moved into the target order
+/// and orientation with reversals of the live list, so no element is copied
+/// out of the route and nothing is allocated.
+///
+/// Position by position, the segment the reconnection puts there is brought
+/// to the front of the unplaced tail by reversing the span from the front to
+/// it, which flips every segment in that span; then the segment itself is
+/// reversed when its orientation still differs from the target.
 pub(crate) fn k_opt_do_move<S, A, D>(
     access: &A,
     cuts: &[CutPoint],
     reconnection: &KOptReconnection,
     entity: usize,
     score_director: &mut D,
-) -> ListUndoJournal<A::Element>
+) -> KOptUndo
 where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
-    D: Director<S>,
-{
-    let mut journal = ListUndoJournal::new();
-    k_opt_do_move_into(
-        access,
-        cuts,
-        reconnection,
-        entity,
-        score_director,
-        &mut journal,
-    );
-    journal
-}
-
-/// Scratch-carrying variant: the pre-kopt route is returned through the
-/// caller-owned journal so its capacity is reused across trials; the
-/// extraction Vec (the access boundary) stays the only per-trial allocation.
-pub(crate) fn k_opt_do_move_into<S, A, D>(
-    access: &A,
-    cuts: &[CutPoint],
-    reconnection: &KOptReconnection,
-    entity: usize,
-    score_director: &mut D,
-    journal: &mut ListUndoJournal<A::Element>,
-) where
-    S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListReverseAccess<S>,
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
     score_director.before_variable_changed(descriptor_index, entity);
 
     let len = access.list_len(score_director.working_solution(), entity);
-    let all_elements = access
-        .sublist_remove(score_director.working_solution_mut(), entity, 0, len)
-        .expect("validated list window access should remove the full K-opt route");
-    let route_len = all_elements.len();
-
-    let mut boundaries: SmallVec<[usize; 6]> = SmallVec::with_capacity(cuts.len() + 2);
-    boundaries.push(0);
-    boundaries.extend(cuts.iter().map(CutPoint::position));
-    boundaries.push(len);
-
-    // Each element is cloned once, straight from the removed route into the
-    // reconnected one; segments are index ranges, never buffers.
-    let mut new_elements = Vec::with_capacity(route_len);
-    for position in 0..reconnection.segment_count() {
-        let segment_index = reconnection.segment_at(position);
-        let segment = &all_elements[boundaries[segment_index]..boundaries[segment_index + 1]];
-        if reconnection.should_reverse(segment_index) {
-            new_elements.extend(segment.iter().rev().cloned());
-        } else {
-            new_elements.extend(segment.iter().cloned());
+    let segment_count = reconnection.segment_count();
+    let mut lengths: SmallVec<[usize; 6]> = SmallVec::with_capacity(segment_count);
+    let mut previous = 0;
+    for boundary in cuts
+        .iter()
+        .map(CutPoint::position)
+        .chain(std::iter::once(len))
+    {
+        lengths.push(boundary - previous);
+        previous = boundary;
+    }
+    // The route's current segment order, each with whether it is reversed.
+    let mut arrangement: SmallVec<[(usize, bool); 6]> =
+        (0..segment_count).map(|segment| (segment, false)).collect();
+    let mut reversals = KOptUndo::new();
+    let mut reverse = |start: usize, end: usize, score_director: &mut D| {
+        if end - start > 1 {
+            access
+                .list_reverse(score_director.working_solution_mut(), entity, start, end)
+                .expect("validated list access should reverse a K-opt span");
+            reversals.push((start, end));
         }
+    };
+
+    let mut start = 0;
+    for position in 0..segment_count {
+        let target = reconnection.segment_at(position);
+        let found = position
+            + arrangement[position..]
+                .iter()
+                .position(|&(segment, _)| segment == target)
+                .expect("a reconnection places every segment once");
+        if found != position {
+            let span: usize = arrangement[position..=found]
+                .iter()
+                .map(|&(segment, _)| lengths[segment])
+                .sum();
+            reverse(start, start + span, score_director);
+            arrangement[position..=found].reverse();
+            for entry in &mut arrangement[position..=found] {
+                entry.1 = !entry.1;
+            }
+        }
+        let segment_len = lengths[target];
+        if arrangement[position].1 != reconnection.should_reverse(target) {
+            reverse(start, start + segment_len, score_director);
+            arrangement[position].1 = !arrangement[position].1;
+        }
+        start += segment_len;
     }
 
-    access
-        .sublist_insert(
-            score_director.working_solution_mut(),
-            entity,
-            0,
-            new_elements,
-        )
-        .expect("validated list window access should insert the reconnected K-opt route");
     score_director.after_variable_changed(descriptor_index, entity);
-
-    journal.clear();
-    journal.extend(all_elements);
+    reversals
 }
 
 pub(crate) fn k_opt_undo_move<S, A, D>(
     access: &A,
     entity: usize,
-    undo: ListUndoJournal<A::Element>,
+    undo: KOptUndo,
     score_director: &mut D,
 ) where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListReverseAccess<S>,
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
     score_director.before_variable_changed(descriptor_index, entity);
-    let len = access.list_len(score_director.working_solution(), entity);
-    let _ = access
-        .sublist_remove(score_director.working_solution_mut(), entity, 0, len)
-        .expect("validated list window access should remove the reconnected K-opt route");
-    access
-        .sublist_insert(
-            score_director.working_solution_mut(),
-            entity,
-            0,
-            undo.into_vec(),
-        )
-        .expect("validated list window access should restore the original K-opt route");
+    for &(start, end) in undo.iter().rev() {
+        access
+            .list_reverse(score_director.working_solution_mut(), entity, start, end)
+            .expect("validated list access should restore the original K-opt route");
+    }
     score_director.after_variable_changed(descriptor_index, entity);
 }
 

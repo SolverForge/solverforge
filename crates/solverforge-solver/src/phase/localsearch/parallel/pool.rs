@@ -33,7 +33,7 @@ where
     M: Move<S>,
 {
     evaluators: usize,
-    replicas: Vec<EvaluatorReplica<S, D, M>>,
+    replicas: Vec<EvaluatorReplica<S, D>>,
     main_outputs: TrialOutputs<S::Score>,
     // Window buffers lent to each step, so steps reuse their capacity.
     window_slots: Vec<WindowSlot>,
@@ -46,13 +46,11 @@ where
     _phantom: PhantomData<fn() -> (S, M)>,
 }
 
-pub(super) struct EvaluatorReplica<S, D, M>
+pub(super) struct EvaluatorReplica<S, D>
 where
     S: PlanningSolution,
-    M: Move<S>,
 {
     pub(super) director: D,
-    pub(super) journal_pool: Vec<M::Undo>,
     pub(super) outputs: TrialOutputs<S::Score>,
 }
 
@@ -147,7 +145,6 @@ where
             );
             self.replicas.push(EvaluatorReplica {
                 director,
-                journal_pool: Vec::new(),
                 outputs: Vec::new(),
             });
         }
@@ -187,10 +184,7 @@ where
 
     pub(super) fn parts_mut(
         &mut self,
-    ) -> (
-        &mut TrialOutputs<S::Score>,
-        &mut [EvaluatorReplica<S, D, M>],
-    ) {
+    ) -> (&mut TrialOutputs<S::Score>, &mut [EvaluatorReplica<S, D>]) {
         (&mut self.main_outputs, &mut self.replicas)
     }
 

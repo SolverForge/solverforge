@@ -47,9 +47,6 @@ where
     // batching). The step loop therefore polls once per batch window; a
     // stop stays latched, and per-evaluation interruption still runs on
     // its every-64-evaluations schedule below.
-    // Retired undo journals are recycled across the step's trials so
-    // arbitrary-long journals do not grow the heap per trial.
-    let mut journal_pool: Vec<M::Undo> = Vec::new();
     let mut control_polls = 0usize;
     let mut control_latched = false;
     while !forager.is_quit_early() {
@@ -137,7 +134,6 @@ where
             last_step_score,
             selector_index,
             evaluation_started,
-            &mut journal_pool,
         ) {
             CandidateEvaluation::Scored(score) => {
                 if let Some(token) = trace_token {

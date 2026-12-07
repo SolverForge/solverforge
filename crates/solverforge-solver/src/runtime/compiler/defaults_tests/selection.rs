@@ -304,3 +304,24 @@ fn reduced_dynamic_list_capabilities_select_named_policy_rows() {
         })
     }));
 }
+
+#[test]
+fn k_opt_requires_reverse_not_sublist() {
+    let plan = default_local_search_plan(dynamic_model_with_profile(
+        Scenario::Cvrp,
+        DynamicListProfile::SublistWithoutReverse,
+    ));
+    let families = selector_signature(&plan)
+        .into_iter()
+        .map(|(family, _)| family)
+        .collect::<Vec<_>>();
+    assert!(families.contains(&DefaultLocalSearchSelectorFamily::SublistChange));
+    assert!(!families.contains(&DefaultLocalSearchSelectorFamily::NearbyKOpt));
+    assert!(!families.contains(&DefaultLocalSearchSelectorFamily::UnboundedKOpt));
+    let k_opt = plan
+        .excluded
+        .iter()
+        .find(|excluded| excluded.family == "k_opt")
+        .expect("k-opt is excluded without reverse");
+    assert_eq!(k_opt.reason, "missing=reverse");
+}

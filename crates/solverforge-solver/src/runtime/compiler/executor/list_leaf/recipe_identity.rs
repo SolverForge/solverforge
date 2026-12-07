@@ -14,12 +14,24 @@ use crate::heuristic::r#move::list_kernel::{
     reverse_candidate_trace_identity, reverse_tabu_signature, ruin_tabu_signature,
     sublist_change_candidate_trace_identity, sublist_change_tabu_signature,
     sublist_swap_candidate_trace_identity, sublist_swap_tabu_signature,
-    swap_candidate_trace_identity, swap_tabu_signature, ListMoveAccess,
+    swap_candidate_trace_identity, swap_tabu_signature,
 };
 use crate::heuristic::r#move::MoveTabuSignature;
 use crate::stats::CandidateTraceIdentity;
 
+use super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
 use super::spec::RuntimeListRecipe;
+
+macro_rules! identity {
+    ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
+        match $access {
+            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Dynamic { slot, ownership_policy, precedence_policy, .. } =>
+                $kernel(&DynamicRuinAccess { slot, ownership: *ownership_policy, precedence: *precedence_policy }, $($arg),+),
+        }
+    };
+}
 
 pub(super) fn recipe_tabu_signature<S, V, D: Director<S>>(
     recipe: &RuntimeListRecipe<'_, S, V>,
@@ -35,18 +47,19 @@ where
         RuntimeListRecipe::Change {
             access,
             coordinates,
-        } => change_tabu_signature(*access, *coordinates, score_director),
+        } => identity!(*access, change_tabu_signature, *coordinates, score_director),
         RuntimeListRecipe::Swap {
             access,
             coordinates,
-        } => swap_tabu_signature(*access, *coordinates, score_director),
+        } => identity!(*access, swap_tabu_signature, *coordinates, score_director),
         RuntimeListRecipe::Permute {
             access,
             coordinates,
             permutation,
             inverse_permutation,
-        } => permute_tabu_signature(
+        } => identity!(
             *access,
+            permute_tabu_signature,
             *coordinates,
             permutation,
             inverse_permutation,
@@ -55,23 +68,39 @@ where
         RuntimeListRecipe::Reverse {
             access,
             coordinates,
-        } => reverse_tabu_signature(*access, *coordinates, score_director),
+        } => identity!(
+            *access,
+            reverse_tabu_signature,
+            *coordinates,
+            score_director
+        ),
         RuntimeListRecipe::SublistChange {
             access,
             coordinates,
-        } => sublist_change_tabu_signature(*access, *coordinates, score_director),
+        } => identity!(
+            *access,
+            sublist_change_tabu_signature,
+            *coordinates,
+            score_director
+        ),
         RuntimeListRecipe::SublistSwap {
             access,
             coordinates,
-        } => sublist_swap_tabu_signature(*access, *coordinates, score_director),
+        } => identity!(
+            *access,
+            sublist_swap_tabu_signature,
+            *coordinates,
+            score_director
+        ),
         RuntimeListRecipe::KOpt {
             access,
             entity,
             cuts,
             reconnection,
             variable_id,
-        } => k_opt_tabu_signature(
+        } => identity!(
             *access,
+            k_opt_tabu_signature,
             cuts,
             reconnection,
             *variable_id,
@@ -80,22 +109,44 @@ where
         ),
         RuntimeListRecipe::Ruin {
             access, sources, ..
-        } => ruin_tabu_signature(*access, sources, entity_indices, score_director),
+        } => identity!(
+            *access,
+            ruin_tabu_signature,
+            sources,
+            entity_indices,
+            score_director
+        ),
         RuntimeListRecipe::MultiSwap {
             access,
             coordinates,
             ..
-        } => multi_swap_tabu_signature(*access, coordinates, entity_indices, score_director),
+        } => identity!(
+            *access,
+            multi_swap_tabu_signature,
+            coordinates,
+            entity_indices,
+            score_director
+        ),
         RuntimeListRecipe::GroupChange {
             access,
             coordinates,
-        } => group_change_tabu_signature(*access, coordinates, score_director),
+        } => identity!(
+            *access,
+            group_change_tabu_signature,
+            coordinates,
+            score_director
+        ),
         RuntimeListRecipe::GroupSwap {
             access,
             coordinates,
-        } => group_swap_tabu_signature(*access, coordinates, score_director),
+        } => identity!(
+            *access,
+            group_swap_tabu_signature,
+            coordinates,
+            score_director
+        ),
         RuntimeListRecipe::GroupRuin { access, plan } => {
-            group_ruin_tabu_signature(*access, plan, score_director)
+            identity!(*access, group_ruin_tabu_signature, plan, score_director)
         }
     }
 }
@@ -112,29 +163,38 @@ where
         RuntimeListRecipe::Change {
             access,
             coordinates,
-        } => change_candidate_trace_identity(*access, *coordinates),
+        } => identity!(*access, change_candidate_trace_identity, *coordinates),
         RuntimeListRecipe::Swap {
             access,
             coordinates,
-        } => swap_candidate_trace_identity(*access, *coordinates),
+        } => identity!(*access, swap_candidate_trace_identity, *coordinates),
         RuntimeListRecipe::Permute {
             access,
             coordinates,
             permutation,
             ..
-        } => permute_candidate_trace_identity(*access, *coordinates, permutation),
+        } => identity!(
+            *access,
+            permute_candidate_trace_identity,
+            *coordinates,
+            permutation
+        ),
         RuntimeListRecipe::Reverse {
             access,
             coordinates,
-        } => reverse_candidate_trace_identity(*access, *coordinates),
+        } => identity!(*access, reverse_candidate_trace_identity, *coordinates),
         RuntimeListRecipe::SublistChange {
             access,
             coordinates,
-        } => sublist_change_candidate_trace_identity(*access, *coordinates),
+        } => identity!(
+            *access,
+            sublist_change_candidate_trace_identity,
+            *coordinates
+        ),
         RuntimeListRecipe::SublistSwap {
             access,
             coordinates,
-        } => sublist_swap_candidate_trace_identity(*access, *coordinates),
+        } => identity!(*access, sublist_swap_candidate_trace_identity, *coordinates),
         RuntimeListRecipe::KOpt {
             access,
             entity,
@@ -142,8 +202,8 @@ where
             reconnection,
             ..
         } => CandidateTraceIdentity::logical_move(
-            ListMoveAccess::descriptor_index(*access),
-            ListMoveAccess::variable_name(*access),
+            access.descriptor_index(),
+            access.variable_name(),
             "k_opt",
             cuts.iter().flat_map(|cut| [*entity, cut.position()]).chain(
                 reconnection
@@ -156,8 +216,8 @@ where
         RuntimeListRecipe::Ruin {
             access, sources, ..
         } => CandidateTraceIdentity::logical_move(
-            ListMoveAccess::descriptor_index(*access),
-            ListMoveAccess::variable_name(*access),
+            access.descriptor_index(),
+            access.variable_name(),
             "list_ruin",
             sources.iter().flat_map(|(entity, indices)| {
                 std::iter::once(entity)
@@ -170,8 +230,8 @@ where
             coordinates,
             ..
         } => CandidateTraceIdentity::logical_move(
-            ListMoveAccess::descriptor_index(*access),
-            ListMoveAccess::variable_name(*access),
+            access.descriptor_index(),
+            access.variable_name(),
             "list_multi_swap",
             coordinates
                 .iter()
@@ -180,13 +240,13 @@ where
         RuntimeListRecipe::GroupChange {
             access,
             coordinates,
-        } => group_change_candidate_trace_identity(*access, coordinates),
+        } => identity!(*access, group_change_candidate_trace_identity, coordinates),
         RuntimeListRecipe::GroupSwap {
             access,
             coordinates,
-        } => group_swap_candidate_trace_identity(*access, coordinates),
+        } => identity!(*access, group_swap_candidate_trace_identity, coordinates),
         RuntimeListRecipe::GroupRuin { access, plan } => {
-            group_ruin_candidate_trace_identity(*access, plan)
+            identity!(*access, group_ruin_candidate_trace_identity, plan)
         }
     };
     Some(identity)

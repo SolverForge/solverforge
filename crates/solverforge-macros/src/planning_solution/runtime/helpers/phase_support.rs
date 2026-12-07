@@ -183,7 +183,7 @@ pub(super) fn generate_runtime_phase_support(
                                 )
                                 .with_list_field(Self::#list_field_ident)
                                 .with_savings_neighbors_fn(metadata.savings_neighbors_fn)
-                                )
+                                ).with_generated_list_access()
                             )
                         );
                     }

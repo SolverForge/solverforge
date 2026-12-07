@@ -34,6 +34,7 @@ pub struct MoveStreamContext {
     step_seed: u64,
     accepted_count_limit: Option<usize>,
     selection_order: SelectionOrder,
+    requires_move_signatures: bool,
 }
 
 impl MoveStreamContext {
@@ -48,7 +49,17 @@ impl MoveStreamContext {
             step_seed,
             accepted_count_limit,
             selection_order: SelectionOrder::Original,
+            requires_move_signatures: true,
         }
+    }
+
+    pub(crate) const fn with_move_signatures(mut self, required: bool) -> Self {
+        self.requires_move_signatures = required;
+        self
+    }
+
+    pub(crate) const fn requires_move_signatures(self) -> bool {
+        self.requires_move_signatures
     }
 
     /// Sets the selection order.

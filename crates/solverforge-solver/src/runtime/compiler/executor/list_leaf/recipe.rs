@@ -1,18 +1,16 @@
 use smallvec::SmallVec;
 
-use crate::builder::context::RuntimeListElement;
 use crate::heuristic::r#move::list_kernel::{
-    multi_swap_entity_indices, ruin_entity_indices, RuinUndo,
+    multi_swap_entity_indices, ruin_entity_indices, KOptUndo, RuinUndo,
 };
-use crate::heuristic::r#move::ListUndoJournal;
 
 use super::move_access::RuntimeListMoveAccess;
 use super::spec::RuntimeListRecipe;
 
 #[derive(Clone, Debug)]
-pub(crate) enum RuntimeListMoveUndo<V> {
+pub(crate) enum RuntimeListMoveUndo {
     None,
-    KOpt(ListUndoJournal<RuntimeListElement<V>>),
+    KOpt(KOptUndo),
     Ruin(RuinUndo),
 }
 

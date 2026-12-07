@@ -385,7 +385,7 @@ where
         }
         ListLeafKind::Reverse => required.push(RuntimeCapability::ListReverse),
         ListLeafKind::KOpt => {
-            required.push(RuntimeCapability::ListSublist);
+            required.push(RuntimeCapability::ListReverse);
             if matches!(config, MoveSelectorConfig::KOptMoveSelector(kopt) if kopt.max_nearby > 0) {
                 required.push(RuntimeCapability::ListIntraPositionDistance);
             }

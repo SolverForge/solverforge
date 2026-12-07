@@ -424,18 +424,12 @@ where
         }
         let left = row.left;
         let right = row.right_moves.take_candidate(pair.right_id);
-        let variable_name = if left.variable_name() == right.variable_name() {
-            left.variable_name().to_string()
-        } else {
-            "cartesian_product".to_string()
-        };
         let descriptor_index = left.descriptor_index();
         let selected = SequentialCompositeMove::new(
             left,
             right,
             descriptor_index,
             pair.entity_indices,
-            variable_name,
             pair.tabu_signature,
         )
         .with_require_hard_improvement(self.require_hard_improvement);

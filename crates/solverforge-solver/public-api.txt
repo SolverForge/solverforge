@@ -613,7 +613,7 @@ trait LocalSearchForager: pub trait LocalSearchForager<S, M>: Send + Debug where
     LocalSearchForager: fn is_quit_early(&self) -> bool
     LocalSearchForager: fn pick_move_index(&mut self) -> Option<(CandidateId, S::Score)>
     LocalSearchForager: fn accepted_count_limit(&self) -> Option<usize>
-trait Move: pub trait Move<S: PlanningSolution>: Send + Sync + Debug { type Undo: Send; Show 15 methods // Required methods fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool; fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo; fn undo_move<D: Director<S>>( &self, score_director: &mut D, undo: Self::Undo, ); fn descriptor_index(&self) -> usize; fn entity_indices(&self) -> &[usize]; fn variable_name(&self) -> &str; fn tabu_signature<D: Director<S>>( &self, score_director: &D, ) -> Cow<'_, MoveTabuSignature>; // Provided methods fn do_move_with_scratch<D: Director<S>>( &self, score_director: &mut D, journal_pool: &mut Vec<Self::Undo>, ) -> Self::Undo { ... } fn undo_move_with_scratch<D: Director<S>>( &self, score_director: &mut D, undo: Self::Undo, journal_pool: &mut Vec<Self::Undo>, ) { ... } fn is_doable_with_working_preview<D: Director<S>>( &self, score_director: &mut D, ) -> bool { ... } fn telemetry_label(&self) -> &'static str { ... } fn requires_hard_improvement(&self) -> bool { ... } fn requires_score_improvement(&self) -> bool { ... } fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> { ... } fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>( &self, visitor: &mut V, ) { ... } }
+trait Move: pub trait Move<S: PlanningSolution>: Send + Sync + Debug { type Undo: Send; Show 13 methods // Required methods fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool; fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo; fn undo_move<D: Director<S>>( &self, score_director: &mut D, undo: Self::Undo, ); fn descriptor_index(&self) -> usize; fn entity_indices(&self) -> &[usize]; fn variable_name(&self) -> &str; fn tabu_signature<D: Director<S>>( &self, score_director: &D, ) -> Cow<'_, MoveTabuSignature>; // Provided methods fn is_doable_with_working_preview<D: Director<S>>( &self, score_director: &mut D, ) -> bool { ... } fn telemetry_label(&self) -> &'static str { ... } fn requires_hard_improvement(&self) -> bool { ... } fn requires_score_improvement(&self) -> bool { ... } fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> { ... } fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>( &self, visitor: &mut V, ) { ... } }
     Move: type Undo: Send
     Move: fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool
     Move: fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo
@@ -622,8 +622,6 @@ trait Move: pub trait Move<S: PlanningSolution>: Send + Sync + Debug { type Undo
     Move: fn entity_indices(&self) -> &[usize]
     Move: fn variable_name(&self) -> &str
     Move: fn tabu_signature<D: Director<S>>( &self, score_director: &D, ) -> Cow<'_, MoveTabuSignature>
-    Move: fn do_move_with_scratch<D: Director<S>>( &self, score_director: &mut D, journal_pool: &mut Vec<Self::Undo>, ) -> Self::Undo
-    Move: fn undo_move_with_scratch<D: Director<S>>( &self, score_director: &mut D, undo: Self::Undo, journal_pool: &mut Vec<Self::Undo>, )
     Move: fn is_doable_with_working_preview<D: Director<S>>( &self, score_director: &mut D, ) -> bool
     Move: fn telemetry_label(&self) -> &'static str
     Move: fn requires_hard_improvement(&self) -> bool

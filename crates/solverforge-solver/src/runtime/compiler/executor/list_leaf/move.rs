@@ -7,19 +7,17 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::builder::context::RuntimeListElement;
 use crate::heuristic::r#move::list_kernel::{
     change_do_move, change_is_doable, change_undo_move, group_change_do_move,
     group_change_is_doable, group_change_undo_move, group_ruin_do_move, group_ruin_is_doable,
     group_ruin_undo_move, group_swap_do_move, group_swap_is_doable, group_swap_undo_move,
-    k_opt_do_move, k_opt_do_move_into, k_opt_is_doable, k_opt_undo_move, multi_swap_do_move,
-    multi_swap_is_doable, multi_swap_undo_move, permute_do_move, permute_is_doable,
-    permute_undo_move, reverse_do_move, reverse_is_doable, ruin_do_move, ruin_is_doable,
-    ruin_undo_move, sublist_change_do_move, sublist_change_is_doable, sublist_change_undo_move,
-    sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move, swap_do_move,
-    swap_is_doable, ListMoveAccess,
+    k_opt_do_move, k_opt_is_doable, k_opt_undo_move, multi_swap_do_move, multi_swap_is_doable,
+    multi_swap_undo_move, permute_do_move, permute_is_doable, reverse_do_move, reverse_is_doable,
+    ruin_do_move, ruin_is_doable, ruin_undo_move, sublist_change_do_move, sublist_change_is_doable,
+    sublist_change_undo_move, sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move,
+    swap_do_move, swap_is_doable,
 };
-use crate::heuristic::r#move::{ListUndoJournal, Move, MoveTabuSignature};
+use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::stats::CandidateTraceIdentity;
 
@@ -27,6 +25,31 @@ use super::move_access::RuntimeListMoveAccess;
 use super::recipe::{recipe_access, recipe_entity_indices, recipe_family, RuntimeListMoveUndo};
 use super::recipe_identity::{recipe_candidate_trace_identity, recipe_tabu_signature};
 use super::spec::RuntimeListRecipe;
+
+// Select the access type once so a mutation transfers native values by ownership.
+macro_rules! element_move {
+    ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
+        match $access {
+            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Dynamic { slot, .. } => $kernel(slot, $($arg),+),
+        }
+    };
+}
+
+macro_rules! ruin_move {
+    ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
+        match $access {
+            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
+            RuntimeListMoveAccess::Dynamic {
+                slot, ownership_policy, precedence_policy, ..
+            } => $kernel(&super::move_access::DynamicRuinAccess {
+                slot, ownership: *ownership_policy, precedence: *precedence_policy,
+            }, $($arg),+),
+        }
+    };
+}
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
@@ -55,71 +78,6 @@ impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
     }
 }
 
-impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    S::Score: Score,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    /// Whether this move records an arbitrary-length undo journal whose
-    /// capacity a later trial can reuse.
-    pub(crate) fn reuses_journal(&self) -> bool {
-        matches!(self.recipe, RuntimeListRecipe::KOpt { .. })
-    }
-
-    /// Applies the move, recording into `retired` when it is a journal shell.
-    /// Wrapping carriers take the shell from their own pool, so no layer
-    /// builds a scratch pool of this move's undo type.
-    pub(crate) fn do_move_reusing<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        retired: Option<ListUndoJournal<RuntimeListElement<V>>>,
-    ) -> RuntimeListMoveUndo<V> {
-        let RuntimeListRecipe::KOpt {
-            access,
-            entity,
-            cuts,
-            reconnection,
-            ..
-        } = &self.recipe
-        else {
-            return Move::do_move(self, score_director);
-        };
-        let mut journal = retired.unwrap_or_default();
-        k_opt_do_move_into(
-            *access,
-            cuts,
-            reconnection,
-            *entity,
-            score_director,
-            &mut journal,
-        );
-        RuntimeListMoveUndo::KOpt(journal)
-    }
-
-    /// Reverts the move and returns an empty journal shell for the next
-    /// trial when the undo consumed a journal.
-    pub(crate) fn undo_move_retiring<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: RuntimeListMoveUndo<V>,
-    ) -> Option<ListUndoJournal<RuntimeListElement<V>>> {
-        let RuntimeListMoveUndo::KOpt(values) = undo else {
-            Move::undo_move(self, score_director, undo);
-            return None;
-        };
-        let RuntimeListRecipe::KOpt { access, entity, .. } = &self.recipe else {
-            panic!("runtime list move undo shape must match recipe");
-        };
-        // The undo consumes the restored route journal; a fresh shell keeps
-        // the inline capacity for the next K-opt trial.
-        k_opt_undo_move(*access, *entity, values, score_director);
-        Some(ListUndoJournal::new())
-    }
-}
-
 impl<S, V, DM, IDM> fmt::Debug for RuntimeListMove<'_, S, V, DM, IDM> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -139,91 +97,85 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    type Undo = RuntimeListMoveUndo<V>;
+    type Undo = RuntimeListMoveUndo;
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
         match &self.recipe {
             RuntimeListRecipe::Change {
                 access,
                 coordinates,
-            } => change_is_doable(*access, *coordinates, score_director),
+            } => element_move!(*access, change_is_doable, *coordinates, score_director),
             RuntimeListRecipe::Swap {
                 access,
                 coordinates,
-            } => swap_is_doable(*access, *coordinates, score_director),
+            } => element_move!(*access, swap_is_doable, *coordinates, score_director),
             RuntimeListRecipe::Permute {
                 access,
                 coordinates,
                 permutation,
                 ..
-            } => permute_is_doable(*access, *coordinates, permutation, score_director),
+            } => element_move!(
+                *access,
+                permute_is_doable,
+                *coordinates,
+                permutation,
+                score_director
+            ),
             RuntimeListRecipe::Reverse {
                 access,
                 coordinates,
-            } => reverse_is_doable(*access, *coordinates, score_director),
+            } => element_move!(*access, reverse_is_doable, *coordinates, score_director),
             RuntimeListRecipe::SublistChange {
                 access,
                 coordinates,
-            } => sublist_change_is_doable(*access, *coordinates, score_director),
+            } => element_move!(
+                *access,
+                sublist_change_is_doable,
+                *coordinates,
+                score_director
+            ),
             RuntimeListRecipe::SublistSwap {
                 access,
                 coordinates,
-            } => sublist_swap_is_doable(*access, *coordinates, score_director),
+            } => element_move!(
+                *access,
+                sublist_swap_is_doable,
+                *coordinates,
+                score_director
+            ),
             RuntimeListRecipe::KOpt {
                 access,
                 entity,
                 cuts,
                 reconnection,
                 ..
-            } => k_opt_is_doable(*access, cuts, reconnection, *entity, score_director),
+            } => element_move!(
+                *access,
+                k_opt_is_doable,
+                cuts,
+                reconnection,
+                *entity,
+                score_director
+            ),
             RuntimeListRecipe::Ruin {
                 access, sources, ..
-            } => ruin_is_doable(*access, sources, score_director),
+            } => ruin_move!(*access, ruin_is_doable, sources, score_director),
             RuntimeListRecipe::MultiSwap {
                 access,
                 coordinates,
                 ..
-            } => multi_swap_is_doable(*access, coordinates, score_director),
+            } => element_move!(*access, multi_swap_is_doable, coordinates, score_director),
             RuntimeListRecipe::GroupChange {
                 access,
                 coordinates,
-            } => group_change_is_doable(*access, coordinates, score_director),
+            } => element_move!(*access, group_change_is_doable, coordinates, score_director),
             RuntimeListRecipe::GroupSwap {
                 access,
                 coordinates,
-            } => group_swap_is_doable(*access, coordinates, score_director),
+            } => element_move!(*access, group_swap_is_doable, coordinates, score_director),
             RuntimeListRecipe::GroupRuin { access, plan } => {
-                group_ruin_is_doable(*access, plan, score_director)
+                ruin_move!(*access, group_ruin_is_doable, plan, score_director)
             }
-        }
-    }
-
-    fn do_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) -> Self::Undo {
-        if !self.reuses_journal() {
-            return Move::do_move(self, score_director);
-        }
-        let retired = journal_pool
-            .iter()
-            .rposition(|undo| matches!(undo, RuntimeListMoveUndo::KOpt(_)))
-            .map(|index| match journal_pool.swap_remove(index) {
-                RuntimeListMoveUndo::KOpt(journal) => journal,
-                _ => unreachable!("rposition matched the KOpt shape"),
-            });
-        self.do_move_reusing(score_director, retired)
-    }
-
-    fn undo_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: Self::Undo,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) {
-        if let Some(shell) = self.undo_move_retiring(score_director, undo) {
-            journal_pool.push(RuntimeListMoveUndo::KOpt(shell));
         }
     }
 
@@ -233,14 +185,14 @@ where
                 access,
                 coordinates,
             } => {
-                change_do_move(*access, *coordinates, score_director);
+                element_move!(*access, change_do_move, *coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::Swap {
                 access,
                 coordinates,
             } => {
-                swap_do_move(*access, *coordinates, score_director);
+                element_move!(*access, swap_do_move, *coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::Permute {
@@ -249,28 +201,39 @@ where
                 permutation,
                 ..
             } => {
-                permute_do_move(*access, *coordinates, permutation, score_director);
+                element_move!(
+                    *access,
+                    permute_do_move,
+                    *coordinates,
+                    permutation,
+                    score_director
+                );
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::Reverse {
                 access,
                 coordinates,
             } => {
-                reverse_do_move(*access, *coordinates, score_director);
+                element_move!(*access, reverse_do_move, *coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::SublistChange {
                 access,
                 coordinates,
             } => {
-                sublist_change_do_move(*access, *coordinates, score_director);
+                element_move!(
+                    *access,
+                    sublist_change_do_move,
+                    *coordinates,
+                    score_director
+                );
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::SublistSwap {
                 access,
                 coordinates,
             } => {
-                sublist_swap_do_move(*access, *coordinates, score_director);
+                element_move!(*access, sublist_swap_do_move, *coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::KOpt {
@@ -279,8 +242,9 @@ where
                 cuts,
                 reconnection,
                 ..
-            } => RuntimeListMoveUndo::KOpt(k_opt_do_move(
+            } => RuntimeListMoveUndo::KOpt(element_move!(
                 *access,
+                k_opt_do_move,
                 cuts,
                 reconnection,
                 *entity,
@@ -290,8 +254,9 @@ where
                 access,
                 sources,
                 skip_empty_destinations,
-            } => RuntimeListMoveUndo::Ruin(ruin_do_move(
+            } => RuntimeListMoveUndo::Ruin(ruin_move!(
                 *access,
+                ruin_do_move,
                 sources,
                 *skip_empty_destinations,
                 score_director,
@@ -301,26 +266,35 @@ where
                 coordinates,
                 ..
             } => {
-                multi_swap_do_move(*access, coordinates, &self.entity_indices, score_director);
+                element_move!(
+                    *access,
+                    multi_swap_do_move,
+                    coordinates,
+                    &self.entity_indices,
+                    score_director
+                );
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::GroupChange {
                 access,
                 coordinates,
             } => {
-                group_change_do_move(*access, coordinates, score_director);
+                element_move!(*access, group_change_do_move, coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::GroupSwap {
                 access,
                 coordinates,
             } => {
-                group_swap_do_move(*access, coordinates, score_director);
+                element_move!(*access, group_swap_do_move, coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
-            RuntimeListRecipe::GroupRuin { access, plan } => {
-                RuntimeListMoveUndo::Ruin(group_ruin_do_move(*access, plan, score_director))
-            }
+            RuntimeListRecipe::GroupRuin { access, plan } => RuntimeListMoveUndo::Ruin(ruin_move!(
+                *access,
+                group_ruin_do_move,
+                plan,
+                score_director
+            )),
         }
     }
 
@@ -332,14 +306,14 @@ where
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => change_undo_move(*access, *coordinates, score_director),
+            ) => element_move!(*access, change_undo_move, *coordinates, score_director),
             (
                 RuntimeListRecipe::Swap {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => swap_do_move(*access, *coordinates, score_director),
+            ) => element_move!(*access, swap_do_move, *coordinates, score_director),
             (
                 RuntimeListRecipe::Permute {
                     access,
@@ -348,8 +322,9 @@ where
                     ..
                 },
                 RuntimeListMoveUndo::None,
-            ) => permute_undo_move(
+            ) => element_move!(
                 *access,
+                permute_do_move,
                 *coordinates,
                 inverse_permutation.as_slice(),
                 score_director,
@@ -360,30 +335,40 @@ where
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => reverse_do_move(*access, *coordinates, score_director),
+            ) => element_move!(*access, reverse_do_move, *coordinates, score_director),
             (
                 RuntimeListRecipe::SublistChange {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => sublist_change_undo_move(*access, *coordinates, score_director),
+            ) => element_move!(
+                *access,
+                sublist_change_undo_move,
+                *coordinates,
+                score_director
+            ),
             (
                 RuntimeListRecipe::SublistSwap {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => sublist_swap_undo_move(*access, *coordinates, score_director),
+            ) => element_move!(
+                *access,
+                sublist_swap_undo_move,
+                *coordinates,
+                score_director
+            ),
             (RuntimeListRecipe::KOpt { access, entity, .. }, RuntimeListMoveUndo::KOpt(values)) => {
-                k_opt_undo_move(*access, *entity, values, score_director)
+                element_move!(*access, k_opt_undo_move, *entity, values, score_director)
             }
             (
                 RuntimeListRecipe::Ruin {
                     access, sources, ..
                 },
                 RuntimeListMoveUndo::Ruin(undo),
-            ) => ruin_undo_move(*access, sources, undo, score_director),
+            ) => ruin_move!(*access, ruin_undo_move, sources, undo, score_director),
             (
                 RuntimeListRecipe::MultiSwap {
                     access,
@@ -391,30 +376,36 @@ where
                     ..
                 },
                 RuntimeListMoveUndo::None,
-            ) => multi_swap_undo_move(*access, coordinates, &self.entity_indices, score_director),
+            ) => element_move!(
+                *access,
+                multi_swap_undo_move,
+                coordinates,
+                &self.entity_indices,
+                score_director
+            ),
             (
                 RuntimeListRecipe::GroupChange {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => group_change_undo_move(*access, coordinates, score_director),
+            ) => element_move!(*access, group_change_undo_move, coordinates, score_director),
             (
                 RuntimeListRecipe::GroupSwap {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => group_swap_undo_move(*access, coordinates, score_director),
+            ) => element_move!(*access, group_swap_undo_move, coordinates, score_director),
             (RuntimeListRecipe::GroupRuin { access, plan }, RuntimeListMoveUndo::Ruin(undo)) => {
-                group_ruin_undo_move(*access, plan, undo, score_director)
+                ruin_move!(*access, group_ruin_undo_move, plan, undo, score_director)
             }
             _ => panic!("runtime list move undo shape must match recipe"),
         }
     }
 
     fn descriptor_index(&self) -> usize {
-        ListMoveAccess::descriptor_index(self.access())
+        self.access().descriptor_index()
     }
 
     fn entity_indices(&self) -> &[usize] {
@@ -422,7 +413,7 @@ where
     }
 
     fn variable_name(&self) -> &str {
-        ListMoveAccess::variable_name(self.access())
+        self.access().variable_name()
     }
 
     fn telemetry_label(&self) -> &'static str {

@@ -239,9 +239,16 @@ where
             min_segment_len,
             max_nearby: 0,
         } => {
-            let entities = (0..ListAccess::entity_count(slot, solution))
-                .map(|entity| (entity, ListAccess::list_len(slot, solution, entity)))
-                .collect();
+            let entities = match slot {
+                RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
+                    let descriptor = slot.descriptor_index;
+                    (0..solution.generated_list_owner_count(descriptor))
+                        .map(|entity| (entity, generated_length(solution, descriptor, entity)))
+                        .collect()
+                }
+                RuntimeListSlot::Static { slot, .. } => entity_lengths(slot, solution),
+                RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
+            };
             RuntimeListSlotCursor::KOpt(KOptCursor::new(
                 RuntimeListEmitter::new(slot, move_access, false),
                 entities,
@@ -257,9 +264,16 @@ where
             min_segment_len,
             max_nearby,
         } => {
-            let entities = (0..ListAccess::entity_count(slot, solution))
-                .map(|entity| (entity, ListAccess::list_len(slot, solution, entity)))
-                .collect();
+            let entities = match slot {
+                RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
+                    let descriptor = slot.descriptor_index;
+                    (0..solution.generated_list_owner_count(descriptor))
+                        .map(|entity| (entity, generated_length(solution, descriptor, entity)))
+                        .collect()
+                }
+                RuntimeListSlot::Static { slot, .. } => entity_lengths(slot, solution),
+                RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
+            };
             RuntimeListSlotCursor::NearbyKOpt(NearbyKOptCursor::new(
                 RuntimeListEmitter::new(slot, move_access, false),
                 RuntimeKOptProbe::new(slot),
@@ -386,7 +400,49 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    let entity_count = ListAccess::entity_count(slot, solution);
+    match slot {
+        RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
+            let descriptor = slot.descriptor_index;
+            selected_native(
+                solution.generated_list_owner_count(descriptor),
+                context,
+                rotation_salt,
+                |entity| generated_length(solution, descriptor, entity),
+            )
+        }
+        RuntimeListSlot::Static { slot, .. } => selected_native(
+            slot.entity_count(solution),
+            context,
+            rotation_salt,
+            |entity| slot.list_len(solution, entity),
+        ),
+        RuntimeListSlot::Dynamic(slot) => selected_native(
+            ListAccess::entity_count(&**slot, solution),
+            context,
+            rotation_salt,
+            |entity| ListAccess::list_len(&**slot, solution, entity),
+        ),
+    }
+}
+
+fn entity_lengths<S>(slot: &impl ListAccess<S>, solution: &S) -> Vec<(usize, usize)> {
+    (0..slot.entity_count(solution))
+        .map(|entity| (entity, slot.list_len(solution, entity)))
+        .collect()
+}
+
+fn generated_length<S: PlanningSolution>(solution: &S, descriptor: usize, entity: usize) -> usize {
+    solution
+        .generated_list(descriptor, entity)
+        .map_or(0, <[usize]>::len)
+}
+
+fn selected_native(
+    entity_count: usize,
+    context: MoveStreamContext,
+    rotation_salt: Option<u64>,
+    list_len: impl Fn(usize) -> usize,
+) -> (Vec<usize>, Vec<usize>) {
     let entities: Vec<usize> = match rotation_salt {
         Some(salt) => {
             let permutation = context.source_permutation(entity_count, salt);
@@ -396,9 +452,6 @@ where
         }
         None => (0..entity_count).collect(),
     };
-    let route_lens = entities
-        .iter()
-        .map(|&entity| ListAccess::list_len(slot, solution, entity))
-        .collect();
+    let route_lens = entities.iter().map(|&entity| list_len(entity)).collect();
     (entities, route_lens)
 }

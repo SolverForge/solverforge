@@ -36,14 +36,12 @@ fn window_dispatch_makes_no_heap_allocations() {
 
         let moves: Vec<QueenMove> = (0..8).map(|entity| queen_move(entity, 7)).collect();
         let candidates: Vec<_> = moves.iter().map(MoveCandidateRef::Borrowed).collect();
-        let mut journal_pool = Vec::new();
         let mut results = Vec::new();
 
         // The first window sizes the reused buffers.
         evaluate_window(
             &candidates,
             solver_scope.score_director_mut(),
-            &mut journal_pool,
             &mut evaluators,
             &mut results,
         );
@@ -51,7 +49,6 @@ fn window_dispatch_makes_no_heap_allocations() {
         evaluate_window(
             &candidates,
             solver_scope.score_director_mut(),
-            &mut journal_pool,
             &mut evaluators,
             &mut results,
         );

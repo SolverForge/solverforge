@@ -17,7 +17,7 @@ use solverforge_scoring::Director;
 #[cfg(test)]
 use super::list_kernel::{
     permute_candidate_trace_identity, permute_do_move, permute_is_doable, permute_tabu_signature,
-    permute_undo_move, PermuteCoordinates, StaticListWindowAccess,
+    PermuteCoordinates, StaticListWindowAccess,
 };
 #[cfg(test)]
 use super::{Move, MoveTabuSignature};
@@ -168,7 +168,7 @@ where
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, _undo: Self::Undo) {
-        permute_undo_move(
+        permute_do_move(
             &self.access(),
             self.coordinates(),
             &self.inverse_permutation,

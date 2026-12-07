@@ -22,7 +22,7 @@ pub(crate) fn sublist_change_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListRangeAccess<S>,
     D: Director<S>,
 {
     if coordinates.source_range.start >= coordinates.source_range.end {

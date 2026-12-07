@@ -74,7 +74,6 @@ fn owned_composite_lends_through_reference_and_candidate_wrappers() {
         queen_move(1, 3),
         0,
         smallvec::smallvec![0, 1],
-        "row",
         composite_signature(),
     );
     let stored = match composite.tabu_signature(&director) {
@@ -115,7 +114,6 @@ fn compiled_runtime_sequential_move_lends_its_signature() {
         runtime_move(1, 3),
         0,
         smallvec::smallvec![0, 1],
-        "row",
         composite_signature(),
     ));
     let RuntimeMove::Sequential(composite) = &selected else {
@@ -127,6 +125,28 @@ fn compiled_runtime_sequential_move_lends_its_signature() {
     };
 
     assert_lends(selected.tabu_signature(&director), stored);
+}
+
+#[test]
+fn nested_runtime_sequence_undo_restores_repeated_edits_in_reverse_order() {
+    let pair = |left, right| {
+        RuntimeMove::Sequential(SequentialCompositeMove::new(
+            left,
+            right,
+            0,
+            smallvec::smallvec![0],
+            composite_signature(),
+        ))
+    };
+    let nested = pair(
+        pair(runtime_move(0, 2), runtime_move(0, 3)),
+        runtime_move(0, 4),
+    );
+    let mut director = create_nqueens_director(&[0, 1]);
+    let undo = nested.do_move(&mut director);
+    assert_eq!(get_queen_row(director.working_solution(), 0, 0), Some(4));
+    nested.undo_move(&mut director, undo);
+    assert_eq!(get_queen_row(director.working_solution(), 0, 0), Some(0));
 }
 
 #[test]

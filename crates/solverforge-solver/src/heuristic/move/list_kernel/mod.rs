@@ -41,7 +41,7 @@ pub(crate) use group_ruin::{
     group_ruin_tabu_signature, group_ruin_undo_move, GroupRuinPlan,
 };
 pub(crate) use k_opt::{
-    k_opt_do_move, k_opt_do_move_into, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move,
+    k_opt_do_move, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move, KOptUndo,
 };
 pub(crate) use multi_swap::{
     multi_swap_do_move, multi_swap_entity_indices, multi_swap_is_doable, multi_swap_tabu_signature,
@@ -49,7 +49,7 @@ pub(crate) use multi_swap::{
 };
 pub(crate) use permute::{
     permute_candidate_trace_identity, permute_do_move, permute_is_doable, permute_tabu_signature,
-    permute_undo_move, PermuteCoordinates,
+    PermuteCoordinates,
 };
 pub(crate) use range_access::{ListRangeAccess, ListReverseAccess, ListWindowAccess};
 #[cfg(test)]

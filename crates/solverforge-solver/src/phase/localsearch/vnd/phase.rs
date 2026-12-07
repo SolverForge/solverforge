@@ -79,7 +79,8 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
             .solver_scope_mut()
             .rng()
             .random::<u64>();
-        let stream_context = MoveStreamContext::new(step_scope.step_index(), step_seed, None);
+        let stream_context = MoveStreamContext::new(step_scope.step_index(), step_seed, None)
+            .with_move_signatures(false);
         let mut cursor =
             neighborhoods[k].open_cursor(resources, step_scope.score_director(), stream_context);
 
@@ -201,10 +202,6 @@ where
     C: ResourceMoveCursor<S, M, Resources>,
 {
     let mut best: Option<(CandidateId, S::Score, Option<CandidateTracePullToken>)> = None;
-    // Retired undo journals are recycled across this step's trials so
-    // arbitrary-long journals do not grow the heap per trial.
-    let mut journal_pool: Vec<M::Undo> = Vec::new();
-
     loop {
         if should_interrupt_before_candidate(step_scope) {
             if let Some((_, _, Some(token))) = best.take() {
@@ -276,7 +273,6 @@ where
             *current_score,
             selector_index,
             evaluation_started,
-            &mut journal_pool,
         ) {
             CandidateEvaluation::Scored(score) => {
                 if let Some(token) = trace_token {

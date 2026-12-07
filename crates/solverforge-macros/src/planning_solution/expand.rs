@@ -189,6 +189,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
         })
         .collect();
 
+    let generated_list_access = generate_list_access(fields);
     let list_operations = generate_list_operations(fields);
     let runtime_phase_support = generate_runtime_phase_support(
         fields,
@@ -218,6 +219,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
             fn set_score(&mut self, score: Option<Self::Score>) { self.#score_field_name = score; }
             #constraint_weights_accessor
             #shadow_support_impl
+            #generated_list_access
 
             const HAS_PINNED_ENTITIES: bool = false
                 #(|| <#pinned_entity_types as ::solverforge::__internal::PlanningEntity>::HAS_PIN)*;
@@ -272,6 +274,61 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
     };
 
     Ok(expanded)
+}
+
+fn generate_list_access(
+    fields: &syn::punctuated::Punctuated<syn::Field, syn::Token![,]>,
+) -> TokenStream {
+    let arms = |mutable| {
+        fields
+            .iter()
+            .filter(|field| has_attribute(&field.attrs, "planning_entity_collection"))
+            .enumerate()
+            .filter_map(|(descriptor, field)| {
+                let field_name = field.ident.as_ref()?;
+                let element = extract_collection_inner_type(&field.ty)?;
+                let list_trait =
+                    quote!(<#element as ::solverforge::__internal::ListVariableEntity<Self>>);
+                let (get, list) = if mutable {
+                    (quote!(get_mut), quote!(list_field_mut))
+                } else {
+                    (quote!(get), quote!(list_field))
+                };
+                Some(quote! {
+                    #descriptor if #list_trait::HAS_LIST_VARIABLE =>
+                        self.#field_name.#get(owner).map(#list_trait::#list),
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let read = arms(false);
+    let write = arms(true);
+    let counts = fields.iter()
+        .filter(|field| has_attribute(&field.attrs, "planning_entity_collection"))
+        .enumerate()
+        .filter_map(|(descriptor, field)| {
+            let field_name = field.ident.as_ref()?;
+            let element = extract_collection_inner_type(&field.ty)?;
+            Some(quote! {
+                #descriptor if <#element as ::solverforge::__internal::ListVariableEntity<Self>>::HAS_LIST_VARIABLE => self.#field_name.len(),
+            })
+        });
+    quote! {
+        #[inline]
+        fn generated_list_owner_count(&self, descriptor: usize) -> usize {
+            match descriptor { #(#counts)* _ => 0 }
+        }
+
+        #[inline]
+        fn generated_list(&self, descriptor: usize, owner: usize) -> Option<&[usize]> {
+            match descriptor { #(#read)* _ => None }
+        }
+
+        #[inline]
+        fn generated_list_mut(&mut self, descriptor: usize, owner: usize) -> Option<&mut Vec<usize>> {
+            match descriptor { #(#write)* _ => None }
+        }
+    }
 }
 
 fn validate_solution_attributes(

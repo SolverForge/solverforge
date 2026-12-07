@@ -74,12 +74,7 @@ use solverforge_scoring::Director;
 #[cfg(test)]
 use super::k_opt_reconnection::KOptReconnection;
 #[cfg(test)]
-use super::list_kernel::{
-    k_opt_do_move, k_opt_do_move_into, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move,
-    StaticListWindowAccess,
-};
-#[cfg(test)]
-use super::ListUndoJournal;
+use super::list_kernel::{k_opt_is_doable, k_opt_tabu_signature, StaticListWindowAccess};
 #[cfg(test)]
 use super::{Move, MoveTabuSignature};
 
@@ -292,7 +287,8 @@ where
     S: PlanningSolution,
     V: Clone + Send + Sync + Debug + 'static,
 {
-    type Undo = ListUndoJournal<V>;
+    /// The route before the move.
+    type Undo = Vec<V>;
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
         k_opt_is_doable(
@@ -304,45 +300,43 @@ where
         )
     }
 
+    /// Rebuilds the route from copied segments, independently of the
+    /// in-place reversal kernel the runtime moves use.
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
-        k_opt_do_move(
-            &self.access(),
-            self.cuts(),
-            &self.reconnection,
-            self.entity_index,
-            score_director,
-        )
+        let entity = self.entity_index;
+        score_director.before_variable_changed(self.descriptor_index, entity);
+        let len = (self.list_len)(score_director.working_solution(), entity);
+        let route = (self.sublist_remove)(score_director.working_solution_mut(), entity, 0, len);
+        let mut boundaries = vec![0];
+        boundaries.extend(self.cuts().iter().map(CutPoint::position));
+        boundaries.push(len);
+        let mut reconnected = Vec::with_capacity(len);
+        for position in 0..self.reconnection.segment_count() {
+            let segment = self.reconnection.segment_at(position);
+            let elements = &route[boundaries[segment]..boundaries[segment + 1]];
+            if self.reconnection.should_reverse(segment) {
+                reconnected.extend(elements.iter().rev().cloned());
+            } else {
+                reconnected.extend(elements.iter().cloned());
+            }
+        }
+        (self.sublist_insert)(
+            score_director.working_solution_mut(),
+            entity,
+            0,
+            reconnected,
+        );
+        score_director.after_variable_changed(self.descriptor_index, entity);
+        route
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        k_opt_undo_move(&self.access(), self.entity_index, undo, score_director);
-    }
-
-    fn do_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) -> Self::Undo {
-        let mut journal = journal_pool.pop().unwrap_or_default();
-        k_opt_do_move_into(
-            &self.access(),
-            self.cuts(),
-            &self.reconnection,
-            self.entity_index,
-            score_director,
-            &mut journal,
-        );
-        journal
-    }
-
-    fn undo_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: Self::Undo,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) {
-        k_opt_undo_move(&self.access(), self.entity_index, undo, score_director);
-        journal_pool.push(ListUndoJournal::new());
+        let entity = self.entity_index;
+        score_director.before_variable_changed(self.descriptor_index, entity);
+        let len = (self.list_len)(score_director.working_solution(), entity);
+        let _ = (self.sublist_remove)(score_director.working_solution_mut(), entity, 0, len);
+        (self.sublist_insert)(score_director.working_solution_mut(), entity, 0, undo);
+        score_director.after_variable_changed(self.descriptor_index, entity);
     }
 
     fn descriptor_index(&self) -> usize {

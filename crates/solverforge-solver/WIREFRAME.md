@@ -101,7 +101,7 @@ src/
 │   │   ├── change.rs                    — Test-only ChangeMove<S, V> oracle
 │   │   ├── list_change.rs              — Test-only ListChangeMove<S, V> oracle
 │   │   ├── list_swap.rs                — Test-only ListSwapMove<S, V> oracle
-│   │   ├── list_permute.rs             — MAX_LIST_PERMUTE_WINDOW_SIZE and the test-only ListPermuteMove<S, V> oracle; contiguous intra-list window permutation; undo carries the inverse permutation indexes and restores through the same ownership-transfer gather
+│   │   ├── list_permute.rs             — MAX_LIST_PERMUTE_WINDOW_SIZE and the test-only ListPermuteMove<S, V> oracle; contiguous intra-list window permutation; undo restores through the same in-buffer cycles using the inverse permutation indexes
 │   │   ├── list_reverse.rs             — ListReverseMove<S, V>
 │   │   ├── list_ruin.rs                — ListRuinMove<S, V>
 │   │   ├── metadata.rs                 — MoveTabuSignature, scoped entity/value tabu tokens, exact move identities
@@ -110,7 +110,6 @@ src/
 │   │   ├── segment_layout.rs           — Post-move segment coordinate derivation and reverse-identity helpers for sublist moves
 │   │   ├── ruin.rs                      — Test-only RuinMove<S, V> oracle
 │   │   ├── k_opt.rs                     — CutPoint and the test-only KOptMove<S, V> oracle
-│   │   ├── list_undo_journal.rs        — ListUndoJournal: inline undo storage for arbitrary-length list edits
 │   │   ├── k_opt_reconnection.rs       — KOptReconnection patterns
 │   │   ├── k_opt_reconnection_tests.rs — Tests
 │   │   ├── compound_scalar.rs          — CompoundScalarMove<S> for atomic multi-scalar edits with exact undo, tabu identity, and affected-entity reporting
@@ -1065,6 +1064,9 @@ Runtime helpers:
   placement changed; under `EditCoupling::HeldValues` it also re-scores each
   kept best once per round; otherwise it runs full rounds. Every path places
   exactly what full rounds place.
+  Generated slots use direct typed solution fields for compiled local-search
+  move reads and writes. Explicit Rust slots still use their declared callbacks;
+  host slots still dispatch through their bound dynamic access contract.
   `savings_neighbors_fn`, `Option<fn(&S, usize, &[usize], usize, &mut Vec<usize>)>`,
   starts absent and is attached with `with_savings_neighbors_fn(...)`; it is
   the nearest-neighbour source bounded Clarke-Wright (`savings_neighbors`)

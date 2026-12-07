@@ -20,7 +20,7 @@ pub(crate) fn sublist_swap_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListRangeAccess<S>,
     D: Director<S>,
 {
     if coordinates.first_range.start >= coordinates.first_range.end

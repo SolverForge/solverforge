@@ -208,7 +208,7 @@ fn append_rule<S, V, DM, IDM>(
                 slot_ids_with(
                     list_slots,
                     &[
-                        ListAccessCapability::Sublist,
+                        ListAccessCapability::Reverse,
                         ListAccessCapability::IntraPositionDistance,
                     ],
                 ),
@@ -219,7 +219,7 @@ fn append_rule<S, V, DM, IDM>(
                 DefaultSelectorCapabilityPolicy::UnboundedKOptWithoutIntraPositionDistance,
                 MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig::default()),
                 slot_ids_where(list_slots, |slot| {
-                    slot.supports(ListAccessCapability::Sublist)
+                    slot.supports(ListAccessCapability::Reverse)
                         && !slot.supports(ListAccessCapability::IntraPositionDistance)
                 }),
             );

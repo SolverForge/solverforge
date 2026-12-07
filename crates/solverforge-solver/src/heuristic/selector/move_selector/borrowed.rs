@@ -22,23 +22,6 @@ where
         (**self).undo_move(score_director, undo);
     }
 
-    fn do_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) -> Self::Undo {
-        (**self).do_move_with_scratch(score_director, journal_pool)
-    }
-
-    fn undo_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: Self::Undo,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) {
-        (**self).undo_move_with_scratch(score_director, undo, journal_pool)
-    }
-
     fn descriptor_index(&self) -> usize {
         (**self).descriptor_index()
     }
@@ -247,56 +230,6 @@ where
         match self {
             Self::Borrowed(mov) => mov.for_each_affected_entity(visitor),
             Self::Sequential(mov) => mov.for_each_affected_entity(visitor),
-        }
-    }
-}
-
-impl<S, M> MoveCandidateRef<'_, S, M>
-where
-    S: PlanningSolution,
-    M: Move<S>,
-{
-    /// Applies the candidate, letting a borrowed move reuse a retired undo
-    /// journal of its own type from `journal_pool`.
-    ///
-    /// The pool holds the moves' own undo values, so a borrowed candidate
-    /// lends it to the move directly and the trial allocates nothing.
-    /// Sequential legs own their do/undo pairs; pooled journals across
-    /// differently shaped legs need per-leg keying the composite does not
-    /// provide.
-    pub(crate) fn do_move_recycling<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        journal_pool: &mut Vec<M::Undo>,
-    ) -> MoveCandidateUndo<M::Undo> {
-        match self {
-            Self::Borrowed(mov) => {
-                MoveCandidateUndo::Borrowed(mov.do_move_with_scratch(score_director, journal_pool))
-            }
-            Self::Sequential(mov) => {
-                let first = mov.first().do_move(score_director);
-                let second = mov.second().do_move(score_director);
-                MoveCandidateUndo::Sequential { first, second }
-            }
-        }
-    }
-
-    /// Reverts `do_move_recycling`, returning retired journals to the pool.
-    pub(crate) fn undo_move_recycling<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: MoveCandidateUndo<M::Undo>,
-        journal_pool: &mut Vec<M::Undo>,
-    ) {
-        match (self, undo) {
-            (Self::Borrowed(mov), MoveCandidateUndo::Borrowed(undo)) => {
-                mov.undo_move_with_scratch(score_director, undo, journal_pool);
-            }
-            (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
-                mov.second().undo_move(score_director, second);
-                mov.first().undo_move(score_director, first);
-            }
-            _ => panic!("move candidate undo shape must match candidate shape"),
         }
     }
 }

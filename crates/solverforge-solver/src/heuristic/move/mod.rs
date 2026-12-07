@@ -12,10 +12,6 @@
 //! stable `CandidateId`s, and the selected move is taken from its cursor by
 //! ownership.
 
-mod list_undo_journal;
-
-pub(crate) use list_undo_journal::ListUndoJournal;
-
 #[cfg(test)]
 pub(crate) mod change;
 pub(crate) mod composite;

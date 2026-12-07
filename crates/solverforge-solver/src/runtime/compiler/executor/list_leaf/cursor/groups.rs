@@ -13,6 +13,7 @@ use crate::list_placement::OwnerRestriction;
 
 use super::super::emission::RuntimeListEmitter;
 use super::super::group_emission::GroupedRuinEmitter;
+use super::probe::runtime_owner_at;
 
 /// Every fully assigned group with its members' coordinates and the owners
 /// every member allows.
@@ -46,12 +47,18 @@ where
                 members.iter().fold(
                     OwnerRestriction::Unrestricted,
                     |restriction, &(entity, position)| {
-                        let element = ListAccess::list_get(slot, solution, entity, position)
-                            .expect("a located member is in its list");
-                        let owner = ListAccess::element_owner(slot, solution, &element).expect(
-                            "compiled owner-aware list leaf requires validated owner metadata",
-                        );
-                        restriction.and(OwnerRestriction::from_hook_owner(owner, entity_count))
+                        restriction.and(
+                            runtime_owner_at(
+                                slot,
+                                solution,
+                                entity_count,
+                                entity,
+                                position,
+                                true,
+                                None,
+                            )
+                            .expect("a located member is in its list"),
+                        )
                     },
                 )
             } else {

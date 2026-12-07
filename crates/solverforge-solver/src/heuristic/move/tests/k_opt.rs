@@ -221,67 +221,65 @@ mod k_opt_tests {
         assert!(!m.is_doable(&director));
     }
 
-    /// The scratch trial pair must (a) restore arbitrary-length routes
-    /// exactly and (b) reuse the retired journal so inlined capacity
-    /// survives across trials.
-    #[test]
-    fn scratch_trial_pair_restores_and_recycles_the_journal() {
-        let tours = vec![Tour {
-            cities: (1..=30).collect::<Vec<i32>>(),
-        }];
-        let mut director = create_director(tours);
-        let baseline = vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30,
-        ];
+    fn list_reverse(s: &mut TspSolution, entity_idx: usize, start: usize, end: usize) {
+        s.tours[entity_idx].cities[start..end].reverse();
+    }
 
-        let cuts = [
-            CutPoint::new(0, 4),
-            CutPoint::new(0, 12),
-            CutPoint::new(0, 22),
-        ];
-        let reconnection = &THREE_OPT_RECONNECTIONS[3];
-        let m = KOptMove::<TspSolution, i32>::new(
-            &cuts,
-            reconnection,
+    /// The runtime kernel reconnects in place with reversals; for every
+    /// reconnection of k = 2..=5 it must produce the route the copying
+    /// oracle builds, and its undo must restore the original route.
+    #[test]
+    fn in_place_reconnection_matches_the_copying_oracle() {
+        use crate::heuristic::r#move::k_opt_reconnection::enumerate_reconnections;
+        use crate::heuristic::r#move::list_kernel::{
+            k_opt_do_move, k_opt_undo_move, StaticListReverseAccess,
+        };
+
+        let baseline: Vec<i32> = (1..=23).collect();
+        let access = StaticListReverseAccess {
             list_len,
             list_get,
-            sublist_remove,
-            sublist_insert,
-            "cities",
-            0,
-        );
+            list_reverse,
+            variable_name: "cities",
+            descriptor_index: 0,
+        };
+        for k in 2..=5 {
+            let cuts: Vec<CutPoint> = [2, 5, 9, 14, 20][..k]
+                .iter()
+                .map(|&position| CutPoint::new(0, position))
+                .collect();
+            for reconnection in enumerate_reconnections(k) {
+                let oracle = KOptMove::<TspSolution, i32>::new(
+                    &cuts,
+                    &reconnection,
+                    list_len,
+                    list_get,
+                    sublist_remove,
+                    sublist_insert,
+                    "cities",
+                    0,
+                );
+                let mut expected = create_director(vec![Tour {
+                    cities: baseline.clone(),
+                }]);
+                let _ = oracle.do_move(&mut expected);
 
-        let mut journal_pool = Vec::new();
-        for _ in 0..3 {
-            assert!(m.is_doable(&director));
-            {
-                let score_state = director.snapshot_score_state();
-                let undo = m.do_move_with_scratch(&mut director, &mut journal_pool);
-                let moved = &director.working_solution().tours[0].cities;
-                assert_ne!(moved, &baseline, "the k-opt move must reorder segments");
-                moved
-                    .iter()
-                    .try_for_each(|city| {
-                        if baseline.contains(city) {
-                            Ok(())
-                        } else {
-                            Err(())
-                        }
-                    })
-                    .expect("the moved route keeps the same city set");
-                m.undo_move_with_scratch(&mut director, undo, &mut journal_pool);
-                director.restore_score_state(score_state);
+                let mut director = create_director(vec![Tour {
+                    cities: baseline.clone(),
+                }]);
+                let undo = k_opt_do_move(&access, &cuts, &reconnection, 0, &mut director);
+                assert_eq!(
+                    director.working_solution().tours[0].cities,
+                    expected.working_solution().tours[0].cities,
+                    "k = {k}, {reconnection:?}"
+                );
+                k_opt_undo_move(&access, 0, undo, &mut director);
+                assert_eq!(
+                    director.working_solution().tours[0].cities,
+                    baseline,
+                    "k = {k}, {reconnection:?} undo"
+                );
             }
-            assert_eq!(
-                &director.working_solution().tours[0].cities,
-                &baseline,
-                "each trial must restore the route exactly"
-            );
-            assert!(
-                !journal_pool.is_empty(),
-                "the trial pair must retire a journal for the next trial"
-            );
         }
     }
 }

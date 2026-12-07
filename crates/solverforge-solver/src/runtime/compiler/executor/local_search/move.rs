@@ -16,7 +16,7 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMove;
 use crate::stats::CandidateTraceIdentity;
 
-use super::super::{RuntimeListMove, RuntimeListMoveUndo};
+use super::super::RuntimeListMove;
 
 /// Fully concrete carrier for scalar, list, assignment-group, provider, and
 /// selected Cartesian moves. It is the only carrier produced by compiled
@@ -45,11 +45,22 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    Leaf(RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>),
+    Sequential(Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>),
+}
+
+pub(crate) enum RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+{
     Scalar(<RuntimeScalarMove<'a, S> as Move<S>>::Undo),
     List(<RuntimeListMove<'a, S, V, DM, IDM> as Move<S>>::Undo),
     Grouped(<CompoundScalarMove<S> as Move<S>>::Undo),
     Provider(<RuntimeCompoundMove<S> as Move<S>>::Undo),
-    Sequential(Box<(Self, Self)>),
 }
 
 impl<'a, S, V, DM, IDM> Debug for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
@@ -117,81 +128,25 @@ where
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
-        match self {
-            Self::Scalar(mov) => RuntimeNeighborhoodMoveUndo::Scalar(mov.do_move(score_director)),
-            Self::List(mov) => RuntimeNeighborhoodMoveUndo::List(mov.do_move(score_director)),
-            Self::Grouped(mov) => RuntimeNeighborhoodMoveUndo::Grouped(mov.do_move(score_director)),
-            Self::Provider(mov) => {
-                RuntimeNeighborhoodMoveUndo::Provider(mov.do_move(score_director))
-            }
-            Self::Sequential(mov) => {
-                RuntimeNeighborhoodMoveUndo::Sequential(Box::new(mov.do_move(score_director)))
-            }
-        }
-    }
-
-    fn do_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) -> Self::Undo {
-        let Self::List(mov) = self else {
-            return self.do_move(score_director);
-        };
-        if !mov.reuses_journal() {
-            return self.do_move(score_director);
-        }
-        let retired = journal_pool
-            .iter()
-            .rposition(|undo| {
-                matches!(
-                    undo,
-                    RuntimeNeighborhoodMoveUndo::List(RuntimeListMoveUndo::KOpt(_))
-                )
-            })
-            .map(|index| match journal_pool.swap_remove(index) {
-                RuntimeNeighborhoodMoveUndo::List(RuntimeListMoveUndo::KOpt(journal)) => journal,
-                _ => unreachable!("rposition matched the list K-opt shape"),
-            });
-        RuntimeNeighborhoodMoveUndo::List(mov.do_move_reusing(score_director, retired))
-    }
-
-    fn undo_move_with_scratch<D: Director<S>>(
-        &self,
-        score_director: &mut D,
-        undo: Self::Undo,
-        journal_pool: &mut Vec<Self::Undo>,
-    ) {
-        match (self, undo) {
-            (Self::List(mov), RuntimeNeighborhoodMoveUndo::List(undo)) => {
-                if let Some(shell) = mov.undo_move_retiring(score_director, undo) {
-                    journal_pool.push(RuntimeNeighborhoodMoveUndo::List(
-                        RuntimeListMoveUndo::KOpt(shell),
-                    ));
-                }
-            }
-            (other, undo) => other.undo_move(score_director, undo),
+        if matches!(self, Self::Sequential(_)) {
+            let mut trail = Vec::with_capacity(self.leaf_count());
+            self.apply_to_trail(score_director, &mut trail);
+            RuntimeNeighborhoodMoveUndo::Sequential(trail)
+        } else {
+            RuntimeNeighborhoodMoveUndo::Leaf(self.apply_leaf(score_director))
         }
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        match (self, undo) {
-            (Self::Scalar(mov), RuntimeNeighborhoodMoveUndo::Scalar(undo)) => {
-                mov.undo_move(score_director, undo)
+        match undo {
+            RuntimeNeighborhoodMoveUndo::Leaf(undo) => self.undo_leaf(score_director, undo),
+            RuntimeNeighborhoodMoveUndo::Sequential(mut trail) => {
+                self.undo_from_trail(score_director, &mut trail);
+                assert!(
+                    trail.is_empty(),
+                    "compiled runtime undo trail must be exhausted"
+                );
             }
-            (Self::List(mov), RuntimeNeighborhoodMoveUndo::List(undo)) => {
-                mov.undo_move(score_director, undo)
-            }
-            (Self::Grouped(mov), RuntimeNeighborhoodMoveUndo::Grouped(undo)) => {
-                mov.undo_move(score_director, undo)
-            }
-            (Self::Provider(mov), RuntimeNeighborhoodMoveUndo::Provider(undo)) => {
-                mov.undo_move(score_director, undo)
-            }
-            (Self::Sequential(mov), RuntimeNeighborhoodMoveUndo::Sequential(undo)) => {
-                mov.undo_move(score_director, *undo)
-            }
-            _ => panic!("compiled runtime neighborhood move undo shape must match move kind"),
         }
     }
 
@@ -286,6 +241,88 @@ where
     }
 }
 
+impl<'a, S, V, DM, IDM> RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+{
+    fn leaf_count(&self) -> usize {
+        match self {
+            Self::Sequential(mov) => mov.children().iter().map(Self::leaf_count).sum(),
+            _ => 1,
+        }
+    }
+
+    fn apply_to_trail<D: Director<S>>(
+        &self,
+        director: &mut D,
+        trail: &mut Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>,
+    ) {
+        if let Self::Sequential(mov) = self {
+            for child in mov.children() {
+                child.apply_to_trail(director, trail);
+            }
+        } else {
+            trail.push(self.apply_leaf(director));
+        }
+    }
+
+    fn undo_from_trail<D: Director<S>>(
+        &self,
+        director: &mut D,
+        trail: &mut Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>,
+    ) {
+        if let Self::Sequential(mov) = self {
+            for child in mov.children().iter().rev() {
+                child.undo_from_trail(director, trail);
+            }
+        } else {
+            self.undo_leaf(
+                director,
+                trail.pop().expect("every applied leaf has an undo"),
+            );
+        }
+    }
+
+    fn apply_leaf<D: Director<S>>(
+        &self,
+        director: &mut D,
+    ) -> RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM> {
+        match self {
+            Self::Scalar(mov) => RuntimeNeighborhoodLeafUndo::Scalar(mov.do_move(director)),
+            Self::List(mov) => RuntimeNeighborhoodLeafUndo::List(mov.do_move(director)),
+            Self::Grouped(mov) => RuntimeNeighborhoodLeafUndo::Grouped(mov.do_move(director)),
+            Self::Provider(mov) => RuntimeNeighborhoodLeafUndo::Provider(mov.do_move(director)),
+            Self::Sequential(_) => unreachable!("a sequential move is not a leaf"),
+        }
+    }
+
+    fn undo_leaf<D: Director<S>>(
+        &self,
+        director: &mut D,
+        undo: RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>,
+    ) {
+        match (self, undo) {
+            (Self::Scalar(mov), RuntimeNeighborhoodLeafUndo::Scalar(undo)) => {
+                mov.undo_move(director, undo)
+            }
+            (Self::List(mov), RuntimeNeighborhoodLeafUndo::List(undo)) => {
+                mov.undo_move(director, undo)
+            }
+            (Self::Grouped(mov), RuntimeNeighborhoodLeafUndo::Grouped(undo)) => {
+                mov.undo_move(director, undo)
+            }
+            (Self::Provider(mov), RuntimeNeighborhoodLeafUndo::Provider(undo)) => {
+                mov.undo_move(director, undo)
+            }
+            _ => panic!("compiled runtime neighborhood move undo shape must match move kind"),
+        }
+    }
+}
+
 impl<'a, S, V, DM, IDM> SequentialMoveCarrier<S> for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -296,5 +333,18 @@ where
 {
     fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self {
         Self::Sequential(composite)
+    }
+
+    fn apply_owned<D: Director<S>>(self, director: &mut D) {
+        match self {
+            Self::Sequential(composite) => {
+                let [left, right] = composite.into_moves();
+                left.apply_owned(director);
+                right.apply_owned(director);
+            }
+            leaf => {
+                leaf.do_move(director);
+            }
+        }
     }
 }

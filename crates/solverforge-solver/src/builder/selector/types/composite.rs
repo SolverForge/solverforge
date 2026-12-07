@@ -32,6 +32,10 @@ where
     S: PlanningSolution,
 {
     fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self;
+
+    fn apply_owned<D: Director<S>>(self, director: &mut D) {
+        self.do_move(director);
+    }
 }
 
 /// A frozen flat leaf set whose stream state belongs to a composition

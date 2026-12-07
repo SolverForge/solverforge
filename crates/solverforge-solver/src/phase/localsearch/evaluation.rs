@@ -31,7 +31,6 @@ pub(crate) fn evaluate_candidate<S, D, ProgressCb, M>(
     reference_score: S::Score,
     selector_index: Option<usize>,
     evaluation_started: Instant,
-    journal_pool: &mut Vec<M::Undo>,
 ) -> CandidateEvaluation<S::Score>
 where
     S: PlanningSolution,
@@ -61,9 +60,9 @@ where
     }
 
     let score_state = step_scope.score_director().snapshot_score_state();
-    let undo = mov.do_move_recycling(step_scope.score_director_mut(), journal_pool);
+    let undo = mov.do_move(step_scope.score_director_mut());
     let move_score = step_scope.score_director_mut().calculate_score();
-    mov.undo_move_recycling(step_scope.score_director_mut(), undo, journal_pool);
+    mov.undo_move(step_scope.score_director_mut(), undo);
     step_scope
         .score_director_mut()
         .restore_score_state(score_state);
@@ -127,13 +126,12 @@ where
 }
 
 /// Runs the trial transaction on `director`: the pinned/doable check, then
-/// apply, score, undo and restore. Touches nothing but the director and the
-/// undo journal, so it can run on an evaluator replica.
+/// apply, score, undo and restore. Touches nothing but the director, so it
+/// can run on an evaluator replica.
 #[inline]
 pub(crate) fn run_trial<S, D, M>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
-    journal_pool: &mut Vec<M::Undo>,
 ) -> TrialOutcome<S::Score>
 where
     S: PlanningSolution,
@@ -145,9 +143,9 @@ where
     }
 
     let score_state = director.snapshot_score_state();
-    let undo = mov.do_move_recycling(director, journal_pool);
+    let undo = mov.do_move(director);
     let move_score = director.calculate_score();
-    mov.undo_move_recycling(director, undo, journal_pool);
+    mov.undo_move(director, undo);
     director.restore_score_state(score_state);
     TrialOutcome::Scored(move_score)
 }

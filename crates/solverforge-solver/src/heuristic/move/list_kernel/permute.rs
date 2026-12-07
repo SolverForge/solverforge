@@ -27,7 +27,7 @@ pub(crate) fn permute_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListWindowAccess<S>,
+    A: ListRangeAccess<S>,
     D: Director<S>,
 {
     coordinates.start < coordinates.end
@@ -35,9 +35,8 @@ where
         && valid_non_identity_permutation(permutation)
 }
 
-/// Owned-window permutation. The removed segment reorders by value
-/// transfer (each element moves exactly once along its permutation cycle),
-/// and the undo carries only the inverse permutation indexes.
+/// Reorders the owned window in its existing buffer. Undo uses the same
+/// permutation cycles with the inverse indexes.
 pub(crate) fn permute_do_move<S, A, D>(
     access: &A,
     coordinates: PermuteCoordinates,
@@ -50,7 +49,7 @@ pub(crate) fn permute_do_move<S, A, D>(
 {
     let descriptor_index = access.descriptor_index();
     score_director.before_variable_changed(descriptor_index, coordinates.entity);
-    let segment = access
+    let mut segment = access
         .sublist_remove(
             score_director.working_solution_mut(),
             coordinates.entity,
@@ -58,65 +57,36 @@ pub(crate) fn permute_do_move<S, A, D>(
             coordinates.end,
         )
         .expect("validated list window access should remove the requested segment");
-    let reordered = reorder_by_permutation(segment, permutation);
+    reorder_by_permutation(&mut segment, permutation);
     access
         .sublist_insert(
             score_director.working_solution_mut(),
             coordinates.entity,
             coordinates.start,
-            reordered,
+            segment,
         )
         .expect("validated list window access should insert the reordered segment");
     score_director.after_variable_changed(descriptor_index, coordinates.entity);
 }
 
-/// Gathers an owned segment by `permutation` (`new[i] = old[index]`) without
-/// cloning elements: every value moves exactly once into its destination
-/// slot, driven through `Option` slots that are then unwrapped.
-pub(crate) fn reorder_by_permutation<V: Clone>(segment: Vec<V>, permutation: &[usize]) -> Vec<V> {
-    let mut slots: Vec<Option<V>> = segment.into_iter().map(Some).collect::<Vec<Option<V>>>();
-    let mut reordered: Vec<Option<V>> = std::iter::repeat_with(|| None)
-        .take(permutation.len())
-        .collect();
-    for (index, source) in permutation.iter().copied().enumerate() {
-        reordered[index] = slots[source].take();
+fn reorder_by_permutation<V>(segment: &mut [V], permutation: &[usize]) {
+    debug_assert_eq!(segment.len(), permutation.len());
+    let mut visited = [false; MAX_LIST_PERMUTE_WINDOW_SIZE];
+    for start in 0..permutation.len() {
+        if visited[start] {
+            continue;
+        }
+        let mut current = start;
+        loop {
+            visited[current] = true;
+            let source = permutation[current];
+            if source == start {
+                break;
+            }
+            segment.swap(current, source);
+            current = source;
+        }
     }
-    reordered
-        .into_iter()
-        .map(|value| value.expect("a valid permutation fills every slot exactly once"))
-        .collect()
-}
-
-pub(crate) fn permute_undo_move<S, A, D>(
-    access: &A,
-    coordinates: PermuteCoordinates,
-    inverse_permutation: &[usize],
-    score_director: &mut D,
-) where
-    S: PlanningSolution,
-    A: ListWindowAccess<S>,
-    D: Director<S>,
-{
-    let descriptor_index = access.descriptor_index();
-    score_director.before_variable_changed(descriptor_index, coordinates.entity);
-    let segment = access
-        .sublist_remove(
-            score_director.working_solution_mut(),
-            coordinates.entity,
-            coordinates.start,
-            coordinates.end,
-        )
-        .expect("validated list window access should remove the permuted segment");
-    let restored = reorder_by_permutation(segment, inverse_permutation);
-    access
-        .sublist_insert(
-            score_director.working_solution_mut(),
-            coordinates.entity,
-            coordinates.start,
-            restored,
-        )
-        .expect("validated list window access should restore the original segment");
-    score_director.after_variable_changed(descriptor_index, coordinates.entity);
 }
 
 pub(crate) fn permute_tabu_signature<S, A, D>(

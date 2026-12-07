@@ -105,7 +105,6 @@ fn composite(
         second,
         0,
         smallvec::smallvec![0, 1],
-        "rows",
         MoveTabuSignature::new(
             crate::heuristic::r#move::metadata::MoveTabuScope::new(0, "rows"),
             &[1],

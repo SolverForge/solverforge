@@ -52,13 +52,13 @@ pub(super) fn list_exclusions<S, V, DM, IDM>(
         }
         exclude("sublist_change_and_swap", &[ListAccessCapability::Sublist]);
         exclude("list_reverse", &[ListAccessCapability::Reverse]);
-        if slot.supports(ListAccessCapability::Sublist) {
+        if slot.supports(ListAccessCapability::Reverse) {
             exclude(
                 "nearby_k_opt",
                 &[ListAccessCapability::IntraPositionDistance],
             );
         } else {
-            exclude("k_opt", &[ListAccessCapability::Sublist]);
+            exclude("k_opt", &[ListAccessCapability::Reverse]);
         }
     }
 }

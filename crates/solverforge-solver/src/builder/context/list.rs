@@ -108,7 +108,35 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     /// other, so they share one field read through `element_relation`.
     element_relation_fn: Option<fn(&S, V, &mut Vec<V>)>,
     element_relation: ElementRelation,
+    pub(crate) generated: Option<GeneratedListHooks<S>>,
     _phantom: PhantomData<(fn() -> S, fn() -> V)>,
+}
+
+pub(crate) struct GeneratedListHooks<S> {
+    pub(crate) index_to_element: fn(&S, usize) -> usize,
+    pub(crate) owner: Option<fn(&S, &usize) -> Option<usize>>,
+    pub(crate) successors: Option<fn(&S, usize, &mut Vec<usize>)>,
+}
+
+impl<S> Copy for GeneratedListHooks<S> {}
+
+impl<S> Clone for GeneratedListHooks<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S, DM, IDM> ListVariableSlot<S, usize, DM, IDM> {
+    /// Binds the macro-generated list field to direct solution access.
+    #[doc(hidden)]
+    pub fn with_generated_list_access(mut self) -> Self {
+        self.generated = Some(GeneratedListHooks {
+            index_to_element: self.index_to_element,
+            owner: self.element_owner_fn,
+            successors: self.precedence_successors_fn(),
+        });
+        self
+    }
 }
 
 /// Which relation the shared element-relation hook of a slot declares.
@@ -158,6 +186,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for ListVariableSlot<S, V, DM, IDM> {
             precedence_duration_fn: self.precedence_duration_fn,
             element_relation_fn: self.element_relation_fn,
             element_relation: self.element_relation,
+            generated: self.generated,
             _phantom: PhantomData,
         }
     }
@@ -237,6 +266,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             precedence_duration_fn: None,
             element_relation_fn: None,
             element_relation: ElementRelation::Precedence,
+            generated: None,
             _phantom: PhantomData,
         }
     }

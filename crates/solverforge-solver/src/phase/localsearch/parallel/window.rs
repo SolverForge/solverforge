@@ -20,7 +20,6 @@ use super::pool::{EvaluatorPool, TrialOutputs};
 pub(crate) fn evaluate_window<S, D, M>(
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
-    main_journal_pool: &mut Vec<M::Undo>,
     evaluators: &mut EvaluatorPool<S, D, M>,
     results: &mut Vec<Option<(TrialOutcome<S::Score>, Duration)>>,
 ) where
@@ -32,15 +31,7 @@ pub(crate) fn evaluate_window<S, D, M>(
     let (main_outputs, replicas) = evaluators.parts_mut();
     main_outputs.clear();
     rayon::join(
-        || {
-            drain_window(
-                candidates,
-                &next,
-                main_director,
-                main_journal_pool,
-                main_outputs,
-            )
-        },
+        || drain_window(candidates, &next, main_director, main_outputs),
         || {
             replicas.par_iter_mut().for_each(|replica| {
                 replica.outputs.clear();
@@ -48,7 +39,6 @@ pub(crate) fn evaluate_window<S, D, M>(
                     candidates,
                     &next,
                     &mut replica.director,
-                    &mut replica.journal_pool,
                     &mut replica.outputs,
                 );
             })
@@ -70,7 +60,6 @@ fn drain_window<S, D, M>(
     candidates: &[MoveCandidateRef<'_, S, M>],
     next: &AtomicUsize,
     director: &mut D,
-    journal_pool: &mut Vec<M::Undo>,
     outputs: &mut TrialOutputs<S::Score>,
 ) where
     S: PlanningSolution,
@@ -83,7 +72,7 @@ fn drain_window<S, D, M>(
             break;
         };
         let started = Instant::now();
-        let outcome = run_trial(candidate, director, journal_pool);
+        let outcome = run_trial(candidate, director);
         outputs.push((index, outcome, started.elapsed()));
     }
 }

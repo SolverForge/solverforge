@@ -56,6 +56,12 @@ impl DynamicListAccess<Plan> for DynamicAccess {
                 set: true,
                 ..DynamicListAccessCapabilities::default()
             },
+            DynamicListProfile::SublistWithoutReverse => DynamicListAccessCapabilities {
+                set: true,
+                replace: true,
+                sublist: true,
+                ..DynamicListAccessCapabilities::default()
+            },
             DynamicListProfile::Equivalent => DynamicListAccessCapabilities {
                 set: true,
                 replace: true,
@@ -128,8 +134,14 @@ impl DynamicListMetadata<Plan> for DynamicMetadata {
                 ..DynamicListMetadataCapabilities::default()
             },
             Scenario::Cvrp => DynamicListMetadataCapabilities {
-                cross_position_distance: matches!(self.profile, DynamicListProfile::Equivalent),
-                intra_position_distance: matches!(self.profile, DynamicListProfile::Equivalent),
+                cross_position_distance: matches!(
+                    self.profile,
+                    DynamicListProfile::Equivalent | DynamicListProfile::SublistWithoutReverse
+                ),
+                intra_position_distance: matches!(
+                    self.profile,
+                    DynamicListProfile::Equivalent | DynamicListProfile::SublistWithoutReverse
+                ),
                 route: true,
                 savings: true,
                 ..DynamicListMetadataCapabilities::default()
@@ -170,11 +182,19 @@ impl DynamicListMetadata<Plan> for DynamicMetadata {
         _: usize,
         _: usize,
     ) -> Option<f64> {
-        matches!(self.profile, DynamicListProfile::Equivalent).then_some(0.0)
+        matches!(
+            self.profile,
+            DynamicListProfile::Equivalent | DynamicListProfile::SublistWithoutReverse
+        )
+        .then_some(0.0)
     }
 
     fn intra_position_distance(&self, _: &Plan, _: usize, _: usize, _: usize) -> Option<f64> {
-        matches!(self.profile, DynamicListProfile::Equivalent).then_some(0.0)
+        matches!(
+            self.profile,
+            DynamicListProfile::Equivalent | DynamicListProfile::SublistWithoutReverse
+        )
+        .then_some(0.0)
     }
 
     fn route_depot(&self, solution: &Plan, entity: usize) -> Option<usize> {

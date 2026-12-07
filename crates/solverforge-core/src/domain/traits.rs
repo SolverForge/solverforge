@@ -56,6 +56,24 @@ pub trait PlanningSolution: Clone + Send + Sync + 'static {
     /// Stores the score; `None` marks the solution as unscored.
     fn set_score(&mut self, score: Option<Self::Score>);
 
+    /// Counts owners of a generated planning list by descriptor index.
+    #[doc(hidden)]
+    fn generated_list_owner_count(&self, _descriptor: usize) -> usize {
+        0
+    }
+
+    /// Borrows a generated planning list by descriptor and owner index.
+    #[doc(hidden)]
+    fn generated_list(&self, _descriptor: usize, _owner: usize) -> Option<&[usize]> {
+        None
+    }
+
+    /// Mutably borrows a generated planning list by descriptor and owner index.
+    #[doc(hidden)]
+    fn generated_list_mut(&mut self, _descriptor: usize, _owner: usize) -> Option<&mut Vec<usize>> {
+        None
+    }
+
     /// Updates shadow variables for the descriptor/entity pair.
     ///
     /// Default implementation is a no-op. Solutions with derived state can override

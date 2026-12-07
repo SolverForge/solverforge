@@ -241,7 +241,7 @@ fn test_multi_owner_list_shadows_are_descriptor_scoped_and_positioned() {
 
 #[test]
 fn test_multi_owner_list_sources_are_owner_field_scoped() {
-    let plan = MultiOwnerShadowPlan {
+    let mut plan = MultiOwnerShadowPlan {
         routes: vec![ShadowRoute {
             id: 1,
             visits: vec![0],
@@ -272,6 +272,17 @@ fn test_multi_owner_list_sources_are_owner_field_scoped() {
     assert_eq!(shifts[0].visits, vec![0]);
     assert_eq!(routed_visits.len(), 1);
     assert_eq!(shift_visits.len(), 1);
+
+    assert_eq!(plan.generated_list_owner_count(0), 1);
+    assert_eq!(plan.generated_list_owner_count(1), 1);
+    assert_eq!(plan.generated_list_owner_count(2), 0);
+    assert_eq!(plan.generated_list(0, 0), Some(&[0][..]));
+    assert_eq!(plan.generated_list(1, 0), Some(&[0][..]));
+    assert!(plan.generated_list_mut(1, 1).is_none());
+    assert!(plan.generated_list_mut(2, 0).is_none());
+    plan.generated_list_mut(1, 0).expect("shift list").clear();
+    assert_eq!(plan.generated_list(0, 0), Some(&[0][..]));
+    assert_eq!(plan.generated_list(1, 0), Some(&[][..]));
 }
 
 #[test]

@@ -72,13 +72,9 @@ where
     // batching). The step loop therefore polls once per batch window; a
     // stop stays latched, and per-evaluation interruption still runs before
     // every consumed candidate.
-    // Retired undo journals are recycled across the step's trials so
-    // arbitrary-long journals do not grow the heap per trial.
-    //
     // Each pass produces a window of candidates serially on the main
     // director, evaluates it across the evaluator pool, and consumes the
     // results in candidate order through the sequential loop's checks.
-    let mut journal_pool: Vec<M::Undo> = Vec::new();
     let mut control_polls = 0usize;
     let mut control_latched = false;
     let (mut window, mut results) = evaluators.take_window_buffers();
@@ -155,7 +151,6 @@ where
         evaluate_window(
             &candidates,
             step_scope.score_director_mut(),
-            &mut journal_pool,
             evaluators,
             &mut results,
         );

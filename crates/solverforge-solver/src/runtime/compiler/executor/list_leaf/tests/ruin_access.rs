@@ -5,10 +5,10 @@ use solverforge_core::domain::{
     DynamicListMetadataCapabilities, DynamicListVariableSlot, EntityClassId, VariableId,
 };
 
-use crate::builder::context::RuntimeListElement;
 use crate::heuristic::r#move::list_kernel::ListRuinAccess;
 use crate::list_placement::OwnerRestriction;
 
+use super::super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
 use super::support::{descriptor, dynamic_slot, initial_plan, ListPlan, Slot};
 
 #[derive(Debug)]
@@ -171,40 +171,51 @@ fn successors_only_slot() -> Slot {
     Slot::from_dynamic(slot)
 }
 
+fn dynamic_ruin_access(
+    carrier: &RuntimeListMoveAccess<ListPlan, usize>,
+) -> DynamicRuinAccess<'_, ListPlan> {
+    let RuntimeListMoveAccess::Dynamic {
+        slot,
+        ownership_policy,
+        precedence_policy,
+        ..
+    } = carrier
+    else {
+        panic!("expected a compiled dynamic list accessor");
+    };
+    DynamicRuinAccess {
+        slot,
+        ownership: *ownership_policy,
+        precedence: *precedence_policy,
+    }
+}
+
 #[test]
 fn runtime_list_ruin_access_keeps_absent_owner_unrestricted() {
     let plan = initial_plan();
-    let slot = dynamic_slot();
-    assert!(!ListRuinAccess::has_owner_binding(&slot));
+    let carrier = RuntimeListMoveAccess::from_slot(&dynamic_slot());
+    let access = dynamic_ruin_access(&carrier);
+    assert!(!access.has_owner_binding());
     assert_eq!(
-        ListRuinAccess::owner_restriction(
-            &slot,
-            &plan,
-            plan.routes.len(),
-            &RuntimeListElement::Dynamic(0),
-        ),
-        OwnerRestriction::Unrestricted,
+        access.owner_restriction(&plan, plan.routes.len(), &0),
+        OwnerRestriction::Unrestricted
     );
 }
 
 #[test]
 fn runtime_list_ruin_access_uses_explicit_owner_and_successors_only_graph() {
     let plan = initial_plan();
-    let slot = successors_only_slot();
-    assert!(ListRuinAccess::has_owner_binding(&slot));
+    let carrier = RuntimeListMoveAccess::from_slot(&successors_only_slot());
+    let access = dynamic_ruin_access(&carrier);
+    assert!(access.has_owner_binding());
     assert_eq!(
-        ListRuinAccess::owner_restriction(
-            &slot,
-            &plan,
-            plan.routes.len(),
-            &RuntimeListElement::Dynamic(5),
-        ),
-        OwnerRestriction::Fixed(1),
+        access.owner_restriction(&plan, plan.routes.len(), &5),
+        OwnerRestriction::Fixed(1)
     );
-
-    let (elements, graph) = ListRuinAccess::recreate_precedence_graph(&slot, &plan)
+    let (elements, graph) = access
+        .recreate_precedence_graph(&plan)
         .expect("successors-only metadata is valid for list ruin recreation");
-    assert_eq!(elements[0], RuntimeListElement::Dynamic(0));
+    assert_eq!(elements[0], 0);
     assert_eq!(graph.fixed_successors(0), &[1]);
     assert_eq!(graph.route(0), Some(&[0, 1, 2, 3][..]));
 }

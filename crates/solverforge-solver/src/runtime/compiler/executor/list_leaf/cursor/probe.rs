@@ -5,13 +5,9 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
 use crate::heuristic::selector::list_kernel::{
-    critical_analysis_from_graph, CriticalAnalysis, RuinDistanceProbe, RuinSourcePool,
-    SelectedListOwners,
+    RuinDistanceProbe, RuinSourcePool, SelectedListOwners,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::heuristic::selector::precedence_route::{
-    build_precedence_route_graph, PrecedenceRouteGraph,
-};
 use crate::list_groups::ListElementGroups;
 use crate::list_placement::OwnerRestriction;
 
@@ -21,7 +17,7 @@ use crate::list_placement::OwnerRestriction;
 /// stays on its current owner, because only group moves relocate a group.
 pub(super) struct RuntimeNearbyProbe<'a, S, V, DM, IDM> {
     slot: &'a RuntimeListSlot<S, V, DM, IDM>,
-    groups: Option<Box<ListElementGroups>>,
+    groups: Option<ListElementGroups>,
     /// Whether candidates carry an owner restriction: an owner hook or
     /// element groups. Frozen at construction, read per candidate.
     owner_binding: bool,
@@ -98,7 +94,7 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     pub(super) fn new(slot: &'a RuntimeListSlot<S, V, DM, IDM>, solution: &S) -> Self {
-        let groups = slot.element_groups(solution).map(Box::new);
+        let groups = slot.element_groups(solution);
         Self {
             slot,
             owner_binding: slot.ownership_policy().is_explicit() || groups.is_some(),
@@ -136,50 +132,83 @@ where
         if !self.owner_binding {
             return None;
         }
-        let explicit = self.slot.ownership_policy().is_explicit();
-        let element = ListAccess::list_get(self.slot, solution, entity, position)?;
-        let restriction = if explicit {
-            owner_restriction(self.slot, solution, entity_count, &element)
-        } else {
-            OwnerRestriction::Unrestricted
-        };
-        Some(pin_grouped(
+        runtime_owner_at(
             self.slot,
             solution,
-            self.groups.as_deref(),
-            restriction,
+            entity_count,
             entity,
-            &element,
-        ))
+            position,
+            self.slot.ownership_policy().is_explicit(),
+            self.groups.as_ref(),
+        )
     }
 }
 
-/// A grouped element keeps its current owner: only a group move may take a
-/// group to another owner.
-fn pin_grouped<S, V, DM, IDM>(
+pub(super) fn runtime_owner_at<S, V, DM, IDM>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     solution: &S,
-    groups: Option<&ListElementGroups>,
-    restriction: OwnerRestriction,
+    entity_count: usize,
     entity: usize,
-    element: &<RuntimeListSlot<S, V, DM, IDM> as ListAccess<S>>::Element,
-) -> OwnerRestriction
+    position: usize,
+    explicit: bool,
+    groups: Option<&ListElementGroups>,
+) -> Option<OwnerRestriction>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    match groups {
-        Some(groups)
-            if groups
-                .group_of_key(ListAccess::element_source_key(slot, solution, element))
-                .is_some() =>
-        {
-            restriction.and(OwnerRestriction::Fixed(entity))
-        }
-        _ => restriction,
+    match slot {
+        RuntimeListSlot::Static { slot, .. } => owner_at(
+            slot,
+            solution,
+            entity_count,
+            entity,
+            position,
+            explicit,
+            groups,
+        ),
+        RuntimeListSlot::Dynamic(slot) => owner_at(
+            &**slot,
+            solution,
+            entity_count,
+            entity,
+            position,
+            explicit,
+            groups,
+        ),
     }
+}
+
+fn owner_at<S>(
+    slot: &impl ListAccess<S>,
+    solution: &S,
+    entity_count: usize,
+    entity: usize,
+    position: usize,
+    explicit: bool,
+    groups: Option<&ListElementGroups>,
+) -> Option<OwnerRestriction> {
+    let element = slot.list_get(solution, entity, position)?;
+    let owner = if explicit {
+        slot.element_owner(solution, &element)
+            .expect("compiled owner-aware list leaf requires validated owner metadata")
+    } else {
+        None
+    };
+    let restriction = OwnerRestriction::from_hook_owner(owner, entity_count);
+    Some(
+        if groups.is_some_and(|groups| {
+            groups
+                .group_of_key(slot.element_source_key(solution, &element))
+                .is_some()
+        }) {
+            restriction.and(OwnerRestriction::Fixed(entity))
+        } else {
+            restriction
+        },
+    )
 }
 
 impl<S, V, DM, IDM> crate::heuristic::selector::list_kernel::NearbyChangeProbe<S>
@@ -282,38 +311,53 @@ where
     if !explicit && groups.is_none() {
         return SelectedListOwners::Absent;
     }
-    let entity_count = ListAccess::entity_count(slot, solution);
+    match slot {
+        RuntimeListSlot::Static { slot, .. } => selected_owners(
+            slot,
+            solution,
+            entities,
+            route_lens,
+            explicit,
+            groups.as_ref(),
+        ),
+        RuntimeListSlot::Dynamic(slot) => selected_owners(
+            &**slot,
+            solution,
+            entities,
+            route_lens,
+            explicit,
+            groups.as_ref(),
+        ),
+    }
+}
+
+fn selected_owners<S>(
+    slot: &impl ListAccess<S>,
+    solution: &S,
+    entities: &[usize],
+    route_lens: &[usize],
+    explicit: bool,
+    groups: Option<&ListElementGroups>,
+) -> SelectedListOwners {
+    let entity_count = slot.entity_count(solution);
     let mut fixed_to_current = true;
-    let owners = entities
-        .iter()
-        .zip(route_lens)
-        .map(|(&entity, &route_len)| {
-            (0..route_len)
+    let owners =
+        entities
+            .iter()
+            .zip(route_lens)
+            .map(|(&entity, &route_len)| {
+                (0..route_len)
                 .map(|position| {
-                    let restriction = ListAccess::list_get(slot, solution, entity, position)
-                        .map(|element| {
-                            let restriction = if explicit {
-                                owner_restriction(slot, solution, entity_count, &element)
-                            } else {
-                                OwnerRestriction::Unrestricted
-                            };
-                            pin_grouped(
-                                slot,
-                                solution,
-                                groups.as_ref(),
-                                restriction,
-                                entity,
-                                &element,
-                            )
-                        })
-                        .unwrap_or(OwnerRestriction::Invalid);
+                    let restriction = owner_at(
+                        slot, solution, entity_count, entity, position, explicit, groups,
+                    ).unwrap_or(OwnerRestriction::Invalid);
                     fixed_to_current &=
                         matches!(restriction, OwnerRestriction::Fixed(owner) if owner == entity);
                     restriction
                 })
                 .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
     if fixed_to_current {
         SelectedListOwners::FixedToCurrent
     } else {
@@ -333,17 +377,35 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    let entity_count = ListAccess::entity_count(slot, solution);
+    let explicit = slot.ownership_policy().is_explicit();
+    match slot {
+        RuntimeListSlot::Static { slot, .. } => {
+            ruin_source_pool(slot, solution, max_source_list_len, is_pinned, explicit)
+        }
+        RuntimeListSlot::Dynamic(slot) => {
+            ruin_source_pool(&**slot, solution, max_source_list_len, is_pinned, explicit)
+        }
+    }
+}
+
+fn ruin_source_pool<S>(
+    slot: &impl ListAccess<S>,
+    solution: &S,
+    max_source_list_len: Option<usize>,
+    is_pinned: Option<&impl Fn(usize) -> bool>,
+    explicit: bool,
+) -> RuinSourcePool {
+    let entity_count = slot.entity_count(solution);
     let non_empty = (0..entity_count)
         .filter_map(|entity| {
-            let length = ListAccess::list_len(slot, solution, entity);
+            let length = slot.list_len(solution, entity);
             (length > 0
                 && max_source_list_len.is_none_or(|maximum| length <= maximum)
                 && !is_pinned.is_some_and(|check| check(entity)))
             .then_some((entity, length))
         })
         .collect::<Vec<_>>();
-    if !slot.ownership_policy().is_explicit() {
+    if !explicit {
         return RuinSourcePool::Unrestricted(non_empty);
     }
     RuinSourcePool::OwnerRestricted(
@@ -352,117 +414,17 @@ where
             .filter_map(|(entity, length)| {
                 let positions = (0..length)
                     .filter(|&position| {
-                        ListAccess::list_get(slot, solution, entity, position).is_some_and(
-                            |element| {
-                                let restriction =
-                                    owner_restriction(slot, solution, entity_count, &element);
-                                match is_pinned {
-                                    Some(check) => (0..entity_count)
-                                        .any(|owner| !check(owner) && restriction.allows(owner)),
-                                    None => restriction.allows_any(entity_count),
-                                }
-                            },
-                        )
+                        owner_at(slot, solution, entity_count, entity, position, true, None)
+                            .is_some_and(|restriction| match is_pinned {
+                                Some(check) => restriction
+                                    .candidates(entity_count)
+                                    .any(|owner| !check(owner)),
+                                None => restriction.candidates(entity_count).next().is_some(),
+                            })
                     })
                     .collect::<SmallVec<[usize; 8]>>();
                 (!positions.is_empty()).then_some((entity, positions))
             })
             .collect(),
     )
-}
-
-pub(super) fn runtime_precedence_analysis<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    solution: &S,
-    route_graph: Option<PrecedenceRouteGraph>,
-) -> Option<CriticalAnalysis>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    if !slot.precedence_policy().is_explicit() {
-        return None;
-    }
-    let route_graph = route_graph?;
-    let elements = (0..ListAccess::element_count(slot, solution))
-        .map(|index| ListAccess::index_to_element(slot, solution, index))
-        .collect::<Option<Vec<_>>>()?;
-    let durations = elements
-        .iter()
-        .map(|element| {
-            i64::try_from(
-                ListAccess::precedence_duration(slot, solution, element.clone())
-                    .expect("compiled precedence leaf requires validated duration metadata"),
-            )
-            .unwrap_or(i64::MAX)
-        })
-        .collect::<Vec<_>>();
-    let entities = (0..ListAccess::entity_count(slot, solution)).collect::<Vec<_>>();
-    Some(critical_analysis_from_graph(
-        &durations,
-        &entities,
-        route_graph,
-    ))
-}
-
-pub(super) fn runtime_precedence_graph<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    solution: &S,
-) -> Option<PrecedenceRouteGraph>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    if !slot.precedence_policy().has_successors() {
-        return None;
-    }
-    let elements = (0..ListAccess::element_count(slot, solution))
-        .map(|index| ListAccess::index_to_element(slot, solution, index))
-        .collect::<Option<Vec<_>>>()?;
-    Some(build_precedence_route_graph(
-        solution,
-        &elements,
-        |solution, element, successors| {
-            ListAccess::extend_precedence_successors(slot, solution, element, successors)
-                .expect("compiled precedence leaf requires validated successor metadata")
-        },
-        |solution| ListAccess::entity_count(slot, solution),
-        |solution, entity| ListAccess::list_len(slot, solution, entity),
-        |solution, entity, position| ListAccess::list_get(slot, solution, entity, position),
-    ))
-}
-
-fn owner_restriction<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    solution: &S,
-    entity_count: usize,
-    element: &<RuntimeListSlot<S, V, DM, IDM> as ListAccess<S>>::Element,
-) -> OwnerRestriction
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    match ListAccess::element_owner(slot, solution, element)
-        .expect("compiled owner-aware list leaf requires validated owner metadata")
-    {
-        Some(owner) if owner < entity_count => OwnerRestriction::Fixed(owner),
-        Some(_) => OwnerRestriction::Invalid,
-        None => OwnerRestriction::Unrestricted,
-    }
-}
-
-trait OwnerRestrictionExt {
-    fn allows_any(self, entity_count: usize) -> bool;
-}
-
-impl OwnerRestrictionExt for OwnerRestriction {
-    fn allows_any(self, entity_count: usize) -> bool {
-        (0..entity_count).any(|entity| self.allows(entity))
-    }
 }

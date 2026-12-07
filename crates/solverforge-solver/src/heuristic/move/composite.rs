@@ -28,8 +28,7 @@ pub(crate) struct SequentialCompositeMove<S, M> {
     moves: Box<[M; 2]>,
     descriptor_index: usize,
     entity_indices: SmallVec<[usize; 8]>,
-    variable_name: String,
-    tabu_signature: MoveTabuSignature,
+    tabu_signature: Option<MoveTabuSignature>,
     require_hard_improvement: bool,
     _phantom: PhantomData<fn() -> S>,
 }
@@ -44,15 +43,13 @@ where
         second: M,
         descriptor_index: usize,
         entity_indices: SmallVec<[usize; 8]>,
-        variable_name: impl Into<String>,
-        tabu_signature: MoveTabuSignature,
+        tabu_signature: impl Into<Option<MoveTabuSignature>>,
     ) -> Self {
         Self {
             moves: Box::new([first, second]),
             descriptor_index,
             entity_indices,
-            variable_name: variable_name.into(),
-            tabu_signature,
+            tabu_signature: tabu_signature.into(),
             require_hard_improvement: false,
             _phantom: PhantomData,
         }
@@ -61,6 +58,14 @@ where
     pub(crate) fn with_require_hard_improvement(mut self, require_hard_improvement: bool) -> Self {
         self.require_hard_improvement = require_hard_improvement;
         self
+    }
+
+    pub(crate) fn into_moves(self) -> [M; 2] {
+        *self.moves
+    }
+
+    pub(crate) fn children(&self) -> &[M; 2] {
+        &self.moves
     }
 
     fn first_move(&self) -> &M {
@@ -84,7 +89,7 @@ where
     descriptor_index: usize,
     entity_indices: &'a [usize],
     variable_name: &'a str,
-    tabu_signature: &'a MoveTabuSignature,
+    tabu_signature: Option<&'a MoveTabuSignature>,
     require_hard_improvement: bool,
     _phantom: PhantomData<fn() -> S>,
 }
@@ -117,6 +122,26 @@ where
         entity_indices: &'a [usize],
         variable_name: &'a str,
         tabu_signature: &'a MoveTabuSignature,
+        require_hard_improvement: bool,
+    ) -> Self {
+        Self::from_parts(
+            first,
+            second,
+            descriptor_index,
+            entity_indices,
+            variable_name,
+            Some(tabu_signature),
+            require_hard_improvement,
+        )
+    }
+
+    pub(crate) fn from_parts(
+        first: &'a M,
+        second: &'a M,
+        descriptor_index: usize,
+        entity_indices: &'a [usize],
+        variable_name: &'a str,
+        tabu_signature: Option<&'a MoveTabuSignature>,
         require_hard_improvement: bool,
     ) -> Self {
         Self {
@@ -208,7 +233,10 @@ where
     }
 
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {
-        Cow::Borrowed(self.tabu_signature)
+        Cow::Borrowed(
+            self.tabu_signature
+                .expect("cursor was opened without tabu metadata"),
+        )
     }
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {
@@ -235,7 +263,7 @@ where
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SequentialCompositeMove")
             .field("descriptor_index", &self.descriptor_index)
-            .field("variable_name", &self.variable_name)
+            .field("variable_name", &self.variable_name())
             .field("entity_indices", &self.entity_indices)
             .finish()
     }
@@ -301,7 +329,12 @@ where
     }
 
     fn variable_name(&self) -> &str {
-        &self.variable_name
+        let first = self.first_move().variable_name();
+        if first == self.second_move().variable_name() {
+            first
+        } else {
+            "cartesian_product"
+        }
     }
 
     fn requires_hard_improvement(&self) -> bool {
@@ -316,7 +349,11 @@ where
     }
 
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {
-        Cow::Borrowed(&self.tabu_signature)
+        Cow::Borrowed(
+            self.tabu_signature
+                .as_ref()
+                .expect("cursor was opened without tabu metadata"),
+        )
     }
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {

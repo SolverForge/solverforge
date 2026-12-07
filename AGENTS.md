@@ -218,7 +218,12 @@ Search phases evaluate borrowable candidates by stable ID and materialize
 exactly the selected winner by ownership. Construction likewise has one cursor
 path per placement; do not add a second eager placement collector or a fallback
 move vector. Do not reintroduce owned `open_cursor()` streams for cartesian
-composition.
+composition. A nested Cartesian candidate can own an already retained child
+pair; its recursive move representation uses concrete boxed children, not trait
+objects. Trial that owned subtree with one flat leaf-undo trail, not a heap
+allocation per nested pair. Committing a pair needs neither wrapper nor undo
+trail. Compute preview-dependent tabu identities only for consumers that need
+them, while the right child still sees the left child's preview.
 
 Clone is acceptable only for:
 

@@ -1,4 +1,5 @@
 mod coupling;
+mod rekey;
 mod right_keys;
 
 pub use right_keys::{GroupRightKeys, ParentChildKeys, RightKeySet, UnitKeys};
@@ -63,6 +64,10 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
     /// keys stay unsettled, so a right row retracted and re-inserted around a
     /// variable change publishes only the membership its change flips.
     open_retractions: Vec<(usize, usize)>,
+    /// `(descriptor, index)` and stored contribution of each right row an
+    /// open retraction removed, held until the entity's insert applies only
+    /// the keys that moved.
+    parked: Vec<(usize, usize, Vec<KeyId>)>,
     exists: bool,
     marker: PhantomData<fn() -> S>,
 }
@@ -96,6 +101,7 @@ where
             flip_ins: Vec::new(),
             flip_rem: Vec::new(),
             open_retractions: Vec::new(),
+            parked: Vec::new(),
             exists,
             marker: PhantomData,
         }
@@ -159,12 +165,18 @@ where
             if !right_removed.is_empty() {
                 self.open_retractions.push((descriptor, index));
             }
+            if let [handle] = right_removed[..] {
+                if self.park_right(descriptor, index, handle) {
+                    right_removed.clear();
+                }
+            }
         } else if let Some(position) = self
             .open_retractions
             .iter()
             .position(|&open| open == (descriptor, index))
         {
             self.open_retractions.swap_remove(position);
+            self.settle_parked(solution, descriptor, index, &mut right_inserted);
         }
         let settle = self.open_retractions.is_empty();
         self.apply_changes(
@@ -355,6 +367,7 @@ where
         self.flip_ins.clear();
         self.flip_rem.clear();
         self.open_retractions.clear();
+        self.parked.clear();
         self.left_removed.clear();
         self.left_inserted.clear();
         self.right_removed.clear();

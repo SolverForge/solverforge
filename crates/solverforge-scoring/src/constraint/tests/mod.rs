@@ -16,5 +16,6 @@ mod relational;
 mod weights;
 
 mod exists_descriptor_updates;
+mod exists_list_edits;
 mod self_join_bi_fluent;
 mod self_join_fluent_chain;

@@ -1,3 +1,5 @@
+use std::ops::ControlFlow;
+
 use smallvec::SmallVec;
 use solverforge_config::RecreateHeuristicType;
 use solverforge_core::domain::PlanningSolution;
@@ -387,27 +389,21 @@ where
     D: Director<S>,
 {
     let baseline = slot.allows_unassigned().then(|| director.calculate_score());
-    let mut candidates = SmallVec::<[usize; 8]>::new();
-    slot.visit_candidate_values(
-        director.working_solution(),
+    let mut selected = None;
+    trial_values(
+        slot,
+        director,
         entity_index,
         value_candidate_limit,
-        &mut |value| candidates.push(value),
+        |_, value, score| {
+            if baseline.is_none_or(|baseline| score > baseline) {
+                selected = Some(value);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        },
     );
-    for value in candidates {
-        if !change_is_legal(slot, director.working_solution(), entity_index, Some(value)) {
-            continue;
-        }
-        let score_state = director.snapshot_score_state();
-        let undo = apply_one(slot, director, entity_index, Some(value));
-        let score = director.calculate_score();
-        let _ = apply_one(slot, director, entity_index, undo);
-        director.restore_score_state(score_state);
-        if baseline.is_none_or(|baseline| score > baseline) {
-            return Some(value);
-        }
-    }
-    None
+    selected
 }
 
 fn choose_cheapest_insertion<S, D>(
@@ -422,6 +418,46 @@ where
     D: Director<S>,
 {
     let baseline = slot.allows_unassigned().then(|| director.calculate_score());
+    let mut best: Option<(usize, usize, S::Score)> = None;
+    trial_values(
+        slot,
+        director,
+        entity_index,
+        value_candidate_limit,
+        |order, value, score| {
+            if best.as_ref().is_none_or(|(best_order, _, best_score)| {
+                score > *best_score || (score == *best_score && order < *best_order)
+            }) {
+                best = Some((order, value, score));
+            }
+            ControlFlow::Continue(())
+        },
+    );
+    best.and_then(|(_, value, score)| {
+        baseline
+            .is_none_or(|baseline| score >= baseline)
+            .then_some(value)
+    })
+}
+
+/// Scores each legal candidate value of `entity_index` in candidate order,
+/// handing `(order, value, score)` to `visit` until it breaks.
+///
+/// The entity is retracted once before its first trial and re-inserted once,
+/// with its original value, after its last: between two trials the director
+/// sees only one value leaving and the next arriving, so a trial costs one
+/// retraction and one insertion of the entity rather than two of each.
+fn trial_values<S, D>(
+    slot: &RuntimeScalarSlot<S>,
+    director: &mut D,
+    entity_index: usize,
+    value_candidate_limit: Option<usize>,
+    mut visit: impl FnMut(usize, usize, S::Score) -> ControlFlow<()>,
+) where
+    S: PlanningSolution,
+    S::Score: Score,
+    D: Director<S>,
+{
     let mut candidates = SmallVec::<[usize; 8]>::new();
     slot.visit_candidate_values(
         director.working_solution(),
@@ -429,25 +465,29 @@ where
         value_candidate_limit,
         &mut |value| candidates.push(value),
     );
-    let mut best: Option<(usize, usize, S::Score)> = None;
+    let descriptor_index = slot.descriptor_index();
+    let original = slot.current_value(director.working_solution(), entity_index);
+    let mut opened = None;
     for (order, value) in candidates.into_iter().enumerate() {
         if !change_is_legal(slot, director.working_solution(), entity_index, Some(value)) {
             continue;
         }
-        let score_state = director.snapshot_score_state();
-        let undo = apply_one(slot, director, entity_index, Some(value));
+        if opened.is_none() {
+            opened = Some(director.snapshot_score_state());
+            director.before_variable_changed(descriptor_index, entity_index);
+        }
+        slot.set_value(director.working_solution_mut(), entity_index, Some(value));
+        director.after_variable_changed(descriptor_index, entity_index);
         let score = director.calculate_score();
-        let _ = apply_one(slot, director, entity_index, undo);
-        director.restore_score_state(score_state);
-        if best.as_ref().is_none_or(|(best_order, _, best_score)| {
-            score > *best_score || (score == *best_score && order < *best_order)
-        }) {
-            best = Some((order, value, score));
+        director.before_variable_changed(descriptor_index, entity_index);
+        // Legality reads the entity's original value, as outside a trial.
+        slot.set_value(director.working_solution_mut(), entity_index, original);
+        if visit(order, value, score).is_break() {
+            break;
         }
     }
-    best.and_then(|(_, value, score)| {
-        baseline
-            .is_none_or(|baseline| score >= baseline)
-            .then_some(value)
-    })
+    if let Some(score_state) = opened {
+        director.after_variable_changed(descriptor_index, entity_index);
+        director.restore_score_state(score_state);
+    }
 }

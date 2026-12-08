@@ -1,6 +1,43 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [0.32.1](https://github.com/SolverForge/solverforge/compare/v0.32.0...v0.32.1) (2026-12-08)
+
+
+### Features
+
+* **macros:** let custom savings hooks declare feasibility shared by metric class ([d1e3b60](https://github.com/SolverForge/solverforge/commit/d1e3b60b76122169f1b5b05861563809b6a4792d))
+
+
+### Bug Fixes
+
+* **solver:** never emit a k-opt reconnection that reverses a one-element segment ([a3b5b5e](https://github.com/SolverForge/solverforge/commit/a3b5b5ea68221e67c71b43f34e7ee63885fc8e03))
+* **solver:** skip trials that only reverse whole lists without changing the score ([772f47d](https://github.com/SolverForge/solverforge/commit/772f47dbbc1a5bdf409bf740b3d6dd8f8f7287c5))
+* **solver:** stop ruin trials that rebuild the ruined lists from winning steps ([76d42b2](https://github.com/SolverForge/solverforge/commit/76d42b23daecaa4be16b507ea93dacf68fbbed67))
+
+
+### Performance Improvements
+
+* **core:** read entity pins from the concrete solution, not a type-erased descriptor predicate ([c858fbc](https://github.com/SolverForge/solverforge/commit/c858fbcc65602269941cf51f387b709e518a658f))
+* **scoring:** re-key an existence right row by the keys its edit moved ([fef7552](https://github.com/SolverForge/solverforge/commit/fef7552dd9a8031f0d748d8aab9017fbd348dbd5))
+* **scoring:** settle existence membership once per variable change ([6399cc9](https://github.com/SolverForge/solverforge/commit/6399cc91d319e5f2d0857ea41ac84643ce9e9f56))
+* **solver:** answer Clarke-Wright owner feasibility once per metric class ([132ef58](https://github.com/SolverForge/solverforge/commit/132ef581a8e052f8f79dca6b622304e1c4a3e299))
+* **solver:** build a selector's telemetry label once, not per candidate ([469a4be](https://github.com/SolverForge/solverforge/commit/469a4be4fefc738ccb45d0a080ad1a6a669b6df4))
+* **solver:** derive cached recreate from the constraint set's edit coupling ([0d18e79](https://github.com/SolverForge/solverforge/commit/0d18e792bc73bd46acfcfdd3ea3193e1ea2ca1bb))
+* **solver:** keep a composite's metadata in its child allocation ([55fa8f8](https://github.com/SolverForge/solverforge/commit/55fa8f81657fb24bcaaa75dc813a29a504f6fe8e))
+* **solver:** keep ruin sources in one flat buffer so a list move shrinks to 280 bytes ([fdb9381](https://github.com/SolverForge/solverforge/commit/fdb938128403c54c0ac833b94f837638d5d4dcff))
+* **solver:** let owner-local models recreate ruined elements without full rounds ([3727a91](https://github.com/SolverForge/solverforge/commit/3727a91c6299042da2116ea579bdf90f90b39648))
+* **solver:** read generated list hooks from the slot when the leaf binds ([991e65e](https://github.com/SolverForge/solverforge/commit/991e65e88a4d5e40d083278979a694a3619411c1))
+* **solver:** reconnect a K-opt route without per-segment buffers or per-emit hashing ([e6cc366](https://github.com/SolverForge/solverforge/commit/e6cc3661fdf00be3bd057cca36ae9489b012deed))
+* **solver:** recreate list ruins on the lists near the removed elements ([494fb1a](https://github.com/SolverForge/solverforge/commit/494fb1a1037dc9afcc4097a69b780ba543af7e7d))
+* **solver:** resolve a seeded source permutation once per ordering ([a761372](https://github.com/SolverForge/solverforge/commit/a7613722e1da45990987961ea18ab78a1eb0aca1))
+* **solver:** retract a recreate destination once across its position trials ([420280a](https://github.com/SolverForge/solverforge/commit/420280a072e0de7039e50896b0ee97f3159a5577))
+* **solver:** retract a scalar recreate entity once across its value trials ([21da451](https://github.com/SolverForge/solverforge/commit/21da451690d053f179d16f88a27019b3b8ae6233))
+* **solver:** run list moves on native elements without undo journals ([5aaa7aa](https://github.com/SolverForge/solverforge/commit/5aaa7aac5664f130b4c3584bf755420374c6d034))
+* **solver:** store a leaf's next move once and drop released candidates in place ([e36becd](https://github.com/SolverForge/solverforge/commit/e36becd5fc01b1c6a4b3eca28b5e03300673fa27))
+* **solver:** trial one empty owner when a list does not affect the score ([cd998ba](https://github.com/SolverForge/solverforge/commit/cd998babe332e7c653701f74c0a8ddcda8907227))
+
+
 ## [0.32.0](https://github.com/SolverForge/solverforge/compare/v0.31.5...v0.32.0) (2026-12-02)
 
 

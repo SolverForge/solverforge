@@ -3,7 +3,7 @@
 Core types and traits for the SolverForge constraint solver framework.
 
 **Location:** `crates/solverforge-core/`
-**Workspace Release:** `0.32.0`
+**Workspace Release:** `0.32.1`
 
 ## Dependencies
 

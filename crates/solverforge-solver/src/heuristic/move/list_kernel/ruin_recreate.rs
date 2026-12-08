@@ -11,6 +11,10 @@
 //! placement may also shift every insertion of another element by one amount,
 //! so the round re-scores that element's kept best once to pick up the shift.
 //! Every path places the same elements at the same positions.
+//!
+//! A ruin emitted with [`RecreateDestinations`] listing nearby owners trials
+//! only those owners and the first eligible empty owner; with
+//! [`RecreateDestinations::ALL`] it trials every owner.
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
@@ -18,6 +22,7 @@ use solverforge_scoring::{Director, EditCoupling};
 
 use crate::heuristic::selector::precedence_route::{node_index, PrecedenceRouteGraph};
 
+use super::recreate_destinations::{RecreateDestinations, RECREATE_NEARBY_OWNERS};
 use super::ruin::{restore_remaining_elements, RuinUndo};
 use super::ListRuinAccess;
 
@@ -35,6 +40,7 @@ pub(super) fn recreate<S, A, D>(
     access: &A,
     remaining: &mut Remaining<A::Element>,
     skip_empty_destinations: bool,
+    destinations: &RecreateDestinations,
     score_director: &mut D,
 ) -> RuinUndo
 where
@@ -54,6 +60,7 @@ where
     // Owner-local scores can still distinguish identical lists on different
     // owners. Only prune when the score is unaffected and no graph applies.
     let interchangeable_empty = coupling == EditCoupling::Unaffected && cached;
+    let nearby = nearby_owners(access, destinations, entity_count, score_director);
     let mut bests: SmallVec<[Best<S::Score>; 8]> = SmallVec::from_elem(None, remaining.len());
     // The owner the previous placement changed; `None` re-trials every owner.
     let mut changed: Option<usize> = None;
@@ -109,7 +116,16 @@ where
                 _ => {
                     let mut best: Best<S::Score> = None;
                     let mut tried_empty = false;
-                    for destination in restriction.candidates(entity_count) {
+                    let candidates = match &nearby {
+                        Some(owners) => Candidates::Nearby(
+                            owners
+                                .iter()
+                                .copied()
+                                .filter(|&owner| restriction.allows(owner)),
+                        ),
+                        None => Candidates::All(restriction.candidates(entity_count)),
+                    };
+                    for destination in candidates {
                         if crate::pinning::entity_is_pinned(
                             score_director,
                             descriptor_index,
@@ -180,6 +196,55 @@ where
         changed = cached.then_some(entity);
     }
     placements
+}
+
+/// The owners a nearby recreate trials, ascending: the listed owners and the
+/// first unpinned empty owner, or `None` to trial every owner.
+fn nearby_owners<S, A, D>(
+    access: &A,
+    destinations: &RecreateDestinations,
+    entity_count: usize,
+    score_director: &D,
+) -> Option<SmallVec<[usize; RECREATE_NEARBY_OWNERS + 1]>>
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    let mut owners: SmallVec<[usize; RECREATE_NEARBY_OWNERS + 1]> =
+        destinations.owners()?.collect();
+    let descriptor_index = access.descriptor_index();
+    let solution = score_director.working_solution();
+    if let Some(empty) = (0..entity_count).find(|&owner| {
+        access.list_len(solution, owner) == 0
+            && !crate::pinning::entity_is_pinned(score_director, descriptor_index, owner)
+    }) {
+        if let Err(position) = owners.binary_search(&empty) {
+            owners.insert(position, empty);
+        }
+    }
+    Some(owners)
+}
+
+/// The destinations one element trials, in ascending owner order.
+enum Candidates<A, N> {
+    All(A),
+    Nearby(N),
+}
+
+impl<A, N> Iterator for Candidates<A, N>
+where
+    A: Iterator<Item = usize>,
+    N: Iterator<Item = usize>,
+{
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Self::All(all) => all.next(),
+            Self::Nearby(nearby) => nearby.next(),
+        }
+    }
 }
 
 /// The score with `element` inserted at `(destination, position)`; the

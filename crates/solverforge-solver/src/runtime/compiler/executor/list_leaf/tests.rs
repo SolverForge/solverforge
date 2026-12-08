@@ -7,6 +7,7 @@ mod groups;
 mod leaf_adapter;
 mod move_size;
 mod moves;
+mod nearby_recreate;
 mod parity;
 mod ruin_access;
 mod stream_pools;

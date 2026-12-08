@@ -16,7 +16,9 @@ use crate::heuristic::r#move::Move;
 pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     type Move: Move<S>;
 
-    fn emit_ruin(&self, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move;
+    /// `solution` is the working solution the cursor draws from, before the
+    /// ruin removes anything.
+    fn emit_ruin(&self, solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move;
 }
 
 /// Converts ruin coordinates spanning several lists into one move carrier.
@@ -26,6 +28,7 @@ pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
 pub(crate) trait MultiRuinEmitter<S: PlanningSolution>: RuinEmitter<S> {
     fn emit_ruin_sources(
         &self,
+        solution: &S,
         sources: RuinSources,
         max_count: usize,
         max_routes: usize,

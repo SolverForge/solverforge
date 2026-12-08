@@ -135,7 +135,7 @@ where
         }
     }
 
-    fn next_ruin_move(&mut self) -> Option<E::Move> {
+    fn next_ruin_move(&mut self, solution: &S) -> Option<E::Move> {
         let route = self.rng.random_range(0..self.source_pool.route_count());
         let eligible_len = self.source_pool.position_count(route);
         let ruin_count = self.choose_ruin_count(eligible_len);
@@ -144,7 +144,7 @@ where
         });
         Some(
             self.emitter
-                .emit_ruin(self.source_pool.entity(route), indices),
+                .emit_ruin(solution, self.source_pool.entity(route), indices),
         )
     }
 }
@@ -189,12 +189,12 @@ where
     S: PlanningSolution,
     E: RuinEmitter<S>,
 {
-    fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
+    fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
         if self.remaining_moves == 0 || self.source_pool.is_empty() {
             return None;
         }
         self.remaining_moves -= 1;
-        let move_value = self.next_ruin_move()?;
+        let move_value = self.next_ruin_move(solution)?;
         Some(self.store.push(move_value))
     }
 

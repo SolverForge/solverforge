@@ -12,7 +12,7 @@ use solverforge_scoring::ListField;
 use super::list_kernel::{
     merged_ruin_sources, ruin_count, ruin_do_move, ruin_entity_indices, ruin_is_doable,
     ruin_left_solution_unchanged, ruin_tabu_signature, ruin_undo_move, single_ruin_source,
-    RuinSources, RuinUndo,
+    RecreateDestinations, RuinSources, RuinUndo,
 };
 use super::{Move, MoveTabuSignature};
 
@@ -27,6 +27,7 @@ pub(crate) struct ListRuinMove<S, V> {
     entity_indices: SmallVec<[usize; 8]>,
     access: StaticListRuinAccess<S, V>,
     skip_empty_destinations: bool,
+    destinations: RecreateDestinations,
 }
 
 impl<S, V: Debug> Debug for ListRuinMove<S, V> {
@@ -117,7 +118,16 @@ impl<S, V> ListRuinMove<S, V> {
                 list_field: None,
             },
             skip_empty_destinations: false,
+            destinations: RecreateDestinations::ALL,
         }
+    }
+
+    /// Restricts recreate to the given owners, as a ruin emitted from a list
+    /// with a distance meter does.
+    #[cfg(test)]
+    pub(crate) fn with_recreate_destinations(mut self, destinations: RecreateDestinations) -> Self {
+        self.destinations = destinations;
+        self
     }
 
     /// Sets how recreate reads an entity's planning list, so it can ask the
@@ -184,6 +194,7 @@ where
             &self.access,
             &self.sources,
             self.skip_empty_destinations,
+            &self.destinations,
             score_director,
         )
     }

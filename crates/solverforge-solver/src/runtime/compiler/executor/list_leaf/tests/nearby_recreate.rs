@@ -1,0 +1,148 @@
+//! Nearby recreate: a list ruin of a slot with a distance meter trials only
+//! the ruined lists and the lists nearest the removed elements.
+
+use solverforge_config::{ListRuinMoveSelectorConfig, MoveSelectorConfig};
+
+use crate::heuristic::r#move::list_kernel::RecreateDestinations;
+use crate::heuristic::r#move::Move;
+use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+
+use super::super::super::super::graph::ListLeafKind;
+use super::super::spec::RuntimeListRecipe;
+use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
+use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetric, Slot};
+
+type Selector = RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>;
+
+fn ruin_selector(min: usize, max: usize, slot: Slot) -> Selector {
+    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
+        min_ruin_count: min,
+        max_ruin_count: max,
+        moves_per_step: Some(60),
+        ..ListRuinMoveSelectorConfig::default()
+    });
+    RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Ruin,
+            &config,
+            vec![slot],
+            Some(5),
+        )
+        .expect("list ruin compiles"),
+    )
+}
+
+/// Twelve lists of two stops each and two empty lists. The position metric
+/// ranks lists by index distance, so list `r`'s nearest lists are `r - 1`
+/// and `r + 1`, then `r - 2` and `r + 2`, and so on.
+fn fleet() -> ListPlan {
+    let mut plan = initial_plan();
+    plan.elements = (0..24).collect();
+    plan.routes = (0..12)
+        .map(|route| vec![route * 2, route * 2 + 1])
+        .collect();
+    plan.routes.extend([Vec::new(), Vec::new()]);
+    plan
+}
+
+/// Emits every candidate of one step, applies, checks and undoes it.
+fn exercise(
+    selector: &Selector,
+    mut check: impl FnMut(&RecreateDestinations, usize, &ListPlan, &ListPlan),
+) -> usize {
+    let mut score_director = director(fleet());
+    let initial = score_director.working_solution().clone();
+    let initial_score = score_director.calculate_score();
+    let mut stream_state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut stream_state,
+        &score_director,
+        MoveStreamContext::default(),
+    );
+    let mut count = 0;
+    while let Some(candidate) = cursor.next_owned_candidate(score_director.working_solution()) {
+        let RuntimeListRecipe::Ruin {
+            sources,
+            destinations,
+            ..
+        } = candidate.clone().into_recipe()
+        else {
+            panic!("an ungrouped slot ruins through plain ruin recipes");
+        };
+        let source = sources.iter().next().expect("one source list").0;
+        assert!(candidate.is_doable(&score_director));
+        let undo = candidate.do_move(&mut score_director);
+        let mut elements: Vec<usize> = score_director
+            .working_solution()
+            .routes
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        elements.sort_unstable();
+        assert_eq!(elements, (0..24).collect::<Vec<_>>(), "every stop once");
+        check(
+            &destinations,
+            source,
+            &initial,
+            score_director.working_solution(),
+        );
+        candidate.undo_move(&mut score_director, undo);
+        assert_eq!(score_director.working_solution().routes, initial.routes);
+        assert_eq!(score_director.calculate_score(), initial_score);
+        count += 1;
+    }
+    count
+}
+
+#[test]
+fn ruin_lists_the_source_and_its_nearest_lists() {
+    let count = exercise(
+        &ruin_selector(1, 2, Slot::from_static(native_slot(), 0)),
+        |destinations, source, _, _| {
+            // Seven nearest lists by index distance, ties to the lower list.
+            let mut expected = vec![source];
+            let mut step = 1;
+            while expected.len() < 8 {
+                for owner in [source.checked_sub(step), Some(source + step)] {
+                    if let Some(owner) = owner.filter(|&owner| owner < 12) {
+                        if expected.len() < 8 {
+                            expected.push(owner);
+                        }
+                    }
+                }
+                step += 1;
+            }
+            assert_eq!(*destinations, RecreateDestinations::nearby(expected));
+        },
+    );
+    assert_eq!(count, 60);
+}
+
+#[test]
+fn recreate_places_only_on_listed_lists_and_the_first_empty_list() {
+    let count = exercise(
+        &ruin_selector(1, 2, Slot::from_static(native_slot(), 0)),
+        |destinations, _, before, after| {
+            let listed: Vec<usize> = destinations.owners().expect("nearby recreate").collect();
+            for owner in 0..after.routes.len() {
+                if !listed.contains(&owner) && owner != 12 {
+                    assert_eq!(after.routes[owner], before.routes[owner], "list {owner}");
+                }
+            }
+        },
+    );
+    assert_eq!(count, 60);
+}
+
+#[test]
+fn owner_restricted_lists_recreate_on_every_owner() {
+    fn any_owner(_: &ListPlan, _: &usize) -> Option<usize> {
+        None
+    }
+    let slot = Slot::from_static(native_slot().with_element_owner_fn(Some(any_owner)), 0);
+    let count = exercise(&ruin_selector(1, 2, slot), |destinations, _, _, _| {
+        assert_eq!(*destinations, RecreateDestinations::ALL);
+    });
+    assert_eq!(count, 60);
+}

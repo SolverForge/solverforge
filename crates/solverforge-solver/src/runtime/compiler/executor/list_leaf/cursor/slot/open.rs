@@ -327,7 +327,7 @@ where
                     ));
                 }
                 return RuntimeListSlotCursor::ContiguousRuin(ContiguousRuinCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, skip_empty_destinations),
+                    RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
                     probe,
                     rng,
                     source_pool,
@@ -354,7 +354,7 @@ where
                 ));
             }
             RuntimeListSlotCursor::Ruin(RuinCursor::new(
-                RuntimeListEmitter::new(slot, move_access, skip_empty_destinations),
+                RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
                 SmallRng::seed_from_u64(seed),
                 source_pool,
                 moves_per_step,

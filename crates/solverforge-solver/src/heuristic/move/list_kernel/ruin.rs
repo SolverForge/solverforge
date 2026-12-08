@@ -9,6 +9,7 @@ use crate::heuristic::r#move::metadata::{
 };
 use crate::heuristic::r#move::MoveTabuSignature;
 
+use super::recreate_destinations::RecreateDestinations;
 use super::ruin_recreate::{recreate, Remaining};
 use super::{ListMoveAccess, ListRuinAccess, RuinSources};
 
@@ -123,6 +124,7 @@ pub(crate) fn ruin_do_move<S, A, D>(
     access: &A,
     sources: &RuinSources,
     skip_empty_destinations: bool,
+    destinations: &RecreateDestinations,
     score_director: &mut D,
 ) -> RuinUndo
 where
@@ -166,6 +168,7 @@ where
         access,
         &mut remaining,
         skip_empty_destinations,
+        destinations,
         score_director,
     )
 }

@@ -255,11 +255,13 @@ where
                 access,
                 sources,
                 skip_empty_destinations,
+                destinations,
             } => RuntimeListMoveUndo::Ruin(ruin_move!(
                 *access,
                 ruin_do_move,
                 sources,
                 *skip_empty_destinations,
+                destinations,
                 score_director,
             )),
             RuntimeListRecipe::MultiSwap {

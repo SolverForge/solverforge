@@ -14,6 +14,7 @@ mod permute;
 mod range_access;
 #[cfg(test)]
 mod range_static;
+mod recreate_destinations;
 mod reverse;
 mod ruin;
 mod ruin_access;
@@ -57,6 +58,7 @@ pub(crate) use range_access::{ListRangeAccess, ListReverseAccess, ListWindowAcce
 pub(crate) use range_static::StaticListReverseAccess;
 #[cfg(test)]
 pub(crate) use range_static::StaticListWindowAccess;
+pub(crate) use recreate_destinations::{RecreateDestinations, RECREATE_NEARBY_OWNERS};
 pub(crate) use reverse::{
     reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable, reverse_tabu_signature,
     ReverseCoordinates,

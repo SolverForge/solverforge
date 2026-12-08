@@ -70,7 +70,7 @@ where
 {
     type Move = ListRuinMove<S, V>;
 
-    fn emit_ruin(&self, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
+    fn emit_ruin(&self, _solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         ListRuinMove::new_multi_source(
             RuinSources::single(entity, indices),
             self.entity_count,

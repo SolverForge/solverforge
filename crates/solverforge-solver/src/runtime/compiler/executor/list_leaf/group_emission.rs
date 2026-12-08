@@ -165,7 +165,7 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn emit_ruin(&self, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
+    fn emit_ruin(&self, _solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         self.group_ruin(self.group_ruin_plan(std::iter::once((entity, indices))))
     }
 }
@@ -180,6 +180,7 @@ where
 {
     fn emit_ruin_sources(
         &self,
+        _solution: &S,
         sources: RuinSources,
         max_count: usize,
         max_routes: usize,

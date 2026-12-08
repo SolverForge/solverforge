@@ -10,7 +10,7 @@ use crate::builder::context::RuntimeListSlot;
 use crate::heuristic::r#move::k_opt_reconnection::KOptReconnection;
 use crate::heuristic::r#move::list_kernel::{
     merged_ruin_sources, single_ruin_source, ChangeCoordinates, MultiSwapCoordinates,
-    PermuteCoordinates, ReverseCoordinates, RuinSources,
+    PermuteCoordinates, RecreateDestinations, ReverseCoordinates, RuinSources,
 };
 use crate::heuristic::r#move::metadata::hash_str;
 use crate::heuristic::r#move::{CutPoint, MAX_LIST_PERMUTE_WINDOW_SIZE};
@@ -22,6 +22,7 @@ use crate::heuristic::selector::list_kernel::{
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
 use super::move_access::RuntimeListMoveAccess;
+use super::recreate_scope::{nearby_recreate_destinations, recreates_nearby};
 use super::{RuntimeListMove, RuntimeListRecipe};
 
 /// Recipe-only physical emitter for every shared list cursor.
@@ -36,6 +37,9 @@ pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
     /// `hash_str(variable_name)`, resolved once for every emitted K-opt move.
     variable_id: u64,
     skip_empty_destinations: bool,
+    /// The slot whose distance meter ranks the owners a ruin's recreate
+    /// trials; `None` lets every ruin trial every owner.
+    recreate_scope: Option<&'a RuntimeListSlot<S, V, DM, IDM>>,
     _phantom: PhantomData<fn() -> (S, DM, IDM)>,
 }
 
@@ -57,8 +61,35 @@ where
             variable_name,
             variable_id: hash_str(variable_name),
             skip_empty_destinations,
+            recreate_scope: None,
             _phantom: PhantomData,
         }
+    }
+
+    /// An emitter for list ruins of `slot`, whose recreate trials only the
+    /// owners near the removed elements when the slot allows it.
+    pub(super) fn for_ruin(
+        slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+        move_access: &'a RuntimeListMoveAccess<S, V>,
+        skip_empty_destinations: bool,
+    ) -> Self
+    where
+        S: PlanningSolution,
+    {
+        Self {
+            recreate_scope: recreates_nearby(slot).then_some(slot),
+            ..Self::new(slot, move_access, skip_empty_destinations)
+        }
+    }
+
+    fn recreate_destinations(&self, solution: &S, sources: &RuinSources) -> RecreateDestinations
+    where
+        S: PlanningSolution,
+    {
+        self.recreate_scope
+            .map_or(RecreateDestinations::ALL, |slot| {
+                nearby_recreate_destinations(slot, solution, sources)
+            })
     }
 
     pub(super) fn move_from_recipe(
@@ -292,11 +323,14 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn emit_ruin(&self, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
+    fn emit_ruin(&self, solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
+        let sources = single_ruin_source(entity, indices);
+        let destinations = self.recreate_destinations(solution, &sources);
         self.move_from_recipe(RuntimeListRecipe::Ruin {
             access: self.move_access,
-            sources: single_ruin_source(entity, indices),
+            sources,
             skip_empty_destinations: self.skip_empty_destinations,
+            destinations,
         })
     }
 }
@@ -311,15 +345,18 @@ where
 {
     fn emit_ruin_sources(
         &self,
+        solution: &S,
         sources: RuinSources,
         _max_count: usize,
         _max_routes: usize,
         _eligible: impl Fn(usize, usize) -> bool,
     ) -> Option<Self::Move> {
+        let destinations = self.recreate_destinations(solution, &sources);
         Some(self.move_from_recipe(RuntimeListRecipe::Ruin {
             access: self.move_access,
             sources,
             skip_empty_destinations: self.skip_empty_destinations,
+            destinations,
         }))
     }
 }
@@ -370,6 +407,7 @@ where
             access: self.move_access,
             sources: merged_ruin_sources(sources),
             skip_empty_destinations: false,
+            destinations: RecreateDestinations::ALL,
         })
     }
 

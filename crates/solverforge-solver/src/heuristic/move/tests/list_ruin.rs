@@ -492,6 +492,7 @@ fn precedence_ruin_restores_original_when_recreate_has_no_safe_position() {
 
 mod cached_recreate;
 mod held_values;
+mod nearby_recreate;
 mod pinning;
 mod rollback;
 mod transfer;

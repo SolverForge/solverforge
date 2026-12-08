@@ -209,6 +209,7 @@ where
             .collect::<RuinSources>()
             .sorted_by_entity();
         self.emitter.emit_ruin_sources(
+            solution,
             sources,
             self.max_ruin_count,
             self.max_routes,

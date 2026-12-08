@@ -163,6 +163,7 @@ fn ruin_do_move_transfers_removed_values_without_cloning_them() {
         &access,
         &single_ruin_source(0, smallvec::smallvec![0, 1, 2]),
         false,
+        &crate::heuristic::r#move::list_kernel::RecreateDestinations::ALL,
         &mut score_director,
     );
     assert_eq!(undo.len(), 3);

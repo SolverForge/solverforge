@@ -321,6 +321,18 @@ Local search moves groups through `list_group_change_move_selector`
 `list_ruin_move_selector` takes the same two bounds for its joint recreate.
 These selectors, and ruin bounds, require a targeted list with element groups.
 
+### List ruin recreate
+
+Recreate puts each removed element back at its best insertion. On a list
+variable with a cross-position distance meter and no owner hook, precedence or
+element groups, it tries only the lists near the removed elements: the lists
+the ruin removed from and the non-empty lists nearest the first and last
+removed position of each of them, at most eight lists, plus the first empty
+list unless `skip_empty_destinations` is set. Every other list
+variable, and a meter that ranks no other list at a finite distance, keeps
+recreate on every list. A recreate that puts every element back where it was
+removed is not a candidate.
+
 ### Contiguous list ruin
 
 `list_ruin_move_selector` draws its removed elements at random from one list

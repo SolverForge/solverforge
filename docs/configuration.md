@@ -345,15 +345,6 @@ from moves that change the solution. `k_opt_move_selector` never emits a
 reconnection that reverses a segment of one element: it would reproduce the
 list it starts from or another reconnection the selector already emits.
 
-### Late Acceptance plateaus
-
-When a whole Late Acceptance window of consecutive steps has ended at one
-score, the history can admit nothing but that score and the search only walks
-equal-score solutions. The acceptor then refuses equal-score moves and accepts
-any move that keeps the hard and medium levels, so the next step takes the
-best of those candidates and leaves the plateau. The count restarts as soon
-as a step ends at another score.
-
 ### Contiguous list ruin
 
 `list_ruin_move_selector` draws its removed elements at random from one list

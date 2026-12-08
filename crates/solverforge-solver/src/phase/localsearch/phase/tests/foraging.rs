@@ -131,3 +131,53 @@ fn score_improvement_required_move_rejects_worse_before_acceptor() {
         Some(SoftScore::of(3))
     );
 }
+
+/// The first candidate writes the score the solution already has: it is not
+/// a candidate, so the one accepted slot goes to the move that changes the
+/// solution, even at an equal-or-better acceptor verdict for both.
+#[test]
+fn trial_that_leaves_the_solution_unchanged_is_not_doable() {
+    let director = ScoreFieldDirector::new();
+    let mut solver_scope = SolverScope::new(director);
+    solver_scope.start_solving();
+
+    let move_selector = UnchangedReportingSelector(vec![0, -2]);
+    let acceptor = AlwaysAcceptAcceptor;
+    let forager: AcceptedCountForager<_> = AcceptedCountForager::new(1, false);
+    let mut phase: LocalSearchPhase<_, UnchangedReportingMove, _, _, _> =
+        LocalSearchPhase::new(move_selector, acceptor, forager, Some(1));
+
+    phase.solve(&mut solver_scope);
+
+    assert_eq!(solver_scope.stats().moves_evaluated(), 2);
+    assert_eq!(solver_scope.stats().moves_applied(), 1);
+    assert_eq!(
+        solver_scope.working_solution().score,
+        Some(SoftScore::of(-2))
+    );
+}
+
+#[test]
+fn parallel_trial_that_leaves_the_solution_unchanged_is_not_doable() {
+    let mut director = ScoreFieldDirector::new();
+    let unchanged = UnchangedReportingMove(0);
+    let changed = UnchangedReportingMove(-2);
+
+    let outcome = crate::phase::localsearch::evaluation::run_trial(
+        &MoveCandidateRef::Borrowed(&unchanged),
+        &mut director,
+    );
+    assert!(matches!(
+        outcome,
+        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable
+    ));
+    let outcome = crate::phase::localsearch::evaluation::run_trial(
+        &MoveCandidateRef::Borrowed(&changed),
+        &mut director,
+    );
+    assert!(matches!(
+        outcome,
+        crate::phase::localsearch::evaluation::TrialOutcome::Scored(score) if score == SoftScore::of(-2)
+    ));
+    assert_eq!(director.working_solution().score, Some(SoftScore::of(0)));
+}

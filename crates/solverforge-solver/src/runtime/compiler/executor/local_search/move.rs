@@ -190,6 +190,29 @@ where
         }
     }
 
+    /// A leaf answers for itself; a sequential trail answers `false`.
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        match (self, undo) {
+            (
+                Self::Scalar(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Scalar(undo)),
+            ) => mov.left_solution_unchanged(undo),
+            (
+                Self::List(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(undo)),
+            ) => mov.left_solution_unchanged(undo),
+            (
+                Self::Grouped(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Grouped(undo)),
+            ) => mov.left_solution_unchanged(undo),
+            (
+                Self::Provider(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Provider(undo)),
+            ) => mov.left_solution_unchanged(undo),
+            _ => false,
+        }
+    }
+
     fn requires_hard_improvement(&self) -> bool {
         match self {
             Self::Scalar(mov) => mov.requires_hard_improvement(),

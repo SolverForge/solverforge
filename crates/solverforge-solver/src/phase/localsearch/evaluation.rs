@@ -61,11 +61,30 @@ where
 
     let score_state = step_scope.score_director().snapshot_score_state();
     let undo = mov.do_move(step_scope.score_director_mut());
-    let move_score = step_scope.score_director_mut().calculate_score();
+    let unchanged = mov.left_solution_unchanged(&undo);
+    let move_score = (!unchanged).then(|| step_scope.score_director_mut().calculate_score());
     mov.undo_move(step_scope.score_director_mut(), undo);
     step_scope
         .score_director_mut()
         .restore_score_state(score_state);
+    let Some(move_score) = move_score else {
+        let move_label = mov.telemetry_label();
+        record_evaluated_move(step_scope, selector_index, evaluation_started);
+        step_scope
+            .phase_scope_mut()
+            .record_move_kind_evaluated_unscored(move_label);
+        if let Some(selector_index) = selector_index {
+            step_scope
+                .phase_scope_mut()
+                .record_selector_move_not_doable(selector_index);
+        } else {
+            step_scope.phase_scope_mut().record_move_not_doable();
+        }
+        step_scope
+            .phase_scope_mut()
+            .record_move_kind_not_doable(move_label);
+        return CandidateEvaluation::NotDoable;
+    };
 
     step_scope.phase_scope_mut().record_score_calculation();
 
@@ -126,7 +145,8 @@ where
 }
 
 /// Runs the trial transaction on `director`: the pinned/doable check, then
-/// apply, score, undo and restore. Touches nothing but the director, so it
+/// apply, score, undo and restore. A trial that left the solution unchanged
+/// is not doable and is not scored. Touches nothing but the director, so it
 /// can run on an evaluator replica.
 #[inline]
 pub(crate) fn run_trial<S, D, M>(
@@ -144,10 +164,11 @@ where
 
     let score_state = director.snapshot_score_state();
     let undo = mov.do_move(director);
-    let move_score = director.calculate_score();
+    let unchanged = mov.left_solution_unchanged(&undo);
+    let move_score = (!unchanged).then(|| director.calculate_score());
     mov.undo_move(director, undo);
     director.restore_score_state(score_state);
-    TrialOutcome::Scored(move_score)
+    move_score.map_or(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }
 
 /// Records the statistics and improvement-gate decisions for one trial

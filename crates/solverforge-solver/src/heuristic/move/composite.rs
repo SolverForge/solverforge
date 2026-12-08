@@ -241,6 +241,10 @@ where
         self.first.requires_score_improvement() || self.second.requires_score_improvement()
     }
 
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        self.first.left_solution_unchanged(&undo.0) && self.second.left_solution_unchanged(&undo.1)
+    }
+
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {
         Cow::Borrowed(
             self.tabu_signature
@@ -355,6 +359,11 @@ where
     fn requires_score_improvement(&self) -> bool {
         self.first_move().requires_score_improvement()
             || self.second_move().requires_score_improvement()
+    }
+
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        self.first_move().left_solution_unchanged(&undo.0)
+            && self.second_move().left_solution_unchanged(&undo.1)
     }
 
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {

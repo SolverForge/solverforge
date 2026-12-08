@@ -405,3 +405,67 @@ impl MoveSelector<TestSolution, CancelOnDoableMove> for CancelOnDoableSelector {
         2
     }
 }
+
+/// Sets the score field like `ScoreFieldMove`, and reports a trial that
+/// wrote the value already held as leaving the solution unchanged.
+#[derive(Clone, Copy, Debug)]
+struct UnchangedReportingMove(i64);
+
+impl Move<TestSolution> for UnchangedReportingMove {
+    type Undo = <ScoreFieldMove as Move<TestSolution>>::Undo;
+
+    fn is_doable<D: Director<TestSolution>>(&self, score_director: &D) -> bool {
+        ScoreFieldMove(self.0).is_doable(score_director)
+    }
+
+    fn do_move<D: Director<TestSolution>>(&self, score_director: &mut D) -> Self::Undo {
+        ScoreFieldMove(self.0).do_move(score_director)
+    }
+
+    fn undo_move<D: Director<TestSolution>>(&self, score_director: &mut D, undo: Self::Undo) {
+        ScoreFieldMove(self.0).undo_move(score_director, undo);
+    }
+
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        *undo == Some(SoftScore::of(self.0))
+    }
+
+    fn descriptor_index(&self) -> usize {
+        0
+    }
+
+    fn entity_indices(&self) -> &[usize] {
+        &[0]
+    }
+
+    fn variable_name(&self) -> &str {
+        "score"
+    }
+
+    fn tabu_signature<D: Director<TestSolution>>(&self,
+        score_director: &D,
+    ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
+        Cow::Owned(ScoreFieldMove(self.0).tabu_signature(score_director).into_owned())
+    }
+}
+
+#[derive(Debug)]
+struct UnchangedReportingSelector(Vec<i64>);
+
+impl MoveSelector<TestSolution, UnchangedReportingMove> for UnchangedReportingSelector {
+    type Cursor<'a>
+        = ArenaMoveCursor<TestSolution, UnchangedReportingMove>
+    where
+        Self: 'a;
+
+    fn open_cursor<'a, D: Director<TestSolution>>(
+        &'a self,
+        _score_director: &D,
+    ) -> Self::Cursor<'a> {
+        ArenaMoveCursor::from_moves(self.0.iter().copied().map(UnchangedReportingMove))
+    }
+
+    fn size<D: Director<TestSolution>>(&self, _score_director: &D) -> usize {
+        self.0.len()
+    }
+}

@@ -46,6 +46,10 @@ where
         (**self).requires_score_improvement()
     }
 
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        (**self).left_solution_unchanged(undo)
+    }
+
     fn tabu_signature<D: Director<S>>(
         &self,
         score_director: &D,
@@ -210,6 +214,19 @@ where
         match self {
             Self::Borrowed(mov) => mov.requires_score_improvement(),
             Self::Sequential(mov) => mov.requires_score_improvement(),
+        }
+    }
+
+    fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
+        match (self, undo) {
+            (Self::Borrowed(mov), MoveCandidateUndo::Borrowed(undo)) => {
+                mov.left_solution_unchanged(undo)
+            }
+            (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
+                mov.first().left_solution_unchanged(first)
+                    && mov.second().left_solution_unchanged(second)
+            }
+            _ => panic!("move candidate undo shape must match candidate shape"),
         }
     }
 

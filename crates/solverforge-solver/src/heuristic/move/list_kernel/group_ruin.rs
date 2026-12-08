@@ -16,7 +16,9 @@ use crate::list_groups::{search_joint_placement, JointBounds, JointSearch};
 use crate::list_placement::OwnerRestriction;
 use crate::stats::CandidateTraceIdentity;
 
-use super::ruin::{final_positions_after_ordered_insertions, restore_values};
+use super::ruin::{
+    final_positions_after_ordered_insertions, placements_restore_sources, restore_values,
+};
 use super::{ListMoveAccess, ListRuinAccess, RuinUndo};
 
 /// The elements one group ruin removes, grouped into recreate units.
@@ -397,6 +399,18 @@ fn take_back_placements<S, A, D>(
             }
         }
     }
+}
+
+/// Whether a group ruin that returned `placements` put every removed member
+/// back at its source entity and original position. An empty record means
+/// recreate found no placement and restored every member itself.
+pub(crate) fn group_ruin_left_solution_unchanged(
+    plan: &GroupRuinPlan,
+    placements: &RuinUndo,
+) -> bool {
+    placements_restore_sources(placements, |removed_index| {
+        plan.removed.get(removed_index).copied()
+    })
 }
 
 pub(crate) fn group_ruin_undo_move<S, A, D>(

@@ -170,6 +170,32 @@ where
     )
 }
 
+/// Whether a ruin-and-recreate application that returned `placements` put
+/// every removed element back at its source entity and original position,
+/// leaving the lists exactly as it found them. An empty record means recreate
+/// found no placement and restored every element itself.
+pub(crate) fn ruin_left_solution_unchanged(sources: &RuinSources, placements: &RuinUndo) -> bool {
+    placements_restore_sources(placements, |removed_index| {
+        removed_source_entry(sources, removed_index)
+    })
+}
+
+/// Whether every placement, `(entity, insert position, removed index)` in
+/// insertion order, ends at the `(entity, position)` its element was removed
+/// from, which `source` returns by removed index.
+pub(super) fn placements_restore_sources(
+    placements: &RuinUndo,
+    source: impl Fn(usize) -> Option<(usize, usize)>,
+) -> bool {
+    let final_positions = final_positions_after_ordered_insertions(placements);
+    placements
+        .iter()
+        .zip(final_positions)
+        .all(|(&(entity, _, removed_index), position)| {
+            source(removed_index) == Some((entity, position))
+        })
+}
+
 pub(crate) fn ruin_undo_move<S, A, D>(
     access: &A,
     sources: &RuinSources,

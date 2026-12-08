@@ -38,7 +38,8 @@ pub(crate) use group::{
 };
 pub(crate) use group_ruin::{
     group_ruin_candidate_trace_identity, group_ruin_do_move, group_ruin_is_doable,
-    group_ruin_tabu_signature, group_ruin_undo_move, GroupRuinPlan,
+    group_ruin_left_solution_unchanged, group_ruin_tabu_signature, group_ruin_undo_move,
+    GroupRuinPlan,
 };
 pub(crate) use k_opt::{
     k_opt_do_move, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move, KOptUndo,
@@ -65,8 +66,9 @@ pub(crate) use ruin::final_positions_after_insertions;
 #[cfg(test)]
 pub(crate) use ruin::ruin_count;
 pub(crate) use ruin::{
-    merged_ruin_sources, ruin_do_move, ruin_entity_indices, ruin_is_doable, ruin_tabu_signature,
-    ruin_undo_move, single_ruin_source, RuinUndo,
+    merged_ruin_sources, ruin_do_move, ruin_entity_indices, ruin_is_doable,
+    ruin_left_solution_unchanged, ruin_tabu_signature, ruin_undo_move, single_ruin_source,
+    RuinUndo,
 };
 pub(crate) use ruin_access::ListRuinAccess;
 #[cfg(test)]

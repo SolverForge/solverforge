@@ -89,6 +89,15 @@ pub trait Move<S: PlanningSolution>: Send + Sync + Debug {
         false
     }
 
+    /// Whether the application that returned `undo` left the working
+    /// solution exactly as it found it. Local search treats such a trial as
+    /// not doable: it is not a candidate, whatever its score. Only moves whose
+    /// outcome is decided while they are applied, such as ruin-and-recreate,
+    /// can answer `true`; every other move keeps the default `false`.
+    fn left_solution_unchanged(&self, _undo: &Self::Undo) -> bool {
+        false
+    }
+
     /// This move's tabu signature. Moves that own a prebuilt signature
     /// (static compositions) lend it as `Cow::Borrowed`; moves that derive one
     /// from the working solution return `Cow::Owned`. Wrappers forward this

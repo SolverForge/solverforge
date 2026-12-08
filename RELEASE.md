@@ -98,6 +98,11 @@ deliberately, in its own commit, after the workspace passes on the new version.
    candidate counts, and any `scripts/bench/*-fixup.patch` files are applied
    to the baseline tree before harness compilation (they repair benches that
    an API cleanup broke before the regular build started compiling them).
+   When the candidate intentionally changes the moves a case generates, name
+   that case in `SEMANTIC_WAIVED_CASES`: its count and order mismatch is
+   recorded in `report.json` under `semantic_waiver` with both sides'
+   candidate counts and does not fail the run, while every metric of the case
+   is still graded.
    The gate requires exact equality for the deterministic allocation counters
    and grades noisy wall-time and hardware-counter medians against the
    documented `BENCH_TOLERANCE_PERCENT` median regression budget (5% by

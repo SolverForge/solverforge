@@ -92,7 +92,9 @@ How it measures:
    fingerprints for both binaries.
 2. It alternates paired trials.
 3. It verifies full-enumeration candidate count and order separately from
-   first-fit work.
+   first-fit work. A case named in `SEMANTIC_WAIVED_CASES`, because the
+   candidate changes its moves on purpose, records the mismatch with both
+   candidate counts instead of failing.
 4. It requires exact equality for the deterministic allocation counters.
 5. It grades wall-time and hardware instruction medians against the
    `BENCH_TOLERANCE_PERCENT` median regression budget (5% by default).

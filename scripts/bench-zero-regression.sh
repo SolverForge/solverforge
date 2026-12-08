@@ -487,6 +487,7 @@ done
 python3 - "$RESULTS" "$PERF_AVAILABLE" "$BENCH_TOLERANCE_PERCENT" "$BENCH_OWN_SOURCES" "$SIM_LAYOUTS" "$FIRST_FIT_SIM_LAYOUTS" "${CASES[@]}" <<'PY' 
 import hashlib
 import json
+import os
 import math
 import pathlib
 import random
@@ -598,7 +599,11 @@ def text_sha256(binary):
 
 
 failed = False
-report = {"cases": {}, "passed": True}
+# SEMANTIC_WAIVED_CASES names cases whose generated moves a candidate changes
+# on purpose. Their semantic mismatch is recorded with both candidate counts
+# and does not fail the run; every metric is still graded.
+semantic_waived = set(os.environ.get("SEMANTIC_WAIVED_CASES", "").split())
+report = {"cases": {}, "passed": True, "semantic_waived_cases": sorted(semantic_waived)}
 for case_index, case in enumerate(cases):
     baseline = load_json("baseline", case)
     candidate = load_json("candidate", case)
@@ -662,7 +667,8 @@ for case_index, case in enumerate(cases):
             "order_hash": sorted(candidate_order)[0],
             "identity_hash": sorted(candidate_identity)[0],
         }
-    failed |= not semantic_match
+    waived = case in semantic_waived and not semantic_match
+    failed |= not semantic_match and not waived
 
     case_report = {
         "semantic_match": semantic_match,
@@ -672,6 +678,11 @@ for case_index, case in enumerate(cases):
         },
         "metrics": {},
     }
+    if waived:
+        case_report["semantic_waiver"] = {
+            side: sorted({sample["candidate_count"] for sample in samples})
+            for side, samples in (("baseline", baseline), ("candidate", candidate))
+        }
 
     if perf_available:
         for trial in range(len(baseline)):

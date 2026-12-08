@@ -74,10 +74,11 @@ impl<S, V> RuntimeListMoveAccess<S, V> {
     {
         match slot {
             RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
+                let hooks = slot.generated.expect("generated slot reads its hooks");
                 Self::Generated(GeneratedListMoveAccess {
                     descriptor: slot.descriptor_index,
                     name: slot.variable_name,
-                    hooks: slot.generated.expect("generated slot carries its hooks"),
+                    hooks: hooks(slot),
                     element_count: slot.element_count,
                     list_field: slot.list_field,
                 })

@@ -110,3 +110,26 @@ fn typed_explicit_metadata_remains_available_to_required_families() {
         Ok(1)
     );
 }
+
+#[test]
+fn generated_hooks_read_the_slot_metadata_at_binding_time() {
+    let unbound = typed_list_slot(None, None, None).with_generated_list_access();
+    let plan = Plan {
+        score: None,
+        elements: vec![2, 3],
+        routes: vec![vec![], vec![]],
+    };
+    let hooks = unbound.generated.expect("generated slot")(&unbound);
+    assert!(hooks.owner.is_none());
+    assert!(hooks.successors.is_none());
+    assert_eq!((hooks.index_to_element)(&plan, 1), 3);
+
+    let bound = unbound
+        .with_element_owner_fn(Some(explicit_owner))
+        .with_precedence_hooks(Some(precedence_duration), Some(precedence_successors));
+    let hooks = bound.generated.expect("generated slot")(&bound);
+    assert_eq!(hooks.owner.expect("owner hook")(&plan, &2), Some(1));
+    let mut successors = Vec::new();
+    hooks.successors.expect("successor hook")(&plan, 2, &mut successors);
+    assert_eq!(successors, vec![3]);
+}

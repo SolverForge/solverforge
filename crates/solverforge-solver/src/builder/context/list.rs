@@ -108,7 +108,9 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     /// other, so they share one field read through `element_relation`.
     element_relation_fn: Option<fn(&S, V, &mut Vec<V>)>,
     element_relation: ElementRelation,
-    pub(crate) generated: Option<GeneratedListHooks<S>>,
+    /// Set only on macro-generated `usize` slots: reads the slot's own hooks
+    /// as `usize` hooks for direct field access, so they are not stored twice.
+    pub(crate) generated: Option<fn(&Self) -> GeneratedListHooks<S>>,
     _phantom: PhantomData<(fn() -> S, fn() -> V)>,
 }
 
@@ -130,10 +132,10 @@ impl<S, DM, IDM> ListVariableSlot<S, usize, DM, IDM> {
     /// Binds the macro-generated list field to direct solution access.
     #[doc(hidden)]
     pub fn with_generated_list_access(mut self) -> Self {
-        self.generated = Some(GeneratedListHooks {
-            index_to_element: self.index_to_element,
-            owner: self.element_owner_fn,
-            successors: self.precedence_successors_fn(),
+        self.generated = Some(|slot| GeneratedListHooks {
+            index_to_element: slot.index_to_element,
+            owner: slot.element_owner_fn,
+            successors: slot.precedence_successors_fn(),
         });
         self
     }

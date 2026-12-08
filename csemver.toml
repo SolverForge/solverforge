@@ -22,6 +22,8 @@ compareUrlFormat = "https://github.com/SolverForge/solverforge/compare/{{previou
 # get their own sections, and the remaining types keep the default hidden
 # state. This must stay above the first table header, or TOML scopes it into
 # that table.
+suppressRevertPairs = true
+
 types = [
   { type = "feat", section = "Features" },
   { type = "fix", section = "Bug Fixes" },

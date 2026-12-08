@@ -26,6 +26,12 @@ use crate::heuristic::r#move::MoveTabuSignature;
 /// least as good as the best could ever be accepted and the search would
 /// degrade into hill climbing.
 ///
+/// Once a whole window of consecutive steps has ended at one score, the
+/// history holds nothing but that score and the search can only walk
+/// equal-score solutions. The acceptor then refuses equal moves and accepts
+/// any move that keeps the hard and medium levels, so the next step takes the
+/// best of them and leaves the plateau; the count restarts when a step ends at
+/// another score.
 pub(crate) struct LateAcceptanceAcceptor<S: PlanningSolution> {
     // Size of the late acceptance list.
     late_acceptance_size: usize,
@@ -36,6 +42,8 @@ pub(crate) struct LateAcceptanceAcceptor<S: PlanningSolution> {
     // Best score seen so far in this phase; the buffer is re-anchored to it
     // when one of its dominating levels changes.
     best_score: Option<S::Score>,
+    // Consecutive steps that ended at the score of the step before them.
+    flat_steps: usize,
 }
 
 impl<S: PlanningSolution> Debug for LateAcceptanceAcceptor<S> {
@@ -54,6 +62,7 @@ impl<S: PlanningSolution> Clone for LateAcceptanceAcceptor<S> {
             score_history: self.score_history.clone(),
             current_index: self.current_index,
             best_score: self.best_score,
+            flat_steps: self.flat_steps,
         }
     }
 }
@@ -77,6 +86,7 @@ impl<S: PlanningSolution> LateAcceptanceAcceptor<S> {
             score_history: vec![None; late_acceptance_size],
             current_index: 0,
             best_score: None,
+            flat_steps: 0,
         }
     }
 }
@@ -95,6 +105,10 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
         _move_signature: Option<&MoveTabuSignature>,
     ) -> bool {
         // Always accept improving or equal moves
+        if self.flat_steps >= self.late_acceptance_size {
+            return move_score != last_step_score
+                && !dominating_levels_worse(last_step_score, move_score);
+        }
         if move_score >= last_step_score {
             return true;
         }
@@ -113,6 +127,7 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
         self.score_history.fill(Some(*initial_score));
         self.current_index = 0;
         self.best_score = Some(*initial_score);
+        self.flat_steps = 0;
     }
 
     fn step_ended(
@@ -120,6 +135,13 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
         step_score: &S::Score,
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
+        let previous =
+            (self.current_index + self.late_acceptance_size - 1) % self.late_acceptance_size;
+        if self.score_history[previous] == Some(*step_score) {
+            self.flat_steps += 1;
+        } else {
+            self.flat_steps = 0;
+        }
         // Record the step score in the history
         self.score_history[self.current_index] = Some(*step_score);
         self.current_index = (self.current_index + 1) % self.late_acceptance_size;
@@ -147,4 +169,18 @@ fn dominating_level_changed<Sc: Score>(previous: &Sc, next: &Sc) -> bool {
         Sc::level_label(level) != ScoreLevel::Soft
             && previous.level_number(level) != next.level_number(level)
     })
+}
+
+/// Whether `next` is worse than `previous` on its hard and medium levels.
+fn dominating_levels_worse<Sc: Score>(previous: &Sc, next: &Sc) -> bool {
+    for level in 0..Sc::levels_count() {
+        if Sc::level_label(level) == ScoreLevel::Soft {
+            continue;
+        }
+        let (before, after) = (previous.level_number(level), next.level_number(level));
+        if after != before {
+            return after < before;
+        }
+    }
+    false
 }

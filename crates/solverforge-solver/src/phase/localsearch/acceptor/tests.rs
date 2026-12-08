@@ -195,6 +195,28 @@ fn late_acceptance_keeps_history_after_bendable_soft_improvement() {
     ));
 }
 
+/// After a whole window of steps at one score, an equal move is refused and
+/// the least worse soft move is taken instead, never a hard-worse one.
+#[test]
+fn late_acceptance_leaves_a_flat_window_by_a_worse_soft_move() {
+    let mut acceptor = LateAcceptanceAcceptor::<HardSoftSolution>::new(3);
+    let flat = HardSoftScore::of(0, -10);
+    acceptor.phase_started(&flat);
+    for _ in 0..2 {
+        acceptor.step_ended(&flat, None);
+        assert!(acceptor.is_accepted(&flat, &flat, None));
+    }
+    acceptor.step_ended(&flat, None);
+
+    assert!(!acceptor.is_accepted(&flat, &flat, None));
+    assert!(acceptor.is_accepted(&flat, &HardSoftScore::of(0, -12), None));
+    assert!(acceptor.is_accepted(&flat, &HardSoftScore::of(0, -9), None));
+    assert!(!acceptor.is_accepted(&flat, &HardSoftScore::of(-1, 0), None));
+
+    acceptor.step_ended(&HardSoftScore::of(0, -12), None);
+    assert!(acceptor.is_accepted(&HardSoftScore::of(0, -12), &HardSoftScore::of(0, -12), None));
+}
+
 #[test]
 fn late_acceptance_re_anchors_when_a_bendable_hard_level_changes() {
     let mut acceptor = LateAcceptanceAcceptor::<BendableSolution>::new(5);

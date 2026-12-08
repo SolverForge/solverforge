@@ -107,8 +107,10 @@ fn selector_generates_moves() {
 
     let moves: Vec<_> = selector.iter_moves(&director).collect();
 
-    // 35 cut combinations × 7 patterns = 245 moves
-    assert_eq!(moves.len(), 245);
+    // 35 cut combinations x 7 patterns = 245 reconnections, less the 110
+    // that reverse a one-element segment: those leave the tour unchanged or
+    // repeat a reconnection without that reversal.
+    assert_eq!(moves.len(), 135);
 
     // All moves should be doable
     for m in &moves {

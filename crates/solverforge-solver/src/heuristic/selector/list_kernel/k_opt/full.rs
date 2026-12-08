@@ -120,10 +120,11 @@ where
                 .cached_cuts
                 .as_ref()
                 .expect("the selected cut combination was cached above");
-            return Some(
-                self.emitter
-                    .emit_k_opt(cuts, &self.patterns[pattern_offset]),
-            );
+            let pattern = &self.patterns[pattern_offset];
+            if pattern.reverses_short_segment(cuts) {
+                continue;
+            }
+            return Some(self.emitter.emit_k_opt(cuts, pattern));
         }
     }
 }

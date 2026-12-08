@@ -108,8 +108,10 @@ fn selector_generates_moves() {
 
     let moves: Vec<_> = selector.iter_moves(&director).collect();
 
-    // 35 cut combinations × 7 patterns = 245 moves
-    assert_eq!(moves.len(), 245);
+    // 35 cut combinations x 7 patterns = 245 reconnections, less the 110
+    // that reverse a one-element segment: those leave the tour unchanged or
+    // repeat a reconnection without that reversal.
+    assert_eq!(moves.len(), 135);
 
     // All moves should be doable
     for m in &moves {
@@ -141,4 +143,32 @@ fn selector_size_matches_iteration() {
     let actual_count = selector.iter_moves(&director).count();
 
     assert_eq!(size, actual_count);
+}
+
+/// Every emitted reconnection changes the tour: no reconnection reverses a
+/// one-element segment, so none reproduces the tour it starts from.
+#[test]
+fn emitted_moves_change_the_tour() {
+    let original = vec![1, 2, 3, 4, 5, 6, 7, 8];
+    let mut director = create_director(vec![Tour {
+        cities: original.clone(),
+    }]);
+    let selector = KOptMoveSelector::<TspSolution, i32, _>::new(
+        FromSolutionEntitySelector::new(0),
+        KOptConfig::new(3),
+        list_len,
+        list_get,
+        sublist_remove,
+        sublist_insert,
+        "cities",
+        0,
+    );
+    let moves: Vec<_> = selector.iter_moves(&director).collect();
+    for m in &moves {
+        let undo = m.do_move(&mut director);
+        let tour = director.working_solution().tours[0].cities.clone();
+        m.undo_move(&mut director, undo);
+        assert_ne!(tour, original, "{m:?} left the tour unchanged");
+    }
+    assert_eq!(director.working_solution().tours[0].cities, original);
 }

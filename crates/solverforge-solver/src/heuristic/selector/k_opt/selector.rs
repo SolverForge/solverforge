@@ -17,7 +17,7 @@ use super::super::move_selector::{
     CandidateId, MoveCandidateRef, MoveCursor, MoveSelector, MoveStreamContext,
 };
 use super::config::KOptConfig;
-use super::iterators::count_cut_combinations;
+use super::iterators::{count_cut_combinations, cut_combination_at};
 
 /// Static K-opt selector.  It preserves its public move/cursor types while
 /// common cut and reconnection enumeration is owned by the shared list kernel.
@@ -178,10 +178,19 @@ where
         self.entity_selector
             .iter(score_director)
             .map(|reference| {
-                let len =
-                    (self.list_len)(score_director.working_solution(), reference.entity_index);
-                count_cut_combinations(self.config.k, len, self.config.min_segment_len)
-                    * self.owned_patterns.len()
+                let entity = reference.entity_index;
+                let len = (self.list_len)(score_director.working_solution(), entity);
+                let (k, min_segment_len) = (self.config.k, self.config.min_segment_len);
+                (0..count_cut_combinations(k, len, min_segment_len))
+                    .map(|rank| {
+                        let cuts = cut_combination_at(k, len, min_segment_len, entity, rank)
+                            .expect("every cut rank below the count maps to a combination");
+                        self.owned_patterns
+                            .iter()
+                            .filter(|pattern| !pattern.reverses_short_segment(&cuts))
+                            .count()
+                    })
+                    .sum::<usize>()
             })
             .sum()
     }

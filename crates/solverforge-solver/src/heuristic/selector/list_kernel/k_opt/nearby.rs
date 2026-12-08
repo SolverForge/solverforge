@@ -119,6 +119,9 @@ where
                         salt,
                     )];
                     self.pattern_offset += 1;
+                    if pattern.reverses_short_segment(cuts) {
+                        continue;
+                    }
                     return Some(self.store.push(self.emitter.emit_k_opt(cuts, pattern)));
                 }
                 self.pending_cuts = None;

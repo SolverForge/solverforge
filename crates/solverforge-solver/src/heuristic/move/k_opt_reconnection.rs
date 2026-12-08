@@ -184,6 +184,18 @@ impl KOptReconnection {
         inverse
     }
 
+    /// Whether this reconnection, applied at the ascending `cuts`, reverses a
+    /// middle segment of fewer than two elements. Reversing such a segment
+    /// changes nothing, so the reconnection yields the list unchanged or the
+    /// same list as the reconnection without that reversal, which every
+    /// reconnection set also holds.
+    pub(crate) fn reverses_short_segment(&self, cuts: &[super::CutPoint]) -> bool {
+        (1..self.k()).any(|segment| {
+            self.should_reverse(segment)
+                && cuts[segment].position() - cuts[segment - 1].position() < 2
+        })
+    }
+
     // Returns true if this is the identity reconnection (no change).
     const fn is_identity(&self) -> bool {
         if self.reverse_mask != 0 {

@@ -1,9 +1,12 @@
 //! SequentialCompositeMove - applies two owned moves in sequence.
 //!
-//! The composite owns both child moves in one two-slot heap allocation, the
-//! same single allocation the composite always made. The indirection is
-//! required: the runtime's move union contains this composite of itself, so the
-//! children cannot be stored inline.
+//! The composite owns both child moves, its affected entities and its tabu
+//! signature in one heap allocation, the single allocation the composite
+//! always made. The indirection is required: the runtime's move union contains
+//! this composite of itself, so the children cannot be stored inline. Keeping
+//! the pair's metadata in the same allocation keeps the composite no larger
+//! than a pointer and two scalars, so the union it sits in is sized by its
+//! largest leaf move.
 
 use std::borrow::Cow;
 use std::fmt::Debug;
@@ -25,12 +28,16 @@ pub(crate) use preview::SequentialPreviewDirector;
 /// This keeps cartesian selector output valid even after the selector is
 /// reused or dropped.
 pub(crate) struct SequentialCompositeMove<S, M> {
-    moves: Box<[M; 2]>,
+    parts: Box<SequentialParts<M>>,
     descriptor_index: usize,
-    entity_indices: SmallVec<[usize; 8]>,
-    tabu_signature: Option<MoveTabuSignature>,
     require_hard_improvement: bool,
     _phantom: PhantomData<fn() -> S>,
+}
+
+struct SequentialParts<M> {
+    moves: [M; 2],
+    entity_indices: SmallVec<[usize; 8]>,
+    tabu_signature: Option<MoveTabuSignature>,
 }
 
 impl<S, M> SequentialCompositeMove<S, M>
@@ -46,10 +53,12 @@ where
         tabu_signature: impl Into<Option<MoveTabuSignature>>,
     ) -> Self {
         Self {
-            moves: Box::new([first, second]),
+            parts: Box::new(SequentialParts {
+                moves: [first, second],
+                entity_indices,
+                tabu_signature: tabu_signature.into(),
+            }),
             descriptor_index,
-            entity_indices,
-            tabu_signature: tabu_signature.into(),
             require_hard_improvement: false,
             _phantom: PhantomData,
         }
@@ -61,19 +70,19 @@ where
     }
 
     pub(crate) fn into_moves(self) -> [M; 2] {
-        *self.moves
+        self.parts.moves
     }
 
     pub(crate) fn children(&self) -> &[M; 2] {
-        &self.moves
+        &self.parts.moves
     }
 
     fn first_move(&self) -> &M {
-        &self.moves[0]
+        &self.parts.moves[0]
     }
 
     fn second_move(&self) -> &M {
-        &self.moves[1]
+        &self.parts.moves[1]
     }
 }
 
@@ -264,7 +273,7 @@ where
         f.debug_struct("SequentialCompositeMove")
             .field("descriptor_index", &self.descriptor_index)
             .field("variable_name", &self.variable_name())
-            .field("entity_indices", &self.entity_indices)
+            .field("entity_indices", &self.parts.entity_indices)
             .finish()
     }
 }
@@ -320,7 +329,7 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        &self.entity_indices
+        &self.parts.entity_indices
     }
 
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
@@ -350,7 +359,8 @@ where
 
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {
         Cow::Borrowed(
-            self.tabu_signature
+            self.parts
+                .tabu_signature
                 .as_ref()
                 .expect("cursor was opened without tabu metadata"),
         )

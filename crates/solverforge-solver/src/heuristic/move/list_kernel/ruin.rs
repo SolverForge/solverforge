@@ -355,7 +355,10 @@ pub(super) fn restore_values<S, A, D>(
     }
 }
 
-fn removed_source_entry(sources: &RuinSources, target_index: usize) -> Option<(usize, usize)> {
+pub(super) fn removed_source_entry(
+    sources: &RuinSources,
+    target_index: usize,
+) -> Option<(usize, usize)> {
     let mut offset = 0usize;
     for (entity, indices) in sources {
         if target_index < offset + indices.len() {

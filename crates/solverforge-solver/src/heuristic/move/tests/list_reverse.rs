@@ -208,3 +208,36 @@ fn list_reverse_tabu_identity_is_direction_stable() {
     assert_eq!(forward_signature.move_id(), forward_signature.undo_id());
     assert_eq!(forward_signature.move_id(), reverse_signature.move_id());
 }
+
+#[test]
+fn only_a_whole_list_reversal_reports_the_list_reversed() {
+    let mut director = create_director(vec![Tour {
+        cities: vec![1, 2, 3, 4],
+    }]);
+    let whole = ListReverseMove::<TspSolution, i32>::new(
+        0,
+        0,
+        4,
+        list_len,
+        list_get,
+        list_reverse,
+        "cities",
+        0,
+    );
+    let inner = ListReverseMove::<TspSolution, i32>::new(
+        0,
+        1,
+        4,
+        list_len,
+        list_get,
+        list_reverse,
+        "cities",
+        0,
+    );
+
+    whole.do_move(&mut director);
+    assert!(whole.left_lists_reversed(&(), &director));
+    whole.undo_move(&mut director, ());
+    inner.do_move(&mut director);
+    assert!(!inner.left_lists_reversed(&(), &director));
+}

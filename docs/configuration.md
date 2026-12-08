@@ -331,7 +331,19 @@ removed position of each of them, at most eight lists, plus the first empty
 list unless `skip_empty_destinations` is set. Every other list
 variable, and a meter that ranks no other list at a finite distance, keeps
 recreate on every list. A recreate that puts every element back where it was
-removed is not a candidate.
+removed is not a candidate, and neither is one that only rebuilds whole lists
+back to front while leaving the score as it was.
+
+### Reversal-only trials
+
+Local search skips a trial that did nothing but reverse whole lists when the
+score did not change: a `list_reverse_move_selector` reversal of a whole list,
+or a list ruin whose recreate rebuilt each list it touched in reverse order.
+When the score does not see a list's direction, such a step reaches no
+solution the score can tell apart, and on a score plateau it would win steps
+from moves that change the solution. `k_opt_move_selector` never emits a
+reconnection that reverses a segment of one element: it would reproduce the
+list it starts from or another reconnection the selector already emits.
 
 ### Contiguous list ruin
 

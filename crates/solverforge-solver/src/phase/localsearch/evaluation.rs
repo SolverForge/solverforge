@@ -61,8 +61,7 @@ where
 
     let score_state = step_scope.score_director().snapshot_score_state();
     let undo = mov.do_move(step_scope.score_director_mut());
-    let unchanged = mov.left_solution_unchanged(&undo);
-    let move_score = (!unchanged).then(|| step_scope.score_director_mut().calculate_score());
+    let move_score = trial_score(mov, &undo, step_scope.score_director_mut(), reference_score);
     mov.undo_move(step_scope.score_director_mut(), undo);
     step_scope
         .score_director_mut()
@@ -162,13 +161,35 @@ where
         return TrialOutcome::NotDoable;
     }
 
+    let reference_score = director.calculate_score();
     let score_state = director.snapshot_score_state();
     let undo = mov.do_move(director);
-    let unchanged = mov.left_solution_unchanged(&undo);
-    let move_score = (!unchanged).then(|| director.calculate_score());
+    let move_score = trial_score(mov, &undo, director, reference_score);
     mov.undo_move(director, undo);
     director.restore_score_state(score_state);
     move_score.map_or(TrialOutcome::NotDoable, TrialOutcome::Scored)
+}
+
+/// The score of an applied trial, or `None` when the trial is not a
+/// candidate: it left the solution unchanged, or it only reversed whole
+/// lists and left the score at `reference_score`, the score before the move.
+#[inline]
+fn trial_score<S, D, M>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    undo: &<MoveCandidateRef<'_, S, M> as Move<S>>::Undo,
+    director: &mut D,
+    reference_score: S::Score,
+) -> Option<S::Score>
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    M: Move<S>,
+{
+    if mov.left_solution_unchanged(undo) {
+        return None;
+    }
+    let score = director.calculate_score();
+    (score != reference_score || !mov.left_lists_reversed(undo, director)).then_some(score)
 }
 
 /// Records the statistics and improvement-gate decisions for one trial

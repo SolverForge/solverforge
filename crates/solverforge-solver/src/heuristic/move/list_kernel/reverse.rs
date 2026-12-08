@@ -33,6 +33,22 @@ where
         && coordinates.end <= access.list_len(score_director.working_solution(), coordinates.entity)
 }
 
+/// Whether the reversal at `coordinates` reversed its whole list, read from
+/// the list after the move.
+pub(crate) fn reverse_left_list_reversed<S, A, D>(
+    access: &A,
+    coordinates: ReverseCoordinates,
+    score_director: &D,
+) -> bool
+where
+    S: PlanningSolution,
+    A: ListReverseAccess<S>,
+    D: Director<S>,
+{
+    coordinates.start == 0
+        && coordinates.end == access.list_len(score_director.working_solution(), coordinates.entity)
+}
+
 pub(crate) fn reverse_do_move<S, A, D>(
     access: &A,
     coordinates: ReverseCoordinates,

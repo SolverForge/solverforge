@@ -494,6 +494,7 @@ mod cached_recreate;
 mod held_values;
 mod nearby_recreate;
 mod pinning;
+mod reversed;
 mod rollback;
 mod transfer;
 mod unchanged;

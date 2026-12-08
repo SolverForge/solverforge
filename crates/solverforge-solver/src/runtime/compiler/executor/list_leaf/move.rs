@@ -10,11 +10,10 @@ use solverforge_scoring::Director;
 use crate::heuristic::r#move::list_kernel::{
     change_do_move, change_is_doable, change_undo_move, group_change_do_move,
     group_change_is_doable, group_change_undo_move, group_ruin_do_move, group_ruin_is_doable,
-    group_ruin_left_solution_unchanged, group_ruin_undo_move, group_swap_do_move,
-    group_swap_is_doable, group_swap_undo_move, k_opt_do_move, k_opt_is_doable, k_opt_undo_move,
-    multi_swap_do_move, multi_swap_is_doable, multi_swap_undo_move, permute_do_move,
-    permute_is_doable, reverse_do_move, reverse_is_doable, ruin_do_move, ruin_is_doable,
-    ruin_left_solution_unchanged, ruin_undo_move, sublist_change_do_move, sublist_change_is_doable,
+    group_ruin_undo_move, group_swap_do_move, group_swap_is_doable, group_swap_undo_move,
+    k_opt_do_move, k_opt_is_doable, k_opt_undo_move, multi_swap_do_move, multi_swap_is_doable,
+    multi_swap_undo_move, permute_do_move, permute_is_doable, reverse_do_move, reverse_is_doable,
+    ruin_do_move, ruin_is_doable, ruin_undo_move, sublist_change_do_move, sublist_change_is_doable,
     sublist_change_undo_move, sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move,
     swap_do_move, swap_is_doable,
 };
@@ -25,6 +24,7 @@ use crate::stats::CandidateTraceIdentity;
 use super::move_access::RuntimeListMoveAccess;
 use super::recipe::{recipe_access, recipe_entity_indices, recipe_family, RuntimeListMoveUndo};
 use super::recipe_identity::{recipe_candidate_trace_identity, recipe_tabu_signature};
+use super::recipe_outcome::{recipe_left_lists_reversed, recipe_left_solution_unchanged};
 use super::spec::RuntimeListRecipe;
 
 // Select the access type once so a mutation transfers native values by ownership.
@@ -437,15 +437,11 @@ where
     }
 
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
-        match (&self.recipe, undo) {
-            (RuntimeListRecipe::Ruin { sources, .. }, RuntimeListMoveUndo::Ruin(placements)) => {
-                ruin_left_solution_unchanged(sources, placements)
-            }
-            (RuntimeListRecipe::GroupRuin { plan, .. }, RuntimeListMoveUndo::Ruin(placements)) => {
-                group_ruin_left_solution_unchanged(plan, placements)
-            }
-            _ => false,
-        }
+        recipe_left_solution_unchanged(&self.recipe, undo)
+    }
+
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        recipe_left_lists_reversed(&self.recipe, undo, score_director)
     }
 
     fn requires_score_improvement(&self) -> bool {

@@ -9,6 +9,7 @@ mod change;
 mod group;
 mod group_ruin;
 mod k_opt;
+mod mirror;
 mod multi_swap;
 mod permute;
 mod range_access;
@@ -45,6 +46,7 @@ pub(crate) use group_ruin::{
 pub(crate) use k_opt::{
     k_opt_do_move, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move, KOptUndo,
 };
+pub(crate) use mirror::{group_ruin_left_lists_reversed, ruin_left_lists_reversed};
 pub(crate) use multi_swap::{
     multi_swap_do_move, multi_swap_entity_indices, multi_swap_is_doable, multi_swap_tabu_signature,
     multi_swap_undo_move, MultiSwapCoordinates,
@@ -60,8 +62,8 @@ pub(crate) use range_static::StaticListReverseAccess;
 pub(crate) use range_static::StaticListWindowAccess;
 pub(crate) use recreate_destinations::{RecreateDestinations, RECREATE_NEARBY_OWNERS};
 pub(crate) use reverse::{
-    reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable, reverse_tabu_signature,
-    ReverseCoordinates,
+    reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable,
+    reverse_left_list_reversed, reverse_tabu_signature, ReverseCoordinates,
 };
 #[cfg(test)]
 pub(crate) use ruin::final_positions_after_insertions;

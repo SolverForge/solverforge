@@ -98,6 +98,18 @@ pub trait Move<S: PlanningSolution>: Send + Sync + Debug {
         false
     }
 
+    /// Whether the application that returned `undo` did nothing but reverse
+    /// whole lists: every list it changed now holds its previous elements in
+    /// reverse order. Read from the working solution after the move, before
+    /// its undo. Local search treats such a trial as not doable when it
+    /// leaves the score unchanged: the score does not tell the direction of
+    /// those lists apart, so the step reaches no solution it can distinguish.
+    /// Whole-list reversal and list ruin-and-recreate answer it; every other
+    /// move keeps the default `false`.
+    fn left_lists_reversed<D: Director<S>>(&self, _undo: &Self::Undo, _score_director: &D) -> bool {
+        false
+    }
+
     /// This move's tabu signature. Moves that own a prebuilt signature
     /// (static compositions) lend it as `Cow::Borrowed`; moves that derive one
     /// from the working solution return `Cow::Owned`. Wrappers forward this

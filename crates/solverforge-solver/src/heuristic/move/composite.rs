@@ -245,6 +245,11 @@ where
         self.first.left_solution_unchanged(&undo.0) && self.second.left_solution_unchanged(&undo.1)
     }
 
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        self.first.left_lists_reversed(&undo.0, score_director)
+            && self.second.left_lists_reversed(&undo.1, score_director)
+    }
+
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {
         Cow::Borrowed(
             self.tabu_signature
@@ -364,6 +369,14 @@ where
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
         self.first_move().left_solution_unchanged(&undo.0)
             && self.second_move().left_solution_unchanged(&undo.1)
+    }
+
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        self.first_move()
+            .left_lists_reversed(&undo.0, score_director)
+            && self
+                .second_move()
+                .left_lists_reversed(&undo.1, score_director)
     }
 
     fn tabu_signature<D: Director<S>>(&self, _score_director: &D) -> Cow<'_, MoveTabuSignature> {

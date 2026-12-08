@@ -213,6 +213,17 @@ where
         }
     }
 
+    /// A list leaf answers for itself; every other move answers `false`.
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        match (self, undo) {
+            (
+                Self::List(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(undo)),
+            ) => mov.left_lists_reversed(undo, score_director),
+            _ => false,
+        }
+    }
+
     fn requires_hard_improvement(&self) -> bool {
         match self {
             Self::Scalar(mov) => mov.requires_hard_improvement(),

@@ -50,6 +50,10 @@ where
         (**self).left_solution_unchanged(undo)
     }
 
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        (**self).left_lists_reversed(undo, score_director)
+    }
+
     fn tabu_signature<D: Director<S>>(
         &self,
         score_director: &D,
@@ -225,6 +229,19 @@ where
             (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
                 mov.first().left_solution_unchanged(first)
                     && mov.second().left_solution_unchanged(second)
+            }
+            _ => panic!("move candidate undo shape must match candidate shape"),
+        }
+    }
+
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        match (self, undo) {
+            (Self::Borrowed(mov), MoveCandidateUndo::Borrowed(undo)) => {
+                mov.left_lists_reversed(undo, score_director)
+            }
+            (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
+                mov.first().left_lists_reversed(first, score_director)
+                    && mov.second().left_lists_reversed(second, score_director)
             }
             _ => panic!("move candidate undo shape must match candidate shape"),
         }

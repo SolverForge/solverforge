@@ -460,6 +460,7 @@ Requires: `Send + Sync + Debug`.
 | `requires_hard_improvement` | `fn(&self) -> bool` |
 | `requires_score_improvement` | `fn(&self) -> bool` (default `false`) |
 | `left_solution_unchanged` | `fn(&self, undo: &Self::Undo) -> bool` (default `false`) — whether the application that returned `undo` left the working solution exactly as it found it; local search treats such a trial as not doable. List ruin-and-recreate and group ruin answer it from their placements |
+| `left_lists_reversed` | `fn<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool` (default `false`) — whether the application that returned `undo` did nothing but reverse whole lists, read after the move and before its undo; local search treats such a trial as not doable when it leaves the score unchanged. Whole-list reversal and list and group ruin-and-recreate answer it |
 | `tabu_signature` | `fn<D: Director<S>>(&self, score_director: &D) -> Cow<'_, MoveTabuSignature>` — moves that own a prebuilt signature lend it (`Cow::Borrowed`); wrappers forward it unchanged |
 | `candidate_trace_identity` | `fn(&self) -> Option<CandidateTraceIdentity>` (default `None`) |
 | `for_each_affected_entity` | `fn<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V)` — concrete visitor, monomorphized; implementations must report every mutated entity, including both pillar halves for pillar swaps |

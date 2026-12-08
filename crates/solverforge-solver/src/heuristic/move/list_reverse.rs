@@ -17,8 +17,8 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::list_kernel::{
-    reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable, reverse_tabu_signature,
-    ReverseCoordinates,
+    reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable,
+    reverse_left_list_reversed, reverse_tabu_signature, ReverseCoordinates,
 };
 use super::{Move, MoveTabuSignature};
 
@@ -177,6 +177,10 @@ where
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, (): Self::Undo) {
         self.do_move(score_director);
+    }
+
+    fn left_lists_reversed<D: Director<S>>(&self, (): &Self::Undo, score_director: &D) -> bool {
+        reverse_left_list_reversed(&self.access(), self.coordinates(), score_director)
     }
 
     fn descriptor_index(&self) -> usize {

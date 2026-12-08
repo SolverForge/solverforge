@@ -11,8 +11,8 @@ use solverforge_scoring::ListField;
 
 use super::list_kernel::{
     merged_ruin_sources, ruin_count, ruin_do_move, ruin_entity_indices, ruin_is_doable,
-    ruin_left_solution_unchanged, ruin_tabu_signature, ruin_undo_move, single_ruin_source,
-    RecreateDestinations, RuinSources, RuinUndo,
+    ruin_left_lists_reversed, ruin_left_solution_unchanged, ruin_tabu_signature, ruin_undo_move,
+    single_ruin_source, RecreateDestinations, RuinSources, RuinUndo,
 };
 use super::{Move, MoveTabuSignature};
 
@@ -205,6 +205,10 @@ where
 
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
         ruin_left_solution_unchanged(&self.sources, undo)
+    }
+
+    fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
+        ruin_left_lists_reversed(&self.access, &self.sources, undo, score_director)
     }
 
     fn descriptor_index(&self) -> usize {

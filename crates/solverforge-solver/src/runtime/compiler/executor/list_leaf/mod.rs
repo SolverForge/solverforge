@@ -13,6 +13,7 @@ mod r#move;
 mod move_access;
 mod recipe;
 mod recipe_identity;
+mod recipe_outcome;
 mod recreate_scope;
 mod spec;
 

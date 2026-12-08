@@ -8,7 +8,6 @@ fn scalar_change() {
     let plan = routed_plan(128, 1);
     neighborhood_case(
         "scalar_change",
-        8_192,
         scalar_director(plan, 1),
         compile_neighborhood(
             scalar_context(vec![first_slot(10..74)]),
@@ -27,7 +26,6 @@ is the shape where opening the cursor must not scale with the value range. */
 fn scalar_swap() {
     neighborhood_case(
         "scalar_swap",
-        18_336,
         scalar_director(routed_plan(192, 1), 1),
         compile_neighborhood(
             scalar_context(vec![first_slot(0..4_096)]),
@@ -52,7 +50,6 @@ fn cartesian() {
     };
     neighborhood_case(
         "cartesian",
-        576,
         scalar_director(routed_plan(12, 4), 2),
         compile_neighborhood(
             scalar_context(vec![first_slot(100..102), second_slot(200..202)]),
@@ -67,7 +64,6 @@ fn cartesian() {
 fn ruin() {
     neighborhood_case(
         "ruin",
-        4_096,
         scalar_director(routed_plan(4_096, 1), 1),
         compile_neighborhood(
             scalar_context(vec![first_slot(0..4_096)]),

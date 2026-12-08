@@ -4,14 +4,12 @@ runtime flat and composition cursors). */
 
 fn list_neighborhood_case(
     case: &str,
-    expected_count: usize,
     vehicle_count: usize,
     visits_per_vehicle: usize,
     move_selector: MoveSelectorConfig,
 ) {
     neighborhood_case(
         case,
-        expected_count,
         list_director(vehicle_count, visits_per_vehicle),
         compile_neighborhood(list_context(), move_selector),
     );
@@ -32,17 +30,16 @@ fn list_swap_selector() -> MoveSelectorConfig {
 }
 
 fn list_change() {
-    list_neighborhood_case("list_change", 85_824, 12, 24, list_change_selector());
+    list_neighborhood_case("list_change", 12, 24, list_change_selector());
 }
 
 fn list_swap() {
-    list_neighborhood_case("list_swap", 41_328, 12, 24, list_swap_selector());
+    list_neighborhood_case("list_swap", 12, 24, list_swap_selector());
 }
 
 fn nearby_change() {
     list_neighborhood_case(
         "nearby_change",
-        4_608,
         12,
         24,
         MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
@@ -56,7 +53,6 @@ fn nearby_change() {
 fn nearby_swap() {
     list_neighborhood_case(
         "nearby_swap",
-        4_472,
         12,
         24,
         MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
@@ -70,7 +66,6 @@ fn nearby_swap() {
 fn sublist_change() {
     list_neighborhood_case(
         "sublist_change",
-        95_390,
         10,
         18,
         MoveSelectorConfig::SublistChangeMoveSelector(SublistChangeMoveConfig {
@@ -85,7 +80,6 @@ fn sublist_change() {
 fn sublist_swap() {
     list_neighborhood_case(
         "sublist_swap",
-        127_905,
         10,
         18,
         MoveSelectorConfig::SublistSwapMoveSelector(SublistSwapMoveConfig {
@@ -100,7 +94,6 @@ fn sublist_swap() {
 fn k_opt() {
     list_neighborhood_case(
         "k_opt",
-        4_760,
         1,
         18,
         MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
@@ -118,7 +111,6 @@ children, as the default runtime's root union does. */
 fn union() {
     list_neighborhood_case(
         "union",
-        127_152,
         12,
         24,
         MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {

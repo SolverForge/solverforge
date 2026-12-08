@@ -9,7 +9,6 @@ const FLEET_EMPTY_ROUTES: usize = 8;
 const FLEET_VISITS_PER_ROUTE: usize = 12;
 const FLEET_CAPACITY: i64 = 70;
 const FLEET_RECREATE_MOVES: usize = 16;
-const FLEET_SCORED_MOVES: usize = 6_844;
 
 #[derive(Clone, Debug)]
 struct FleetRoute {

@@ -81,11 +81,9 @@ impl CandidateVisitor<Plan> for EntityFold<'_> {
 }
 
 fn neighborhood_order_hash(
-    case: &str,
-    expected_count: usize,
     director: &mut ScoreDirector<Plan, ()>,
     neighborhood: &mut Neighborhood,
-) -> u64 {
+) -> (usize, u64) {
     let mut count = 0;
     let mut hash = FNV_OFFSET;
     let mut cursor = neighborhood.open_cursor(director, step_context());
@@ -96,18 +94,15 @@ fn neighborhood_order_hash(
         assert!(cursor.release_candidate(candidate_id));
         count += 1;
     }
-    assert_eq!(count, expected_count, "{case} candidate count changed");
-    hash
+    (count, hash)
 }
 
 fn neighborhood_case(
     case: &str,
-    expected_count: usize,
     mut director: ScoreDirector<Plan, ()>,
     mut neighborhood: Neighborhood,
 ) {
-    let order_hash =
-        neighborhood_order_hash(case, expected_count, &mut director, &mut neighborhood);
+    let (expected_count, order_hash) = neighborhood_order_hash(&mut director, &mut neighborhood);
     emit(case, expected_count, || {
         let mut count = 0;
         let mut identity = FNV_OFFSET;

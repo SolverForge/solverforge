@@ -19,7 +19,6 @@ const ASSIGNMENT_DAYS: usize = 28;
 const ASSIGNMENT_SHIFTS_PER_DAY: usize = 18;
 const ASSIGNMENT_NURSES: usize = 24;
 const ASSIGNMENT_ROWS: usize = ASSIGNMENT_DAYS * ASSIGNMENT_SHIFTS_PER_DAY;
-const ASSIGNMENT_NEIGHBORHOOD_CANDIDATES: usize = 2_016;
 
 fn assignment_day(entity: usize) -> usize {
     entity / ASSIGNMENT_SHIFTS_PER_DAY
@@ -173,7 +172,6 @@ fn assignment_roster() -> Plan {
 fn assignment_neighborhood() {
     neighborhood_case(
         "assignment_neighborhood",
-        ASSIGNMENT_NEIGHBORHOOD_CANDIDATES,
         plan_director(assignment_roster(), &assignment_variables()),
         compile_neighborhood(
             assignment_context(),

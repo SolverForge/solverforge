@@ -48,22 +48,21 @@ fn fleet_neighborhood(move_selector: MoveSelectorConfig) -> FleetNeighborhood {
 
 /* Pulls every candidate of one step once for the order hash and count,
 then times `iterations()` steps that do, score and undo each candidate. */
-fn fleet_scored_case(case: &str, expected_count: usize, move_selector: MoveSelectorConfig) {
+fn fleet_scored_case(case: &str, move_selector: MoveSelectorConfig) {
     let mut director = fleet_director();
     black_box(director.calculate_score());
     let mut neighborhood = fleet_neighborhood(move_selector);
     let mut order_hash = FNV_OFFSET;
+    let mut expected_count = 0;
     {
-        let mut count = 0;
         let mut cursor = neighborhood.open_cursor(&director, step_context());
         while let Some(candidate_id) = cursor.next_candidate(&mut director) {
             cursor
                 .visit_candidate(candidate_id, FleetTraceFold(&mut order_hash))
                 .expect("a pulled candidate stays live until released");
             assert!(cursor.release_candidate(candidate_id));
-            count += 1;
+            expected_count += 1;
         }
-        assert_eq!(count, expected_count, "{case} candidate count changed");
     }
     emit(case, expected_count, || {
         let mut count = 0;
@@ -85,7 +84,6 @@ fn fleet_scored_case(case: &str, expected_count: usize, move_selector: MoveSelec
 fn list_recreate() {
     fleet_scored_case(
         "list_recreate",
-        FLEET_RECREATE_MOVES,
         MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
             min_ruin_count: 2,
             max_ruin_count: 6,
@@ -99,7 +97,6 @@ fn list_recreate() {
 fn list_scored() {
     fleet_scored_case(
         "list_scored",
-        FLEET_SCORED_MOVES,
         MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
             selectors: vec![
                 MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {

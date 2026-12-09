@@ -88,12 +88,37 @@ impl ScalarAssignmentState {
     }
 
     pub(super) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {
+        Self::build(group, solution, Vec::new(), false)
+    }
+
+    /* A construction generator's state. `retained` is the required-flag
+    buffer of the construction's previous generator (empty for the first):
+    construction keeps a row required once it has read as required (see
+    `refresh_rows`), and the buffer moves in rather than being copied. */
+    pub(super) fn retaining_required<S>(
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        retained: Vec<bool>,
+    ) -> Self {
+        Self::build(group, solution, retained, true)
+    }
+
+    fn build<S>(
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        mut required: Vec<bool>,
+        keep_required: bool,
+    ) -> Self {
         let entity_count = group.entity_count(solution);
+        if required.len() != entity_count {
+            required.clear();
+            required.resize(entity_count, false);
+        }
         let mut state = Self {
             values: vec![None; entity_count],
             capacity_keys: vec![None; entity_count],
             sequence_keys: vec![None; entity_count],
-            required: vec![false; entity_count],
+            required,
             occupancy: FastMap::default(),
             assigned_by_value: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
@@ -106,7 +131,7 @@ impl ScalarAssignmentState {
                 group,
                 solution,
                 std::iter::once((entity, group.current_value(solution, entity))),
-                false,
+                keep_required,
             );
         }
         state
@@ -120,17 +145,10 @@ impl ScalarAssignmentState {
         self.required.get(entity_index).copied().unwrap_or(false)
     }
 
-    /* Marks the rows an earlier generator of the same construction saw as
-    required; construction keeps a row required once it has read as
-    required (see `refresh_rows`). */
-    pub(super) fn keep_required_rows(&mut self, retained: &[bool]) {
-        for (required, was_required) in self.required.iter_mut().zip(retained) {
-            *required |= *was_required;
-        }
-    }
-
-    pub(super) fn required_rows(&self) -> &[bool] {
-        &self.required
+    /* Hands the required-flag buffer to the next generator of the same
+    construction; this state is dropped right after. */
+    pub(super) fn take_required(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.required)
     }
 
     pub(crate) fn current_value(&self, entity_index: usize) -> Option<usize> {

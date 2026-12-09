@@ -118,9 +118,8 @@ where
     /// The last assignment placement's generator, carried into the next
     /// placement so its state and row order are not rebuilt per placement.
     resumable: Option<ResumableAssignment<S>>,
-    /// Rows a committed placement touched while they were required, handed
-    /// to a fresh generator so a row stays required for the whole
-    /// construction.
+    /// The required flags of the last generator that ran dry, moved into the
+    /// next fresh one so a row stays required for the whole construction.
     retained_required: Vec<bool>,
     /// Reused to ask the phase whether a row's construction slots are
     /// completed.
@@ -164,11 +163,12 @@ where
                 // rows skipped earlier get another pass.
                 if let Some(resumable) = self.resumable.take() {
                     let placement = next_assignment_placement(
-                        resumable.resume(solution, &mut self.retained_required),
+                        resumable.resume(solution),
                         solution,
                         &mut is_completed,
                         &mut should_stop,
                         &mut self.probe,
+                        &mut self.retained_required,
                     );
                     if placement.is_some() || should_stop() {
                         return placement;
@@ -178,12 +178,13 @@ where
                     self.placer.assignment_placement_generator(
                         score_director,
                         assignment,
-                        &self.retained_required,
+                        std::mem::take(&mut self.retained_required),
                     )?,
                     solution,
                     &mut is_completed,
                     &mut should_stop,
                     &mut self.probe,
+                    &mut self.retained_required,
                 )
             }
         }
@@ -334,7 +335,7 @@ where
         &self,
         score_director: &D,
         assignment: &ScalarAssignmentBinding<S>,
-        retained_required: &[bool],
+        retained_required: Vec<bool>,
     ) -> Option<AssignmentPlacementGenerator<S>>
     where
         D: Director<S>,

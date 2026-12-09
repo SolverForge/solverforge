@@ -71,14 +71,8 @@ where
     }
 
     /* The generator for the next placement, carried over the committed
-    move instead of rebuilt from the whole solution. Every row the move
-    touched while required is marked in `retained`, which seeds the next
-    fresh generator of this construction. */
-    pub(super) fn resume(
-        self,
-        solution: &S,
-        retained: &mut Vec<bool>,
-    ) -> AssignmentPlacementGenerator<S> {
+    move instead of rebuilt from the whole solution. */
+    pub(super) fn resume(self, solution: &S) -> AssignmentPlacementGenerator<S> {
         let Self {
             mut generator,
             placed,
@@ -93,15 +87,6 @@ where
             placed,
             &mut generator.pools.resume,
         );
-        let required = generator.cursor.required_rows();
-        for &entity in &touched {
-            if required.get(entity).copied().unwrap_or(false) {
-                if retained.len() <= entity {
-                    retained.resize(entity + 1, false);
-                }
-                retained[entity] = true;
-            }
-        }
         touched.clear();
         generator.pools.touched = touched;
         generator.pending = None;

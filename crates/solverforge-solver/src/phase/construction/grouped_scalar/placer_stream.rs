@@ -271,12 +271,16 @@ where
     None
 }
 
+/* The next placement of an assignment generator. A generator that runs
+dry hands its required flags to `retained` for the construction's next
+fresh generator. */
 pub(super) fn next_assignment_placement<S, IsCompleted, ShouldStop>(
     mut generator: AssignmentPlacementGenerator<S>,
     solution: &S,
     mut is_completed: IsCompleted,
     mut should_stop: ShouldStop,
     probe: &mut AssignmentProbe<S>,
+    retained: &mut Vec<bool>,
 ) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>>
 where
     S: PlanningSolution + 'static,
@@ -291,12 +295,12 @@ where
             solution,
             &completed_slots,
         );
-        let (entity_index, mov, target) = next_assignment_candidate(
-            &mut generator,
-            solution,
-            &completed_slots,
-            &mut should_stop,
-        )?;
+        let Some((entity_index, mov, target)) =
+            next_assignment_candidate(&mut generator, solution, &completed_slots, &mut should_stop)
+        else {
+            *retained = generator.cursor.take_required_rows();
+            return None;
+        };
         let group_slot = assignment_group_slot(generator.group_index, entity_index);
         let scalar_slots = target.scalar_slots().to_vec();
         let allows_unassigned = generator.assignment.target.allows_unassigned;
@@ -316,7 +320,9 @@ where
         if !is_completed(&placement) {
             return Some(placement);
         }
+        return None;
     }
+    *retained = generator.cursor.take_required_rows();
     None
 }
 

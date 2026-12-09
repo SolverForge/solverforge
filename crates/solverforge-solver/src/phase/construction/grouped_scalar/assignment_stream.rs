@@ -122,46 +122,42 @@ where
             |entity| completed.contains(&ConstructionSlotId::new(binding_index, entity)),
         );
     }
-    /* `retained` holds the required flags of the construction's previous
+    /* `retained` is the required-flag buffer of the construction's previous
     generator; a row that read as required there stays required here. */
     pub(crate) fn required(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
-        retained: &[bool],
+        retained: Vec<bool>,
     ) -> Self {
-        let mut cursor = Self::from_family_range(
-            group,
-            solution,
+        Self::from_family_range_with_state(
             options,
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::Required,
             false,
-        );
-        cursor.state.keep_required_rows(retained);
-        cursor
+            ScalarAssignmentState::retaining_required(group, solution, retained),
+        )
     }
 
     pub(crate) fn optional_construction(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
-        retained: &[bool],
+        retained: Vec<bool>,
     ) -> Self {
-        let mut cursor = Self::from_family_range(
-            group,
-            solution,
+        Self::from_family_range_with_state(
             options,
             AssignmentMoveFamily::OptionalAssign,
             AssignmentMoveFamily::OptionalAssign,
             false,
-        );
-        cursor.state.keep_required_rows(retained);
-        cursor
+            ScalarAssignmentState::retaining_required(group, solution, retained),
+        )
     }
 
-    pub(super) fn required_rows(&self) -> &[bool] {
-        self.state.required_rows()
+    /* Hands the required-flag buffer to the construction's next fresh
+    generator when this one is done. */
+    pub(super) fn take_required_rows(&mut self) -> Vec<bool> {
+        self.state.take_required()
     }
 
     fn from_family_range(
@@ -172,13 +168,29 @@ where
         stop_after: AssignmentMoveFamily,
         spread_budget: bool,
     ) -> Self {
+        Self::from_family_range_with_state(
+            options,
+            family,
+            stop_after,
+            spread_budget,
+            ScalarAssignmentState::new(group, solution),
+        )
+    }
+
+    fn from_family_range_with_state(
+        options: ScalarAssignmentMoveOptions,
+        family: AssignmentMoveFamily,
+        stop_after: AssignmentMoveFamily,
+        spread_budget: bool,
+        state: ScalarAssignmentState,
+    ) -> Self {
         let families = if spread_budget {
             AssignmentMoveFamily::range(family, stop_after)
         } else {
             vec![family]
         };
         Self {
-            state: ScalarAssignmentState::new(group, solution),
+            state,
             marker: std::marker::PhantomData,
             options,
             family_slots: families

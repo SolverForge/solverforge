@@ -170,7 +170,7 @@ where
                                 let rows = changed.into_iter().map(|entity| {
                                     (entity, assignment.current_value(solution, entity))
                                 });
-                                pooled.refresh_rows(assignment, solution, rows);
+                                pooled.refresh_rows(assignment, solution, rows, false);
                             }
                             crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(
                                 assignment, solution, options, *pooled,

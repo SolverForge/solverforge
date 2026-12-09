@@ -106,6 +106,7 @@ impl ScalarAssignmentState {
                 group,
                 solution,
                 std::iter::once((entity, group.current_value(solution, entity))),
+                false,
             );
         }
         state
@@ -117,6 +118,19 @@ impl ScalarAssignmentState {
 
     pub(super) fn is_required(&self, entity_index: usize) -> bool {
         self.required.get(entity_index).copied().unwrap_or(false)
+    }
+
+    /* Marks the rows an earlier generator of the same construction saw as
+    required; construction keeps a row required once it has read as
+    required (see `refresh_rows`). */
+    pub(super) fn keep_required_rows(&mut self, retained: &[bool]) {
+        for (required, was_required) in self.required.iter_mut().zip(retained) {
+            *required |= *was_required;
+        }
+    }
+
+    pub(super) fn required_rows(&self) -> &[bool] {
+        &self.required
     }
 
     pub(crate) fn current_value(&self, entity_index: usize) -> Option<usize> {

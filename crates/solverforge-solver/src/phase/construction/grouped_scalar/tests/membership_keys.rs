@@ -90,7 +90,7 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
         let assigned_updates = rows.iter().filter(|(_, value)| value.is_some()).count();
         SEQUENCE_READS.store(0, Ordering::Relaxed);
         CAPACITY_READS.store(0, Ordering::Relaxed);
-        state.refresh_rows(&group, &plan, rows);
+        state.refresh_rows(&group, &plan, rows, false);
         assert_eq!(SEQUENCE_READS.load(Ordering::Relaxed), assigned_updates);
         assert_eq!(CAPACITY_READS.load(Ordering::Relaxed), assigned_updates);
         let rebuilt = ScalarAssignmentState::new(&group, &plan);
@@ -172,6 +172,7 @@ fn grouped_assignment_pool_refreshes_only_changed_rows_between_steps() {
             changed
                 .into_iter()
                 .map(|entity| (entity, group.current_value(&plan, entity))),
+            false,
         );
         assert_eq!(
             CAPACITY_READS.load(Ordering::Relaxed),

@@ -10,11 +10,18 @@ struct MembershipUpdate {
 }
 
 impl ScalarAssignmentState {
+    /* Refreshes `rows` from the solution. With `keep_required`, as
+    construction passes, a row that was required stays required: a predicate
+    over the row's own value (required while unassigned) reads false for a
+    row a placement just assigned, and were that row optional again the next
+    required placement could displace it, the two rows trading the value
+    forever. */
     pub(crate) fn refresh_rows<S>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         rows: impl IntoIterator<Item = (usize, Option<usize>)>,
+        keep_required: bool,
     ) {
         let updates: SmallVec<[MembershipUpdate; 8]> = rows
             .into_iter()
@@ -43,7 +50,7 @@ impl ScalarAssignmentState {
         for update in updates {
             let entity = update.entity;
             self.values[entity] = update.value;
-            self.required[entity] = update.required;
+            self.required[entity] = update.required || (keep_required && self.required[entity]);
             self.capacity_keys[entity] = update.capacity_key;
             self.sequence_keys[entity] = update.sequence_key;
             if let Some(value) = update.value {

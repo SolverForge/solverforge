@@ -122,34 +122,46 @@ where
             |entity| completed.contains(&ConstructionSlotId::new(binding_index, entity)),
         );
     }
+    /* `retained` holds the required flags of the construction's previous
+    generator; a row that read as required there stays required here. */
     pub(crate) fn required(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
+        retained: &[bool],
     ) -> Self {
-        Self::from_family_range(
+        let mut cursor = Self::from_family_range(
             group,
             solution,
             options,
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::Required,
             false,
-        )
+        );
+        cursor.state.keep_required_rows(retained);
+        cursor
     }
 
     pub(crate) fn optional_construction(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
+        retained: &[bool],
     ) -> Self {
-        Self::from_family_range(
+        let mut cursor = Self::from_family_range(
             group,
             solution,
             options,
             AssignmentMoveFamily::OptionalAssign,
             AssignmentMoveFamily::OptionalAssign,
             false,
-        )
+        );
+        cursor.state.keep_required_rows(retained);
+        cursor
+    }
+
+    pub(super) fn required_rows(&self) -> &[bool] {
+        self.state.required_rows()
     }
 
     fn from_family_range(
@@ -221,7 +233,7 @@ where
         }
         let any_changed = !changed.is_empty();
         self.state
-            .refresh_rows(group, solution, changed.iter().copied());
+            .refresh_rows(group, solution, changed.iter().copied(), true);
         for slot in &mut self.family_slots {
             slot.cursor.resume_after_placement(placed);
         }

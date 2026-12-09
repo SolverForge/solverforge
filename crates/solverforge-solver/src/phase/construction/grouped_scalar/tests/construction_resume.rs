@@ -20,14 +20,26 @@ fn counted_candidates(plan: &AssignmentPlan, entity: usize, _: usize) -> &[usize
 }
 
 fn first_fit() -> ConstructionHeuristicConfig {
+    heuristic(ConstructionHeuristicType::FirstFit)
+}
+
+fn heuristic(kind: ConstructionHeuristicType) -> ConstructionHeuristicConfig {
     ConstructionHeuristicConfig {
-        construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+        construction_heuristic_type: kind,
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     }
 }
 
 fn construct(group: ScalarGroupBinding<AssignmentPlan>, input: AssignmentPlan) -> AssignmentPlan {
+    construct_with(&first_fit(), group, input)
+}
+
+fn construct_with(
+    config: &ConstructionHeuristicConfig,
+    group: ScalarGroupBinding<AssignmentPlan>,
+    input: AssignmentPlan,
+) -> AssignmentPlan {
     let descriptor = descriptor();
     let bindings = collect_bindings(&descriptor)
         .into_iter()
@@ -35,7 +47,7 @@ fn construct(group: ScalarGroupBinding<AssignmentPlan>, input: AssignmentPlan) -
         .collect();
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
-    let mut phase = build_scalar_group_construction(Some(&first_fit()), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(config), 0, group, bindings, true);
     phase.solve(&mut scope);
     scope.working_solution().clone()
 }
@@ -102,4 +114,61 @@ fn direct_pass_orders_values_by_the_degrees_it_started_with() {
         },
     );
     assert_eq!(solved.assignments, vec![Some(0), Some(1), Some(3), Some(4)]);
+}
+
+/* Required while unassigned: the predicate reads the row's own value, so a
+row reads as optional the moment a placement assigns it. */
+fn required_while_unassigned(plan: &AssignmentPlan, entity: usize) -> bool {
+    plan.assignments[entity].is_none()
+}
+
+#[test]
+fn a_placed_row_stays_required_for_the_rest_of_construction() {
+    for kind in [
+        ConstructionHeuristicType::FirstFit,
+        ConstructionHeuristicType::CheapestInsertion,
+    ] {
+        let group = assignment_group_with_required(
+            &descriptor(),
+            ScalarGroupLimits::new(),
+            candidates,
+            required_while_unassigned,
+        );
+        let solved = construct_with(
+            &heuristic(kind),
+            group,
+            AssignmentPlan {
+                score: None,
+                // Were row 0 optional once placed on value 0, row 1 would
+                // displace it rather than take free value 1, and the rows
+                // would trade value 0 forever.
+                assignments: vec![None, None],
+                candidates: vec![vec![0, 1], vec![0, 1]],
+                pinned_assignment: None,
+            },
+        );
+        assert_eq!(solved.assignments, vec![Some(0), Some(1)], "{kind:?}");
+    }
+}
+
+#[test]
+fn construction_ends_when_required_rows_outnumber_their_values() {
+    let group = assignment_group_with_required(
+        &descriptor(),
+        ScalarGroupLimits::new(),
+        candidates,
+        required_while_unassigned,
+    );
+    let solved = construct(
+        group,
+        AssignmentPlan {
+            score: None,
+            // One value for two required rows: the first row keeps it and
+            // the second stays unassigned for the completion gate to report.
+            assignments: vec![None, None],
+            candidates: vec![vec![0], vec![0]],
+            pinned_assignment: None,
+        },
+    );
+    assert_eq!(solved.assignments, vec![Some(0), None]);
 }

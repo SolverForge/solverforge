@@ -150,6 +150,15 @@ fn assignment_group_with_candidate_values(
     limits: ScalarGroupLimits,
     candidate_values: TestCandidateValues,
 ) -> ScalarGroupBinding<AssignmentPlan> {
+    assignment_group_with_required(descriptor, limits, candidate_values, required)
+}
+
+fn assignment_group_with_required(
+    descriptor: &SolutionDescriptor,
+    limits: ScalarGroupLimits,
+    candidate_values: TestCandidateValues,
+    required_entity: fn(&AssignmentPlan, usize) -> bool,
+) -> ScalarGroupBinding<AssignmentPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -169,7 +178,7 @@ fn assignment_group_with_candidate_values(
             "worker_assignment",
             ScalarTarget::from_descriptor_index(0, "worker"),
         )
-        .with_required_entity(required)
+        .with_required_entity(required_entity)
         .with_capacity_key(capacity_key)
         .with_limits(limits)],
         &[slot],

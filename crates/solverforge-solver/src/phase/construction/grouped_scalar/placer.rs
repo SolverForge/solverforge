@@ -118,6 +118,10 @@ where
     /// The last assignment placement's generator, carried into the next
     /// placement so its state and row order are not rebuilt per placement.
     resumable: Option<ResumableAssignment<S>>,
+    /// Rows a committed placement touched while they were required, handed
+    /// to a fresh generator so a row stays required for the whole
+    /// construction.
+    retained_required: Vec<bool>,
     /// Reused to ask the phase whether a row's construction slots are
     /// completed.
     probe: AssignmentProbe<S>,
@@ -160,7 +164,7 @@ where
                 // rows skipped earlier get another pass.
                 if let Some(resumable) = self.resumable.take() {
                     let placement = next_assignment_placement(
-                        resumable.resume(solution),
+                        resumable.resume(solution, &mut self.retained_required),
                         solution,
                         &mut is_completed,
                         &mut should_stop,
@@ -171,8 +175,11 @@ where
                     }
                 }
                 next_assignment_placement(
-                    self.placer
-                        .assignment_placement_generator(score_director, assignment)?,
+                    self.placer.assignment_placement_generator(
+                        score_director,
+                        assignment,
+                        &self.retained_required,
+                    )?,
                     solution,
                     &mut is_completed,
                     &mut should_stop,
@@ -202,6 +209,7 @@ where
             placer: self,
             candidate_seeds: None,
             resumable: None,
+            retained_required: Vec::new(),
             probe: Placement::new(
                 EntityReference::new(0, 0),
                 ScalarGroupCandidateCursor::empty(),
@@ -326,6 +334,7 @@ where
         &self,
         score_director: &D,
         assignment: &ScalarAssignmentBinding<S>,
+        retained_required: &[bool],
     ) -> Option<AssignmentPlacementGenerator<S>>
     where
         D: Director<S>,
@@ -351,9 +360,14 @@ where
         );
         let options = options.with_max_moves(max_moves);
         let cursor = if target_required {
-            ScalarAssignmentMoveCursor::required(assignment, solution, options)
+            ScalarAssignmentMoveCursor::required(assignment, solution, options, retained_required)
         } else {
-            ScalarAssignmentMoveCursor::optional_construction(assignment, solution, options)
+            ScalarAssignmentMoveCursor::optional_construction(
+                assignment,
+                solution,
+                options,
+                retained_required,
+            )
         };
 
         Some(AssignmentPlacementGenerator {

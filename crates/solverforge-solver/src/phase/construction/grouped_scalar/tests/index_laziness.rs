@@ -155,6 +155,7 @@ fn required_only_pulls_do_not_build_the_value_sequence_index() {
         &binding,
         &solution,
         ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+        &[],
     );
     assert!(cursor.index_cache.is_none());
     assert!(cursor

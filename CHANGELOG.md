@@ -1,6 +1,19 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [0.32.2](https://github.com/SolverForge/solverforge/compare/v0.32.1...v0.32.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **solver:** keep a required row required for the rest of construction ([4c34481](https://github.com/SolverForge/solverforge/commit/4c344814a5d9e39c41b42b2987adca75879f7430))
+
+
+### Performance Improvements
+
+* **solver:** move a dry generator's required flags into the next one ([ce59b36](https://github.com/SolverForge/solverforge/commit/ce59b36f4cecf84d8afad420cfbdceb25e77041c))
+
+
 ## [0.32.1](https://github.com/SolverForge/solverforge/compare/v0.32.0...v0.32.1) (2026-12-08)
 
 

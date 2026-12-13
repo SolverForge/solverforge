@@ -118,6 +118,7 @@ pub fn route_feasible<S: VrpSolution>(plan: &S, entity_idx: usize, route: &[usiz
         return false;
     };
     route_is_structurally_valid(route, data)
+        && route_is_reachable(route, data)
         && route_is_capacity_feasible(route, data)
         && route_is_time_feasible(route, data)
 }
@@ -155,6 +156,17 @@ fn route_is_structurally_valid<M: RouteMetric>(route: &[usize], data: &ProblemDa
     }
 
     data.metric.covers(route, data.depot, max_node)
+}
+
+fn route_is_reachable<M: RouteMetric>(route: &[usize], data: &ProblemData<M>) -> bool {
+    let mut previous = data.depot;
+    for &visit in route {
+        if data.finite_distance(previous, visit).is_none() {
+            return false;
+        }
+        previous = visit;
+    }
+    data.finite_distance(previous, data.depot).is_some()
 }
 
 fn route_is_capacity_feasible<M>(route: &[usize], data: &ProblemData<M>) -> bool {

@@ -48,8 +48,6 @@ impl<M: RouteMetric> ProblemData<M> {
 
     #[inline]
     pub(crate) fn travel_time(&self, from: usize, to: usize) -> Option<i64> {
-        // Either metric can mark the directed leg unreachable.
-        self.finite_distance(from, to)?;
         finite_leg(self.metric.travel_time(from, to)?)
     }
 }

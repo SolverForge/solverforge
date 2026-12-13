@@ -46,10 +46,10 @@ Fields:
 
 `UNREACHABLE` is exported as `i64::MAX` for non-traversable legs; a negative
 leg value is treated the same way.
-`route_feasible` rejects routes that contain unreachable travel-time legs or
-overflowing time arithmetic. Distance hooks convert unreachable or malformed
-distance entries into a large finite cost so construction and local-search
-distance arithmetic stays panic-free.
+`route_feasible` rejects a leg if either its distance or its travel time is
+unreachable. It also rejects time arithmetic overflow. Distance hooks convert
+unreachable or malformed distance entries into a large finite cost so
+construction and local-search distance arithmetic stays panic-free.
 
 ### `RouteMetric` (trait)
 
@@ -114,7 +114,7 @@ All functions are generic over `S: VrpSolution`.
 |----------|-----------|-------------|
 | `depot_for_entity` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize) -> usize` | Depot index for the route owner |
 | `route_distance` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize, from: usize, to: usize) -> i64` | Distance between two element indices for the route owner |
-| `route_feasible` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize, route: &[usize]) -> bool` | Strict route-local CVRP feasibility: structural validity, capacity, and time windows |
+| `route_feasible` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize, route: &[usize]) -> bool` | Strict route-local CVRP feasibility: structural validity, reachability, capacity, and time windows |
 | `replace_route` | `fn<S: VrpSolution>(plan: &mut S, entity_idx: usize, route: Vec<usize>)` | Replace the current route for an entity |
 | `get_route` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize) -> Vec<usize>` | Current route for an entity |
 | `savings_depot_for_entity` | `fn<S: VrpSolution>(plan: &S, entity_idx: usize) -> usize` | Construction depot adapter for models that share exact CVRP route data |

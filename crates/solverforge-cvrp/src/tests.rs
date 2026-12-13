@@ -225,6 +225,31 @@ fn route_feasibility_rejects_unreachable_return_depot_leg_without_panic() {
 }
 
 #[test]
+fn route_feasibility_checks_both_metrics_on_each_directed_leg() {
+    for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+        for blocked in [UNREACHABLE, -1] {
+            for distance in [true, false] {
+                let mut data = base_problem_data();
+                data.time_windows.fill((0, 100));
+                if distance {
+                    data.metric.distances[from][to] = blocked;
+                } else {
+                    data.metric.travel_times[from][to] = blocked;
+                }
+                let solution = TestSolution::with_data(vec![vec![1, 2]], vec![data]);
+
+                assert!(
+                    !route_feasible(&solution, 0, &[1, 2]),
+                    "accepted {from} -> {to} with {blocked} (distance: {distance})"
+                );
+                assert!(route_feasible(&solution, 0, &[2, 1]));
+                assert!(savings_feasible(&solution, 0, &[1, 2]));
+            }
+        }
+    }
+}
+
+#[test]
 fn route_feasibility_rejects_time_overflow_without_wrapping() {
     let mut data = base_problem_data();
     data.vehicle_departure_time = 20;

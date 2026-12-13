@@ -86,9 +86,24 @@ impl Grid {
         }
         let span_x = max_x - min_x;
         let span_y = max_y - min_y;
-        // About two locations per cell over the bounding box.
-        let area = (span_x.max(1.0)) * (span_y.max(1.0));
-        let cell = (2.0 * area / points.len() as f64).sqrt().max(1e-9);
+        // About two locations per cell. Cap empty corridor cells only when
+        // wider cells do not crowd points together near an outlier.
+        let count = points.len() as f64;
+        let area = span_x.max(1.0) * span_y.max(1.0);
+        let mut cell = (2.0 * area / count).sqrt().max(1e-9);
+        let corridor_cell = span_x.max(span_y) / count;
+        if corridor_cell > cell {
+            let x_is_longer = span_x >= span_y;
+            let mut occupancy = vec![0_u8; points.len() + 1];
+            if points.iter().all(|&(x, y)| {
+                let offset = if x_is_longer { x - min_x } else { y - min_y };
+                let bucket = ((offset / corridor_cell) as usize).min(points.len());
+                occupancy[bucket] += 1;
+                occupancy[bucket] <= 2
+            }) {
+                cell = corridor_cell;
+            }
+        }
         let width = (span_x / cell) as usize + 1;
         let height = (span_y / cell) as usize + 1;
         let mut grid = Self {
@@ -148,5 +163,38 @@ impl Grid {
                 x += step;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Grid;
+    use crate::metric::nearest_by_rank;
+    use crate::{EuclideanMetric, RouteMetric};
+
+    #[test]
+    fn grid_for_a_long_narrow_corridor_keeps_cell_count_linear() {
+        let points: Vec<_> = (0..512)
+            .map(|i| (f64::from(i) * 1000.0, f64::from(i % 2)))
+            .collect();
+        let grid = Grid::new(&points);
+        assert!(grid.width * grid.height <= 2 * points.len());
+
+        let metric = EuclideanMetric::new(points, 1.0);
+        let locations: Vec<_> = (0..512).rev().collect();
+        let (mut grid_result, mut scan_result) = (Vec::new(), Vec::new());
+        metric.nearest(&locations, 8, &mut grid_result);
+        nearest_by_rank(&metric, &locations, 8, &mut scan_result);
+        assert_eq!(grid_result, scan_result);
+    }
+
+    #[test]
+    fn grid_does_not_widen_cells_that_would_crowd_a_cluster_near_an_outlier() {
+        let mut points: Vec<_> = (0..511)
+            .map(|i| (f64::from(i) * 10.0, f64::from(i % 2)))
+            .collect();
+        points.push((250_000.0, 0.0));
+        let grid = Grid::new(&points);
+        assert!(grid.cell < 250_000.0 / points.len() as f64);
     }
 }

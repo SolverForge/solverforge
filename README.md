@@ -247,6 +247,10 @@ matrix are in [RELEASE.md](RELEASE.md).
 
 Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
 
+Redistributions keep the attribution in [NOTICE](NOTICE). The SolverForge name
+and logo are trademarks and are not licensed: a fork or derived product ships
+under its own name.
+
 ## Contributing
 
 SolverForge is explicitly pro-AI and pro-agent. AI writes better code than

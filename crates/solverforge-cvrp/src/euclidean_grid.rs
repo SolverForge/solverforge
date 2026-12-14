@@ -1,7 +1,7 @@
 //! Exact k-nearest-location queries for `EuclideanMetric` over a uniform grid.
 
-use crate::metric::{leg_rank, nearest_by_rank};
-use crate::{EuclideanMetric, RouteMetric};
+use crate::metric::{leg_length, nearest_by_rank};
+use crate::EuclideanMetric;
 
 /// Writes what `RouteMetric::nearest` specifies, ranking by the same rounded
 /// leg distance and index the provided method uses, so both agree exactly.
@@ -15,6 +15,10 @@ pub(crate) fn nearest(
     if stride == 0 {
         return;
     }
+    // When nearly every other stop is requested, select and sort once per row.
+    if stride >= locations.len().div_ceil(2) {
+        return nearest_by_rank(metric, locations, k, out);
+    }
     let coordinates = metric.coordinates();
     let Some(points) = locations
         .iter()
@@ -26,32 +30,70 @@ pub(crate) fn nearest(
         return nearest_by_rank(metric, locations, k, out);
     };
     let grid = Grid::new(&points);
-    let mut best: Vec<(i64, usize)> = Vec::with_capacity(stride + 1);
+    // Beyond this span a distance can saturate to UNREACHABLE, whose
+    // finite penalty no longer respects geometric lower bounds.
+    if grid.cell * grid.width.max(grid.height) as f64
+        >= crate::problem_data::MAX_SAFE_LEG_COST as f64
+    {
+        return nearest_by_rank(metric, locations, k, out);
+    }
+    let mut best = Vec::<(i64, usize)>::with_capacity(stride + 1);
     for (index, &point) in points.iter().enumerate() {
         best.clear();
+        let mut worst = (i64::MAX, usize::MAX);
         let (cell_x, cell_y) = grid.cell_of(point);
+        let margin = grid.edge_margin(point, cell_x, cell_y);
         let mut ring = 0usize;
         loop {
-            grid.visit_ring(cell_x, cell_y, ring, |other| {
-                if other == index {
-                    return;
-                }
-                let key = (
-                    leg_rank(metric.distance(locations[index], locations[other])),
-                    other,
-                );
-                if best.len() < stride || key < best[stride - 1] {
-                    let at = best.partition_point(|&held| held < key);
-                    best.insert(at, key);
-                    best.truncate(stride);
+            grid.visit_ring(cell_x, cell_y, ring, |cell, members| {
+                // Axial distance grows on each side of the insertion point.
+                // Keep the entire half-unit tie for the original index.
+                let mut consider = |other: usize, gap: f64| {
+                    if gap > worst.0 as f64 + 0.5 {
+                        return false;
+                    }
+                    if other != index {
+                        let key = (leg_length(point, points[other]).round() as i64, other);
+                        if key < worst {
+                            if best.last().is_none_or(|&last| last < key) {
+                                best.push(key);
+                            } else {
+                                let at = best.partition_point(|&held| held < key);
+                                best.insert(at, key);
+                            }
+                            if best.len() >= stride {
+                                best.truncate(stride);
+                                worst = best[stride - 1];
+                            }
+                        }
+                    }
+                    true
+                };
+                if members.len() <= DIRECT_SCAN {
+                    for &other in members {
+                        consider(other, 0.0);
+                    }
+                } else {
+                    let vertical = grid.vertical[cell];
+                    let axis = |(x, y)| if vertical { y } else { x };
+                    let here = axis(point);
+                    let split = members.partition_point(|&i| axis(points[i]) < here);
+                    for &i in &members[split..] {
+                        if !consider(i, axis(points[i]) - here) {
+                            break;
+                        }
+                    }
+                    for &i in members[..split].iter().rev() {
+                        if !consider(i, here - axis(points[i])) {
+                            break;
+                        }
+                    }
                 }
             });
-            // Every location outside rings 0..=ring lies at least
-            // `ring * cell` away, so its rounded distance exceeds the k-th
-            // best once that bound passes the k-th best by half a unit.
-            let settled = best.len() == stride && {
-                let bound = ring as f64 * grid.cell;
-                let kth = best[stride - 1].0 as f64;
+            // A rounded tie can still win on its original location index.
+            let settled = worst.0 != i64::MAX && {
+                let bound = ring as f64 * grid.cell + margin;
+                let kth = worst.0 as f64;
                 bound > kth + 0.5 + 1e-9 * (1.0 + kth.abs())
             };
             if settled || ring > grid.width.max(grid.height) {
@@ -63,7 +105,10 @@ pub(crate) fn nearest(
     }
 }
 
-/// Location indexes bucketed by cell, row-major, ascending within a cell.
+// Small cells are cheaper to scan than to sort and binary-search.
+const DIRECT_SCAN: usize = 32;
+
+/// Location indexes bucketed by cell in row-major order.
 struct Grid {
     min_x: f64,
     min_y: f64,
@@ -72,6 +117,7 @@ struct Grid {
     height: usize,
     cell_start: Vec<usize>,
     members: Vec<usize>,
+    vertical: Vec<bool>,
 }
 
 impl Grid {
@@ -86,24 +132,13 @@ impl Grid {
         }
         let span_x = max_x - min_x;
         let span_y = max_y - min_y;
-        // About two locations per cell. Cap empty corridor cells only when
-        // wider cells do not crowd points together near an outlier.
-        let count = points.len() as f64;
-        let area = span_x.max(1.0) * span_y.max(1.0);
-        let mut cell = (2.0 * area / count).sqrt().max(1e-9);
-        let corridor_cell = span_x.max(span_y) / count;
-        if corridor_cell > cell {
-            let x_is_longer = span_x >= span_y;
-            let mut occupancy = vec![0_u8; points.len() + 1];
-            if points.iter().all(|&(x, y)| {
-                let offset = if x_is_longer { x - min_x } else { y - min_y };
-                let bucket = ((offset / corridor_cell) as usize).min(points.len());
-                occupancy[bucket] += 1;
-                occupancy[bucket] <= 2
-            }) {
-                cell = corridor_cell;
-            }
-        }
+        // About two locations per cell over the bounding box.
+        let area = (span_x.max(1.0)) * (span_y.max(1.0));
+        // Even a one-cell-wide strip needs at most one interval per stop.
+        let cell = (2.0 * area / points.len() as f64)
+            .sqrt()
+            .max(span_x.max(span_y) / points.len() as f64)
+            .max(1e-9);
         let width = (span_x / cell) as usize + 1;
         let height = (span_y / cell) as usize + 1;
         let mut grid = Self {
@@ -114,6 +149,7 @@ impl Grid {
             height,
             cell_start: vec![0; width * height + 1],
             members: vec![0; points.len()],
+            vertical: Vec::new(),
         };
         let cells: Vec<usize> = points
             .iter()
@@ -125,7 +161,9 @@ impl Grid {
         for &cell_index in &cells {
             grid.cell_start[cell_index + 1] += 1;
         }
+        let mut crowded = false;
         for cell_index in 0..width * height {
+            crowded |= grid.cell_start[cell_index + 1] > DIRECT_SCAN;
             grid.cell_start[cell_index + 1] += grid.cell_start[cell_index];
         }
         let mut next = grid.cell_start.clone();
@@ -133,7 +171,52 @@ impl Grid {
             grid.members[next[cell_index]] = index;
             next[cell_index] += 1;
         }
+        if crowded {
+            grid.order_dense_cells(points);
+        }
         grid
+    }
+
+    /// Use the wider local axis, independent of the shape of the whole map.
+    fn order_dense_cells(&mut self, points: &[(f64, f64)]) {
+        self.vertical = vec![false; self.width * self.height];
+        for (cell, range) in self.cell_start.windows(2).enumerate() {
+            let members = &mut self.members[range[0]..range[1]];
+            if members.len() <= DIRECT_SCAN {
+                continue;
+            }
+            let mut min = (f64::INFINITY, f64::INFINITY);
+            let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &i in members.iter() {
+                let (x, y) = points[i];
+                min = (min.0.min(x), min.1.min(y));
+                max = (max.0.max(x), max.1.max(y));
+            }
+            let vertical = max.1 - min.1 > max.0 - min.0;
+            self.vertical[cell] = vertical;
+            let axis = |(x, y)| if vertical { y } else { x };
+            members.sort_unstable_by(|&a, &b| axis(points[a]).total_cmp(&axis(points[b])));
+        }
+    }
+
+    fn edge_margin(&self, point: (f64, f64), cell_x: usize, cell_y: usize) -> f64 {
+        // The closest unvisited side is at least the distance to the
+        // nearest cell edge plus one cell per completed outer ring.
+        let edge = |v: f64, min: f64, cell: usize, count: usize| {
+            if count == 1 {
+                return f64::INFINITY;
+            }
+            let offset = (v - min) - cell as f64 * self.cell;
+            offset.min(self.cell - offset)
+        };
+        let margin = edge(point.0, self.min_x, cell_x, self.width).min(edge(
+            point.1,
+            self.min_y,
+            cell_y,
+            self.height,
+        ));
+        // Allow for rounding in the translated coordinates and cell edges.
+        margin - 16.0 * f64::EPSILON * self.cell * self.width.max(self.height) as f64
     }
 
     fn cell_of(&self, (x, y): (f64, f64)) -> (usize, usize) {
@@ -144,23 +227,47 @@ impl Grid {
 
     /// Visits the locations of the cells at Chebyshev distance `ring` from
     /// `(cell_x, cell_y)` that lie inside the grid.
-    fn visit_ring(&self, cell_x: usize, cell_y: usize, ring: usize, mut visit: impl FnMut(usize)) {
+    fn visit_ring(
+        &self,
+        cell_x: usize,
+        cell_y: usize,
+        ring: usize,
+        mut visit: impl FnMut(usize, &[usize]),
+    ) {
         let (cx, cy, r) = (cell_x as isize, cell_y as isize, ring as isize);
         let (width, height) = (self.width as isize, self.height as isize);
+        if height == 1 || width == 1 {
+            let center = cell_x + cell_y;
+            let mut emit =
+                |i: usize| visit(i, &self.members[self.cell_start[i]..self.cell_start[i + 1]]);
+            if center >= ring {
+                emit(center - ring);
+            }
+            if ring != 0 && center + ring < self.cell_start.len() - 1 {
+                emit(center + ring);
+            }
+            return;
+        }
         for y in (cy - r).max(0)..=(cy + r).min(height - 1) {
             let edge_row = y == cy - r || y == cy + r;
-            let step = if edge_row || r == 0 { 1 } else { 2 * r };
-            let mut x = cx - r;
-            while x <= cx + r {
-                if (0..width).contains(&x) {
-                    let cell_index = y as usize * self.width + x as usize;
-                    for &member in
-                        &self.members[self.cell_start[cell_index]..self.cell_start[cell_index + 1]]
-                    {
-                        visit(member);
-                    }
+            let mut emit = |x: isize| {
+                let cell = y as usize * self.width + x as usize;
+                visit(
+                    cell,
+                    &self.members[self.cell_start[cell]..self.cell_start[cell + 1]],
+                );
+            };
+            if edge_row {
+                for x in (cx - r).max(0)..=(cx + r).min(width - 1) {
+                    emit(x);
                 }
-                x += step;
+            } else {
+                if cx >= r {
+                    emit(cx - r);
+                }
+                if cx + r < width {
+                    emit(cx + r);
+                }
             }
         }
     }
@@ -189,12 +296,20 @@ mod tests {
     }
 
     #[test]
-    fn grid_does_not_widen_cells_that_would_crowd_a_cluster_near_an_outlier() {
-        let mut points: Vec<_> = (0..511)
-            .map(|i| (f64::from(i) * 10.0, f64::from(i % 2)))
-            .collect();
-        points.push((250_000.0, 0.0));
-        let grid = Grid::new(&points);
-        assert!(grid.cell < 250_000.0 / points.len() as f64);
+    fn corridor_storage_is_bounded_even_with_duplicates() {
+        for vertical in [false, true] {
+            let points: Vec<_> = (0..512)
+                .map(|i| {
+                    let a = f64::from(i / 3) * 10_000.0;
+                    if vertical {
+                        (0.0, a)
+                    } else {
+                        (a, 0.0)
+                    }
+                })
+                .collect();
+            let grid = Grid::new(&points);
+            assert!(grid.width * grid.height <= 2 * points.len());
+        }
     }
 }

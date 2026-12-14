@@ -227,6 +227,38 @@ fn euclidean_grid_neighbours_match_the_ranked_scan_exactly() {
 }
 
 #[test]
+fn euclidean_grid_preserves_rank_in_strips_and_dense_cells() {
+    for vertical in [false, true] {
+        let axis = |x, y| if vertical { (y, x) } else { (x, y) };
+        let corridor = (0..512)
+            .map(|i| axis(f64::from(i) * 1_000.0, f64::from(i % 2)))
+            .collect();
+        let cluster = (0..511)
+            .map(|i| axis(f64::from(i % 101) * 0.5, f64::from(i % 3)))
+            .chain([axis(1_000_000.0, 0.0)])
+            .collect();
+        for points in [corridor, cluster] {
+            let metric = EuclideanMetric::new(points, 1.0);
+            let locations: Vec<_> = (0..512).rev().chain([0, 0]).collect();
+            for k in [1, 8, 40] {
+                let (mut actual, mut expected) = (vec![99], vec![99]);
+                metric.nearest(&locations, k, &mut actual);
+                crate::metric::nearest_by_rank(&metric, &locations, k, &mut expected);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn euclidean_grid_respects_saturated_distance_penalties() {
+    let metric = EuclideanMetric::new(vec![(0.0, 0.0), (3e18, 0.0), (4e18, 0.0), (1e20, 0.0)], 1.0);
+    let mut actual = Vec::new();
+    metric.nearest(&[0, 1, 2, 3], 1, &mut actual);
+    assert_eq!(actual, [3, 2, 1, 0]);
+}
+
+#[test]
 fn euclidean_grid_neighbours_match_where_many_legs_round_alike() {
     for seed in 0..40 {
         let mut rng = Lcg(seed);

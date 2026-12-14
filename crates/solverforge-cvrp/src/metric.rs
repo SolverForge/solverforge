@@ -157,11 +157,18 @@ impl EuclideanMetric {
 
     #[inline]
     fn length(&self, from: usize, to: usize) -> Option<f64> {
-        let (from_x, from_y) = *self.coordinates.get(from)?;
-        let (to_x, to_y) = *self.coordinates.get(to)?;
-        let (dx, dy) = (to_x - from_x, to_y - from_y);
-        Some((dx * dx + dy * dy).sqrt())
+        Some(leg_length(
+            *self.coordinates.get(from)?,
+            *self.coordinates.get(to)?,
+        ))
     }
+}
+
+/// Shared by the metric and the grid's already resolved coordinates.
+#[inline]
+pub(crate) fn leg_length((x, y): (f64, f64), (u, v): (f64, f64)) -> f64 {
+    let (dx, dy) = (u - x, v - y);
+    (dx * dx + dy * dy).sqrt()
 }
 
 impl RouteMetric for EuclideanMetric {

@@ -118,10 +118,8 @@ pub struct LoadBalanceAccumulator<K> {
     result: LoadBalance<K>,
     // Sum of all loads
     sum: i64,
-    // Integral part of squared deviation
-    squared_deviation_integral: i64,
-    // Fractional numerator for incremental variance
-    squared_deviation_fraction_numerator: i64,
+    // i128 because the squares of loads that fit i64 may not fit it
+    sum_of_squares: i128,
 }
 
 impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
@@ -132,61 +130,44 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
                 unfairness: 0,
             },
             sum: 0,
-            squared_deviation_integral: 0,
-            squared_deviation_fraction_numerator: 0,
+            sum_of_squares: 0,
         }
     }
 
     /// Moves one item's load from `old_value` to `new_value`.
     fn change_load(&mut self, old_value: i64, new_value: i64) {
-        if old_value != new_value {
-            self.update_squared_deviation(old_value, new_value);
-            self.sum += new_value - old_value;
-        }
+        self.sum += new_value - old_value;
+        self.sum_of_squares += i128::from(new_value).pow(2) - i128::from(old_value).pow(2);
     }
 
-    /// Incremental variance update formula.
-    fn update_squared_deviation(&mut self, old_value: i64, new_value: i64) {
-        // Term 1: x_new² - x_old²
-        let term1 = new_value * new_value - old_value * old_value;
-
-        // Term 2: 2 * (sum_others) * (sum_old - sum_new)
-        let sum_others = 2 * (self.sum - old_value);
-        let new_sum = self.sum - old_value + new_value;
-        let sum_diff = self.sum - new_sum;
-
-        // Term 3: sum_new² - sum_old²
-        let term3 = new_sum * new_sum - self.sum * self.sum;
-
-        // Term 4: 2 * (old*sum_old - new*sum_new)
-        let term4 = 2 * (old_value * self.sum - new_value * new_sum);
-
-        let fraction_delta = sum_others * sum_diff + term3 + term4;
-
-        self.squared_deviation_integral += term1;
-        self.squared_deviation_fraction_numerator += fraction_delta;
-    }
-
-    /// Returns unfairness as i64 (no pre-scaling).
-    /// Use with `of_soft()` which handles the decimal scaling.
     fn compute_unfairness(&self) -> i64 {
-        let n = self.result.loads.len();
-        match n {
-            0 => 0,
-            1 => {
-                // For n=1: sqrt(fraction + integral)
-                let tmp = self.squared_deviation_fraction_numerator as f64
-                    + self.squared_deviation_integral as f64;
-                tmp.sqrt().round() as i64
-            }
-            _ => {
-                // For n>1: sqrt(fraction/n + integral)
-                let tmp = (self.squared_deviation_fraction_numerator as f64 / n as f64)
-                    + self.squared_deviation_integral as f64;
-                tmp.sqrt().round() as i64
+        let n = self.result.loads.len() as i128;
+        if n < 2 {
+            return 0;
+        }
+
+        // Subtract before converting to f64 so large, nearly equal loads keep their gap.
+        let numerator = n * self.sum_of_squares - i128::from(self.sum).pow(2);
+        if let Ok(value) = i64::try_from(numerator) {
+            let estimate = (value as f64 / n as f64).sqrt();
+            let rounded = (estimate + 0.5) as i64;
+
+            // Conversion, division and sqrt contribute less than 4 * 2^-53 relative
+            // error. The root is at most sqrt(i64::MAX), so only estimates within
+            // 0.000002 of a half-integer need exact rounding.
+            if (estimate - rounded as f64).abs() < 0.5 - 0.000002 {
+                return rounded;
             }
         }
+
+        exact_unfairness(numerator, n)
     }
+}
+
+// Round half up by taking the integer square root at twice the scale.
+#[cold]
+fn exact_unfairness(numerator: i128, n: i128) -> i64 {
+    (((4 * numerator / n).isqrt() + 1) / 2) as i64
 }
 
 impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
@@ -243,7 +224,6 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
         self.result.loads.clear();
         self.result.unfairness = 0;
         self.sum = 0;
-        self.squared_deviation_integral = 0;
-        self.squared_deviation_fraction_numerator = 0;
+        self.sum_of_squares = 0;
     }
 }

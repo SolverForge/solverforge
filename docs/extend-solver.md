@@ -2,13 +2,30 @@
 
 [Open the full chapter on solverforge.org](https://solverforge.org/reference/extend-solver/)
 
-The partitioner example assumes the application defines `Plan` and `ByRegion`.
+The application supplies the plan type and the region partitioner in this example.
 
 ## [When to change solver behavior](https://solverforge.org/reference/extend-solver/#tune-in-this-order)
 
 ## [What to keep in mind](https://solverforge.org/reference/extend-solver/#what-belongs-where)
 
 ## [Committed writers and model callbacks](https://solverforge.org/reference/extend-solver/#committed-mutation-and-extension-contracts)
+
+Sequential composite moves check doability on the caller's live director with
+`is_doable_with_working_preview`: the left leg is applied on a snapshotted score
+state, the right leg is checked against that previewed state, and the left leg
+is undone and the score state restored before the check returns. It never
+clones the solution for a mutable preview. Compiled Cartesian discovery uses the
+same live-director transaction for right-child opening and every right pull.
+Resource-aware cursor implementations receive `&mut D` rather than a solution
+snapshot; they must restore all trial writes and score state before returning a
+candidate. Ordinary `MoveCursor` extensions continue to receive `&S`; the public
+non-compiled Cartesian selector still uses its owned preview director.
+
+Cartesian neighborhoods compose selectors sequentially. The left child is
+previewed first, the right child is opened against that preview state, and the
+runtime only materializes the selected winning composite move by ownership after
+forager choice. Left children that require full score evaluation during preview
+are rejected up front.
 
 Model callbacks may read the whole solution: the `candidate_values`,
 `nearby_value_candidates` / `nearby_entity_candidates`,
@@ -46,6 +63,11 @@ scalar variables still belong to their
 path beside grouped assignment.
 
 ## [Partitioned search](https://solverforge.org/docs/solverforge/solver/phases/#partitioned-search)
+
+Partitioned search is a poor fit when hard constraints couple entities across
+partition boundaries, when merge cost dominates child solving, or when child
+solutions need global coordination to stay feasible. Typed search registration
+must name the partitioner explicitly; unregistered config fails at build time.
 
 The search function registers only the partitioner; SolverForge runs the phase:
 

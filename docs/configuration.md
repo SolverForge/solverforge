@@ -88,6 +88,16 @@ constraint_match_enabled = true
 
 ## [What runs when you omit `phases`](https://solverforge.org/docs/solverforge/solver/phases/#omitted-phase-defaults)
 
+Match the `reason` on a list slot to the Rust construction type:
+
+| Slot declares | Construction | Reported `reason` |
+|---|---|---|
+| element groups (`element_group_fn`) | `ListCheapestInsertion` with `max_group_owners = 4` | `element_groups_declared` |
+| savings hooks (`domain = "cvrp"` or `savings_hooks`) | `ListClarkeWright` | `savings_hooks_declared` |
+| precedence, construction order and ownership | `ListRegretInsertion` | `precedence_construction_order_and_ownership_declared` |
+| precedence and construction order | `ListRoundRobin` | `precedence_and_construction_order_declared` |
+| none of these | `ListCheapestInsertion` | `no_specialized_list_policy_declared` |
+
 ### [Construction](https://solverforge.org/docs/solverforge/solver/construction/)
 
 ### [Local search](https://solverforge.org/docs/solverforge/solver/local-search/)
@@ -115,6 +125,17 @@ type = "change_move_selector"
 ```
 
 ## [Available phases and moves](https://solverforge.org/docs/solverforge/solver/settings/)
+
+| Area | What ships (selectors by their `type` key in `solver.toml`) |
+|------|------------|
+| Construction | `FirstFit` and `CheapestInsertion` through one compiled runtime graph: scalar-only targets use its descriptor-placement schedule, mixed and list-bearing targets its declaration-order global scan. Specialized list phases: `ListRoundRobin`, `ListCheapestInsertion` and `ListRegretInsertion` (both placing element groups jointly), owner-aware `ListClarkeWright`, `ListKOpt` |
+| Grouped scalar construction | Named `ScalarGroup` declarations, candidate-backed compound edits, assignment-backed nullable construction with required-slot handling, capacity repair and ordering hooks |
+| Local search | `acceptor_forager` with Hill Climbing, Simulated Annealing (level-aware), Tabu Search, Late Acceptance, Great Deluge, Step Counting Hill Climbing or Diversified Late Acceptance; or `variable_neighborhood_descent` with ordered neighborhoods |
+| Exhaustive search | Exact search over small finite scalar spaces |
+| Partitioned search | Explicit user-defined decomposition with optional Rayon parallelism, see [Extend the solver](extend-solver.md#partitioned-search) |
+| Scalar selectors | `change_move_selector`, `swap_move_selector`, `nearby_change_move_selector`, `nearby_swap_move_selector`, `pillar_change_move_selector`, `pillar_swap_move_selector`, `ruin_recreate_move_selector`, `grouped_scalar_move_selector`, `conflict_repair_move_selector`, `compound_conflict_repair_move_selector` |
+| List selectors | `list_change_move_selector`, `nearby_list_change_move_selector`, `list_swap_move_selector`, `nearby_list_swap_move_selector`, `list_permute_move_selector`, `list_precedence_move_selector`, `sublist_change_move_selector`, `sublist_swap_move_selector`, `list_reverse_move_selector`, `k_opt_move_selector`, `list_ruin_move_selector`, `list_group_change_move_selector`, `list_group_swap_move_selector` |
+| Composition | `union_move_selector`, `cartesian_product_move_selector`, `limited_neighborhood`; native and host-backed compound scalar moves; nearby selection for scalar and list neighborhoods |
 
 ### [Bounded Clarke-Wright savings](https://solverforge.org/docs/solverforge/solver/construction/#bounded-clarke-wright-savings)
 

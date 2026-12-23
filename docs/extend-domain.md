@@ -30,6 +30,8 @@ On each nullable unary source, put `.filter(|row| row.assignment_idx.is_some())`
 
 ## [Choose the right hook](https://solverforge.org/docs/solverforge/modeling/candidates-order-and-groups/)
 
+For custom savings hooks, use `savings_metric_class_fn = "path::metric_class"` only for owners sharing depot and distance behavior. A shared metric alone still requires a feasibility check per owner. Set `savings_feasible_shared_by_metric_class = true` only if feasibility also depends exclusively on shared class data. Then one owner per class suffices. For `savings_neighbors_fn = "path::neighbors"`, append `min(k, len - 1)` other indexes per value, nearest first, breaking ties by lower index.
+
 For a custom routing domain, wire `route_hooks` and `savings_hooks` separately. Use `savings_neighbors_fn = "path::neighbors"` for bounded construction. Only share feasibility by metric class when every owner in that class agrees.
 
 ## [When the scaffold is no longer enough](https://solverforge.org/reference/extend-domain/#suggested-module-layout)

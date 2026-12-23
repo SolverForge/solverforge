@@ -6,6 +6,12 @@ Start with the complete shift model, then use the smaller Rust fixtures to try l
 
 ## [The model manifest](https://solverforge.org/docs/solverforge/modeling/planning-solutions/)
 
+`#[planning_solution]` generates a collection source function per collection,
+such as `Schedule::shifts()`, which constraints consume through
+`ConstraintFactory::for_each(...)`. It also generates a matching
+extension trait, ScheduleConstraintStreams for a `Schedule` solution; with that
+trait imported you can write the shorthand `ConstraintFactory::new().shifts()`.
+
 The [`minimal-shift-scheduling`](../examples/minimal-shift-scheduling/) example
 is the smallest complete model in the repository. Read its files in this order:
 

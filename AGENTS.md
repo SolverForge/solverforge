@@ -73,20 +73,20 @@ Treat the repository documentation as a coordinated surface, not as isolated fil
   carries one constraint example, a feature summary, the documentation map
   (including the coding-agent pointers), examples, and the Architecture
   section with the `assets/solverforge-architecture.svg` diagram, the crate
-  table and the SERIO image. Feature reference belongs in the user guides, not
+  table and the SERIO image. Feature reference belongs in the published manual, not
   the README. Do not turn the README into a long release-history dump; use
   `CHANGELOG.md` for release history and `RELEASE.md` for maintainer release
   operations.
-- The user guides `docs/modeling.md`, `docs/constraints.md`,
-  `docs/configuration.md`, `docs/running-solves.md` and `docs/performance.md`
-  hold the feature reference the README links to, one topic each. Put a new
-  user-facing feature in the guide for its topic and keep the README
-  documentation map in step when a guide is added or renamed.
-- Every ```rust block in the README and in those user guides is compiled:
+- Maintain the feature reference at https://solverforge.org/docs/solverforge/
+  and extension contracts at https://solverforge.org/reference/. Link each
+  topic from the README. Keep existing `docs/` paths and headings as stable
+  links to the corresponding sections, with local examples and contributor
+  notes. Verify the destination is live before replacing duplicate prose.
+- Every ```rust block in the README and the local example files is compiled:
   `crates/solverforge/tests/readme_examples.rs` lists the documents and fails
   unless each block is checked in verbatim between `// readme:begin` and
   `// readme:end` under `crates/solverforge/tests/readme_examples/`, so add or
-  edit a block there in the same change. A new user guide is added to that
+  edit a block there in the same change. Add each new example file to that
   list.
 - `crates/*/README.md` is each published crate's crates.io page: one
   paragraph on what the crate is, pointing applications at the `solverforge`

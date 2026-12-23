@@ -52,8 +52,8 @@ CLI does not assume a domain: `solverforge new` gives you the shell, and
 `solverforge generate` adds facts, entities, variables, constraints and demo
 data as your model takes shape. Generated apps use the same `solverforge` crate
 documented here. When you outgrow the scaffold, read
-[Extend the domain](docs/extend-domain.md) and
-[Extend the solver](docs/extend-solver.md).
+[Extend the domain](https://solverforge.org/reference/extend-domain/) and
+[Extend the solver](https://solverforge.org/reference/extend-solver/).
 
 ### Without the CLI
 
@@ -144,14 +144,14 @@ and propagates a move only through the constraints it changes.
 
 | Read | When you want to |
 |------|------------------|
-| [Modeling](docs/modeling.md) | Declare facts, entities and solutions; choose scalar or list variables; pin; restrict list owners; route vehicles with the CVRP profile |
-| [Constraints and scores](docs/constraints.md) | Write streams, joins, groups and collectors; pick a score type; analyze scores; use runtime constraint weights |
-| [Configuration](docs/configuration.md) | Write `solver.toml`; set termination; choose a constraint set; know what runs when phases are omitted; see every phase and move |
-| [Running solves](docs/running-solves.md) | Run jobs with `SolverManager`; pause, resume, snapshot; apply real-time problem changes; read telemetry and console output |
-| [Performance](docs/performance.md) | Understand the zero-erasure design, parallel move evaluation and the benchmark gate |
-| [Extend the domain](docs/extend-domain.md) | Grow a generated app's model: hooks, scalar groups, nearby and ordering keys |
-| [Extend the solver](docs/extend-solver.md) | Add custom phases, change construction routing and selectors, partition a problem |
-| [Extending typed relational scoring](docs/extend-scoring.md) | Write new stream operators or a custom incremental constraint |
+| [Modeling](https://solverforge.org/docs/solverforge/modeling/) · [Local notes](docs/modeling.md) | Declare facts, entities and solutions; choose scalar or list variables; pin; restrict list owners; route vehicles with the CVRP profile |
+| [Constraints and scores](https://solverforge.org/docs/solverforge/constraints/) · [Local notes](docs/constraints.md) | Write streams, joins, groups and collectors; pick a score type; analyze scores; use runtime constraint weights |
+| [Configuration](https://solverforge.org/docs/solverforge/solver/configuration/) · [Local notes](docs/configuration.md) | Write `solver.toml`; set termination; choose a constraint set; know what runs when phases are omitted; see every phase and move |
+| [Running solves](https://solverforge.org/docs/solverforge/solver/solver-manager/) · [Local notes](docs/running-solves.md) | Run jobs with `SolverManager`; pause, resume, snapshot; apply real-time problem changes; read telemetry and console output |
+| [Performance](https://solverforge.org/docs/solverforge/solver/performance/) · [Local notes](docs/performance.md) | Understand the zero-erasure design, parallel move evaluation and the benchmark gate |
+| [Extend the domain](https://solverforge.org/reference/extend-domain/) · [Local notes](docs/extend-domain.md) | Grow a generated app's model: hooks, scalar groups, nearby and ordering keys |
+| [Extend the solver](https://solverforge.org/reference/extend-solver/) · [Local notes](docs/extend-solver.md) | Add custom phases, change construction routing and selectors, partition a problem |
+| [Extending typed relational scoring](https://solverforge.org/reference/extend-scoring/) · [Local notes](docs/extend-scoring.md) | Write new stream operators or a custom incremental constraint |
 | [Architecture map](docs/architecture.html) | See the whole system on one page (download and open in a browser) |
 | `crates/*/WIREFRAME.md` | Look up the exact public API of one crate |
 | [docs.rs/solverforge](https://docs.rs/solverforge) | Browse the rendered API reference |
@@ -162,7 +162,7 @@ and propagates a move only through the constraints it changes.
   constraints, ownership rules, file layout and the validation commands.
 - Each crate's `WIREFRAME.md` is the canonical public API map. Check it
   before using or changing a public item.
-- Every `rust` code block in this README and in the guides above compiles in
+- Every `rust` block in this README and the local examples under `docs/` compiles in
   `crates/solverforge/tests/readme_examples.rs`.
 - Build and check with `make build`, `make test`, `make examples` and
   `make lint`.
@@ -234,7 +234,7 @@ Dependency layers:
 SERIO (Scoring Engine for Real-time Incremental Optimization) is the scoring
 layer in `solverforge-scoring`. Each constraint stream keeps its joined and
 grouped state between moves, and a move propagates only through the
-constraints it changes. [Performance](docs/performance.md) explains what
+constraints it changes. [Performance](https://solverforge.org/docs/solverforge/solver/performance/) explains what
 stays monomorphized and where dynamic dispatch is allowed.
 
 ## Project status

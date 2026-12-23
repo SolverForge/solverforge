@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::{Add, Neg, Sub};
 
 use solverforge_core::score::{
-    HardSoftDecimalScore, ParseableScore, Score, ScoreLevel, ScoreParseError,
+    HardMediumSoftScore, HardSoftDecimalScore, ParseableScore, Score, ScoreLevel, ScoreParseError,
 };
 
 /// Declared host-language score family.
@@ -250,7 +250,11 @@ impl Score for DynamicScore {
         if divisor == 0.0 || !divisor.is_finite() {
             panic!("a score cannot be divided by {divisor}");
         }
-        self.multiply(1.0 / divisor)
+        if divisor.fract() != 0.0 {
+            return self.multiply(1.0 / divisor);
+        }
+        let score = HardMediumSoftScore::of(self.hard, self.medium, self.soft).divide(divisor);
+        Self::of(score.hard(), score.medium(), score.soft())
     }
 
     fn scale(&self, factor: i64) -> Self {

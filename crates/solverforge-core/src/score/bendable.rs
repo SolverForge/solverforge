@@ -177,15 +177,14 @@ impl<const H: usize, const S: usize> Score for BendableScore<H, S> {
 
     #[track_caller]
     fn divide(&self, divisor: f64) -> Self {
-        let factor = 1.0 / divisor;
         let mut overflow = !divisor.is_finite() || divisor == 0.0;
         let quotient = BendableScore {
             hard: self
                 .hard
-                .map(|level| super::float_level(level, factor, &mut overflow)),
+                .map(|level| super::divide_level(level, divisor, &mut overflow)),
             soft: self
                 .soft
-                .map(|level| super::float_level(level, factor, &mut overflow)),
+                .map(|level| super::divide_level(level, divisor, &mut overflow)),
         };
         if overflow {
             super::float_overflow(divisor);

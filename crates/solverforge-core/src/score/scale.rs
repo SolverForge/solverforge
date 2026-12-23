@@ -77,6 +77,26 @@ pub(crate) fn float_level(level: i64, factor: f64, overflow: &mut bool) -> i64 {
     rounded as i64
 }
 
+/// Divides `level` by `divisor` and rounds to the nearest level, with exact
+/// halves away from zero. Records in `overflow` when the result is outside
+/// `i64`.
+///
+/// Whole divisors are exact. Other divisors go through [`float_level`]: a
+/// fractional binary divisor never gives an exact half, but its rounded
+/// reciprocal can still put a quotient on the wrong side of one.
+#[inline]
+pub(crate) fn divide_level(level: i64, divisor: f64, overflow: &mut bool) -> i64 {
+    if divisor == 0.0 || divisor.fract() != 0.0 {
+        return float_level(level, 1.0 / divisor, overflow);
+    }
+    // A divisor beyond i128 saturates and still gives zero for any i64.
+    let halves = 2 * i128::from(level) / divisor as i128;
+    i64::try_from(halves / 2 + halves % 2).unwrap_or_else(|_| {
+        *overflow = true;
+        0
+    })
+}
+
 /// Panics for a `multiply` by a non-finite factor, a `divide` by zero or a
 /// non-finite divisor, or a result that does not fit `i64`. `argument` is the
 /// caller's multiplicand or divisor.

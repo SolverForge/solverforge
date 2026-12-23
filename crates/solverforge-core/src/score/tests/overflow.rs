@@ -139,3 +139,46 @@ fn in_range_arithmetic_is_unchanged() {
     );
     assert_eq!(HardSoftDecimalScore::of(-2, 1).hard_scaled(), -200_000);
 }
+
+#[test]
+fn division_rounds_half_levels_away_from_zero() {
+    assert_eq!(
+        HardSoftScore::of(-49, 49).divide(98.0),
+        HardSoftScore::of(-1, 1)
+    );
+    assert_eq!(
+        BendableScore::of([49], [-49]).divide(-98.0),
+        BendableScore::of([-1], [1])
+    );
+}
+
+#[test]
+fn division_below_half_does_not_round_up() {
+    assert_eq!(SoftScore::of(37).divide(14.8), SoftScore::of(2));
+    assert_eq!(
+        SoftScore::of(9_007_199_254_740_994).divide(3.0),
+        SoftScore::of(3_002_399_751_580_331)
+    );
+}
+
+#[test]
+fn division_counts_halves_beyond_i64() {
+    assert_eq!(
+        SoftScore::of(i64::MIN).divide(18_446_744_073_709_551_616.0),
+        SoftScore::of(-1)
+    );
+    assert_eq!(SoftScore::of(i64::MAX).divide(f64::MAX), SoftScore::of(0));
+}
+
+#[test]
+fn division_by_one_keeps_every_level() {
+    for level in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX] {
+        assert_eq!(SoftScore::of(level).divide(1.0), SoftScore::of(level));
+    }
+}
+
+#[test]
+#[should_panic(expected = "score multiplication overflows i64")]
+fn division_overflow_panics() {
+    let _ = SoftScore::of(i64::MIN).divide(-1.0);
+}

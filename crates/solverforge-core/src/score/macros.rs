@@ -97,9 +97,8 @@ macro_rules! impl_score_scale {
         #[inline]
         #[track_caller]
         fn divide(&self, divisor: f64) -> Self {
-            let factor = 1.0 / divisor;
             let mut overflow = !divisor.is_finite() || divisor == 0.0;
-            let quotient = $type::$ctor( $( $crate::score::float_level(self.$field, factor, &mut overflow) ),+ );
+            let quotient = $type::$ctor( $( $crate::score::divide_level(self.$field, divisor, &mut overflow) ),+ );
             if overflow {
                 $crate::score::float_overflow(divisor);
             }

@@ -200,3 +200,11 @@ fn dynamic_score_in_range_arithmetic_is_unchanged() {
     assert_eq!(a + d - d, a);
     assert_eq!(DynamicScore::soft(5).divide(2.0), DynamicScore::soft(3));
 }
+
+#[test]
+fn dynamic_score_division_rounds_half_levels_away_from_zero() {
+    assert_eq!(
+        DynamicScore::of(-49, 49, 147).divide(98.0),
+        DynamicScore::of(-1, 1, 2)
+    );
+}

@@ -263,9 +263,9 @@ impl<S: PlanningSolution> JobSlot<S> {
 
     /// Reuses this slot for a fresh detached synchronous solve.
     ///
-    /// `SolverRuntime::detached` keeps one leaked slot per thread instead of
-    /// leaking a new allocation per solve; this resets it to the pristine
-    /// free state.
+    /// `SolverRuntime::detached` keeps one leaked slot per solution type and
+    /// thread instead of leaking a new allocation per solve; this resets it to
+    /// the pristine free state.
     pub(super) fn reset_for_detached_reuse(&self) {
         let _publication = self.publication.lock().unwrap();
         self.reset_locked();

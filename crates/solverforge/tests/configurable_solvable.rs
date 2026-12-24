@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use solverforge::prelude::*;
-use solverforge::{SolverEvent, SolverManager, SolverTerminalReason};
+use solverforge::{SolverConfig, SolverEvent, SolverManager, SolverTerminalReason};
 
 #[path = "configurable_solvable/domain/mod.rs"]
 mod domain;
@@ -211,4 +211,27 @@ fn planning_solution_solver_toml_path_compiles_and_runs_for_list_only_solutions(
     assert!(completed, "expected a completed event");
 
     MANAGER.delete(job_id).expect("delete completed job");
+}
+
+#[test]
+fn different_solution_types_solve_in_turn_on_one_thread() {
+    let config = || SolverConfig::from_toml_str("random_seed = 1").expect("the test config parses");
+    let scalar = || ConfigurableSolution {
+        entities: Vec::new(),
+        score: None,
+        time_limit_secs: 1,
+    };
+    let list = ExplicitListConfigurableSolution {
+        visits: Vec::new(),
+        routes: Vec::new(),
+        score: None,
+        time_limit_secs: 1,
+    };
+
+    let first = scalar().solve_with_config(config()).expect("solves");
+    assert_eq!(first.score, Some(HardSoftScore::of(0, 0)));
+    let second = list.solve_with_config(config()).expect("solves");
+    assert_eq!(second.score, Some(HardSoftScore::of(0, 0)));
+    let third = scalar().solve_with_config(config()).expect("solves");
+    assert_eq!(third.score, Some(HardSoftScore::of(0, 0)));
 }

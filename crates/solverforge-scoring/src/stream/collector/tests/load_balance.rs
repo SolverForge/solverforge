@@ -53,6 +53,36 @@ fn test_load_balance_largest_loads() {
 }
 
 #[test]
+fn test_load_balance_exact_half() {
+    let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);
+    let mut acc = collector.create_accumulator();
+    let loads = [25, 17, 25, 27, 26, 29, 8, 1, 26, 30, 21, 2];
+    for (key, load) in loads.into_iter().enumerate() {
+        acc.accumulate((key as u8, load));
+    }
+    // The squared deviations sum to 34.5^2, and to 52.5^2 with 36 more.
+    assert_eq!(acc.finish().unfairness(), 35);
+    let extra = acc.accumulate((0, 36));
+    assert_eq!(acc.finish().unfairness(), 53);
+    acc.retract(extra);
+    assert_eq!(acc.finish().unfairness(), 35);
+}
+
+#[test]
+fn test_load_balance_retracts_smallest_load() {
+    let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);
+    let mut acc = collector.create_accumulator();
+    let smallest = acc.accumulate((0, i64::MIN));
+    acc.retract(smallest);
+    assert_eq!(acc.finish().loads().count(), 0);
+    assert_eq!(acc.finish().unfairness(), 0);
+
+    acc.accumulate((0, 1));
+    acc.accumulate((1, 3));
+    assert_eq!(acc.finish().unfairness(), 1);
+}
+
+#[test]
 #[should_panic(expected = "too large to compute its unfairness")]
 fn test_load_balance_overflow_panics() {
     let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);

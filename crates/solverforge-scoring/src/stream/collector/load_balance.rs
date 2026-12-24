@@ -120,6 +120,8 @@ pub struct LoadBalanceAccumulator<K> {
     sum: i64,
     // i128 because the squares of loads that fit i64 may not fit it
     sum_of_squares: i128,
+    // 1 / number of loads, kept because most changes don't add or remove a key
+    inverse_count: f64,
 }
 
 impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
@@ -131,73 +133,89 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
             },
             sum: 0,
             sum_of_squares: 0,
+            inverse_count: 0.0,
         }
     }
 
-    /// Moves one item's load from `old_value` to `new_value`.
-    fn change_load(&mut self, old_value: i64, new_value: i64) {
-        let (old, new) = (i128::from(old_value), i128::from(new_value));
-        let sum = new_value
-            .checked_sub(old_value)
-            .and_then(|change| self.sum.checked_add(change));
-        let sum_of_squares = self.sum_of_squares.checked_add(new * new - old * old);
-        let (Some(sum), Some(sum_of_squares)) = (sum, sum_of_squares) else {
+    #[inline]
+    fn update_count(&mut self) {
+        self.inverse_count = 1.0 / self.result.loads.len() as f64;
+    }
+
+    /// Records that one item's load moved from `old` to `new`, and the new sum.
+    #[inline]
+    fn change_load(&mut self, old: i64, new: i64, sum: Option<i64>) {
+        let squares = i128::from(new).pow(2) - i128::from(old).pow(2);
+        let (Some(sum), Some(sum_of_squares)) = (sum, self.sum_of_squares.checked_add(squares))
+        else {
             load_balance_overflow();
         };
         self.sum = sum;
         self.sum_of_squares = sum_of_squares;
+        self.result.unfairness = self.compute_unfairness();
     }
 
     /// Square root of the summed squared deviations, rounded half up.
+    #[inline]
     fn compute_unfairness(&self) -> i64 {
         let n = self.result.loads.len();
         if n < 2 {
             return 0;
         }
+        if n > MAX_KEYS || self.sum_of_squares >= MAX_SUM_OF_SQUARES {
+            return self.exact_unfairness();
+        }
 
         // Subtract before converting to f64 so large, nearly equal loads keep their gap.
-        // Slot ids are u32, so only sums of squares above this limit can overflow.
-        let wide_n = n as i128;
-        if self.sum_of_squares > i128::MAX >> 32
-            && wide_n.checked_mul(self.sum_of_squares).is_none()
-        {
-            load_balance_overflow();
-        }
+        let n = n as i64;
         let sum = i128::from(self.sum);
-        let numerator = wide_n * self.sum_of_squares - sum * sum;
+        let numerator = i128::from(n) * self.sum_of_squares - sum * sum;
+        let estimate = if let Ok(numerator) = i64::try_from(numerator) {
+            (numerator as f64 * self.inverse_count).sqrt()
+        } else if let Ok(shifted) = i64::try_from(numerator >> SHIFT) {
+            (shifted as f64 * (self.inverse_count * SHIFTED)).sqrt()
+        } else {
+            return self.exact_unfairness();
+        };
 
-        // Conversions, division and sqrt add less than 4 * 2^-53 relative error.
-        // Closer to a half-integer than that, only the exact result is certain.
-        let estimate = (to_f64(numerator) / n as f64).sqrt();
-        let rounded = (estimate + 0.5) as i64;
-        if (estimate - rounded as f64).abs() < 0.5 - estimate * (2.0 * f64::EPSILON) {
-            return rounded;
-        }
-        exact_unfairness(numerator, wide_n)
+        // The estimate is less than 0.5 off, so the result is `floor` or
+        // `floor + 1`: the latter from (floor + 1/2)^2 = floor * (floor + 1) + 1/4.
+        // `4 * rest` fits i64, so the high bits of both products cancel out.
+        let floor = estimate as i64;
+        let product = n.wrapping_mul(floor.wrapping_mul(floor + 1));
+        let rest = (numerator as i64).wrapping_sub(product);
+        floor + i64::from(4 * rest >= n)
+    }
+
+    /// Computes the same without an estimate, for loads or key counts beyond its limits.
+    #[cold]
+    #[inline(never)]
+    fn exact_unfairness(&self) -> i64 {
+        let n = self.result.loads.len() as i128;
+        let Some(scaled) = n.checked_mul(self.sum_of_squares) else {
+            load_balance_overflow();
+        };
+        let numerator = scaled - i128::from(self.sum).pow(2);
+        let (quotient, remainder) = (numerator / n, numerator % n);
+        let root = quotient.isqrt();
+        let above = quotient - root * root - root;
+        let round_up = above > 0 || (above == 0 && 4 * remainder >= n);
+        let Ok(rounded) = i64::try_from(root + i128::from(round_up)) else {
+            load_balance_overflow();
+        };
+        rounded
     }
 }
 
-// Two i64 sized conversions are faster than the i128 one.
-#[inline]
-fn to_f64(value: i128) -> f64 {
-    const HIGH: f64 = (1_u128 << 64) as f64;
-    (value >> 64) as i64 as f64 * HIGH + value as u64 as f64
-}
+// Below these limits the product of the key count and the sum of squares fits
+// i128, and with a numerator below 2^91 `4 * rest` fits i64.
+const MAX_KEYS: usize = 1 << 28;
+const MAX_SUM_OF_SQUARES: i128 = 1 << 94;
 
-// Rounds sqrt(numerator / n) half up. Does not scale the numerator, which can
-// be close to i128::MAX.
-#[cold]
-fn exact_unfairness(numerator: i128, n: i128) -> i64 {
-    let (quotient, remainder) = (numerator / n, numerator % n);
-    let root = quotient.isqrt();
-    // (root + 1/2)^2 = root^2 + root + 1/4
-    let above = quotient - root * root - root;
-    let round_up = above > 0 || (above == 0 && 4 * remainder >= n);
-    let Ok(rounded) = i64::try_from(root + i128::from(round_up)) else {
-        load_balance_overflow();
-    };
-    rounded
-}
+// A numerator from 2^63 on loses its low bits before the conversion. That moves
+// the root by at most 2^SHIFT / (2 * sqrt(2 * 2^63)) = 1/32.
+const SHIFT: u32 = 28;
+const SHIFTED: f64 = (1_u64 << SHIFT) as f64;
 
 #[cold]
 #[inline(never)]
@@ -224,13 +242,15 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
             .find_or_insert(key, || ItemLoad { items: 0, load: 0 });
         let item = self.result.loads.get_mut(id);
         item.items += 1;
-        let old_value = item.load;
-        let Some(new_value) = old_value.checked_add(metric) else {
+        let old = item.load;
+        let Some(new) = old.checked_add(metric) else {
             load_balance_overflow();
         };
-        item.load = new_value;
-        self.change_load(old_value, new_value);
-        self.result.unfairness = self.compute_unfairness();
+        item.load = new;
+        if item.items == 1 {
+            self.update_count();
+        }
+        self.change_load(old, new, self.sum.checked_add(metric));
         Some((id, metric))
     }
 
@@ -241,18 +261,16 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
         };
         let item = self.result.loads.get_mut(id);
         item.items -= 1;
-        let old_value = item.load;
+        let old = item.load;
+        let Some(new) = old.checked_sub(metric) else {
+            load_balance_overflow();
+        };
+        item.load = new;
         if item.items == 0 {
             self.result.loads.remove(id);
-            self.change_load(old_value, 0);
-        } else {
-            let Some(new_value) = old_value.checked_sub(metric) else {
-                load_balance_overflow();
-            };
-            item.load = new_value;
-            self.change_load(old_value, new_value);
+            self.update_count();
         }
-        self.result.unfairness = self.compute_unfairness();
+        self.change_load(old, new, self.sum.checked_sub(metric));
     }
 
     fn with_result<T>(&self, f: impl FnOnce(&LoadBalance<K>) -> T) -> T {
@@ -264,5 +282,6 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
         self.result.unfairness = 0;
         self.sum = 0;
         self.sum_of_squares = 0;
+        self.inverse_count = 0.0;
     }
 }

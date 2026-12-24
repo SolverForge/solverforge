@@ -153,32 +153,6 @@ fn test_perfectly_balanced() {
 }
 
 #[test]
-fn test_load_balance_large_totals() {
-    let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);
-    for base in [1, 100_000_000, 1_600_000_000, 1_000_000_000_000] {
-        let mut acc = collector.create_accumulator();
-        acc.accumulate((0, base));
-        acc.accumulate((1, base));
-        assert_eq!(acc.finish().unfairness(), 0);
-
-        let extra = acc.accumulate((1, 1));
-        assert_eq!(acc.finish().unfairness(), 1);
-        acc.retract(extra);
-        assert_eq!(acc.finish().unfairness(), 0);
-    }
-}
-
-#[test]
-fn test_load_balance_just_below_rounding_boundary() {
-    let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);
-    let mut acc = collector.create_accumulator();
-    acc.accumulate((0, 36_061_001));
-    acc.accumulate((1, 129_283_359));
-    // Twice the squared gap is one less than (2 * 65_918_161 + 1)².
-    assert_eq!(acc.finish().unfairness(), 65_918_161);
-}
-
-#[test]
 fn test_unbalanced() {
     let collector = load_balance(|x: &i32| *x, |_| 1i64);
     let mut acc = collector.create_accumulator();

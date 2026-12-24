@@ -83,6 +83,39 @@ fn test_load_balance_retracts_smallest_load() {
 }
 
 #[test]
+fn test_load_balance_wide_rounding_and_retraction() {
+    let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);
+    let mut acc = collector.create_accumulator();
+    for key in 1..=11 {
+        acc.accumulate((key, i64::from(key)));
+    }
+    // Independent oracle: sum squared pairwise gaps, including the fixed keys.
+    let fixed: u128 = (1_u128..=11)
+        .flat_map(|x| (1..x).map(move |y| (x - y).pow(2)))
+        .sum();
+    for load in [
+        1_i64 << 30,
+        1 << 44,
+        4_000_000_000_000_000,
+        (1 << 52) - 1,
+        1 << 52,
+        1 << 60,
+        3_000_000_000_000_000_000,
+    ] {
+        for offset in -2..=2 {
+            let value = load + offset;
+            let token = acc.accumulate((0, value));
+            let gaps = fixed + (1..=11).map(|x| (value as u128 - x).pow(2)).sum::<u128>();
+            // Four times the variance numerator divided by twelve is gaps / 3.
+            let expected = (gaps / 3).isqrt().div_ceil(2) as i64;
+            assert_eq!(acc.finish().unfairness(), expected, "load {value}");
+            acc.retract(token);
+            assert_eq!(acc.finish().unfairness(), 10);
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "too large to compute its unfairness")]
 fn test_load_balance_overflow_panics() {
     let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);

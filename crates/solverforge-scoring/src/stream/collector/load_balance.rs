@@ -143,7 +143,7 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
     }
 
     /// Records that one item's load moved from `old` to `new`, and the new sum.
-    #[inline]
+    #[inline(always)]
     fn change_load(&mut self, old: i64, new: i64, sum: Option<i64>) {
         let squares = i128::from(new).pow(2) - i128::from(old).pow(2);
         let (Some(sum), Some(sum_of_squares)) = (sum, self.sum_of_squares.checked_add(squares))
@@ -156,24 +156,33 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
     }
 
     /// Square root of the summed squared deviations, rounded half up.
-    #[inline]
+    #[inline(always)]
     fn compute_unfairness(&self) -> i64 {
         let n = self.result.loads.len();
         if n < 2 {
             return 0;
         }
-        if n > MAX_KEYS || self.sum_of_squares >= MAX_SUM_OF_SQUARES {
-            return self.exact_unfairness();
-        }
-
-        // Subtract before converting to f64 so large, nearly equal loads keep their gap.
         let n = n as i64;
         let sum = i128::from(self.sum);
+        if self.sum_of_squares >= 1 << 104 || n > 1 << 23 {
+            return self.exact_unfairness();
+        }
         let numerator = i128::from(n) * self.sum_of_squares - sum * sum;
-        let estimate = if let Ok(numerator) = i64::try_from(numerator) {
-            (numerator as f64 * self.inverse_count).sqrt()
-        } else if let Ok(shifted) = i64::try_from(numerator >> SHIFT) {
-            (shifted as f64 * (self.inverse_count * SHIFTED)).sqrt()
+        let estimate = if numerator < 1 << 63 {
+            (numerator as i64 as f64 * self.inverse_count).sqrt()
+        } else if numerator < 1 << 91 {
+            ((numerator >> SHIFT) as i64 as f64 * (self.inverse_count * SHIFTED)).sqrt()
+        } else if n <= 4096 && numerator < 1 << 108 {
+            // x = sqrt(N/n) < 2^52. Dropping 45 bits costs < 0.251 at N >= 2^91,
+            // and < 0.01 for x >= 2^51. Conversion, reciprocal, multiplication
+            // and sqrt contribute < 2.6 * 2^-53 * x. Thus |estimate-x| < 1.5.
+            // n*x < 2^60, so the signed difference fits even when products wrap.
+            let top = (numerator >> 45) as i64;
+            let estimate = (top as f64 * (self.inverse_count * (1_u64 << 45) as f64)).sqrt();
+            let k = estimate as i64;
+            let nk = n * k;
+            let d = (numerator as i64).wrapping_sub(nk.wrapping_mul(k + 1)) - ((n + 3) >> 2);
+            return k + i64::from(d >= 0) + i64::from(d >= 2 * (nk + n)) - i64::from(d < -2 * nk);
         } else {
             return self.exact_unfairness();
         };
@@ -187,30 +196,46 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
         floor + i64::from(4 * rest >= n)
     }
 
-    /// Computes the same without an estimate, for loads or key counts beyond its limits.
-    #[cold]
+    /// One Newton correction from the exact residual, then exact midpoint tests.
     #[inline(never)]
+    #[cold]
     fn exact_unfairness(&self) -> i64 {
         let n = self.result.loads.len() as i128;
         let Some(scaled) = n.checked_mul(self.sum_of_squares) else {
             load_balance_overflow();
         };
         let numerator = scaled - i128::from(self.sum).pow(2);
-        let (quotient, remainder) = (numerator / n, numerator % n);
-        let root = quotient.isqrt();
-        let above = quotient - root * root - root;
-        let round_up = above > 0 || (above == 0 && 4 * remainder >= n);
-        let Ok(rounded) = i64::try_from(root + i128::from(round_up)) else {
-            load_balance_overflow();
+        if numerator == 0 {
+            return 0;
+        }
+        const SCALE: f64 = (1_u128 << 64) as f64;
+        let value = (numerator >> 64) as i64 as f64 * SCALE + numerator as u64 as f64;
+        let estimate = (value * self.inverse_count).sqrt();
+        let x = estimate as i64 as i128;
+        let nx = n * x;
+        let residual = numerator.wrapping_sub(nx.wrapping_mul(x));
+        // The estimate differs from the true root by < 2^-50 relative plus
+        // one unit for truncation. Thus |N - n*x*x| < 2^82 even at n = 2^32.
+        // Modulo subtraction recovers that signed residual without overflow.
+        let error = (residual >> 32) as i64 as f64 * 4294967296.0 + residual as u32 as f64;
+        let delta = if x > 0 {
+            (error / (2.0 * n as i64 as f64 * estimate)) as i64 as i128
+        } else {
+            0
         };
-        rounded
+        let mut k = x + delta;
+        let mut d = residual - delta * (2 * nx + n * delta) - ((n + 3) >> 2);
+        while d >= n * k {
+            d -= n * (2 * k + 1);
+            k += 1;
+        }
+        while d < -n * k {
+            d += n * (2 * k - 1);
+            k -= 1;
+        }
+        i64::try_from(k).unwrap_or_else(|_| load_balance_overflow())
     }
 }
-
-// Below these limits the product of the key count and the sum of squares fits
-// i128, and with a numerator below 2^91 `4 * rest` fits i64.
-const MAX_KEYS: usize = 1 << 28;
-const MAX_SUM_OF_SQUARES: i128 = 1 << 94;
 
 // A numerator from 2^63 on loses its low bits before the conversion. That moves
 // the root by at most 2^SHIFT / (2 * sqrt(2 * 2^63)) = 1/32.
@@ -230,7 +255,7 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
     /// which contributes nothing.
     type Retraction = Option<(u32, i64)>;
 
-    #[inline]
+    #[inline(always)]
     fn accumulate(&mut self, value: (K, i64)) -> Self::Retraction {
         let (key, metric) = value;
         if metric == 0 {
@@ -254,7 +279,7 @@ impl<K: Eq + Hash + Send + Sync> Accumulator<(K, i64), LoadBalance<K>>
         Some((id, metric))
     }
 
-    #[inline]
+    #[inline(always)]
     fn retract(&mut self, value: Self::Retraction) {
         let Some((id, metric)) = value else {
             return; // Skip zero-metric entries

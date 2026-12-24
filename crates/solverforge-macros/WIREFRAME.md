@@ -246,6 +246,10 @@ arguments are compile errors.
 - `cascading_dependencies = "method"` — solution method returning the elements an element waits on, as `IntoIterator<Item = usize>`; optional
 - `cascading_peers = "method"` — solution method returning the elements computed together with an element (a joint group, joined transitively), as `IntoIterator<Item = usize>`; optional
 
+When the owner's `element_collection` is a `#[planning_list_element_collection]`,
+its elements are plain `usize` values without fields, so only
+`post_update_listener` and `entity_compute` are accepted.
+
 **`#[planning_list_variable]` parameters:**
 - `element_collection = "field"` — solution field with all list elements
 - `domain = "cvrp"` — stock CVRP list-variable profile; supplies the CVRP solution trait, distance meters, strict route hooks with safe unreachable-leg rejection, relaxed Clarke-Wright savings hooks, savings metric class, and savings neighbour hook

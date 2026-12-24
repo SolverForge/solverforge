@@ -145,8 +145,9 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
     /// Records that one item's load moved from `old` to `new`, and the new sum.
     #[inline(always)]
     fn change_load(&mut self, old: i64, new: i64, sum: Option<i64>) {
-        let squares = i128::from(new).pow(2) - i128::from(old).pow(2);
-        let (Some(sum), Some(sum_of_squares)) = (sum, self.sum_of_squares.checked_add(squares))
+        let other_squares = self.sum_of_squares - i128::from(old).pow(2);
+        let (Some(sum), Some(sum_of_squares)) =
+            (sum, other_squares.checked_add(i128::from(new).pow(2)))
         else {
             load_balance_overflow();
         };
@@ -165,6 +166,18 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
         let n = n as i64;
         let sum = i128::from(self.sum);
         if self.sum_of_squares >= 1 << 104 || n > 1 << 23 {
+            if n <= 256 {
+                if self.sum_of_squares >= 1 << 119
+                    && self.sum_of_squares.checked_mul(n as i128).is_none()
+                {
+                    load_balance_overflow();
+                }
+                let scaled = self.sum_of_squares * i128::from(n);
+                let numerator = scaled - sum * sum;
+                if numerator >= 1 << 104 {
+                    return self.wide_root(numerator, n);
+                }
+            }
             return self.exact_unfairness();
         }
         let numerator = i128::from(n) * self.sum_of_squares - sum * sum;
@@ -194,6 +207,41 @@ impl<K: Eq + Hash> LoadBalanceAccumulator<K> {
         let product = n.wrapping_mul(floor.wrapping_mul(floor + 1));
         let rest = (numerator as i64).wrapping_sub(product);
         floor + i64::from(4 * rest >= n)
+    }
+
+    /// Round sqrt(N/n) for 2^104 <= N < 2^127 and 2 <= n <= 256.
+    #[inline(always)]
+    fn wide_root(&self, numerator: i128, n: i64) -> i64 {
+        // Adding 2^63 rounds to units of 2^11. The discarded low word
+        // costs < 2^11 in the root, floating point < 3*2^-53 * 2^63,
+        // and quantization <= 2^11 even at the upper exponent boundary.
+        // Thus the true root is X + e, X = x*2^11 and |e| < 2^13.
+        const BIAS: u64 = 1 << 13;
+        const GUARD: u64 = 1 << 16;
+        let high = (numerator >> 64) as i64;
+        let estimate = (high as f64 * (self.inverse_count * (1_u128 << 64) as f64)).sqrt();
+        const BASE: f64 = (1_u64 << 63) as f64;
+        let x = ((estimate + BASE).to_bits() - BASE.to_bits()) as i64;
+        let nx = n * x;
+        // (N - n*X^2)/2^22 = (nx/2^10)*e + n*e^2/2^22.
+        // nx < 2^57, so the signed residual fits in 64 bits and high
+        // product bits cancel. Bias the dividend to use unsigned division.
+        let residual = ((numerator >> 22) as i64).wrapping_sub(nx.wrapping_mul(x));
+        let step = (nx as u64) >> 10;
+        let shifted = (residual as u64).wrapping_add(step * BIAS + (step >> 1));
+        let delta = (shifted / step) as i64 - BIAS as i64;
+        let rem = shifted % step;
+        // Errors in dividend units: < 2^13 from truncating the step,
+        // < 2^12 from e^2 and < 2 from the two remaining truncations.
+        // Near either rounding boundary use the full integer comparison.
+        if rem.wrapping_sub(GUARD) >= step - 2 * GUARD {
+            return self.exact_unfairness();
+        }
+        let result = (x << 11).wrapping_add(delta);
+        if result < 0 {
+            load_balance_overflow();
+        }
+        result
     }
 
     /// One Newton correction from the exact residual, then exact midpoint tests.

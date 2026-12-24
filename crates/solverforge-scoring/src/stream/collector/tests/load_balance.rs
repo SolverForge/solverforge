@@ -116,6 +116,36 @@ fn test_load_balance_wide_rounding_and_retraction() {
 }
 
 #[test]
+fn test_load_balance_wide_midpoint_and_key_count_boundary() {
+    let collector = load_balance(|x: (usize, i64)| x.0, |x: (usize, i64)| x.1);
+    let mut acc = collector.create_accumulator();
+    // An odd scale preserves both exact halves in test_load_balance_exact_half.
+    let scale = (1_i64 << 52) + 1;
+    for (key, load) in [25, 17, 25, 27, 26, 29, 8, 1, 26, 30, 21, 2]
+        .into_iter()
+        .enumerate()
+    {
+        acc.accumulate((key, load * scale));
+    }
+    let extra = acc.accumulate((0, 36 * scale));
+    assert_eq!(acc.finish().unfairness(), (105 * scale + 1) / 2);
+    acc.retract(extra);
+    assert_eq!(acc.finish().unfairness(), (69 * scale + 1) / 2);
+
+    acc.reset();
+    let gap = 1_i64 << 58;
+    acc.accumulate((0, gap + 1));
+    for key in 1..=256 {
+        acc.accumulate((key, 1));
+        if key >= 254 {
+            let gaps = (key as u128) << 116;
+            let expected = (4 * gaps / (key + 1) as u128).isqrt().div_ceil(2);
+            assert_eq!(acc.finish().unfairness(), expected as i64);
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "too large to compute its unfairness")]
 fn test_load_balance_overflow_panics() {
     let collector = load_balance(|x: (u8, i64)| x.0, |x: (u8, i64)| x.1);

@@ -354,7 +354,12 @@ impl Ledger {
         self.selected = None;
     }
 
-    pub(crate) fn commit(&mut self, id: usize, mut visit: impl FnMut(usize, usize, &mut Counts)) {
+    pub(crate) fn commit(
+        &mut self,
+        id: usize,
+        priority: Option<usize>,
+        mut visit: impl FnMut(usize, usize, &mut Counts),
+    ) {
         assert_eq!(self.selected.take(), Some(id));
         let rows = self.report.nodes.len();
         for (node, child) in self.winner.drain(..) {
@@ -365,7 +370,7 @@ impl Ledger {
             let (key, lane) = self.family_edge[self.offsets[node] + child]
                 .map_or((node, child), |(id, i)| (rows + id, i));
             if let Some(policy) = &mut self.policies[key] {
-                policy.reward(lane, counts.direct_gain - previous);
+                policy.credit(lane, counts.direct_gain - previous, priority);
             }
         }
         self.report.commits = self.report.commits.checked_add(1).unwrap();

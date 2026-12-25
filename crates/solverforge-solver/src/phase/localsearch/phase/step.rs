@@ -48,9 +48,7 @@ where
     BestCb: ProgressCallback<S>,
     E: StepEvaluator<S, D, M>,
 {
-    if let Some(w) = work.ledger() {
-        w.start_step();
-    }
+    work.begin_step(*last_step_score);
     let mut step_scope = StepScope::new(phase_scope);
     evaluator.step_started(step_scope.phase_scope().solver_scope());
 

@@ -102,3 +102,44 @@ fn custom_priority_overrides_the_storage_order() {
     event.record(after, &mut None, &mut counts);
     assert_eq!((counts.comparison_gain, counts.soft_gain), (4, 0));
 }
+#[test]
+fn repair_history_does_not_dominate_feasible_search() {
+    let mut h = History::new(vec![vec![0, 0]], 1);
+    h.ledger.protect_effects = true;
+    let broken = HardSoftScore::of(-1, 0);
+    let feasible = HardSoftScore::of(0, 0);
+    h.begin_step(broken);
+    h.maxima[0][0] = Some(broken);
+    h.begin_step(feasible);
+    assert_eq!(h.maxima[0][0], None);
+    h.begin_step(broken);
+    assert_eq!(h.maxima[0][0], Some(broken));
+}
+
+#[test]
+fn plateau_is_not_exhaustion() {
+    use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+    let mut h = History::new(vec![vec![0, 0]], 1);
+    h.ledger.protect_effects = true;
+    let score = SoftScore::of(0);
+    h.begin_step(score);
+    h.ledger.policies[0] = Some(Productivity::new(&[1, 1], 0, 1));
+    for _ in 0..2 {
+        assert_eq!(h.context, Context::Progress);
+        let p = h.ledger.policies[0].as_mut().unwrap();
+        p.observe(0, 8, 24);
+        p.observe(1, 8, 24);
+        h.finish_step();
+        h.begin_step(score);
+    }
+    assert_eq!(h.context, Context::Plateau);
+    assert!(h.ledger.policies[0].is_none());
+    h.ledger.attempt(0, 1, true, false);
+    h.ledger.consume(0, Trial::Retain(7));
+    let best = SoftScore::of(1);
+    h.committed(7, score, score, best, Some(best));
+    h.finish_step();
+    h.begin_step(best);
+    assert_eq!(h.context, Context::Progress);
+    assert!(h.ledger.policies[0].is_some());
+}

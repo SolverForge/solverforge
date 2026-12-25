@@ -143,3 +143,14 @@ fn exact_rate_oracle_on_small_windows() {
         }
     }
 }
+#[test]
+fn earlier_repair_level_excludes_lower_gains() {
+    let mut p = Productivity::new(&[1, 1], 0, 1);
+    p.observe(0, 8, 24);
+    p.observe(1, 8, 24);
+    p.credit(0, 4, Some(2));
+    p.credit(1, 1, Some(0));
+    p.credit(0, 4, Some(1));
+    assert!(p.finish());
+    assert_eq!(p.weights(), [1, 3]);
+}

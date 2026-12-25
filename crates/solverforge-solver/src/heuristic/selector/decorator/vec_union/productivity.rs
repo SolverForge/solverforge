@@ -7,6 +7,7 @@ struct Lane {
     gain: u128,
     work: u128,
     reward: u128,
+    priority: Option<usize>,
     cost: u128,
     raw: u128,
 }
@@ -209,8 +210,27 @@ impl Productivity {
             self.damaged = true;
         }
     }
+    #[cfg(test)]
     pub(crate) fn reward(&mut self, i: usize, gain: u128) {
+        self.credit(i, gain, None);
+    }
+    pub(crate) fn credit(&mut self, i: usize, gain: u128, priority: Option<usize>) {
+        if gain == 0 {
+            return;
+        }
         let lane = &mut self.lanes[i];
+        if let Some(level) = priority {
+            if lane.priority.is_some_and(|p| p < level) {
+                return;
+            }
+            if lane.priority != priority {
+                lane.reward = 0;
+                lane.priority = priority;
+            }
+        } else if lane.priority.is_some() {
+            return;
+        }
+
         if let Some(g) = lane.reward.checked_add(gain) {
             lane.reward = g;
         } else {
@@ -240,7 +260,11 @@ impl Productivity {
     fn update(&mut self) -> Option<()> {
         let mut gain = 0u128;
         let mut work = 0u128;
+        let dominant = self.lanes.iter().filter_map(|l| l.priority).min();
         for l in &mut self.lanes {
+            if l.priority.take() != dominant {
+                l.reward = 0;
+            }
             l.gain = (l.gain / 2).checked_add(l.reward.checked_mul(ONE)?)?;
             l.work = (l.work / 2).checked_add(l.cost.checked_mul(ONE)?)?;
             l.cost = 0;

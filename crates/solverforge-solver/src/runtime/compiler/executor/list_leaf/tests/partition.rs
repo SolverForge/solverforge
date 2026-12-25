@@ -152,6 +152,63 @@ name="end"
     records
 }
 #[test]
+fn static_partition_does_not_veto_an_adaptive_sibling() {
+    let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+    let ctx = SearchContext::new(descriptor(), model, Some(11)).unwrap();
+    let (context, extensions) = ctx
+        .defaults()
+        .partitioner("routes", |_| Routes)
+        .into_runtime_parts();
+    let input = RuntimeGraphInput::new(context, extensions);
+    let child = r#"
+random_seed=11
+search_policy="adaptive"
+[[phases]]
+type="partitioned_search"
+partitioner="routes"
+thread_count="none"
+[[phases.child_phases]]
+type="local_search"
+search_policy="static"
+[phases.child_phases.termination]
+step_count_limit=2
+[phases.child_phases.move_selector]
+type="list_change_move_selector"
+"#;
+    let sibling = r#"
+[[phases]]
+type="local_search"
+[phases.termination]
+step_count_limit=3
+[phases.move_selector]
+type="union_move_selector"
+[[phases.move_selector.selectors]]
+type="list_change_move_selector"
+[[phases.move_selector.selectors]]
+type="list_swap_move_selector"
+"#;
+    let cfg = SolverConfig::from_toml_str(&format!("{child}{sibling}")).unwrap();
+    let graph = compile_runtime_graph(&cfg, &input).unwrap();
+    let mut runner =
+        CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let descriptor = descriptor();
+    let scored = ScoreDirector::with_replicas(
+        initial_plan(),
+        (),
+        |_| (),
+        &descriptor,
+        |p, _| p.routes.len(),
+    );
+    let mut scope = SolverScope::new(scored).with_seed(11);
+    scope.start_solving();
+    runner.solve(&mut scope);
+    assert!(scope.stats().moves_applied() > 0);
+    let only_static = SolverConfig::from_toml_str(child).unwrap();
+    let error = compile_runtime_graph(&only_static, &input).err().unwrap();
+    assert_eq!(error.path, "search_policy");
+}
+
+#[test]
 fn partition_reset_is_local() {
     let serial = run("\"none\"", 3);
     assert_eq!(serial, run("{count=2}", 3));

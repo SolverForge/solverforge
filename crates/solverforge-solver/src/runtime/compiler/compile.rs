@@ -31,6 +31,32 @@ where
     IDM: Clone,
     H: RuntimeSource<S, V, DM, IDM>,
 {
+    let mut found = false;
+    let graph = compile_subgraph(config, source, &mut found)?;
+    if config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
+        return Err(super::local_search::local_search_shape(
+            "search_policy",
+            "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static",
+        ));
+    }
+    Ok(graph)
+}
+
+// A solver-wide request needs one eligible phase across the whole tree.
+// A partition may opt out while a sibling still consumes that request.
+pub(super) fn compile_subgraph<S, V, DM, IDM, H>(
+    config: &SolverConfig,
+    source: H,
+    found: &mut bool,
+) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H>, RuntimeCompileError>
+where
+    S: PlanningSolution + 'static,
+    S::Score: ParseableScore,
+    V: Clone,
+    DM: Clone,
+    IDM: Clone,
+    H: RuntimeSource<S, V, DM, IDM>,
+{
     validate_best_score_limits::<S::Score>(config)?;
     validate_selector_values(config)?;
     let context = source.input().context();
@@ -82,7 +108,7 @@ where
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    validate_partition_children(config, source.input())?;
+    validate_partition_children(config, source.input(), found)?;
     use solverforge_config::SearchPolicy::Adaptive;
     let phase_opt_in = config.phases.iter().any(
         |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
@@ -111,7 +137,7 @@ where
                         .eligibility::<S>(config),
                     super::DefaultLocalSearchEligibility::Eligible
                 ));
-        resolve_policy(config, &mut phases, eligible_default, &assignment)?;
+        *found |= resolve_policy(config, &mut phases, eligible_default, &assignment)?;
     }
 
     Ok(CompiledRuntimeGraph {
@@ -129,6 +155,7 @@ where
 fn validate_partition_children<S, V, DM, IDM, E>(
     config: &SolverConfig,
     input: &RuntimeGraphInput<S, V, DM, IDM, E>,
+    found: &mut bool,
 ) -> Result<(), RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
@@ -142,7 +169,7 @@ where
         let PhaseConfig::PartitionedSearch(partitioned) = phase else {
             continue;
         };
-        compile_runtime_graph(&partition_child_config(config, partitioned), input).map_err(
+        compile_subgraph(&partition_child_config(config, partitioned), input, found).map_err(
             |error| RuntimeCompileError {
                 path: match error.path.strip_prefix("phases") {
                     Some(rest) => format!("phases[{index}].partitioned_search.child_phases{rest}"),
@@ -282,14 +309,12 @@ fn resolve_policy<S, V, DM, IDM>(
     phases: &mut [CompiledRuntimePhase<S, V, DM, IDM>],
     default: bool,
     assignment: &impl Fn(&str) -> bool,
-) -> Result<(), RuntimeCompileError> {
+) -> Result<bool, RuntimeCompileError> {
     use super::local_search::local_search_shape;
     use solverforge_config::{LocalSearchType, SearchPolicy::Adaptive};
     let mut found = config.phases.is_empty() && default;
     for (i, phase) in config.phases.iter().enumerate() {
         let PhaseConfig::LocalSearch(ls) = phase else {
-            // Partition children were validated recursively with inherited policy.
-            found |= matches!(phase, PhaseConfig::PartitionedSearch(_));
             continue;
         };
         if ls.search_policy.or(config.search_policy) != Some(Adaptive) {
@@ -318,13 +343,7 @@ fn resolve_policy<S, V, DM, IDM>(
             found = true;
         }
     }
-    if !found {
-        return Err(local_search_shape(
-            "search_policy",
-            "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static",
-        ));
-    }
-    Ok(())
+    Ok(found)
 }
 
 fn eligible_union(

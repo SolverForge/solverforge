@@ -255,6 +255,8 @@ struct ListPrecedenceState {
     scratch_queue: Vec<NodeId>,
     scratch_queue_head: usize,
     scratch_visited_stamp: usize,
+    #[cfg(test)]
+    probe_visits: usize,
     probe_queued: Vec<usize>,
     probe_visited_stamp: usize,
     scratch_probe_stack: Vec<NodeId>,
@@ -346,6 +348,8 @@ impl ListPrecedenceState {
             scratch_queue: Vec::new(),
             scratch_queue_head: 0,
             scratch_visited_stamp: 1,
+            #[cfg(test)]
+            probe_visits: 0,
             probe_queued: Vec::new(),
             probe_visited_stamp: 1,
             scratch_probe_stack: Vec::new(),

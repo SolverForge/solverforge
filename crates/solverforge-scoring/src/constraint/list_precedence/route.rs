@@ -1,5 +1,17 @@
 use super::*;
 
+fn changed_middle<'a, T: PartialEq>(old: &'a [T], new: &'a [T]) -> (&'a [T], &'a [T]) {
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let (old, new) = (&old[prefix..], &new[prefix..]);
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (&old[..old.len() - suffix], &new[..new.len() - suffix])
+}
+
 impl ListPrecedenceState {
     /// Snapshots the owner's route into the reusable scratch buffers. The
     /// scratch slots must not be aliased by `replace_owner_route_scratch`'s
@@ -147,19 +159,13 @@ impl ListPrecedenceState {
     fn diff_owner_assignments(&mut self, old_elements: &[NodeId], new_elements: &[NodeId]) {
         self.scratch_assignment_counts.clear();
         self.scratch_assignment_keys.clear();
+        let (old_elements, new_elements) = changed_middle(old_elements, new_elements);
         for &node in old_elements {
-            if self
-                .scratch_assignment_counts
-                .insert(node, (1, 0))
-                .is_none()
-            {
+            let entry = self.scratch_assignment_counts.entry(node).or_insert((0, 0));
+            if entry.0 == 0 {
                 self.scratch_assignment_keys.push(node);
-            } else {
-                self.scratch_assignment_counts
-                    .get_mut(&node)
-                    .expect("just inserted")
-                    .0 += 1;
             }
+            entry.0 += 1;
         }
         for &node in new_elements {
             match self.scratch_assignment_counts.get_mut(&node) {
@@ -189,22 +195,7 @@ impl ListPrecedenceState {
         new_edges: &[Edge],
         change: &mut RouteChange,
     ) {
-        // Common prefix/suffix shrink the diff to the touched middle; the
-        // middle itself is diffed by counting per edge in reusable scratch.
-        let mut prefix = 0;
-        let common = old_edges.len().min(new_edges.len());
-        while prefix < common && old_edges[prefix] == new_edges[prefix] {
-            prefix += 1;
-        }
-        let mut suffix = 0;
-        while suffix < common - prefix
-            && old_edges[old_edges.len() - 1 - suffix] == new_edges[new_edges.len() - 1 - suffix]
-        {
-            suffix += 1;
-        }
-        let old_middle = &old_edges[prefix..old_edges.len() - suffix];
-        let new_middle = &new_edges[prefix..new_edges.len() - suffix];
-
+        let (old_middle, new_middle) = changed_middle(old_edges, new_edges);
         self.scratch_edge_keys.clear();
         for &edge in old_middle {
             match self.scratch_edge_counts.get_mut(&edge) {

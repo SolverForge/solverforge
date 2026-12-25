@@ -32,6 +32,10 @@ impl ListPrecedenceState {
         &mut self,
         change: &mut RouteChange,
     ) -> GraphRefreshKind {
+        #[cfg(test)]
+        {
+            self.probe_visits = 0;
+        }
         if change.is_empty() && self.deferred_seeds.is_empty() {
             return GraphRefreshKind::Skipped;
         }
@@ -45,7 +49,7 @@ impl ListPrecedenceState {
         }
 
         if self.added_edges_introduce_cycle(&change.added_edges) {
-            if change.removed_edges.is_empty() {
+            if change.removed_edges.is_empty() && self.deferred_seeds.is_empty() {
                 self.mark_cyclic_from_route_change(change);
             } else {
                 self.mark_cyclic_without_cache();
@@ -178,8 +182,13 @@ impl ListPrecedenceState {
     }
 
     fn recover_cached_cycle(&mut self, change: &RouteChange) -> bool {
-        self.clear_deferred_seeds();
-        if self.cycle_added_edges.is_empty() || !change.added_edges.is_empty() {
+        // The cached timing belongs to the exact graph before the cycle.
+        // Unmatched owner removals or extra departures invalidate that graph.
+        if !self.deferred_seeds.is_empty()
+            || self.cycle_added_edges.is_empty()
+            || change.removed_edges.len() != self.cycle_added_edges.len()
+            || !change.added_edges.is_empty()
+        {
             return false;
         }
         if self
@@ -283,6 +292,10 @@ impl ListPrecedenceState {
                 continue;
             }
             self.probe_queued[node] = visit_id;
+            #[cfg(test)]
+            {
+                self.probe_visits += 1;
+            }
             for &successor in &self.successors[node] {
                 if successor == target {
                     return true;

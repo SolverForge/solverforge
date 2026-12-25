@@ -232,3 +232,86 @@ fn cyclic_state_with_unmatched_change_uses_full_graph_refresh() {
     assert_eq!(state.cycle_penalty, 4);
     assert_eq!(state.makespan, 0);
 }
+#[test]
+fn cycle_recovery_with_an_extra_removal_matches_fresh_score() {
+    let mut c = constraint();
+    let mut p = four_task_plan(vec![vec![0, 1, 2], vec![3]]);
+    p.tasks[2].next = Some(0);
+    p.routes[0].tasks.pop();
+    let mut score = c.initialize(&p);
+    for route in [vec![0, 1, 2], vec![0], vec![0, 1]] {
+        c.on_retract(&p, 0, 0);
+        p.routes[0].tasks = route;
+        score = score + c.on_insert(&p, 0, 0);
+        assert_eq!(score, c.evaluate(&p));
+    }
+}
+
+#[test]
+fn interleaved_removal_cannot_restore_stale_cycle_timing() {
+    let mut c = constraint();
+    let mut p = four_task_plan(vec![vec![0, 1], vec![2], vec![3]]);
+    p.tasks[3].next = Some(2);
+    p.tasks[0].duration = 9;
+    let mut score = c.initialize(&p);
+    c.on_retract(&p, 0, 0);
+    c.on_retract(&p, 1, 0);
+    p.routes[0].tasks.clear();
+    p.routes[1].tasks.push(3);
+    score = score + c.on_insert(&p, 1, 0);
+    assert_eq!(score, c.evaluate(&p));
+    c.on_retract(&p, 1, 0);
+    p.routes[1].tasks.pop();
+    score = score + c.on_insert(&p, 1, 0);
+    assert_eq!(score, c.evaluate(&p));
+}
+
+#[test]
+fn duplicate_assignments_preserve_multiplicity_through_undo() {
+    let mut c = constraint();
+    let mut p = four_task_plan(vec![vec![0, 0, 0, 0], vec![1, 2, 3]]);
+    let mut score = c.initialize(&p);
+    for n in [1, 4, 0, 3, 2, 1] {
+        c.on_retract(&p, 0, 0);
+        p.routes[0].tasks.resize(n, 0);
+        score = score + c.on_insert(&p, 0, 0);
+        assert_eq!(score, c.evaluate(&p));
+    }
+}
+
+#[test]
+fn assignment_diff_only_counts_changed_middle() {
+    let mut c = constraint();
+    let mut p = four_task_plan(vec![vec![0, 1, 2, 3]]);
+    let score = c.initialize(&p);
+    c.on_retract(&p, 0, 0);
+    p.routes[0].tasks.swap(1, 2);
+    let after = score + c.on_insert(&p, 0, 0);
+    assert_eq!(after, c.evaluate(&p));
+    assert_eq!(c.state.as_ref().unwrap().scratch_assignment_keys.len(), 2);
+}
+
+#[test]
+fn unchanged_edges_are_not_retimed() {
+    let mut state = graph_state(6, vec![1, 9, 1, 1, 1, 1], &[(1, 2), (2, 3), (3, 4), (4, 5)]);
+    let mut change = RouteChange::default();
+    assert!(state.add_edge((0, 2)));
+    change.added_edges.push((0, 2));
+    assert_eq!(
+        state.refresh_graph_after_route_change(&mut change),
+        GraphRefreshKind::Incremental { visited: 1 }
+    );
+    assert_eq!(state.probe_visits, 4);
+    assert_eq!(state.makespan, 13);
+    change.added_edges.clear();
+    assert!(state.remove_edge((1, 2)));
+    change.removed_edges.push((1, 2));
+    assert_eq!(
+        state.refresh_graph_after_route_change(&mut change),
+        GraphRefreshKind::Incremental { visited: 4 }
+    );
+    assert_eq!(state.probe_visits, 0);
+    let fresh = graph_state(6, vec![1, 9, 1, 1, 1, 1], &[(0, 2), (2, 3), (3, 4), (4, 5)]);
+    assert_eq!(state.finishes, fresh.finishes);
+    assert_eq!(state.makespan, fresh.makespan);
+}

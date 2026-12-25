@@ -11,7 +11,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::builder::context::{
-    unassigned_from_current_assignment, RuntimeListElement, RuntimeListSlot, SourceElement,
+    unassigned_from_current_assignment, RuntimeListElement, SourceElement,
 };
 use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::r#move::Move;
@@ -31,7 +31,7 @@ mod cheapest;
 use cheapest::cheapest_iteration;
 
 mod first_fit;
-use first_fit::first_fit_iteration;
+use first_fit::{first_fit_iteration, OwnerCursor};
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
     config: ConstructionHeuristicConfig,
@@ -67,6 +67,9 @@ where
     run_construction_phase(solver_scope, 0, "Construction Heuristic", |phase_scope| {
         let previous_best_score = phase_scope.solver_scope().best_score().copied();
         let mut ran_step = false;
+        let mut owner_cursors: Vec<OwnerCursor> = (0..list_slots.len())
+            .map(|_| OwnerCursor { next: 0 })
+            .collect();
         loop {
             if phase_scope
                 .solver_scope_mut()
@@ -79,6 +82,7 @@ where
                     &scalar_slots,
                     &list_slots,
                     &slot_order,
+                    &mut owner_cursors,
                     config.value_candidate_limit,
                     config.construction_obligation,
                     phase_scope,
@@ -193,36 +197,6 @@ fn candidate_values<S>(
     let mut values = Vec::new();
     slot.extend_candidate_values(solution, entity, limit, &mut values);
     values
-}
-
-/// The first admissible owner is read directly from the element-owner
-/// restriction; no full owner vector is materialized to take its head.
-fn first_owner<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    element: &RuntimeListElement<V>,
-    solution: &S,
-) -> Option<usize>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
-    DM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-    IDM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-{
-    slot.element_owner(solution, element)
-        .ok()
-        .and_then(|owner| match owner {
-            Some(owner) if owner < slot.entity_count(solution) => Some(owner),
-            Some(_) => None,
-            None => Some(0),
-        })
 }
 
 fn current_list_sources<S, V, DM, IDM>(

@@ -30,7 +30,8 @@ pub(crate) struct LateAcceptanceAcceptor<S: PlanningSolution> {
     // Size of the late acceptance list.
     late_acceptance_size: usize,
     horizon: Option<super::horizon::Horizon>,
-    // Circular buffer of historical scores.
+    // Retain every step up to the largest lag, even while the lag is short.
+    lag: usize,
     score_history: Vec<Option<S::Score>>,
     // Current index in the buffer.
     current_index: usize,
@@ -53,6 +54,7 @@ impl<S: PlanningSolution> Clone for LateAcceptanceAcceptor<S> {
         Self {
             late_acceptance_size: self.late_acceptance_size,
             horizon: self.horizon,
+            lag: self.lag,
             score_history: self.score_history.clone(),
             current_index: self.current_index,
             best_score: self.best_score,
@@ -77,6 +79,7 @@ impl<S: PlanningSolution> LateAcceptanceAcceptor<S> {
         Self {
             late_acceptance_size,
             horizon: None,
+            lag: late_acceptance_size,
             score_history: vec![None; late_acceptance_size],
             current_index: 0,
             best_score: None,
@@ -96,12 +99,7 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
     }
     fn search_window(&mut self, progress: bool) {
         if let Some(h) = &mut self.horizon {
-            h.finish(
-                progress,
-                self.late_acceptance_size,
-                &mut self.score_history,
-                &mut self.current_index,
-            );
+            self.lag = h.target(progress, self.late_acceptance_size, self.lag);
         }
     }
     fn is_accepted(
@@ -110,8 +108,13 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
         move_score: &S::Score,
         _move_signature: Option<&MoveTabuSignature>,
     ) -> bool {
+        let read = if self.current_index >= self.lag {
+            self.current_index - self.lag
+        } else {
+            self.score_history.len() - (self.lag - self.current_index)
+        };
         let accepted = move_score >= last_step_score
-            || self.score_history[self.current_index].is_none_or(|late| *move_score >= late);
+            || self.score_history[read].is_none_or(|late| *move_score >= late);
         if let Some(h) = &mut self.horizon {
             h.observe(accepted, move_score == last_step_score);
         }
@@ -121,14 +124,12 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
     fn phase_started(&mut self, initial_score: &S::Score) {
         // Initialize history with the initial score
         if let Some(h) = &mut self.horizon {
-            h.start(
-                &mut self.score_history,
-                self.late_acceptance_size,
-                Some(*initial_score),
-            );
-        } else {
-            self.score_history.fill(Some(*initial_score));
+            *h = Default::default();
+            self.score_history
+                .resize(self.late_acceptance_size * 2, None);
         }
+        self.lag = self.late_acceptance_size;
+        self.score_history.fill(Some(*initial_score));
         self.current_index = 0;
         self.best_score = Some(*initial_score);
     }
@@ -154,6 +155,10 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
             self.best_score = Some(*step_score);
         }
         if re_anchor {
+            if let Some(h) = &mut self.horizon {
+                *h = Default::default();
+                self.lag = self.late_acceptance_size;
+            }
             self.score_history.fill(Some(*step_score));
         }
     }

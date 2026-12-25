@@ -31,12 +31,14 @@ fn adaptive_history_preserves_clocks_and_reanchors_only_on_hard_gain() {
         for _ in 0..19 {
             assert!(!a.is_accepted(&current, &start, None));
         }
-        assert_eq!(a.current_index, 3);
+        assert_eq!(a.current_index, 11 % a.score_history.len());
         a.search_window(false);
-        assert_eq!(a.score_history.len(), if adaptive { 10 } else { 8 });
+        let threshold = if adaptive { 2 } else { 4 };
+        assert!(!a.is_accepted(&current, &HardSoftScore::of(-1, threshold - 1), None));
+        assert!(a.is_accepted(&current, &HardSoftScore::of(-1, threshold), None));
         assert!(a.is_accepted(&current, &HardSoftScore::of(-1, 4), None));
         a.search_window(true);
-        assert_eq!(a.score_history.len(), 8);
+        assert!(!a.is_accepted(&current, &HardSoftScore::of(-1, 3), None));
         let better = HardSoftScore::of(0, -100);
         a.step_ended(&better, None);
         assert!(a.score_history.iter().all(|s| *s == Some(better)));

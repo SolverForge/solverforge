@@ -21,17 +21,10 @@ impl Horizon {
         self.neutral = self.neutral.saturating_add(u64::from(accepted && neutral));
     }
 
-    pub(super) fn finish<T: Copy>(
-        &mut self,
-        progress: bool,
-        nominal: usize,
-        ring: &mut Vec<T>,
-        oldest: &mut usize,
-    ) -> bool {
+    pub(super) fn target(&mut self, progress: bool, nominal: usize, len: usize) -> usize {
         let sample = std::mem::take(self);
-        let len = ring.len();
         let step = nominal.div_ceil(4);
-        let target = if progress {
+        if progress {
             if len < nominal {
                 (len + step).min(nominal)
             } else {
@@ -45,7 +38,18 @@ impl Horizon {
             len.saturating_sub(step).max(nominal.div_ceil(2))
         } else {
             len
-        };
+        }
+    }
+
+    pub(super) fn finish<T: Copy>(
+        &mut self,
+        progress: bool,
+        nominal: usize,
+        ring: &mut Vec<T>,
+        oldest: &mut usize,
+    ) -> bool {
+        let len = ring.len();
+        let target = self.target(progress, nominal, len);
         if target == len {
             return false;
         }

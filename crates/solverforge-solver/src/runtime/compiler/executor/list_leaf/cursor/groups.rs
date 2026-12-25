@@ -144,7 +144,7 @@ pub(super) fn chain_sources<S, V, DM, IDM>(
     solution: &S,
     pinned: impl Fn(usize) -> bool,
     step: u64,
-) -> Option<[(usize, usize); 2]>
+) -> Option<smallvec::SmallVec<[(usize, usize); 4]>>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -155,11 +155,16 @@ where
     if n < 3 || step % 4 != 1 || slot.precedence_policy().has_successors() {
         return None;
     }
-    (0..n).filter(|&e| !pinned(e)).nth(2)?;
     let draw = step / 4;
+    // Rotate depth after each complete source round. Leave one free terminal.
+    let requested = 2 + ((draw / n as u64) % 3) as usize;
+    let available = (0..n).filter(|&e| !pinned(e)).take(requested + 1).count();
+    if available < 3 {
+        return None;
+    }
     let start = (draw % n as u64) as usize;
     let explicit = slot.ownership_policy().is_explicit();
-    let mut owners = (start..n).chain(0..start).filter_map(|owner| {
+    let owners = (start..n).chain(0..start).filter_map(|owner| {
         let len = ListAccess::list_len(slot, solution, owner);
         if len == 0 || pinned(owner) {
             return None;
@@ -175,5 +180,6 @@ where
         }
         Some((owner, ((draw / n as u64) % len as u64) as usize))
     });
-    Some([owners.next()?, owners.next()?])
+    let sources: smallvec::SmallVec<[_; 4]> = owners.take(available - 1).collect();
+    (sources.len() >= 2).then_some(sources)
 }

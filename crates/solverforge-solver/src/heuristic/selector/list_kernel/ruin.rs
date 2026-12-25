@@ -94,7 +94,7 @@ where
     pub(crate) store: CandidateStore<S, E::Move>,
     elimination: Option<(usize, usize)>,
     escape: bool,
-    chain: Option<[(usize, usize); 2]>,
+    chain: Option<SmallVec<[(usize, usize); 4]>>,
     emitter: E,
     rng: SmallRng,
     source_pool: RuinSourcePool,
@@ -135,7 +135,7 @@ where
         self
     }
 
-    pub(crate) fn with_chain(mut self, sources: Option<[(usize, usize); 2]>) -> Self {
+    pub(crate) fn with_chain(mut self, sources: Option<SmallVec<[(usize, usize); 4]>>) -> Self {
         self.chain = sources;
         self
     }

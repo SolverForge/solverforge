@@ -384,6 +384,7 @@ fn pending_group_cannot_escape_and_interruption_at_depth_restores() {
             crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
         let discarded = m.trial(&mut d, &mut budget);
         assert!(budget.interrupted && m.left_solution_unchanged(&discarded));
+        m.undo_move(&mut d, discarded);
         assert_eq!(d.working_solution().routes, initial.routes);
     }
 }
@@ -482,4 +483,6 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
         .next_owned_candidate(d.working_solution())
         .is_none());
 }
+#[path = "groups/deeper.rs"]
+mod deeper;
 mod plateau;

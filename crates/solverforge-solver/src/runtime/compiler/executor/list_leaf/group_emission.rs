@@ -167,8 +167,8 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn chain(&self, sources: [(usize, usize); 2]) -> Option<Self::Move> {
-        for (owner, pos) in sources {
+    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+        for &(owner, pos) in &sources {
             let group = self.group_at[owner][pos];
             if group == u32::MAX {
                 continue;

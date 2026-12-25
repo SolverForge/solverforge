@@ -323,10 +323,10 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn chain(&self, sources: [(usize, usize); 2]) -> Option<Self::Move> {
+    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
         let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
             removed: SmallVec::from_slice(&sources),
-            unit_ends: smallvec::smallvec![1, 2],
+            unit_ends: (1..=sources.len() as u16).collect(),
             bounds: Default::default(),
             eliminate: false,
             chain: true,

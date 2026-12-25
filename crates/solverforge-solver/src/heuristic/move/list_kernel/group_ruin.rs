@@ -85,7 +85,7 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    if plan.eliminate {
+    if plan.eliminate || plan.chain {
         return reconstruct(
             access,
             plan,
@@ -331,6 +331,10 @@ pub(crate) fn group_ruin_undo_move<S, A, D>(
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
+    // Failed trials already restored their pending members.
+    if placements.is_empty() {
+        return;
+    }
     let mut values: SmallVec<[Option<A::Element>; 8]> =
         (0..plan.removed.len()).map(|_| None).collect();
     restore_unplaced(access, plan, &placements, &mut values, score_director);

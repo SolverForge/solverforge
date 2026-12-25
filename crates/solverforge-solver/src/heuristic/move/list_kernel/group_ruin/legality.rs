@@ -46,27 +46,23 @@ where
     }
     let entity_count = access.entity_count(solution);
     if plan.chain {
-        let middle = removed[usize::from(plan.unit_ends[0])].0;
-        let mut units = plan.units();
-        let first = unit_restriction(
-            access,
-            solution,
-            entity_count,
-            &removed[units.next().unwrap()],
-        );
-        let last = unit_restriction(
-            access,
-            solution,
-            entity_count,
-            &removed[units.next().unwrap()],
-        );
-        return first.allows(middle)
-            && (0..entity_count).any(|e| {
-                e != middle
-                    && e != removed[0].0
-                    && last.allows(e)
-                    && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
-            });
+        let owners = plan.entities();
+        if !(2..=4).contains(&plan.unit_ends.len()) || owners.len() != plan.unit_ends.len() {
+            return false;
+        }
+        return plan.units().all(|unit| {
+            let next = unit.end;
+            let restriction = unit_restriction(access, solution, entity_count, &removed[unit]);
+            if let Some(&(owner, _)) = removed.get(next) {
+                restriction.allows(owner)
+            } else {
+                (0..entity_count).any(|e| {
+                    !owners.contains(&e)
+                        && restriction.allows(e)
+                        && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
+                })
+            }
+        });
     }
     plan.units().all(|unit| {
         let restriction = unit_restriction(access, solution, entity_count, &plan.removed[unit]);

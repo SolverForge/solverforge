@@ -16,7 +16,7 @@ use crate::heuristic::r#move::Move;
 pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     type Move: Move<S>;
 
-    fn chain(&self, _sources: [(usize, usize); 2]) -> Option<Self::Move> {
+    fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
         None
     }
 

@@ -14,16 +14,19 @@ impl ScalarAssignmentState {
     ) -> Vec<usize> {
         // Recompute against the live solution on every open. Only storage survives.
         self.pressure_keys.clear();
-        for (row, &value) in self.values.iter().enumerate() {
-            let Some(value) = value else { continue };
+        for row in 0..self.values.len() {
+            let Some(value) = self.values[row] else {
+                continue;
+            };
             if optional_only && self.is_required(row) {
                 continue;
             }
             if let Some(w) = work.ledger() {
                 w.meter.pressure_keys += 1;
             }
+            let len = self.sequence_run_len(row, value, work);
             self.pressure_keys.push((
-                Reverse(self.sequence_run_len(group, solution, row, value, work)),
+                Reverse(len),
                 Reverse(self.assigned_count(value)),
                 group.entity_order_key(solution, row),
                 row,
@@ -56,39 +59,75 @@ impl ScalarAssignmentState {
         });
     }
 
-    fn sequence_run_len<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity_index: usize,
+    // A materialized run covers every member of every occupied coordinate.
+    // Zero denotes an unpriced coordinate. Invalidate before splitting or joining.
+    pub(super) fn invalidate_run(&mut self, value: usize, sequence: usize) {
+        if self.run_lengths.is_empty() {
+            return;
+        }
+        let clear = |state: &mut Self, key| {
+            let Some(rows) = state.assigned_by_sequence.get(&(value, key)) else {
+                return false;
+            };
+            if state.run_lengths[rows[0]] == 0 {
+                return false;
+            }
+            for &row in rows {
+                state.run_lengths[row] = 0;
+            }
+            true
+        };
+        if clear(self, sequence) {
+            for key in (0..sequence).rev() {
+                if !clear(self, key) {
+                    break;
+                }
+            }
+            for key in sequence..usize::MAX {
+                if !clear(self, key + 1) {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn sequence_run_len(
+        &mut self,
+        row: usize,
         value: usize,
         work: &mut impl crate::stats::choice::Observe,
     ) -> usize {
-        let Some(sequence_key) = group.sequence_key(solution, entity_index, value) else {
+        let Some(key) = self.sequence_keys[row] else {
             return 0;
         };
-        let mut len = 1;
-        let mut previous = sequence_key;
-        while let Some(next) = previous.checked_sub(1) {
-            if let Some(w) = work.ledger() {
-                w.meter.probes += 1;
-            }
-            if !self.sequence_has_value(value, next) {
-                break;
-            }
-            len += 1;
-            previous = next;
+        if self.run_lengths.is_empty() {
+            self.run_lengths.resize(self.values.len(), 0);
         }
-        let mut next = sequence_key;
-        while let Some(sequence) = next.checked_add(1) {
+        if self.run_lengths[row] != 0 {
+            return self.run_lengths[row];
+        }
+        let mut occupied = |k| {
             if let Some(w) = work.ledger() {
                 w.meter.probes += 1;
             }
-            if !self.sequence_has_value(value, sequence) {
-                break;
+            self.sequence_has_value(value, k)
+        };
+        let mut first = key;
+        while first > 0 && occupied(first - 1) {
+            first -= 1;
+        }
+        let mut last = key;
+        while last < usize::MAX && occupied(last + 1) {
+            last += 1;
+        }
+        let len = last - first + 1;
+        for k in first..=last {
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
             }
-            len += 1;
-            next = sequence;
+            for &member in &self.assigned_by_sequence[&(value, k)] {
+                self.run_lengths[member] = len;
+            }
         }
         len
     }

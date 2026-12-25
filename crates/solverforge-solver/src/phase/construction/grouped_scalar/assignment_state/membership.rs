@@ -47,6 +47,7 @@ impl ScalarAssignmentState {
             if let Some(value) = self.values[entity] {
                 remove_member(&mut self.assigned_by_value, value, entity);
                 if let Some(sequence) = self.sequence_keys[entity] {
+                    self.invalidate_run(value, sequence);
                     remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
                 }
                 if let Some(key) = self.capacity_keys[entity] {
@@ -66,6 +67,12 @@ impl ScalarAssignmentState {
             if let Some(value) = update.value {
                 insert_member(&mut self.assigned_by_value, value, entity);
                 if let Some(sequence) = update.sequence_key {
+                    if !self.run_lengths.is_empty() {
+                        self.invalidate_run(value, sequence);
+                        for neighbor in adjacent_sequences(sequence) {
+                            self.invalidate_run(value, neighbor);
+                        }
+                    }
                     insert_member(&mut self.assigned_by_sequence, (value, sequence), entity);
                 }
                 if let Some(key) = update.capacity_key {

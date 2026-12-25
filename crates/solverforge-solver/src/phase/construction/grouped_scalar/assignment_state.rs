@@ -37,6 +37,7 @@ pub(crate) struct ScalarAssignmentState {
     path_overlay: AssignmentPathOverlay,
     path_scratch: PathScratch,
     pressure_keys: Vec<pressure::PressureKey>,
+    run_lengths: Vec<usize>,
 }
 
 /* The visited set and blocker list one augmenting-path discovery uses,
@@ -129,6 +130,7 @@ impl ScalarAssignmentState {
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
             pressure_keys: Vec::new(),
+            run_lengths: Vec::new(),
         };
         for entity in 0..entity_count {
             state.refresh_rows(
@@ -240,6 +242,7 @@ impl ScalarAssignmentState {
         value: Option<usize>,
     ) {
         self.values[entity] = value;
+        self.run_lengths.clear();
         self.occupancy.clear();
         self.assigned_by_value.clear();
         self.assigned_by_sequence.clear();

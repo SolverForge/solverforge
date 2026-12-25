@@ -26,6 +26,15 @@ impl PlanningSolution for Plan {
 }
 
 fn binding() -> ScalarAssignmentBinding<Plan> {
+    binding_with_sequence(|plan, entity, _| {
+        plan.sequence_reads.fetch_add(1, Ordering::Relaxed);
+        Some(entity % 5 + plan.key_epoch)
+    })
+}
+
+fn binding_with_sequence(
+    sequence: fn(&Plan, usize, usize) -> Option<usize>,
+) -> ScalarAssignmentBinding<Plan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -49,10 +58,7 @@ fn binding() -> ScalarAssignmentBinding<Plan> {
             plan.capacity_reads.fetch_add(1, Ordering::Relaxed);
             Some(plan.key_epoch * 1000 + (entity % 3) * 3 + value)
         })
-        .with_sequence_key(|plan: &Plan, entity, _| {
-            plan.sequence_reads.fetch_add(1, Ordering::Relaxed);
-            Some(entity % 5 + plan.key_epoch)
-        })],
+        .with_sequence_key(sequence)],
         &[slot],
     );
     let ScalarGroupBindingKind::Assignment(binding) = groups.remove(0).kind else {
@@ -103,6 +109,30 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
         assert_eq!(state.required, rebuilt.required);
         assert_eq!(state.capacity_keys, rebuilt.capacity_keys);
         assert_eq!(state.sequence_keys, rebuilt.sequence_keys);
+        // Independent scan: count occupied positions, not rows. Duplicate
+        // occupants, holes and batches that split and join runs are intentional.
+        let mut expected = (0..plan.values.len())
+            .filter(|&i| plan.values[i].is_some())
+            .collect::<Vec<_>>();
+        expected.sort_by_key(|&i| {
+            let value = plan.values[i];
+            let occupied = |pos| {
+                plan.values
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &v)| v == value && j % 5 == pos)
+            };
+            let length = 1
+                + (0..i % 5).rev().take_while(|&pos| occupied(pos)).count()
+                + (i % 5 + 1..5).take_while(|&pos| occupied(pos)).count();
+            let count = plan.values.iter().filter(|&&v| v == value).count();
+            (std::cmp::Reverse(length), std::cmp::Reverse(count), i)
+        });
+        assert_eq!(
+            state.assigned_by_pressure(&group, &plan, false, &mut ()),
+            expected,
+            "step {step}"
+        );
     }
 }
 
@@ -265,4 +295,35 @@ fn placement_rekeys_untouched_rows_after_shadow_change() {
     let fresh = ScalarAssignmentState::new(&group, &plan);
     assert_eq!(state.index_snapshot(), fresh.index_snapshot());
     assert_eq!(state.required, fresh.required);
+}
+#[test]
+fn run_pressure_only_revisits_split_and_joined_runs() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let mut plan = Plan {
+        values: vec![Some(0); 256],
+        key_epoch: 0,
+        sequence_reads: &READS,
+        capacity_reads: &READS,
+    };
+    let group =
+        binding_with_sequence(|_, i, _| Some(if i < 128 { i } else { usize::MAX - i + 128 }));
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
+    let rows = state.assigned_by_pressure(&group, &plan, false, &mut work);
+    assert_eq!(rows, (0..256).collect::<Vec<_>>());
+    assert!(work.meter.probes <= 3 * 256, "{} probes", work.meter.probes);
+    for value in [None, Some(0), Some(1), Some(0)] {
+        plan.values[30] = value;
+        state.refresh_rows(&group, &plan, [(30, value)], false);
+        work.meter.probes = 0;
+        let rows = state.assigned_by_pressure(&group, &plan, false, &mut work);
+        assert_eq!(rows[0], if value == Some(0) { 0 } else { 128 });
+        assert!(work.meter.probes <= 260);
+        work.meter.probes = 0;
+        assert_eq!(
+            state.assigned_by_pressure(&group, &plan, false, &mut work),
+            rows
+        );
+        assert_eq!(work.meter.probes, 0);
+    }
 }

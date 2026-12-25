@@ -5,7 +5,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::heuristic::r#move::composite::{with_applied_preview, with_preview};
+use crate::heuristic::r#move::composite::with_applied_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
 use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCandidateUndo};
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
@@ -120,8 +120,9 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
         };
     }
     let root = director.snapshot_score_state();
-    let result = with_preview(director, root, pair.first(), |d, left| {
-        if stop() {
+    let undo = apply(pair.first(), director, budget);
+    let result = with_applied_preview(director, root, pair.first(), undo, |d, left| {
+        if budget.interrupted || stop() {
             return TrialOutcome::Interrupted {
                 scored: false,
                 applied: true,

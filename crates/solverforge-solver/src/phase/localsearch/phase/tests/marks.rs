@@ -168,8 +168,10 @@ fn last_score_spent_inside_right_child_rolls_back_both_edits() {
             baseline,
             |m, d, b| {
                 let undo = m.do_move(d);
-                assert!(b.score());
-                assert_eq!(d.calculate_score(), SoftScore::of(-10));
+                if std::ptr::eq(m, &right) {
+                    assert!(b.score());
+                    assert_eq!(d.calculate_score(), SoftScore::of(-10));
+                }
                 undo
             },
             &mut budget,
@@ -180,5 +182,65 @@ fn last_score_spent_inside_right_child_rolls_back_both_edits() {
         assert_eq!(d.working_solution().rows, [Some(1); 3]);
         assert_eq!(d.snapshot_score_state().committed_score, Some(baseline));
         assert_eq!(d.calculate_score(), baseline);
+    }
+}
+#[test]
+fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
+    use crate::builder::selector::types::SequentialMoveCarrier;
+    use crate::heuristic::r#move::{
+        list_kernel::RepairBudget, SequentialCompositeMove, SequentialCompositeMoveRef,
+    };
+    use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
+    use crate::phase::localsearch::evaluation::recorded_trial;
+    use crate::runtime::compiler::executor::local_search::RuntimeNeighborhoodMove;
+    type Carrier = RuntimeNeighborhoodMove<'static, Allocation, usize, Meter, Meter>;
+    let join = |a, b| {
+        Carrier::Sequential(SequentialCompositeMove::new(
+            a,
+            b,
+            0,
+            smallvec::smallvec![0, 1, 2],
+            None,
+        ))
+    };
+    let leaf = |i, v| Carrier::Grouped(change(i, v));
+    let left = join(leaf(0, 2), join(leaf(1, 3), leaf(0, 4)));
+    let right = join(join(leaf(1, 5), leaf(0, 6)), leaf(1, 7));
+    let pair = MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
+        &left,
+        &right,
+        0,
+        &[0, 1, 2],
+        "nested",
+        None,
+        false,
+    ));
+    let mut d = director();
+    let baseline = d.calculate_score();
+    for boundary in 1..=12 {
+        let polls = std::cell::Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() == boundary
+        };
+        let mut budget = RepairBudget::new(&stop, None);
+        let outcome = recorded_trial(&pair, &mut d, baseline, Carrier::trial, &mut budget);
+        assert_eq!(d.working_solution().rows, [Some(1); 3]);
+        assert_eq!(d.snapshot_score_state().committed_score, Some(baseline));
+        assert_eq!(d.calculate_score(), SoftScore::of(-3));
+        if boundary <= 11 {
+            assert!(
+                matches!(outcome, TrialOutcome::Interrupted { .. }),
+                "boundary {boundary}"
+            );
+            assert_eq!(
+                outcome.calculated_score(),
+                boundary >= 10,
+                "boundary {boundary}"
+            );
+            assert_eq!(polls.get(), boundary);
+        } else {
+            assert!(matches!(outcome,TrialOutcome::Scored(s) if s==SoftScore::of(-20)));
+        }
     }
 }

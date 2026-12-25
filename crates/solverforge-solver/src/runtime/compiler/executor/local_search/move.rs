@@ -1,6 +1,6 @@
 //! One owned move carrier for compiled local-search leaves.
 
-use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
+use crate::heuristic::r#move::list_kernel::{Control, RepairBudget, RuinUndo};
 use std::borrow::Cow;
 use std::fmt::{self, Debug};
 
@@ -142,7 +142,9 @@ where
         match undo {
             RuntimeNeighborhoodMoveUndo::Leaf(undo) => self.undo_leaf(score_director, undo),
             RuntimeNeighborhoodMoveUndo::Sequential(mut trail) => {
-                self.undo_from_trail(score_director, &mut trail);
+                if !trail.is_empty() {
+                    self.undo_from_trail(score_director, &mut trail);
+                }
                 assert!(
                     trail.is_empty(),
                     "compiled runtime undo trail must be exhausted"
@@ -296,17 +298,30 @@ where
         director: &mut D,
         trail: &mut Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>,
         budget: &mut RepairBudget<'_, F>,
-    ) {
-        match self {
-            Self::Sequential(pair) => {
-                pair.children()[0].apply_to_trail(director, trail);
-                pair.children()[1].trial_to_trail(director, trail, budget);
+    ) -> bool {
+        // Each frame either leaves a complete subtree or restores its entry mark.
+        // A stopped leaf has no undo, so never walk the unvisited suffix.
+        if let Self::Sequential(pair) = self {
+            let [left, right] = pair.children();
+            if !left.trial_to_trail(director, trail, budget) {
+                return false;
             }
-            Self::List(mov) => trail.push(RuntimeNeighborhoodLeafUndo::List(
-                mov.trial(director, budget),
-            )),
-            _ => unreachable!("only a terminal list repair records placements"),
+            if budget.interrupted || !right.trial_to_trail(director, trail, budget) {
+                left.undo_from_trail(director, trail);
+                return false;
+            }
+        } else {
+            if !budget.poll() {
+                return false;
+            }
+            trail.push(match self {
+                Self::List(mov) if mov.is_repair() => {
+                    RuntimeNeighborhoodLeafUndo::List(mov.trial(director, budget))
+                }
+                _ => self.apply_leaf(director),
+            });
         }
+        true
     }
 
     fn apply_to_trail<D: Director<S>>(
@@ -401,7 +416,7 @@ where
                 mov.trial(director, budget),
             ));
         }
-        if self.is_repair() {
+        if matches!(self, Self::Sequential(_)) {
             let mut trail = Vec::with_capacity(self.leaf_count());
             self.trial_to_trail(director, &mut trail, budget);
             return RuntimeNeighborhoodMoveUndo::Sequential(trail);

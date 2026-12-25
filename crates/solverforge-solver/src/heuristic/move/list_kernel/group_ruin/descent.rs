@@ -10,7 +10,7 @@ use super::{
     ListRuinAccess, PlanningSolution, RuinUndo, SmallVec,
 };
 
-const MAX_TRIALS: usize = 32;
+pub(super) const MAX_TRIALS: usize = 32;
 
 fn final_rows(steps: &RuinUndo) -> RuinUndo {
     steps

@@ -5,6 +5,37 @@ use crate::list_groups::JointChoice;
 use crate::list_groups::RegretValue;
 use std::ops::Range;
 
+const MAX_SCORES: usize = 512;
+
+// A singleton probes every gap. Reserve room for all subsequent regret
+// rounds and descent before spending the allowance on the first stop.
+fn owner_window(
+    plan: &GroupRuinPlan,
+    owners: &[usize],
+    lengths: &[usize],
+    placed: usize,
+) -> SmallVec<[usize; 16]> {
+    let mut window = SmallVec::new();
+    let n = plan.removed.len();
+    if n < 2 || n != plan.unit_ends.len() || owners.len() < 2 {
+        return window;
+    }
+    let probes = n.saturating_mul(n + 1) / 2;
+    let mut gaps = (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes;
+    let start = owners.partition_point(|&e| e < plan.removed[0].0) + placed;
+    for offset in 0..owners.len() {
+        let i = (start + offset) % owners.len();
+        if lengths[i] < gaps {
+            window.push(owners[i]);
+            gaps -= lengths[i] + 1;
+        }
+    }
+    // Keep canonical ordering on ties. If no whole owner fits, the
+    // existing allowance still guards the unrestricted search.
+    window.sort_unstable();
+    window
+}
+
 pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     access: &A,
     plan: &GroupRuinPlan,
@@ -18,6 +49,16 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         .take_while(|_| control.poll())
         .map(|&e| access.list_len(d.working_solution(), e))
         .collect();
+    if lengths.len() != owners.len() {
+        return None;
+    }
+    let window = owner_window(
+        plan,
+        owners,
+        &lengths,
+        values.iter().filter(|v| v.is_none()).count(),
+    );
+    let targets = if window.is_empty() { owners } else { &window };
     let mut winner = None;
     let mut rank = None;
     for unit in plan.units() {
@@ -37,7 +78,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             control,
             values,
             unit.clone(),
-            owners,
+            targets,
             |owner| lengths[owners.binary_search(&owner).unwrap()],
         )
         else {
@@ -64,7 +105,7 @@ impl<'a, C> Allowance<'a, C> {
         Self {
             parent,
             edits: 640,
-            scores: 512,
+            scores: MAX_SCORES,
             exhausted: false,
         }
     }

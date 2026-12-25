@@ -158,6 +158,45 @@ fn check_pair(cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static) {
     assert_eq!(d.calculate_score(), SoftScore::of(-1));
 }
 #[test]
+fn many_occupied_routes_leave_budget_for_complete_redistribution() {
+    let mut initial = initial_plan();
+    initial.elements = (0..100).collect();
+    initial.routes = (0..25).map(|i| (4 * i..4 * i + 4).collect()).collect();
+    let mut d = super::support::director(initial.clone());
+    let slot: Slot = Slot::from_static(native_slot(), 0);
+    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
+    let selector = RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Ruin,
+            &config,
+            vec![slot],
+            Some(7),
+        )
+        .unwrap(),
+    );
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::default().with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let mut budget = RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut budget);
+    assert!(!budget.incomplete);
+    assert!(budget.record.scores <= 512);
+    assert!(d.working_solution().routes[0].is_empty());
+    let mut replica = super::support::director(initial.clone());
+    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    assert_eq!(
+        replica.working_solution().routes,
+        d.working_solution().routes
+    );
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
 fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
     let mut initial = initial_plan();
     initial.elements = (0..205).collect();

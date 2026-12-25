@@ -181,7 +181,7 @@ where
     }
 
     // Touched rows cover writes, not dependencies of solution-wide hooks.
-    // Reopen required discovery when a previously optional row becomes required.
+    // A commit can also change support on any unplaced row.
     pub(super) fn resume_after_placement(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -218,8 +218,9 @@ where
             self.state
                 .refresh_rows(group, solution, changed.iter().copied(), true)
         };
+        let rerank = any_changed && self.options.rank_support;
         for slot in &mut self.family_slots {
-            if new_obligation && slot.family == AssignmentMoveFamily::Required {
+            if (new_obligation || rerank) && slot.family == AssignmentMoveFamily::Required {
                 slot.cursor = AssignmentFamilyCursor::Empty;
                 slot.exhausted = false;
             } else {

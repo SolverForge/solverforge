@@ -257,3 +257,38 @@ fn interrupted_construction_reports_truth() {
         );
     }
 }
+#[test]
+fn a_committed_assignment_can_make_an_untouched_row_urgent() {
+    for adaptive in [false, true] {
+        let desc = descriptor();
+        let group =
+            assignment_group_with_candidate_values(&desc, ScalarGroupLimits::new(), |p, row, _| {
+                if row == 2 && p.assignments[0].is_some() {
+                    &p.candidates[row][..1]
+                } else {
+                    &p.candidates[row]
+                }
+            });
+        let input = AssignmentPlan {
+            score: None,
+            assignments: vec![None; 3],
+            candidates: vec![vec![0], vec![1, 2], vec![1, 2, 3]],
+            pinned_assignment: None,
+        };
+        let bindings = collect_bindings(&desc)
+            .into_iter()
+            .map(ResolvedVariableBinding::new)
+            .collect();
+        let director = ScoreDirector::simple(input, desc, |p, _| p.assignments.len());
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        scope.inphase_step_count_limit = Some(2);
+        let mut phase =
+            build_scalar_group_construction(Some(&first_fit()), 0, group, bindings, true, adaptive);
+        phase.solve(&mut scope);
+        let rows = &scope.working_solution().assignments;
+        assert_eq!(rows[0], Some(0));
+        assert_eq!(rows[1].is_none(), adaptive);
+        assert_eq!(rows[2], adaptive.then_some(1));
+    }
+}

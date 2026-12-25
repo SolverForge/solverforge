@@ -122,6 +122,20 @@ where
     );
     resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
 
+    // Select first, then settle control before publishing the decision or
+    // replaying any edits on the replicas. A queued change invalidates it.
+    let selected = forager.pick_move_index();
+    #[cfg(test)]
+    if repair.is_some() && selected.is_some() {
+        if let Some(hook) = super::REPAIR_PICKED.take() {
+            hook(
+                step_scope
+                    .phase_scope()
+                    .solver_scope()
+                    .working_solution_generation(),
+            );
+        }
+    }
     if !interrupted && should_interrupt_after_step(&step_scope) {
         interrupted = true;
     }
@@ -147,7 +161,7 @@ where
 
     // The online forager retains only the selected candidate.
     let mut accepted_move_signature = None;
-    if let Some((selected_index, selected_score)) = forager.pick_move_index() {
+    if let Some((selected_index, selected_score)) = selected {
         if let Some((id, _)) = &repair {
             assert_eq!(*id, selected_index);
             let current = step_scope

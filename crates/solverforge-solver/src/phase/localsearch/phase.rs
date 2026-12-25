@@ -25,6 +25,10 @@ mod evaluator;
 mod feedback;
 mod sequential;
 mod step;
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static REPAIR_PICKED: std::cell::Cell<Option<fn(u64)>> = const { std::cell::Cell::new(None) };
+}
 
 pub(in crate::phase::localsearch) use decision::WindowSlot;
 

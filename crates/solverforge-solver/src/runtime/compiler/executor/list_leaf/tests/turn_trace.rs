@@ -120,3 +120,86 @@ fn partition_repair_respects_remaining_parent_scores() {
         }
     }
 }
+#[test]
+fn change_between_repair_selection_and_commit_discards_old_winner() {
+    use super::support::ListPlan;
+    use crate::manager::SolverRuntime;
+    use crate::phase::localsearch::phase::REPAIR_PICKED;
+    use crate::realtime::problem_change::ClosureProblemChange;
+    use std::cell::Cell;
+    thread_local! {
+        static JOB:Cell<Option<SolverRuntime<ListPlan>>> = const {Cell::new(None)};
+        static PICK:Cell<Option<u64>> = const {Cell::new(None)};
+    }
+    for threads in [1, 2, 4] {
+        let mut cfg = SolverConfig::from_toml_str(
+            r#"
+random_seed = 11
+search_policy = "adaptive"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 48
+[phases.forager]
+type = "first_accepted"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_ruin_move_selector"
+min_ruin_count = 1
+max_ruin_count = 1
+moves_per_step = 8
+entity_class = "Vehicle"
+variable_name = "visits"
+[[phases.move_selector.selectors]]
+type = "list_ruin_move_selector"
+min_ruin_count = 2
+max_ruin_count = 4
+moves_per_step = 8
+entity_class = "Vehicle"
+variable_name = "visits"
+"#,
+        )
+        .unwrap();
+        cfg.move_thread_count = if threads == 1 {
+            MoveThreadCount::None
+        } else {
+            MoveThreadCount::Count(threads.try_into().unwrap())
+        };
+        let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+        let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let descriptor = descriptor();
+        let scored = solverforge_scoring::ScoreDirector::with_replicas(
+            initial_plan(),
+            (),
+            |_| (),
+            &descriptor,
+            |plan, index| usize::from(index == 0) * plan.routes.len(),
+        );
+        let runtime = SolverRuntime::detached();
+        let mut scope = SolverScope::new(scored)
+            .with_seed(11)
+            .with_runtime(Some(runtime));
+        scope.start_solving();
+        JOB.set(Some(runtime));
+        REPAIR_PICKED.set(Some(|generation| {
+            PICK.set(Some(generation));
+            JOB.take()
+                .unwrap()
+                .submit_problem_change_for_test(Box::new(ClosureProblemChange::<ListPlan, _>::new(
+                    "exchange owners",
+                    |d| d.working_solution_mut().routes.swap(0, 1),
+                )))
+                .unwrap();
+        }));
+        runner.solve(&mut scope);
+        let generation = PICK.take().expect("repair selected");
+        assert_eq!(
+            scope.stats().moves_applied(),
+            48,
+            "no stale commit before restart"
+        );
+        assert_eq!(scope.working_solution_generation(), generation + 1 + 48);
+    }
+}

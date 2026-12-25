@@ -281,6 +281,8 @@ fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
 
 #[path = "provider_telemetry_tests/feedback.rs"]
 mod feedback;
+#[path = "provider_telemetry_tests/line.rs"]
+mod line;
 #[path = "provider_telemetry_tests/membership.rs"]
 mod membership;
 #[path = "provider_telemetry_tests/productivity.rs"]

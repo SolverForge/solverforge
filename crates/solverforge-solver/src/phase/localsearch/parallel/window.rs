@@ -1,5 +1,6 @@
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rayon::prelude::*;
 use solverforge_core::domain::PlanningSolution;
@@ -7,7 +8,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
-use crate::phase::localsearch::evaluation::{controlled_trial, TrialOutcome};
+use crate::phase::localsearch::evaluation::recorded_trial;
 
 use super::pool::{EvaluatorPool, TrialOutputs};
 
@@ -23,7 +24,8 @@ pub(crate) fn evaluate_window<S, D, M>(
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
     evaluators: &mut EvaluatorPool<S, D, M>,
-    results: &mut Vec<Option<(TrialOutcome<S::Score>, Duration)>>,
+    results: &mut super::pool::WindowResults<S::Score>,
+    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo> + Sync,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -38,6 +40,7 @@ pub(crate) fn evaluate_window<S, D, M>(
                 stop,
                 reference_score,
                 candidates,
+                &extract,
                 &next,
                 main_director,
                 main_outputs,
@@ -50,6 +53,7 @@ pub(crate) fn evaluate_window<S, D, M>(
                     stop,
                     reference_score,
                     candidates,
+                    &extract,
                     &next,
                     &mut replica.director,
                     &mut replica.outputs,
@@ -59,20 +63,22 @@ pub(crate) fn evaluate_window<S, D, M>(
     );
     results.clear();
     results.resize_with(candidates.len(), || None);
-    for (index, outcome, elapsed) in main_outputs.drain(..) {
-        results[index] = Some((outcome, elapsed));
+    for (index, outcome, elapsed, record) in main_outputs.drain(..) {
+        results[index] = Some((outcome, elapsed, record));
     }
     for replica in replicas.iter_mut() {
-        for (index, outcome, elapsed) in replica.outputs.drain(..) {
-            results[index] = Some((outcome, elapsed));
+        for (index, outcome, elapsed, record) in replica.outputs.drain(..) {
+            results[index] = Some((outcome, elapsed, record));
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drain_window<S, D, M>(
     stop: &(impl Fn() -> bool + Sync),
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
+    extract: &(impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo> + Sync),
     next: &AtomicUsize,
     director: &mut D,
     outputs: &mut TrialOutputs<S::Score>,
@@ -87,7 +93,15 @@ fn drain_window<S, D, M>(
             break;
         };
         let started = Instant::now();
-        let outcome = controlled_trial(candidate, director, reference_score, stop);
-        outputs.push((index, outcome, started.elapsed()));
+        let mut record = None;
+        let outcome = recorded_trial(
+            candidate,
+            director,
+            reference_score,
+            stop,
+            extract,
+            &mut record,
+        );
+        outputs.push((index, outcome, started.elapsed(), record));
     }
 }

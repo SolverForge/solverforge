@@ -23,6 +23,7 @@ pub struct RoutePlan {
     pub score: Option<HardSoftScore>,
 
     pub move_threads: usize,
+    pub repair_only: bool,
 }
 
 // The visit terms read only list shadows, so a director whose element rows
@@ -77,7 +78,19 @@ step_count_limit = 40
 "#;
 
 fn parallel_config(solution: &RoutePlan, _base: SolverConfig) -> SolverConfig {
-    let mut config = SolverConfig::from_toml_str(PARALLEL_SOLVER_TOML)
+    let mut text = PARALLEL_SOLVER_TOML.to_owned();
+    if solution.repair_only {
+        text.push_str(r#"
+[phases.move_selector]
+type = "list_ruin_move_selector"
+min_ruin_count = 2
+max_ruin_count = 4
+moves_per_step = 45
+entity_class = "Route"
+variable_name = "visits"
+"#);
+    }
+    let mut config = SolverConfig::from_toml_str(&text)
         .expect("parallel list local-search fixture config must parse");
     config.move_thread_count = MoveThreadCount::Count(
         std::num::NonZeroUsize::new(solution.move_threads).expect("a non-zero count"),

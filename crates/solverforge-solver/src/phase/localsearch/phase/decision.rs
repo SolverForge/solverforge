@@ -103,7 +103,10 @@ pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
     evaluate: impl FnOnce(
         &MoveCandidateRef<'_, S, M>,
         &mut StepScope<'_, '_, '_, S, D, BestCb>,
-    ) -> CandidateEvaluation<S::Score>,
+    ) -> (
+        CandidateEvaluation<S::Score>,
+        Option<crate::heuristic::r#move::list_kernel::RuinUndo>,
+    ),
     elapsed: impl FnOnce() -> Duration,
     trial_accounted: bool,
     last_step_score: S::Score,
@@ -128,7 +131,7 @@ where
     let trace_token = slot.trace_token;
     state.evaluated_moves += 1;
 
-    let evaluation = evaluate(&mov, step_scope);
+    let (evaluation, record) = evaluate(&mov, step_scope);
     if let (false, Some(w)) = (trial_accounted, work.ledger()) {
         let reason = match &evaluation {
             CandidateEvaluation::NotDoable(reason) => Some(*reason),
@@ -259,6 +262,7 @@ where
     if accepted {
         match forager.add_move_index(candidate_id, move_score) {
             ForagerDecision::Keep => {
+                state.repair = record.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }
@@ -282,6 +286,7 @@ where
                 Some(candidate_id)
             }
             ForagerDecision::Replace(replaced_id) => {
+                state.repair = record.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }

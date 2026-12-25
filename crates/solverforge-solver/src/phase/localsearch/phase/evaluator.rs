@@ -5,7 +5,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{MoveCandidateRef, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::localsearch::parallel::EvaluatorPool;
 use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, SolverScope, StepScope};
@@ -46,7 +46,7 @@ where
         Fo: LocalSearchForager<S, M>;
 
     /// Applies the selected move ahead of its owned commit on the main director.
-    fn step_selected(&mut self, selected: &MoveCandidateRef<'_, S, M>, score: S::Score);
+    fn step_selected(&mut self, apply: impl Fn(&mut D) + Sync, score: S::Score);
 
     /// Records the working-solution generation after the commit.
     fn step_committed(&mut self, generation: u64);
@@ -101,7 +101,7 @@ where
     }
 
     #[inline]
-    fn step_selected(&mut self, _selected: &MoveCandidateRef<'_, S, M>, _score: S::Score) {}
+    fn step_selected(&mut self, _apply: impl Fn(&mut D) + Sync, _score: S::Score) {}
 
     #[inline]
     fn step_committed(&mut self, _generation: u64) {}
@@ -152,8 +152,8 @@ where
         )
     }
 
-    fn step_selected(&mut self, selected: &MoveCandidateRef<'_, S, M>, score: S::Score) {
-        self.advance(selected, score);
+    fn step_selected(&mut self, apply: impl Fn(&mut D) + Sync, score: S::Score) {
+        self.advance(apply, score);
     }
 
     fn step_committed(&mut self, generation: u64) {

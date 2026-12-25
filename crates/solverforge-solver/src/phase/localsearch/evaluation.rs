@@ -1,3 +1,4 @@
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use std::time::{Duration, Instant};
 
 use solverforge_core::domain::PlanningSolution;
@@ -6,7 +7,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::composite::with_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
-use crate::heuristic::selector::move_selector::MoveCandidateRef;
+use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCandidateUndo};
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 use crate::pinning::move_changes_pinned;
 use crate::scope::{ProgressCallback, StepScope};
@@ -87,8 +88,20 @@ pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     reference: S::Score,
     stop: &impl Fn() -> bool,
 ) -> TrialOutcome<S::Score> {
+    recorded_trial(mov, director, reference, stop, |_, _| None, &mut None)
+}
+
+#[inline]
+pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference: S::Score,
+    stop: &impl Fn() -> bool,
+    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo>,
+    record: &mut Option<RuinUndo>,
+) -> TrialOutcome<S::Score> {
     let MoveCandidateRef::Sequential(pair) = mov else {
-        return run_trial(mov, director, reference);
+        return single_trial(mov, director, reference, extract, record);
     };
     if move_changes_pinned(mov, director) || !pair.first().is_doable_with_working_preview(director)
     {
@@ -156,10 +169,22 @@ pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
 /// is not doable and is not scored. Touches nothing but the director, so it
 /// can run on an evaluator replica.
 #[inline]
-pub(crate) fn run_trial<S, D, M>(
+#[cfg(test)]
+pub(crate) fn run_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference: S::Score,
+) -> TrialOutcome<S::Score> {
+    single_trial(mov, director, reference, |_, _| None, &mut None)
+}
+
+#[inline]
+fn single_trial<S, D, M>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
     reference_score: S::Score,
+    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo>,
+    record: &mut Option<RuinUndo>,
 ) -> TrialOutcome<S::Score>
 where
     S: PlanningSolution,
@@ -172,7 +197,13 @@ where
 
     let score_state = director.snapshot_score_state();
     let move_score = with_preview(director, score_state, mov, |director, undo| {
-        trial_score(mov, undo, director, reference_score)
+        let result = trial_score(mov, undo, director, reference_score);
+        if let (Ok(_), MoveCandidateRef::Borrowed(candidate), MoveCandidateUndo::Borrowed(data)) =
+            (&result, mov, undo)
+        {
+            *record = extract(candidate, data).map(|steps| RuinUndo::from_slice(steps));
+        }
+        result
     });
     move_score.map_or_else(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }

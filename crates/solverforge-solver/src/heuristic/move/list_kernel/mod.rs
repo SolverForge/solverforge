@@ -16,7 +16,9 @@ mod range_access;
 #[cfg(test)]
 mod range_static;
 mod recreate_destinations;
+mod replay;
 mod reverse;
+pub(crate) use replay::replay_placements;
 mod ruin;
 mod ruin_access;
 mod ruin_recreate;

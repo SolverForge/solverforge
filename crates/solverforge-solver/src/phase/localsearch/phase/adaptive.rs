@@ -7,7 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{MoveCandidateRef, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::localsearch::parallel::{AutoPolicy, EvaluatorPool};
 use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, SolverScope, StepScope};
@@ -140,9 +140,9 @@ where
         state
     }
 
-    fn step_selected(&mut self, selected: &MoveCandidateRef<'_, S, M>, score: S::Score) {
+    fn step_selected(&mut self, apply: impl Fn(&mut D) + Sync, score: S::Score) {
         if self.parallel_step {
-            self.pool.advance(selected, score);
+            self.pool.advance(apply, score);
         }
     }
 

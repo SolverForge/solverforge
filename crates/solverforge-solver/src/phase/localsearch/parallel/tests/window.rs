@@ -46,6 +46,7 @@ fn window_dispatch_makes_no_heap_allocations() {
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
+            |_, _| None,
         );
         let before = thread_allocations();
         evaluate_window(
@@ -55,6 +56,7 @@ fn window_dispatch_makes_no_heap_allocations() {
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
+            |_, _| None,
         );
 
         assert_eq!(thread_allocations() - before, 0);
@@ -111,6 +113,7 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                     scope.score_director_mut(),
                     &mut pool,
                     &mut results,
+                    |_, _| None,
                 );
                 for result in &results {
                     let outcome = &result.as_ref().unwrap().0;
@@ -132,10 +135,11 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                     scope.score_director_mut(),
                     &mut pool,
                     &mut results,
+                    |_, _| None,
                 );
                 assert!(results
                     .iter()
-                    .all(|r| matches!(r,Some((TrialOutcome::Scored(s),_)) if *s==score)));
+                    .all(|r| matches!(r,Some((TrialOutcome::Scored(s),_,_)) if *s==score)));
             }
         });
 }

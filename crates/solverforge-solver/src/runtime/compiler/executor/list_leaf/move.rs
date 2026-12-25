@@ -21,7 +21,7 @@ use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::stats::CandidateTraceIdentity;
 
-use super::move_access::RuntimeListMoveAccess;
+use super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
 use super::recipe::{recipe_access, recipe_entity_indices, recipe_family, RuntimeListMoveUndo};
 use super::recipe_identity::{recipe_candidate_trace_identity, recipe_tabu_signature};
 use super::recipe_outcome::{recipe_left_lists_reversed, recipe_left_solution_unchanged};
@@ -45,12 +45,14 @@ macro_rules! ruin_move {
             RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
             RuntimeListMoveAccess::Dynamic {
                 slot, ownership_policy, precedence_policy, ..
-            } => $kernel(&super::move_access::DynamicRuinAccess {
+            } => $kernel(&DynamicRuinAccess {
                 slot, ownership: *ownership_policy, precedence: *precedence_policy,
             }, $($arg),+),
         }
     };
 }
+
+mod replay;
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {

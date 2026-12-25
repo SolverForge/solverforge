@@ -33,6 +33,7 @@ fn seeded_plan(move_threads: usize) -> RoutePlan {
         visits,
         score: None,
         move_threads,
+        repair_only: false,
     }
 }
 
@@ -43,9 +44,11 @@ struct Run {
 }
 
 fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run {
-    let (job_id, mut receiver) = manager
-        .solve(seeded_plan(move_threads))
-        .expect("job should start");
+    run_plan(manager, seeded_plan(move_threads))
+}
+
+fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run {
+    let (job_id, mut receiver) = manager.solve(plan).expect("job should start");
     let mut completed = None;
     while let Some(event) = receiver.blocking_recv() {
         match event {
@@ -178,5 +181,35 @@ fn incremental_score_tracks_list_shadows_read_by_element_streams() {
             Some(solverforge::analyze(&run.plan).score),
             "move_threads = {move_threads}"
         );
+    }
+}
+#[test]
+fn repair_worker_and_coordinator_agree_after_multiple_windows() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let runs = [1, 2, 4].map(|threads| {
+        let mut plan = seeded_plan(threads);
+        plan.repair_only = true;
+        let run = run_plan(&MANAGER, plan);
+        assert_shadows_follow_routes(&run.plan);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert!(run
+            .telemetry
+            .applied_move_trace
+            .iter()
+            .any(|m| m.move_label == "runtime_list_ruin"));
+        run
+    });
+    for run in &runs[1..] {
+        assert_eq!(run.consumed_pulls, runs[0].consumed_pulls);
+        assert_eq!(
+            selected_moves(&run.telemetry.applied_move_trace),
+            selected_moves(&runs[0].telemetry.applied_move_trace)
+        );
+        assert_eq!(run.plan.score, runs[0].plan.score);
+        assert!(run.plan.routes.iter().map(|r| &r.visits).eq(runs[0]
+            .plan
+            .routes
+            .iter()
+            .map(|r| &r.visits)));
     }
 }

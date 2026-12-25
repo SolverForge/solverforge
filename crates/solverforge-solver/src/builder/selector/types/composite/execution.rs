@@ -1,5 +1,6 @@
 //! Retained indexed composition state and resource-lending cursor sources.
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
@@ -275,6 +276,13 @@ where
     ) -> Option<CandidateId> {
         self.inner_mut()
             .next_candidate_with_resources(director, resources)
+    }
+
+    fn placements<'u>(mov: &M, undo: &'u M::Undo) -> Option<&'u RuinUndo> {
+        mov.placements(undo)
+    }
+    fn replay<D: Director<S>>(mov: &M, steps: &RuinUndo, director: &mut D) {
+        mov.replay(steps, director);
     }
 
     fn pull_observed<D: Director<S>>(

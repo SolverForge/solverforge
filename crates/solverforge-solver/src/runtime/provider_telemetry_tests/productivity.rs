@@ -73,6 +73,9 @@ fn toml_adaptation_changes_consumed_choices() {
 #[test]
 fn explicit_round_robin_remains_exact() {
     let mut cfg = union_config(UnionSelectionOrder::RoundRobin);
+    // Auto calibrates from elapsed time. Compare all counters, including
+    // discarded speculative work, under the same dispatch policy.
+    cfg.move_thread_count = MoveThreadCount::None;
     let baseline = solve(cfg.clone());
     let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
         unreachable!()
@@ -88,7 +91,14 @@ fn explicit_round_robin_remains_exact() {
         unreachable!()
     };
     phase.search_policy = None;
-    assert_eq!(baseline, solve(cfg));
+    assert_eq!(baseline, solve(cfg.clone()));
+    cfg.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
+    let parallel = solve(cfg.clone());
+    cfg.search_policy = None;
+    assert_eq!(parallel, solve(cfg.clone()));
+    assert_eq!(parallel.consumed, baseline.consumed);
+    cfg.move_thread_count = MoveThreadCount::Auto;
+    assert_eq!(solve(cfg).consumed, baseline.consumed);
 }
 #[test]
 fn both_live_branches_receive_fractional_credit() {

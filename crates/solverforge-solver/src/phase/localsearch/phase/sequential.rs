@@ -10,7 +10,7 @@ use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
-use crate::phase::localsearch::evaluation::evaluate_candidate;
+use crate::phase::localsearch::evaluation::{account_trial, recorded_trial};
 use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
 use crate::stats::CandidateTraceDisposition;
@@ -105,7 +105,22 @@ where
             step_scope,
             &slot,
             |mov, scope| {
-                evaluate_candidate(mov, scope, last_step_score, slot.selector_index, started)
+                let mut record = None;
+                let result = {
+                    let (d, stop) = scope.phase_scope_mut().solver_scope_mut().trial_parts();
+                    recorded_trial(mov, d, last_step_score, &stop, C::placements, &mut record)
+                };
+                (
+                    account_trial(
+                        mov,
+                        scope,
+                        last_step_score,
+                        slot.selector_index,
+                        started.elapsed(),
+                        result,
+                    ),
+                    record,
+                )
             },
             || started.elapsed(),
             false,

@@ -1,5 +1,6 @@
 //! Candidate state for one local-search step and the parallel window loop.
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
@@ -23,6 +24,7 @@ use super::decision::{
 use super::StepMoveLabelCounts;
 
 pub(crate) struct CandidateLoopState {
+    pub(super) repair: Option<(CandidateId, RuinUndo)>,
     pub(super) interrupted: bool,
     pub(super) accepted_moves: u64,
     pub(super) generated_moves: u64,
@@ -34,6 +36,7 @@ pub(crate) struct CandidateLoopState {
 impl CandidateLoopState {
     pub(super) fn new(interrupted: bool) -> Self {
         Self {
+            repair: None,
             interrupted,
             accepted_moves: 0,
             generated_moves: 0,
@@ -175,6 +178,7 @@ where
                 director,
                 evaluators,
                 &mut results,
+                C::placements,
             );
         }
         if let Some(w) = work.ledger() {
@@ -211,7 +215,7 @@ where
                     break;
                 }
             }
-            let (outcome, elapsed) = results[index]
+            let (outcome, elapsed, record) = results[index]
                 .take()
                 .expect("every window slot has a trial result");
             let mov = cursor
@@ -222,13 +226,16 @@ where
                 step_scope,
                 &window[index],
                 |mov, scope| {
-                    account_trial(
-                        mov,
-                        scope,
-                        last_step_score,
-                        window[index].selector_index,
-                        elapsed,
-                        outcome,
+                    (
+                        account_trial(
+                            mov,
+                            scope,
+                            last_step_score,
+                            window[index].selector_index,
+                            elapsed,
+                            outcome,
+                        ),
+                        record,
                     )
                 },
                 || elapsed,
@@ -251,7 +258,7 @@ where
         // Consumed slots were taken and charged by account_trial. Settle the
         // unused suffix only after the decision, so speculation never cuts
         // the reserved prefix short or feeds the acceptor.
-        for (outcome, _) in results.iter().flatten() {
+        for (outcome, _, _) in results.iter().flatten() {
             if outcome.calculated_score() {
                 step_scope.phase_scope_mut().record_score_calculation();
             }

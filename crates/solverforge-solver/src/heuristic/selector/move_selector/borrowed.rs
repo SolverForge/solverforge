@@ -1,4 +1,5 @@
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 impl<S, M> Move<S> for &M
 where
     S: PlanningSolution,
@@ -406,6 +407,14 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
 /// implement it; it is reachable only as the bound of the local-search
 /// cursor source behind `local_search`.
 pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
+    /// Extracts the ordered splice record before the trial undoes the move.
+    fn placements<'u>(_mov: &M, _undo: &'u M::Undo) -> Option<&'u RuinUndo> { None }
+
+    /// Applies a retained repair without entering placement search again.
+    fn replay<D: Director<S>>(_mov: &M, _steps: &RuinUndo, _director: &mut D) {
+        unreachable!("cursor does not produce repair records")
+    }
+
     /// Discovers the next candidate, lending `resources` to the child that
     /// produces it; `None` once the stream is exhausted.
     fn next_candidate_with_resources<D: Director<S>>(

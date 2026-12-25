@@ -1,5 +1,6 @@
 //! One owned move carrier for compiled local-search leaves.
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use std::borrow::Cow;
 use std::fmt::{self, Debug};
 
@@ -365,6 +366,22 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn placements<'u>(&self, undo: &'u Self::Undo) -> Option<&'u RuinUndo> {
+        match (self, undo) {
+            (
+                Self::List(mov),
+                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(record)),
+            ) => mov.placements(record),
+            _ => None,
+        }
+    }
+    fn replay<D: Director<S>>(&self, steps: &RuinUndo, director: &mut D) {
+        let Self::List(mov) = self else {
+            unreachable!("repair belongs to a list candidate")
+        };
+        mov.replay(steps, director);
+    }
+
     fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self {
         Self::Sequential(composite)
     }

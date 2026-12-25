@@ -8,7 +8,9 @@ use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::{
+    MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+};
 use crate::phase::control::{
     settle_search_interrupt, should_interrupt_after_step, should_interrupt_before_candidate,
     StepInterrupt,
@@ -90,6 +92,7 @@ where
         .record_generation_time(generation_started.elapsed());
 
     let CandidateLoopState {
+        repair,
         mut interrupted,
         accepted_moves,
         generated_moves,
@@ -135,6 +138,20 @@ where
     // The online forager retains only the selected candidate.
     let mut accepted_move_signature = None;
     if let Some((selected_index, selected_score)) = forager.pick_move_index() {
+        if let Some((id, _)) = &repair {
+            assert_eq!(*id, selected_index);
+            let current = step_scope
+                .phase_scope()
+                .solver_scope()
+                .working_solution_generation();
+            if stream_context.committed_generation.is_none()
+                || stream_context.committed_generation
+                    != std::num::NonZeroU64::new(current.wrapping_add(1))
+            {
+                record_ignored_trace_tokens(&mut step_scope, &mut accepted_trace_tokens);
+                return StepOutcome::Restart;
+            }
+        }
         let selected_trace_token = take_trace_token(&mut accepted_trace_tokens, selected_index);
         if let Some(token) = selected_trace_token {
             step_scope
@@ -157,7 +174,19 @@ where
             );
         }
         let previous_score = *last_step_score;
-        evaluator.step_selected(&selected_move, selected_score);
+        evaluator.step_selected(
+            |director| {
+                if let Some((_, steps)) = &repair {
+                    let MoveCandidateRef::Borrowed(mov) = &selected_move else {
+                        unreachable!()
+                    };
+                    Source::Cursor::replay(mov, steps, director);
+                } else {
+                    selected_move.do_move(director);
+                }
+            },
+            selected_score,
+        );
         if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
             w.penalties
                 .commit(stream_context.committed_generation, |index| {
@@ -173,7 +202,12 @@ where
                 });
         }
         step_scope.apply_committed_change(|score_director| {
-            cursor.apply_owned_candidate(selected_index, score_director);
+            if let Some((_, steps)) = repair {
+                let winner = cursor.take_candidate(selected_index);
+                Source::Cursor::replay(&winner, &steps, score_director);
+            } else {
+                cursor.apply_owned_candidate(selected_index, score_director);
+            }
         });
         evaluator.step_committed(
             step_scope

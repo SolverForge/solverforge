@@ -114,7 +114,15 @@ adaptation needs an eligible stratified random union (2–65,535 positive equal 
 fixed weights) or a random or shuffled assignment-backed group. A sequential
 union alone cannot learn. An incompatible explicit adaptive phase fails during
 compilation; a solver-wide request can skip incompatible phases if another
-qualifies. See [configuration](configuration.md) for Rust literal migration.
+qualifies. This check covers the entire solve, including partition children.
+For example, a partition can use a static local search while the final search
+after merging the partitions learns from its own moves. If every phase opts
+out, the solver rejects the unused adaptive request.
+
+With the default simulated annealing acceptor, adaptive search can reheat
+objective levels when progress stalls. It does not reheat hard levels, but
+it can still accept a hard regression while those levels are cooling.
+See [configuration](configuration.md) for Rust literal migration.
 
 Read `metadata.telemetry.resolved_phase_plan` on the completion event. Traverse
 its children and inspect `search_policy` and `search_policy_reason` on local

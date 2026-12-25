@@ -20,8 +20,14 @@ pub(super) fn route_after_sublist_change_into(
 ) {
     scratch.clear();
     scratch.extend_from_slice(route);
-    let moved = scratch.drain(source_start..source_end).collect::<Vec<_>>();
-    scratch.splice(dest..dest, moved);
+    // The destination is measured after removal. Rotate the moved block
+    // and the intervening gap together, without allocating a temporary list.
+    let width = source_end - source_start;
+    if dest < source_start {
+        scratch[dest..source_end].rotate_right(width);
+    } else if dest > source_start {
+        scratch[source_start..dest + width].rotate_left(width);
+    }
 }
 
 pub(super) fn route_after_sublist_swap_into(

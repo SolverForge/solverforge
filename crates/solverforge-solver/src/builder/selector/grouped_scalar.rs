@@ -76,8 +76,8 @@ where
 {
     store: CandidateStore<S, CompoundScalarMove<S>>,
     next_index: usize,
-    group: &'a crate::builder::context::ScalarGroupBinding<S>,
-    activation: Option<GroupedScalarActivation<'a, S>>,
+    selector: &'a GroupedScalarSelector<S>,
+    activation: Option<GroupedScalarActivation>,
     assignment_cursor:
         Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
     /* The solve-owned assignment base, kept boxed until activation moves it
@@ -85,59 +85,24 @@ where
     it instead of the whole state. */
     pooled_assignment:
         Option<Box<crate::phase::construction::grouped_scalar::ScalarAssignmentState>>,
-    require_hard_improvement: bool,
 }
 
-struct GroupedScalarActivation<'a, S> {
-    group: &'a crate::builder::context::ScalarGroupBinding<S>,
-    limits: crate::builder::context::ScalarGroupLimits,
+struct GroupedScalarActivation {
     max_moves_per_step: usize,
     context: MoveStreamContext,
-    require_hard_improvement: bool,
 }
 
-impl<'a, S> GroupedScalarCursor<'a, S>
-where
-    S: PlanningSolution + 'static,
-{
-    fn new(
-        group: &'a crate::builder::context::ScalarGroupBinding<S>,
-        store: CandidateStore<S, CompoundScalarMove<S>>,
-    ) -> Self {
-        Self {
-            store,
-            group,
-            next_index: 0,
-            activation: None,
-            assignment_cursor: None,
-            pooled_assignment: None,
-            require_hard_improvement: false,
-        }
-    }
-
-    fn deferred(activation: GroupedScalarActivation<'a, S>) -> Self {
-        Self {
-            store: CandidateStore::with_capacity(activation.max_moves_per_step),
-            group: activation.group,
-            next_index: 0,
-            activation: Some(activation),
-            assignment_cursor: None,
-            pooled_assignment: None,
-            require_hard_improvement: false,
-        }
-    }
-
+impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
     fn activate(&mut self, solution: &S, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
         let Some(activation) = self.activation.take() else {
             return;
         };
         let GroupedScalarActivation {
-            group,
-            limits,
             max_moves_per_step,
             context,
-            require_hard_improvement,
         } = activation;
+        let group = &self.selector.group;
+        let require_hard_improvement = self.selector.require_hard_improvement;
 
         match &group.kind {
             crate::builder::ScalarGroupBindingKind::Assignment(assignment) => {
@@ -152,7 +117,7 @@ where
                 };
                 let options = crate::phase::construction::grouped_scalar::ScalarAssignmentMoveOptions::for_selector(
                     group.limits,
-                    limits.value_candidate_limit,
+                    self.selector.value_candidate_limit,
                     max_moves_per_step,
                     entity_offset,
                 );
@@ -199,10 +164,9 @@ where
                     }
                 }
                 self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
-                self.require_hard_improvement = require_hard_improvement;
             }
             crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {
-                let mut candidates = candidate_provider(solution, limits);
+                let mut candidates = candidate_provider(solution, self.selector.limits(max_moves_per_step));
                 context.apply_selection_order(
                     &mut candidates,
                     0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64,
@@ -257,7 +221,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
         }
         if self.activation.is_some() {
             if let Some(w) = work.ledger() {
-                if matches!(self.group.kind, crate::builder::ScalarGroupBindingKind::Candidates { .. }) && w.defer_effect() {
+                if matches!(self.selector.group.kind, crate::builder::ScalarGroupBindingKind::Candidates { .. }) && w.defer_effect() {
                     return None;
                 }
                 w.meter.opens += 1;
@@ -269,13 +233,13 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
             self.next_index += 1;
             return Some(id);
         }
-        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.group.kind else {
+        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.selector.group.kind else {
             return None;
         };
         let assignment_cursor = self.assignment_cursor.as_mut()?;
         let mov = assignment_cursor
             .pull_family(assignment, solution, should_stop, work)?
-            .with_require_hard_improvement(self.require_hard_improvement);
+            .with_require_hard_improvement(self.selector.require_hard_improvement);
         let id = self.store.push(mov);
         self.next_index = id.index() + 1;
         Some(id)
@@ -354,16 +318,17 @@ where
     ) -> Self::Cursor<'a> {
         let solution = score_director.working_solution();
         let max_moves_per_step = self.effective_max_moves_per_step(solution);
-        if max_moves_per_step == 0 {
-            return GroupedScalarCursor::new(&self.group, CandidateStore::new());
+        GroupedScalarCursor {
+            selector: self,
+            store: CandidateStore::with_capacity(max_moves_per_step),
+            next_index: 0,
+            activation: (max_moves_per_step != 0).then_some(GroupedScalarActivation {
+                max_moves_per_step,
+                context,
+            }),
+            assignment_cursor: None,
+            pooled_assignment: None,
         }
-        GroupedScalarCursor::deferred(GroupedScalarActivation {
-            group: &self.group,
-            limits: self.limits(max_moves_per_step),
-            max_moves_per_step,
-            context,
-            require_hard_improvement: self.require_hard_improvement,
-        })
     }
 
     fn size<D: solverforge_scoring::Director<S>>(&self, score_director: &D) -> usize {

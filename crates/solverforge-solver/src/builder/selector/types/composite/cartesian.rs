@@ -256,44 +256,53 @@ where
                     .as_mut()
                     .expect("active cartesian row must remain live");
                 let score_state = director.snapshot_score_state();
-                let undo = row.left.do_move(director);
-                if !active.right_open {
-                    arena.open_node(self.right, resources, director, self.context.preview());
-                    active.right_open = true;
-                }
-                let inspected = loop {
-                    let Some(id) = arena.next_at(self.right, director, resources) else {
-                        break None;
-                    };
-                    let metadata = {
-                        let right = arena
-                            .candidate_at(self.right, id)
-                            .expect("right candidate must remain valid");
-                        if !right.is_doable_with_working_preview(director) {
-                            None
-                        } else {
-                            Some((
-                                combined_entity_indices(
-                                    row.left.entity_indices(),
-                                    right.entity_indices(),
-                                ),
-                                active.left_signature.as_ref().map(|left_signature| {
-                                    compose_sequential_tabu_signature(
-                                        "cartesian_product",
-                                        left_signature,
-                                        &right.tabu_signature(director),
-                                    )
-                                }),
-                            ))
+                let inspected = crate::heuristic::r#move::composite::with_preview(
+                    director,
+                    score_state,
+                    &row.left,
+                    |director, _| {
+                        if !active.right_open {
+                            arena.open_node(
+                                self.right,
+                                resources,
+                                director,
+                                self.context.preview(),
+                            );
+                            active.right_open = true;
                         }
-                    };
-                    if let Some(metadata) = metadata {
-                        break Some((arena.take_at(self.right, id), metadata));
-                    }
-                    assert!(arena.release_at(self.right, id));
-                };
-                row.left.undo_move(director, undo);
-                director.restore_score_state(score_state);
+                        loop {
+                            let Some(id) = arena.next_at(self.right, director, resources) else {
+                                break None;
+                            };
+                            let metadata = {
+                                let right = arena
+                                    .candidate_at(self.right, id)
+                                    .expect("right candidate must remain valid");
+                                if !right.is_doable_with_working_preview(director) {
+                                    None
+                                } else {
+                                    Some((
+                                        combined_entity_indices(
+                                            row.left.entity_indices(),
+                                            right.entity_indices(),
+                                        ),
+                                        active.left_signature.as_ref().map(|left_signature| {
+                                            compose_sequential_tabu_signature(
+                                                "cartesian_product",
+                                                left_signature,
+                                                &right.tabu_signature(director),
+                                            )
+                                        }),
+                                    ))
+                                }
+                            };
+                            if let Some(metadata) = metadata {
+                                break Some((arena.take_at(self.right, id), metadata));
+                            }
+                            assert!(arena.release_at(self.right, id));
+                        }
+                    },
+                );
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {
                     let right_id = row.right_moves.push(right);
                     let pair_id = CandidateId::new(self.pairs.len());

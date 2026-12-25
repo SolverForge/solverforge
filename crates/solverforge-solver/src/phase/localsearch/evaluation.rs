@@ -4,6 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
+use crate::heuristic::r#move::composite::with_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
@@ -69,12 +70,12 @@ where
     }
 
     let score_state = step_scope.score_director().snapshot_score_state();
-    let undo = mov.do_move(step_scope.score_director_mut());
-    let move_score = trial_score(mov, &undo, step_scope.score_director_mut(), reference_score);
-    mov.undo_move(step_scope.score_director_mut(), undo);
-    step_scope
-        .score_director_mut()
-        .restore_score_state(score_state);
+    let move_score = with_preview(
+        step_scope.score_director_mut(),
+        score_state,
+        mov,
+        |director, undo| trial_score(mov, undo, director, reference_score),
+    );
     let move_score = match move_score {
         Ok(score) => score,
         Err(reason) => {
@@ -173,12 +174,11 @@ where
         return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
 
-    let reference_score = director.calculate_score();
     let score_state = director.snapshot_score_state();
-    let undo = mov.do_move(director);
-    let move_score = trial_score(mov, &undo, director, reference_score);
-    mov.undo_move(director, undo);
-    director.restore_score_state(score_state);
+    let reference_score = director.calculate_score();
+    let move_score = with_preview(director, score_state, mov, |director, undo| {
+        trial_score(mov, undo, director, reference_score)
+    });
     move_score.map_or_else(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }
 

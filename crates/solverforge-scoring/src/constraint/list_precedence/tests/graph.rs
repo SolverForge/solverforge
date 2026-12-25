@@ -352,6 +352,52 @@ fn assignment_diff_only_counts_changed_middle() {
 }
 
 #[test]
+fn a_backward_probe_stops_at_the_old_time_frontier() {
+    let mut state = graph_state(6, vec![1; 6], &[(0, 1), (2, 3), (3, 4), (4, 5)]);
+    let mut change = RouteChange::default();
+    assert!(state.add_edge((1, 2)));
+    change.added_edges.push((1, 2));
+    state.refresh_graph_after_route_change(&mut change);
+    assert_eq!(state.probe_visits, 2);
+    assert_eq!(state.makespan, 6);
+}
+
+#[test]
+fn simultaneous_edges_match_rebuild_even_with_tied_or_saturated_times() {
+    let edges = [(0, 1), (0, 2), (1, 2), (1, 0), (2, 0), (2, 1)];
+    let subset = |mask: usize| {
+        edges
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &edge)| (mask & (1 << i) != 0).then_some(edge))
+            .collect::<Vec<_>>()
+    };
+    for times in [[0, 0, 0], [1, 2, 3], [i64::MAX, 1, 1]] {
+        for before in 0..8 {
+            for after in 0..64 {
+                let mut state = graph_state(3, times.to_vec(), &subset(before));
+                let mut change = RouteChange::default();
+                for edge in subset(before & !after) {
+                    assert!(state.remove_edge(edge));
+                    change.removed_edges.push(edge);
+                }
+                for edge in subset(after & !before) {
+                    assert!(state.add_edge(edge));
+                    change.added_edges.push(edge);
+                }
+                state.refresh_graph_after_route_change(&mut change);
+                let fresh = graph_state(3, times.to_vec(), &subset(after));
+                assert_eq!(state.cycle_penalty, fresh.cycle_penalty);
+                assert_eq!(state.makespan, fresh.makespan);
+                if fresh.cycle_penalty == 0 {
+                    assert_eq!(state.finishes, fresh.finishes);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn unchanged_edges_are_not_retimed() {
     let mut state = graph_state(6, vec![1, 9, 1, 1, 1, 1], &[(1, 2), (2, 3), (3, 4), (4, 5)]);
     let mut change = RouteChange::default();
@@ -361,7 +407,7 @@ fn unchanged_edges_are_not_retimed() {
         state.refresh_graph_after_route_change(&mut change),
         GraphRefreshKind::Incremental { visited: 1 }
     );
-    assert_eq!(state.probe_visits, 4);
+    assert_eq!(state.probe_visits, 0);
     assert_eq!(state.makespan, 13);
     change.added_edges.clear();
     assert!(state.remove_edge((1, 2)));

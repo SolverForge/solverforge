@@ -255,7 +255,15 @@ impl ListPrecedenceState {
         // the next probe, and stale stamps from previous refreshes read as
         // unvisited because the counter only moves forward (the BFS mask
         // follows the same scheme; no O(N) clearing per refresh).
+        // Old earliest times never decrease along surviving edges. On any
+        // new cycle, walk from a maximum-time node to the first added edge:
+        // its source is still at that maximum. Probing that edge within its
+        // source time bound therefore finds the entire cycle, even with other
+        // simultaneous additions. Keep ties for zero and saturated durations.
         for &(from, to) in added_edges {
+            if self.earliest[to] > self.earliest[from] {
+                continue;
+            }
             self.probe_visited_stamp = self.probe_visited_stamp.wrapping_add(1);
             if self.probe_visited_stamp == 0 {
                 self.probe_queued.iter_mut().for_each(|stamp| *stamp = 0);
@@ -277,6 +285,7 @@ impl ListPrecedenceState {
         if start == target {
             return true;
         }
+        let ceiling = self.earliest[target];
         self.scratch_probe_stack.clear();
         self.scratch_probe_stack.push(start);
         while let Some(node) = self.scratch_probe_stack.pop() {
@@ -292,7 +301,7 @@ impl ListPrecedenceState {
                 if successor == target {
                     return true;
                 }
-                if self.probe_queued[successor] != visit_id {
+                if self.probe_queued[successor] != visit_id && self.earliest[successor] <= ceiling {
                     self.scratch_probe_stack.push(successor);
                 }
             }

@@ -12,7 +12,7 @@ fn union_config(order: UnionSelectionOrder) -> SolverConfig {
     phase.forager = Some(ForagerConfig::FirstAccepted {});
     phase.move_selector = Some(MoveSelectorConfig::UnionMoveSelector(
         UnionMoveSelectorConfig {
-            selection_order: order,
+            selection_order: Some(order),
             selectors: vec![
                 MoveSelectorConfig::ChangeMoveSelector(Default::default()),
                 branch("empty"),
@@ -191,7 +191,7 @@ fn learned_turn_reaches_commit() {
         ..Default::default()
     });
     u.weights = vec![2, 1];
-    u.weighting = solverforge_config::UnionWeighting::Fixed;
+    u.weighting = Some(solverforge_config::UnionWeighting::Fixed);
     phase.termination.as_mut().unwrap().step_count_limit = Some(14);
     let before = run_observed(cfg.clone()).1;
     let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
@@ -217,4 +217,97 @@ fn learned_turn_reaches_commit() {
     assert_eq!(report.updates.first(), Some(&(2, vec![3, 1])));
     assert_eq!(winners, [0; 15]);
     assert_eq!(winners.len() as u64, report.commits);
+}
+fn policy_of(plan: &crate::stats::CandidateTracePhasePlan) -> Option<(&str, &str)> {
+    let attr = |key: &str| {
+        plan.attributes
+            .iter()
+            .find(|a| a.key == key)
+            .map(|a| a.value.as_str())
+    };
+    attr("search_policy")
+        .zip(attr("search_policy_reason"))
+        .or_else(|| plan.children.iter().find_map(policy_of))
+}
+
+#[test]
+fn policy_precedence_reaches_the_compiled_runner() {
+    let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
+    cfg.search_policy = Some(SearchPolicy::Adaptive);
+    cfg.move_thread_count = MoveThreadCount::None;
+    cfg.phases.push(
+        union_config(UnionSelectionOrder::RoundRobin)
+            .phases
+            .remove(0),
+    );
+    cfg.phases.push(cfg.phases[0].clone());
+    let PhaseConfig::LocalSearch(last) = &mut cfg.phases[2] else {
+        unreachable!()
+    };
+    last.search_policy = Some(SearchPolicy::Static);
+    let mut runner = CompiledRuntimeRunner::compile(
+        &cfg,
+        with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
+    )
+    .unwrap();
+    let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(7);
+    enable_work_trace(&mut scope);
+    scope.start_solving();
+    runner.solve(&mut scope);
+    runner.on_solver_terminal(&mut scope);
+    let trace = scope.stats().snapshot().candidate_trace.unwrap();
+    assert!(!trace.choices[0].updates.is_empty());
+    assert!(trace.choices[1..].iter().all(|c| c.updates.is_empty()));
+    for (index, expected) in [
+        ("adaptive", "solver_request"),
+        ("static", "incompatible_selector"),
+        ("static", "phase_request"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            policy_of(&trace.header.resolved_phase_plan.children[index]),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn no_phase_static_preserves_default_construction() {
+    for (policy, mode, reason) in [
+        (None, "static", "not_qualified"),
+        (Some(SearchPolicy::Static), "static", "solver_request"),
+        (Some(SearchPolicy::Adaptive), "adaptive", "solver_request"),
+    ] {
+        let cfg = SolverConfig {
+            random_seed: Some(7),
+            search_policy: policy,
+            termination: Some(TerminationConfig {
+                step_count_limit: Some(48),
+                ..Default::default()
+            }),
+            move_thread_count: MoveThreadCount::None,
+            ..Default::default()
+        };
+        let mut runner = CompiledRuntimeRunner::compile(&cfg, with_repairs(vec![])).unwrap();
+        let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(7);
+        // This fixture invokes the runner directly, without the solver manager.
+        scope.inphase_step_count_limit = cfg.termination.as_ref().unwrap().step_count_limit;
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        runner.on_solver_terminal(&mut scope);
+        let trace = scope.stats().snapshot().candidate_trace.unwrap();
+        let plan = &trace.header.resolved_phase_plan.children[0];
+        assert!(plan
+            .children
+            .iter()
+            .any(|c| c.kind.contains("construction")));
+        assert_eq!(policy_of(plan), Some((mode, reason)));
+        assert_eq!(
+            !trace.choices[0].updates.is_empty(),
+            policy == Some(SearchPolicy::Adaptive)
+        );
+    }
 }

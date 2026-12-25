@@ -10,7 +10,7 @@ fn same_label_different_children_and_accepted_loser_gets_no_commit() {
     ] {
         let union = |selectors| {
             MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-                selection_order: UnionSelectionOrder::Sequential,
+                selection_order: Some(UnionSelectionOrder::Sequential),
                 selectors,
                 ..Default::default()
             })
@@ -73,7 +73,7 @@ fn two_repairs(threads: MoveThreadCount) -> SolverConfig {
     };
     phase.move_selector = Some(MoveSelectorConfig::UnionMoveSelector(
         UnionMoveSelectorConfig {
-            selection_order: UnionSelectionOrder::Sequential,
+            selection_order: Some(UnionSelectionOrder::Sequential),
             selectors: vec![branch("left"), branch("right")],
             ..Default::default()
         },

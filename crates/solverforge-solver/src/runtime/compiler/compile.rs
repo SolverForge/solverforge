@@ -347,10 +347,12 @@ fn eligible_union(
             eligible_union(&limit.selector, assignment)
         }
         MoveSelectorConfig::UnionMoveSelector(u) => {
-            let enabled = |i: usize| u.weighting != UnionWeighting::Fixed || u.weights[i] != 0;
+            let enabled = |i: usize| {
+                u.weighting.unwrap_or_default() != UnionWeighting::Fixed || u.weights[i] != 0
+            };
             let count = (0..u.selectors.len()).filter(|&i| enabled(i)).count();
-            (u.selection_order == UnionSelectionOrder::StratifiedRandom
-                && u.weighting != UnionWeighting::CandidateCount
+            (u.selection_order.unwrap_or_default() == UnionSelectionOrder::StratifiedRandom
+                && u.weighting.unwrap_or_default() != UnionWeighting::CandidateCount
                 && (2..=65535).contains(&count))
                 || u.selectors
                     .iter()

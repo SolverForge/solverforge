@@ -363,7 +363,7 @@ fn rebased_union_children_keep_their_interior_composite_edges() {
     };
 
     let union = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-        selection_order: UnionSelectionOrder::Sequential,
+        selection_order: Some(UnionSelectionOrder::Sequential),
         selectors: vec![
             MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig::default()),
             MoveSelectorConfig::LimitedNeighborhood(LimitedNeighborhoodConfig {

@@ -146,8 +146,8 @@ fn unparsable_best_score_limits_fail_compilation_with_the_key_path() {
 fn fixed_union(weights: Vec<u64>) -> MoveSelectorConfig {
     use solverforge_config::{UnionMoveSelectorConfig, UnionSelectionOrder, UnionWeighting};
     MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-        selection_order: UnionSelectionOrder::StratifiedRandom,
-        weighting: UnionWeighting::Fixed,
+        selection_order: Some(UnionSelectionOrder::StratifiedRandom),
+        weighting: Some(UnionWeighting::Fixed),
         weights,
         selectors: vec![
             MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig::default()),

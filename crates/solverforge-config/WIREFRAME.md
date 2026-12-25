@@ -670,8 +670,8 @@ Derives: `Debug, Clone, Default, Deserialize, Serialize`.
 
 | Field | Type | Default |
 |-------|------|---------|
-| `selection_order` | `UnionSelectionOrder` | `StratifiedRandom` |
-| `weighting` | `UnionWeighting` | `Equal` |
+| `selection_order` | `Option<UnionSelectionOrder>` | `None` resolves to `StratifiedRandom` |
+| `weighting` | `Option<UnionWeighting>` | `None` resolves to `Equal` |
 | `weights` | `Vec<u64>` | `[]` |
 | `selectors` | `Vec<MoveSelectorConfig>` |
 

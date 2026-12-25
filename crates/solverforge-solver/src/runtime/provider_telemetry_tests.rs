@@ -346,7 +346,7 @@ fn static_trace_detects_child_swap() {
             ("right", "left", [Some(0), Some(2), Some(1)]),
         ] {
             let selector = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-                selection_order: UnionSelectionOrder::Sequential,
+                selection_order: Some(UnionSelectionOrder::Sequential),
                 selectors: vec![branch(first), branch(second)],
                 ..Default::default()
             });
@@ -359,14 +359,14 @@ fn static_trace_detects_child_swap() {
 fn disabled_provider_is_never_opened() {
     use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionWeighting};
     let nested = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-        weighting: UnionWeighting::Fixed,
+        weighting: Some(UnionWeighting::Fixed),
         weights: vec![0, 1],
         selectors: vec![branch("disabled"), branch("left")],
         ..Default::default()
     });
     let selector = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
         selectors: vec![nested, branch("disabled")],
-        weighting: UnionWeighting::Fixed,
+        weighting: Some(UnionWeighting::Fixed),
         weights: vec![1, 0],
         ..Default::default()
     });

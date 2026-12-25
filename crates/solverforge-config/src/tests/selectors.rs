@@ -178,6 +178,31 @@ fn test_list_precedence_parsing() {
 }
 
 #[test]
+fn union_omission_survives_roundtrip() {
+    let input = r#"[[phases]]
+type = "local_search"
+[phases.move_selector]
+type = "union_move_selector"
+selectors = []
+"#;
+    for order in ["", "selection_order = \"stratified_random\"\n"] {
+        for weighting in ["", "weighting = \"equal\"\n"] {
+            let parsed =
+                SolverConfig::from_toml_str(&format!("{input}{order}{weighting}")).unwrap();
+            let canonical = parsed.canonical_toml();
+            assert_eq!(canonical.contains("selection_order ="), !order.is_empty());
+            assert_eq!(canonical.contains("weighting ="), !weighting.is_empty());
+            assert_eq!(
+                SolverConfig::from_toml_str(&canonical)
+                    .unwrap()
+                    .canonical_toml(),
+                canonical
+            );
+        }
+    }
+}
+
+#[test]
 fn test_union_selection_order_defaults_to_stratified_random() {
     let toml = r#"
         [[phases]]
@@ -200,7 +225,7 @@ fn test_union_selection_order_defaults_to_stratified_random() {
         panic!("local search should have a union move selector");
     };
     assert_eq!(
-        union.selection_order,
+        union.selection_order.unwrap_or_default(),
         crate::move_selector::UnionSelectionOrder::StratifiedRandom
     );
 }
@@ -232,7 +257,7 @@ fn test_union_selection_order_roundtrip() {
     };
     assert_eq!(
         union.selection_order,
-        crate::move_selector::UnionSelectionOrder::RoundRobin
+        Some(crate::move_selector::UnionSelectionOrder::RoundRobin)
     );
 }
 
@@ -263,7 +288,7 @@ fn test_union_rotating_round_robin_selection_order_roundtrip() {
     };
     assert_eq!(
         union.selection_order,
-        crate::move_selector::UnionSelectionOrder::RotatingRoundRobin
+        Some(crate::move_selector::UnionSelectionOrder::RotatingRoundRobin)
     );
 }
 
@@ -294,7 +319,7 @@ fn test_union_stratified_selection_order_roundtrip() {
     };
     assert_eq!(
         union.selection_order,
-        crate::move_selector::UnionSelectionOrder::StratifiedRandom
+        Some(crate::move_selector::UnionSelectionOrder::StratifiedRandom)
     );
 }
 
@@ -386,7 +411,7 @@ fn test_round_robin_union_with_limited_neighborhood_parsing() {
     };
     assert_eq!(
         union.selection_order,
-        crate::move_selector::UnionSelectionOrder::RoundRobin
+        Some(crate::move_selector::UnionSelectionOrder::RoundRobin)
     );
     assert!(matches!(
         union.selectors[0],

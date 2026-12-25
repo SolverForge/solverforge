@@ -6,6 +6,7 @@
 pub(crate) mod diversified_late_acceptance;
 pub(crate) mod great_deluge;
 pub(crate) mod hill_climbing;
+mod horizon;
 pub(crate) mod late_acceptance;
 pub(crate) mod simulated_annealing;
 pub(crate) mod step_counting;

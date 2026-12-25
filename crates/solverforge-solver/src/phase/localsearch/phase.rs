@@ -400,7 +400,9 @@ fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
             evaluator,
             work,
         );
-        work.finish_step();
+        if let Some(progress) = work.finish_step() {
+            acceptor.search_window(progress);
+        }
         match outcome {
             StepOutcome::Continue | StepOutcome::Restart => continue,
             StepOutcome::Terminate => break,

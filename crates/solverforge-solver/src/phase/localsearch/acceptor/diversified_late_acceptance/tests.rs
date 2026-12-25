@@ -166,3 +166,33 @@ fn late_worse_recount_when_occurrences_exhaust() {
     assert_eq!(acceptor.late_worse_occurrences, 2);
     assert!(!acceptor.is_accepted(&SoftScore::of(-100), &SoftScore::of(-105), None));
 }
+#[test]
+fn worst_count_survives_shrink() {
+    let mut a = dlas(8);
+    a.enable_adaptive_history();
+    let start = SoftScore::of(-100);
+    a.phase_started(&start);
+    for _ in 0..8 {
+        assert!(a.is_accepted(&start, &start, None));
+    }
+    a.search_window(false);
+    assert_eq!(a.previous_scores.len(), 6);
+    assert_eq!(a.late_worse_occurrences, 6);
+    for _ in 0..16 {
+        assert!(!a.is_accepted(&start, &SoftScore::of(-101), None));
+    }
+    a.search_window(false);
+    assert_eq!(a.previous_scores.len(), 8);
+    assert_eq!(a.late_worse_occurrences, 8);
+    for i in 0..25 {
+        let current = SoftScore::of(-100 + i % 3);
+        a.is_accepted(&current, &current, None);
+    }
+    a.search_window(false);
+    let worst = *a.previous_scores.iter().min().unwrap();
+    assert_eq!(a.late_worse_score, worst);
+    assert_eq!(
+        a.late_worse_occurrences,
+        a.previous_scores.iter().filter(|&&s| s == worst).count()
+    );
+}

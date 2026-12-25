@@ -9,7 +9,9 @@ pub(super) trait Feedback<Sc: Score>: Observe {
     }
     fn region(&mut self, _region: Option<(usize, usize)>) {}
     fn begin_step(&mut self, _score: Sc) {}
-    fn finish_step(&mut self) {}
+    fn finish_step(&mut self) -> Option<bool> {
+        None
+    }
     fn committed(&mut self, id: usize, previous: Sc, incumbent: Sc, selected: Sc, best: Option<Sc>);
 }
 
@@ -176,7 +178,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         }
         self.ledger.start_step();
     }
-    fn finish_step(&mut self) {
+    fn finish_step(&mut self) -> Option<bool> {
         let mut completed = false;
         for (i, p) in self.ledger.policies.iter_mut().enumerate() {
             if p.as_mut().is_some_and(|p| p.finish()) {
@@ -196,6 +198,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 }
             }
         }
+        let progress = self.promoted || self.context == Context::Repair;
         if completed && self.context != Context::Repair {
             self.drought = if self.promoted {
                 0
@@ -204,6 +207,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
             };
             self.promoted = false;
         }
+        completed.then_some(progress)
     }
     fn committed(
         &mut self,

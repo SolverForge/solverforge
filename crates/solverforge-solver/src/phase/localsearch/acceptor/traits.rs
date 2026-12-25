@@ -25,6 +25,12 @@ pub trait Acceptor<S: PlanningSolution>: Send + Debug {
         move_signature: Option<&MoveTabuSignature>,
     ) -> bool;
 
+    /// Enables bounded history for an omitted acceptor under adaptive search.
+    fn enable_adaptive_history(&mut self) {}
+
+    /// Observes a completed search window, not a wall-clock interval.
+    fn search_window(&mut self, _progress: bool) {}
+
     /// Called when a phase starts.
     fn phase_started(&mut self, _initial_score: &S::Score) {}
 

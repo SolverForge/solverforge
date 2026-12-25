@@ -7,7 +7,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
-use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};
+use crate::phase::localsearch::evaluation::{controlled_trial, TrialOutcome};
 
 use super::pool::{EvaluatorPool, TrialOutputs};
 
@@ -18,6 +18,7 @@ use super::pool::{EvaluatorPool, TrialOutputs};
 /// counter, and results land at their slot index, so which evaluator ran a slot
 /// never affects the outcome.
 pub(crate) fn evaluate_window<S, D, M>(
+    stop: &(impl Fn() -> bool + Sync),
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
@@ -34,6 +35,7 @@ pub(crate) fn evaluate_window<S, D, M>(
     rayon::join(
         || {
             drain_window(
+                stop,
                 reference_score,
                 candidates,
                 &next,
@@ -45,6 +47,7 @@ pub(crate) fn evaluate_window<S, D, M>(
             replicas.par_iter_mut().for_each(|replica| {
                 replica.outputs.clear();
                 drain_window(
+                    stop,
                     reference_score,
                     candidates,
                     &next,
@@ -67,6 +70,7 @@ pub(crate) fn evaluate_window<S, D, M>(
 }
 
 fn drain_window<S, D, M>(
+    stop: &(impl Fn() -> bool + Sync),
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     next: &AtomicUsize,
@@ -83,7 +87,7 @@ fn drain_window<S, D, M>(
             break;
         };
         let started = Instant::now();
-        let outcome = run_trial(candidate, director, reference_score);
+        let outcome = controlled_trial(candidate, director, reference_score, stop);
         outputs.push((index, outcome, started.elapsed()));
     }
 }

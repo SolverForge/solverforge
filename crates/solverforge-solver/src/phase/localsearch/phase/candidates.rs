@@ -163,19 +163,29 @@ where
                     .expect("window candidate must remain borrowable")
             })
             .collect();
-        evaluate_window(
-            last_step_score,
-            &candidates,
-            step_scope.score_director_mut(),
-            evaluators,
-            &mut results,
-        );
+        {
+            let (director, stop) = step_scope
+                .phase_scope_mut()
+                .solver_scope_mut()
+                .trial_parts();
+            evaluate_window(
+                &stop,
+                last_step_score,
+                &candidates,
+                director,
+                evaluators,
+                &mut results,
+            );
+        }
         if let Some(w) = work.ledger() {
             use crate::phase::localsearch::evaluation::TrialOutcome;
             for (index, (candidate, result)) in candidates.iter().zip(&results).enumerate() {
                 let reason = match &result.as_ref().expect("every slot has a result").0 {
                     TrialOutcome::NotDoable(reason) => Some(*reason),
                     TrialOutcome::Scored(_) => None,
+                    TrialOutcome::Interrupted { scored, applied } => {
+                        super::decision::interrupted_work(*scored, *applied)
+                    }
                 };
                 super::decision::account_work(w, index, candidate, reason);
             }
@@ -232,6 +242,10 @@ where
                 index,
             ) {
                 assert!(cursor.release_candidate(id));
+            }
+            if state.interrupted {
+                discard_window_from(cursor, step_scope, &window, index + 1, true);
+                break;
             }
         }
         // Consumed slots were taken and charged by account_trial. Settle the

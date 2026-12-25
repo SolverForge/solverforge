@@ -132,11 +132,29 @@ where
     if let (false, Some(w)) = (trial_accounted, work.ledger()) {
         let reason = match &evaluation {
             CandidateEvaluation::NotDoable(reason) => Some(*reason),
+            CandidateEvaluation::Interrupted { scored, applied } => {
+                interrupted_work(*scored, *applied)
+            }
             _ => None,
         };
         account_work(w, index, &mov, reason);
     }
     let move_score = match evaluation {
+        CandidateEvaluation::Interrupted { .. } => {
+            state.interrupted = true;
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Unscored);
+            }
+            if let Some(token) = trace_token {
+                step_scope
+                    .phase_scope_mut()
+                    .record_candidate_trace_disposition(
+                        token,
+                        CandidateTraceDisposition::InterruptedBeforeEvaluation,
+                    );
+            }
+            return Some(candidate_id);
+        }
         CandidateEvaluation::Scored(score) => {
             if let Some(token) = trace_token {
                 step_scope
@@ -382,4 +400,17 @@ pub(super) fn account_work<S: PlanningSolution, M: Move<S>>(
         mov.for_each_affected_entity(&mut |_| endpoints += 1);
     }
     ledger.trial(index, endpoints, scored);
+}
+pub(super) fn interrupted_work(
+    scored: bool,
+    applied: bool,
+) -> Option<crate::phase::localsearch::evaluation::Discard> {
+    use crate::phase::localsearch::evaluation::Discard;
+    if !applied {
+        Some(Discard::BeforeApply)
+    } else if !scored {
+        Some(Discard::Unchanged)
+    } else {
+        None
+    }
 }

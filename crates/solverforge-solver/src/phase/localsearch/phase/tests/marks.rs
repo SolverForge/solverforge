@@ -101,3 +101,42 @@ fn nested_failure_restores_parent_not_root() {
         matches!(run_trial(&MoveCandidateRef::Borrowed(&change(1,3)),&mut d,SoftScore::of(-3)),TrialOutcome::Scored(s) if s==SoftScore::of(-7))
     );
 }
+#[test]
+fn cancel_at_each_edit_restores_exactly() {
+    use crate::heuristic::r#move::SequentialCompositeMoveRef;
+    use crate::phase::localsearch::evaluation::controlled_trial;
+    let left = change(0, 2);
+    let right = change(1, 4);
+    let pair = MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
+        &left,
+        &right,
+        0,
+        &[0, 1, 2],
+        "pair",
+        None,
+        false,
+    ));
+    let mut d = director();
+    let baseline = d.calculate_score();
+    for boundary in 1..=6 {
+        let polls = std::cell::Cell::new(0);
+        let outcome = controlled_trial(&pair, &mut d, baseline, &|| {
+            polls.set(polls.get() + 1);
+            polls.get() == boundary
+        });
+        if boundary <= 5 {
+            assert!(
+                matches!(outcome, TrialOutcome::Interrupted { .. }),
+                "boundary {boundary}"
+            );
+            assert_eq!(outcome.calculated_score(), boundary >= 4);
+        } else {
+            assert!(matches!(outcome,TrialOutcome::Scored(s) if s==SoftScore::of(-10)));
+        }
+        assert_eq!(d.working_solution().rows, [Some(1); 3]);
+        assert_eq!(d.snapshot_score_state().committed_score, Some(baseline));
+        assert_eq!(d.calculate_score(), SoftScore::of(-3));
+        let next = run_trial(&MoveCandidateRef::Borrowed(&right), &mut d, baseline);
+        assert!(matches!(next,TrialOutcome::Scored(s) if s==SoftScore::of(-9)));
+    }
+}

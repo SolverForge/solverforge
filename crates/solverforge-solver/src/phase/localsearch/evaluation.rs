@@ -21,6 +21,7 @@ pub(crate) enum Discard {
 }
 
 pub(crate) enum CandidateEvaluation<Sc> {
+    Interrupted { scored: bool, applied: bool },
     Scored(Sc),
     NotDoable(Discard),
     RejectedByHardImprovement(Sc),
@@ -30,6 +31,7 @@ pub(crate) enum CandidateEvaluation<Sc> {
 /// Director-only result of one trial transaction. Statistics are recorded by
 /// `account_trial` on the thread that owns the step scope.
 pub(crate) enum TrialOutcome<Sc> {
+    Interrupted { scored: bool, applied: bool },
     NotDoable(Discard),
     Scored(Sc),
 }
@@ -48,7 +50,13 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
-    let outcome = run_trial(mov, step_scope.score_director_mut(), reference_score);
+    let outcome = {
+        let (director, stop) = step_scope
+            .phase_scope_mut()
+            .solver_scope_mut()
+            .trial_parts();
+        controlled_trial(mov, director, reference_score, &stop)
+    };
     account_trial(
         mov,
         step_scope,
@@ -61,7 +69,85 @@ where
 
 impl<Sc> TrialOutcome<Sc> {
     pub(crate) fn calculated_score(&self) -> bool {
-        matches!(self, Self::Scored(_) | Self::NotDoable(Discard::Reversal))
+        matches!(
+            self,
+            Self::Scored(_)
+                | Self::NotDoable(Discard::Reversal)
+                | Self::Interrupted { scored: true, .. }
+        )
+    }
+}
+
+/// A Cartesian trial validates the right child against the live left edit.
+/// Do not apply the left twice, or poll while unwinding a partial pair.
+#[inline]
+pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference: S::Score,
+    stop: &impl Fn() -> bool,
+) -> TrialOutcome<S::Score> {
+    let MoveCandidateRef::Sequential(pair) = mov else {
+        return run_trial(mov, director, reference);
+    };
+    if move_changes_pinned(mov, director) || !pair.first().is_doable_with_working_preview(director)
+    {
+        return TrialOutcome::NotDoable(Discard::BeforeApply);
+    }
+    if stop() {
+        return TrialOutcome::Interrupted {
+            scored: false,
+            applied: false,
+        };
+    }
+    let root = director.snapshot_score_state();
+    let result = with_preview(director, root, pair.first(), |d, left| {
+        if stop() {
+            return TrialOutcome::Interrupted {
+                scored: false,
+                applied: true,
+            };
+        }
+        if !pair.second().is_doable_with_working_preview(d) {
+            return TrialOutcome::NotDoable(Discard::Unchanged);
+        }
+        let parent = d.snapshot_score_state();
+        with_preview(d, parent, pair.second(), |d, right| {
+            if stop() {
+                return TrialOutcome::Interrupted {
+                    scored: false,
+                    applied: true,
+                };
+            }
+            if pair.first().left_solution_unchanged(left)
+                && pair.second().left_solution_unchanged(right)
+            {
+                return TrialOutcome::NotDoable(Discard::Unchanged);
+            }
+            let score = d.calculate_score();
+            if stop() {
+                return TrialOutcome::Interrupted {
+                    scored: true,
+                    applied: true,
+                };
+            }
+            if score == reference
+                && pair.first().left_lists_reversed(left, d)
+                && pair.second().left_lists_reversed(right, d)
+            {
+                TrialOutcome::NotDoable(Discard::Reversal)
+            } else {
+                TrialOutcome::Scored(score)
+            }
+        })
+    });
+    if !matches!(result, TrialOutcome::Interrupted { .. }) && stop() {
+        TrialOutcome::Interrupted {
+            scored: result.calculated_score(),
+            applied: true,
+        }
+    } else {
+        result
     }
 }
 
@@ -136,6 +222,10 @@ where
         step_scope.phase_scope_mut().record_score_calculation();
     }
     let move_score = match outcome {
+        TrialOutcome::Interrupted { scored, applied } => {
+            record_evaluated_elapsed(step_scope, selector_index, elapsed);
+            return CandidateEvaluation::Interrupted { scored, applied };
+        }
         TrialOutcome::NotDoable(reason) => {
             let move_label = mov.telemetry_label();
             record_evaluated_elapsed(step_scope, selector_index, elapsed);

@@ -102,8 +102,8 @@ Score Types
 pub use solverforge_config::{
     AcceptorConfig, CandidateTraceConfig, ConstructionHeuristicType, ConstructionObligation,
     EnvironmentMode, ForagerConfig, HardRegressionPolicyConfig, MoveSelectorConfig,
-    MoveThreadCount, PhaseConfig, RecreateHeuristicType, SolverConfig, SolverConfigOverride,
-    UnionSelectionOrder, REPRODUCIBLE_RANDOM_SEED,
+    MoveThreadCount, PhaseConfig, RecreateHeuristicType, SearchPolicy, SolverConfig,
+    SolverConfigOverride, UnionSelectionOrder, REPRODUCIBLE_RANDOM_SEED,
 };
 pub use solverforge_core::domain::{EntityClassId, ProblemFactClassId, VariableId};
 pub use solverforge_core::score::{

@@ -251,3 +251,54 @@ type = "list_change_move_selector"
     assert_ne!(siblings[0].lane, siblings[1].lane);
     assert!(siblings.iter().all(|row| row.attempts > 0));
 }
+#[test]
+fn first_use_override_and_static_replay() {
+    use solverforge::{SearchPolicy, SolverConfig};
+    const LIMIT: &str = "[termination]\nstep_count_limit = 20\n";
+    let mut baseline = None;
+    for (prefix, requested, mode, reason) in [
+        ("", None, "static", "not_qualified"),
+        (
+            "search_policy = \"adaptive\"\n",
+            Some(SearchPolicy::Adaptive),
+            "adaptive",
+            "solver_request",
+        ),
+        (
+            "search_policy = \"static\"\n",
+            Some(SearchPolicy::Static),
+            "static",
+            "solver_request",
+        ),
+    ] {
+        let text = Box::leak(format!("{prefix}{LIMIT}").into_boxed_str());
+        let config = SolverConfig::from_toml_str(text).unwrap();
+        assert_eq!(config.search_policy, requested);
+        let canonical = config.canonical_toml();
+        assert_eq!(
+            SolverConfig::from_toml_str(&canonical)
+                .unwrap()
+                .canonical_toml(),
+            canonical
+        );
+        let plan = completed_telemetry(text).resolved_phase_plan.unwrap();
+        let search = find(&plan, "solverforge.runtime.default_local_search").unwrap();
+        assert_eq!(attribute(search, "search_policy"), mode);
+        assert_eq!(attribute(search, "search_policy_reason"), reason);
+        let traced = Box::leak(
+            format!("{prefix}random_seed = 7\nmove_thread_count = \"none\"\n[candidate_trace]\nmax_entries = 4096\n{LIMIT}")
+                .into_boxed_str(),
+        );
+        let trace = completed_with_detail(traced).1.unwrap();
+        assert!(!trace.truncated);
+        assert!(trace.total_pulls > 0);
+        match requested {
+            None => baseline = Some(trace.pulls),
+            Some(SearchPolicy::Static) => assert_eq!(baseline.as_ref().unwrap(), &trace.pulls),
+            Some(SearchPolicy::Adaptive) => {
+                assert!(trace.search_choices().any(|row| row.final_share.is_some()))
+            }
+        }
+    }
+    assert!(SolverConfig::from_toml_str("search_polcy = \"adaptive\"").is_err());
+}

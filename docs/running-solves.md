@@ -83,6 +83,57 @@ let id = MANAGER
 
 ## [Telemetry](https://solverforge.org/docs/solverforge/solver/telemetry-and-traces/)
 
+### Choosing and checking a search policy
+
+Start with the model, constraints and a limit. The compiler chooses construction
+and search from the model. Omission currently keeps the static schedule.
+
+```toml
+[termination]
+step_count_limit = 20
+```
+
+To let eligible choices learn from committed moves, add `search_policy = "adaptive"`
+**above** the first table. To replay a static solve, use this complete file:
+
+```toml
+search_policy = "static"
+random_seed = 7
+move_thread_count = "none"
+[termination]
+step_count_limit = 20
+```
+
+Keep the same solver build, input order, model, configuration, seed and fixed
+work limit for replay. Automatic evaluator selection measures costs and can
+change speculative work. A wall-clock deadline can change the number of moves
+and the result. Static scheduling freezes selection policy, not the input or clock.
+
+An explicit local-search phase overrides the solver policy. A phase requesting
+adaptation needs an eligible stratified random union (2–65,535 positive equal or
+fixed weights) or a random or shuffled assignment-backed group. A sequential
+union alone cannot learn. An incompatible explicit adaptive phase fails during
+compilation; a solver-wide request can skip incompatible phases if another
+qualifies. See [configuration](configuration.md) for Rust literal migration.
+
+Read `metadata.telemetry.resolved_phase_plan` on the completion event. Traverse
+its children and inspect `search_policy` and `search_policy_reason` on local
+search nodes. Reasons distinguish phase and solver requests (`phase_request`,
+`solver_request`), incompatible inherited choices (`incompatible_selector`) and
+an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
+attributes there as well. For per-edge totals, enable candidate tracing and
+read the retained job detail before deletion. The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
+exercises this path and compares every static pull with omission.
+
+Run the public examples from the workspace root:
+
+| Model | Command |
+| --- | --- |
+| Scalar graph coloring | `cargo run -p scalar-graph-coloring` |
+| Grouped shift assignments | `cargo run -p minimal-shift-scheduling` |
+| Ordered tour | `cargo run -p list-tsp` |
+
+
 ## [Console output](https://solverforge.org/docs/solverforge/solver/console-and-logs/)
 
 ```

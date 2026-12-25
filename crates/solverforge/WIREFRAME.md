@@ -151,6 +151,7 @@ The root keeps these; `solverforge::config` has every configuration type:
 - `RecreateHeuristicType`
 - `SolverConfig`
 - `SolverConfigOverride`
+- `SearchPolicy`
 - `REPRODUCIBLE_RANDOM_SEED`
 - `UnionSelectionOrder`
 

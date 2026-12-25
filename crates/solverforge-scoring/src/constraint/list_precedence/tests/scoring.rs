@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn unmatched_removal_clears_invalid_and_wrong_owner_counts() {
+    for invalid in [vec![usize::MAX], vec![0], vec![0, usize::MAX]] {
+        let mut c = owner_constraint();
+        let mut p = plan(vec![vec![0], vec![1]]);
+        let mut score = c.initialize(&p);
+        for _ in 0..3 {
+            c.on_retract(&p, 1, 0);
+            p.routes[1].tasks.extend_from_slice(&invalid);
+            score = score + c.on_insert(&p, 1, 0);
+            assert_eq!(score, c.evaluate(&p));
+            c.on_retract(&p, 1, 0);
+            c.on_retract(&p, 0, 0);
+            p.routes[1].tasks.clear();
+            p.routes[0].tasks.push(1);
+            score = score + c.on_insert(&p, 0, 0);
+            assert_eq!(score, c.evaluate(&p), "removed {invalid:?}");
+            c.on_retract(&p, 0, 0);
+            p.routes[0].tasks.pop();
+            score = score + c.on_insert(&p, 0, 0);
+            p.routes[1].tasks.push(1);
+            score = score + c.on_insert(&p, 1, 0);
+            assert_eq!(score, HardSoftScore::of(0, -5));
+        }
+    }
+}
+
+#[test]
 fn evaluates_fixed_and_list_precedence_makespan() {
     let constraint = constraint();
 

@@ -124,6 +124,8 @@ impl ListPrecedenceState {
     ) {
         self.scratch_elements.clear();
         self.scratch_edges.clear();
+        self.scratch_invalid_count = 0;
+        self.scratch_violation_count = 0;
         self.replace_owner_route_scratch(change, owner);
     }
 

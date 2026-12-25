@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn splice_boundaries_and_descendants_match_reconstruction() {
+    for size in [8, 64, 512] {
+        let mut p = Plan {
+            tasks: (0..size)
+                .map(|i| Task {
+                    duration: 1 + i % 7,
+                    next: None,
+                    owner: None,
+                })
+                .collect(),
+            routes: vec![Route {
+                tasks: (0..size).collect(),
+            }],
+            score: None,
+        };
+        let mut c = constraint();
+        let mut score = c.initialize(&p);
+        for start in [0, size / 2, size - 2] {
+            for _ in 0..2 {
+                c.on_retract(&p, 0, 0);
+                p.routes[0].tasks.swap(start, start + 1);
+                score = score + c.on_insert(&p, 0, 0);
+                let mut fresh = constraint();
+                assert_eq!(score, fresh.initialize(&p));
+                let state = c.state.as_ref().unwrap();
+                assert_eq!(state.finishes, fresh.state.as_ref().unwrap().finishes);
+                assert_eq!(state.scratch_assignment_keys.len(), 2);
+                let boundaries = if start == 0 || start + 2 == size {
+                    2
+                } else {
+                    3
+                };
+                assert_eq!(state.scratch_edge_keys.len(), 2 * boundaries);
+            }
+        }
+        for pos in [0, size / 2, size - 1] {
+            for remove in [true, false] {
+                c.on_retract(&p, 0, 0);
+                let route = &mut p.routes[0].tasks;
+                if remove {
+                    assert_eq!(route.remove(pos), pos);
+                } else {
+                    route.insert(pos, pos);
+                }
+                score = score + c.on_insert(&p, 0, 0);
+                let mut fresh = constraint();
+                assert_eq!(score, fresh.initialize(&p));
+                let state = c.state.as_ref().unwrap();
+                assert_eq!(state.finishes, fresh.state.as_ref().unwrap().finishes);
+                assert_eq!(state.scratch_assignment_keys.len(), 1);
+                assert_eq!(
+                    state.scratch_edge_keys.len(),
+                    if pos == 0 || pos + 1 == size { 1 } else { 3 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn acyclic_graph_route_change_uses_incremental_descendant_refresh() {
     let mut state = graph_state(4, vec![2, 3, 5, 7], &[(0, 1), (1, 2), (0, 3)]);
     assert_eq!(state.cycle_penalty, 0);

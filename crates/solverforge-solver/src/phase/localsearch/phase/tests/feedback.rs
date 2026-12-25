@@ -155,3 +155,38 @@ fn plateau_is_not_exhaustion() {
     h.begin_step(best);
     assert_eq!(h.bias(), SearchBias::Broaden);
 }
+#[test]
+fn cancel_at_window_capacity_drops_failed_tail_and_retained_winner() {
+    use crate::phase::localsearch::parallel::MAX_PARALLEL_EVALUATION_WINDOW as WIDTH;
+    for consumed in 1..=WIDTH {
+        let mut history = History::new(vec![vec![0, 0]], WIDTH);
+        let w = &mut history.ledger;
+        w.start_step();
+        for i in 0..WIDTH {
+            w.slot(i);
+            w.attempt(0, 0, true, false);
+            w.trial(i, 2, true);
+        }
+        w.slot(WIDTH);
+        w.attempt(0, 1, false, false);
+        for i in 0..consumed {
+            w.consume(i, Trial::Retain(i));
+        }
+        w.close_window(false);
+        let row = &w.report.nodes[0];
+        assert_eq!(row[0].attempts, consumed as u64);
+        assert_eq!(row[0].speculative, (WIDTH - consumed) as u64);
+        assert_eq!(row[0].work.scores, consumed as u128);
+        assert_eq!(row[0].speculative_work.scores, (WIDTH - consumed) as u128);
+        assert_eq!((row[1].attempts, row[1].speculative), (0, 1));
+        w.start_step();
+        w.attempt(0, 1, true, false);
+        w.consume(0, Trial::Retain(0));
+        let old = SoftScore::of(0);
+        let new = SoftScore::of(1);
+        history.committed(0, old, old, new, Some(new));
+        let row = &history.ledger.report.nodes[0];
+        assert_eq!((row[0].committed, row[0].direct_gain), (0, 0));
+        assert_eq!((row[1].committed, row[1].direct_gain), (1, 4));
+    }
+}

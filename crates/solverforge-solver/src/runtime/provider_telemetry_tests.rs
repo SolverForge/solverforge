@@ -88,13 +88,30 @@ fn descriptor() -> SolutionDescriptor {
                 VariableDescriptor::genuine("worker")
                     .with_logical_id(VariableId(0))
                     .with_allows_unassigned(true)
-                    .with_value_range_type(ValueRangeType::EntityDependent),
+                    .with_value_range_type(ValueRangeType::EntityDependent)
+                    .with_usize_accessors(
+                        |shift| *shift.downcast_ref::<Option<usize>>().unwrap(),
+                        |shift, value| *shift.downcast_mut::<Option<usize>>().unwrap() = value,
+                    ),
             ),
     )
 }
 
 fn context() -> SearchContext<Shifts, usize, Meter, Meter> {
-    let slot = ScalarVariableSlot::new(
+    with_repairs(vec![ConflictRepair::new("clash", repairs)])
+}
+
+fn with_repairs(
+    providers: Vec<ConflictRepair<Shifts>>,
+) -> SearchContext<Shifts, usize, Meter, Meter> {
+    let slot = shift_slot();
+    let model =
+        RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_conflict_repairs(providers);
+    SearchContext::new(descriptor(), model, Some(7)).expect("the test model binds")
+}
+
+fn shift_slot() -> ScalarVariableSlot<Shifts> {
+    ScalarVariableSlot::new(
         0,
         0,
         "Shift",
@@ -106,10 +123,7 @@ fn context() -> SearchContext<Shifts, usize, Meter, Meter> {
             values_for_entity: |plan: &Shifts, _, _| &plan.candidates,
         },
         true,
-    );
-    let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)])
-        .with_conflict_repairs(vec![ConflictRepair::new("clash", repairs)]);
-    SearchContext::new(descriptor(), model, Some(7)).expect("the test model binds")
+    )
 }
 
 fn config() -> SolverConfig {
@@ -166,6 +180,146 @@ fn conflict_repair_solve_counts_each_outcome_where_it_is_decided() {
     assert_eq!(telemetry.conflict_repair_hard_improving, 1);
 }
 
+#[test]
+fn grouped_construction_and_two_omitted_searches_execute_in_order() {
+    use crate::builder::context::scalar::group::bind_scalar_groups;
+    use crate::planning::ScalarGroup;
+    use solverforge_config::MoveThreadCount;
+
+    let mut config = SolverConfig::from_toml_str(
+        r#"
+random_seed = 7
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "first_fit"
+construction_obligation = "assign_when_candidate_exists"
+group_name = "assignment"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 20
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 20
+"#,
+    )
+    .unwrap();
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        config.move_thread_count = threads;
+        let slot = shift_slot().with_candidate_values(|plan, _, _| &plan.candidates);
+        let groups = bind_scalar_groups(
+            vec![ScalarGroup::assignment(
+                "assignment",
+                ScalarTarget::from_descriptor_index(0, "worker"),
+            )
+            .with_required_entity(|_: &Shifts, _| true)],
+            &[slot],
+        );
+        let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
+        let context: SearchContext<Shifts, usize, Meter, Meter> =
+            SearchContext::new(descriptor(), model, Some(7)).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
+        let mut scope = SolverScope::new(ShiftDirector::new(vec![None; 3]));
+        scope.start_solving();
+        runner.solve(&mut scope);
+        let telemetry = scope.stats().snapshot();
+        let steps: Vec<_> = telemetry.phases.iter().map(|p| p.step_count).collect();
+        assert_eq!(steps, [3, 20, 20]);
+        assert!(scope.working_solution().workers.iter().all(Option::is_some));
+        assert_eq!(
+            hard_score(scope.working_solution()),
+            HardSoftScore::of(0, 0)
+        );
+    }
+}
+
+fn branch(name: &str) -> MoveSelectorConfig {
+    MoveSelectorConfig::ConflictRepairMoveSelector(ConflictRepairMoveSelectorConfig {
+        constraints: vec![name.into()],
+        selection_order: Some(SelectionOrder::Original),
+        ..Default::default()
+    })
+}
+
+fn union_solve(
+    selector: MoveSelectorConfig,
+    threads: solverforge_config::MoveThreadCount,
+) -> Vec<Option<usize>> {
+    let providers = vec![
+        ConflictRepair::new("left", |_, _| repairs_for(0)),
+        ConflictRepair::new("right", |_, _| repairs_for(1)),
+        ConflictRepair::new("disabled", |_, _| panic!("disabled provider reached")),
+    ];
+    let mut config = config();
+    config.move_thread_count = threads;
+    let PhaseConfig::LocalSearch(phase) = &mut config.phases[0] else {
+        unreachable!()
+    };
+    phase.move_selector = Some(selector);
+    phase.forager = Some(ForagerConfig::FirstAccepted {});
+    let mut runner = CompiledRuntimeRunner::compile(&config, with_repairs(providers)).unwrap();
+    let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
+    scope.start_solving();
+    runner.solve(&mut scope);
+    assert_eq!(scope.stats().step_count(), 1);
+    assert_eq!(
+        hard_score(scope.working_solution()),
+        HardSoftScore::of(0, 0)
+    );
+    scope.working_solution().workers.clone()
+}
+
+fn repairs_for(row: usize) -> Vec<RepairCandidate<Shifts>> {
+    let worker = ScalarTarget::from_descriptor_index(0, "worker");
+    vec![RepairCandidate::new("move", vec![worker.set(row, Some(2))])]
+}
+
+#[test]
+fn static_trace_detects_child_swap() {
+    use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionSelectionOrder};
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        for (first, second, expected) in [
+            ("left", "right", [Some(2), Some(0), Some(1)]),
+            ("right", "left", [Some(0), Some(2), Some(1)]),
+        ] {
+            let selector = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+                selection_order: UnionSelectionOrder::Sequential,
+                selectors: vec![branch(first), branch(second)],
+                ..Default::default()
+            });
+            assert_eq!(union_solve(selector, threads.clone()), expected);
+        }
+    }
+}
+
+#[test]
+fn disabled_provider_is_never_opened() {
+    use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionWeighting};
+    let nested = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+        weighting: UnionWeighting::Fixed,
+        weights: vec![0, 1],
+        selectors: vec![branch("disabled"), branch("left")],
+        ..Default::default()
+    });
+    let selector = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+        selectors: vec![nested, branch("disabled")],
+        weighting: UnionWeighting::Fixed,
+        weights: vec![1, 0],
+        ..Default::default()
+    });
+    assert_eq!(
+        union_solve(selector, MoveThreadCount::None),
+        [Some(2), Some(0), Some(1)]
+    );
+}
+
 #[derive(Clone, Debug)]
 struct ShiftDirector {
     working_solution: Shifts,
@@ -202,6 +356,13 @@ impl Director<Shifts> for ShiftDirector {
 
     fn solution_descriptor(&self) -> &SolutionDescriptor {
         &self.descriptor
+    }
+
+    fn fork_replica(&self) -> Option<Self> {
+        Some(Self {
+            working_solution: self.working_solution.clone(),
+            descriptor: descriptor(),
+        })
     }
 
     fn clone_working_solution(&self) -> Shifts {

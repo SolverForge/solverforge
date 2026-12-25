@@ -42,6 +42,40 @@ fn completed_telemetry(solver_toml: &'static str) -> SolverTelemetry {
     telemetry
 }
 
+#[test]
+fn each_local_search_phase_owns_its_default_selector() {
+    const DEFAULT: &str = r#"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 20
+"#;
+    const EXPLICIT: &str = r#"
+[phases.move_selector]
+type = "list_change_move_selector"
+"#;
+    for (first, second) in [("", ""), (EXPLICIT, ""), ("", EXPLICIT)] {
+        let config = format!(
+            r#"random_seed = 7
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "list_cheapest_insertion"
+{DEFAULT}{first}{DEFAULT}{second}"#
+        );
+        let telemetry = completed_telemetry(Box::leak(config.into_boxed_str()));
+        let steps: Vec<_> = telemetry
+            .phases
+            .iter()
+            .filter(|phase| phase.phase_type == "Local Search")
+            .map(|phase| {
+                assert!(phase.moves_evaluated > 0);
+                phase.step_count
+            })
+            .collect();
+        assert_eq!(steps, [20, 20]);
+    }
+}
+
 fn find<'a>(plan: &'a CandidateTracePhasePlan, kind: &str) -> Option<&'a CandidateTracePhasePlan> {
     if plan.kind == kind {
         return Some(plan);

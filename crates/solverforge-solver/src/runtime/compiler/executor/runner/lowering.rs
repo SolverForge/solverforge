@@ -116,7 +116,7 @@ where
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
     solver_config: &SolverConfig,
-    mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
+    mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
 ) -> RuntimeBuildResult<(RuntimeLocalSearch<S, V, DM, IDM>, CandidateTracePhasePlan)>
 where
@@ -153,7 +153,8 @@ where
                             solver_config,
                             plan.selection_order,
                             plan.family_weights(),
-                            std::mem::take(&mut mandatory.local_search_nodes),
+                            // Each omitted occurrence lowers the same immutable declaration.
+                            mandatory.local_search_nodes.clone(),
                         )
                         .map_err(|error| lowering_error(phase_index, error))?,
                         Some(plan),

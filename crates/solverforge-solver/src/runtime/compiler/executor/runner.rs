@@ -154,7 +154,6 @@ where
         executor: CompiledRuntimeExecutor<S, V, DM, IDM, H>,
     ) -> RuntimeBuildResult<Self> {
         let solver_config = executor.graph().config().clone();
-        let mut mandatory_bindings = executor.graph().default_bindings().clone();
         let provider_resources = ProviderExecutionResources::new(
             executor
                 .graph()
@@ -169,6 +168,7 @@ where
             graph.phases().len(),
             "prepared runtime phases must retain the frozen graph order"
         );
+        let mut mandatory_bindings = graph.default_bindings;
         let prepared_phases = std::mem::take(&mut execution.phases);
         let declared_phases = std::mem::take(&mut graph.phases);
         let phases = prepared_phases
@@ -185,6 +185,8 @@ where
                 )
             })
             .collect::<RuntimeBuildResult<Vec<_>>>()?;
+        // All occurrences now own their executable selectors. Release the frozen template.
+        drop(std::mem::take(&mut mandatory_bindings.local_search_nodes));
         let partitioned = prepared_phases.iter().any(|phase| {
             matches!(
                 phase,

@@ -16,7 +16,8 @@ use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodKind, ScalarNeighborhoodLeaf,
 };
 use crate::runtime::compiler::graph::{
-    CompiledSelectorGraph, CompiledSelectorNode, CompiledSelectorNodeId, ScalarLeafKind,
+    CompiledSelectorGraph, CompiledSelectorNode, CompiledSelectorNodeId, ListLeafKind,
+    ScalarLeafKind,
 };
 
 use super::super::CompiledListNeighborhoodLeafAdapter;
@@ -137,9 +138,19 @@ where
     let mut composition = SelectorComposition::new();
     let children = graphs
         .into_iter()
-        .map(|graph| {
+        .enumerate()
+        .map(|(lane, graph)| {
             let (mut nodes, root) = graph.into_parts();
             let root_node = pop_child(&mut nodes, root);
+            if matches!(
+                root_node,
+                CompiledSelectorNode::List {
+                    kind: ListLeafKind::Ruin,
+                    ..
+                }
+            ) {
+                composition.mark_reconstruction(lane);
+            }
             lower_node(solver_config, &mut nodes, root_node, &mut composition)
         })
         .collect::<Result<Vec<_>, _>>()?;

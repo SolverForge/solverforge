@@ -181,11 +181,15 @@ where
                         .collect(),
                     _ => vec![0; children.len()],
                 };
+                let mut resolved = resolve_union_weights(*weighting, weights, &sizes);
+                if context.escape() {
+                    self.selector.promote_reconstruction(id, &mut resolved);
+                }
                 let union = SelectorCompositionUnionCursor::new(
                     children,
                     *selection_order,
                     context,
-                    resolve_union_weights(*weighting, weights, &sizes),
+                    resolved,
                     *weighting != solverforge_config::UnionWeighting::CandidateCount,
                 );
                 // A disabled child is never scheduled, so it is never opened.

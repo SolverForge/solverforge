@@ -272,3 +272,66 @@ fn delayed_credit_is_conserved() {
     assert_eq!(run(true, 2, 0, "b", 0), [0, 4]);
     assert_eq!(run(true, 2, 0, "a", 1), [0, 4]);
 }
+#[test]
+fn a_disfavoured_lane_recovers_after_two_dry_windows() {
+    use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+    for first in 0..2 {
+        let mut h = History::new(vec![vec![0, 0]], 1);
+        h.ledger.protect_effects = true;
+        let mut score = SoftScore::of(0);
+        let mut windows = 0;
+        let mut counts = [[0usize; 2]; 8];
+        let mut expected = None;
+        let mut gap = [0; 2];
+        // Eight full progress windows plus the single plateau commit.
+        for id in 0..129 {
+            h.begin_step(score);
+            let p =
+                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], first, 1));
+            let lane = p.reserve().unwrap();
+            if let Some(next) = expected.take() {
+                assert_eq!(h.context, Context::Progress);
+                assert_eq!(lane, next, "return must resume the saved turn");
+                assert_eq!(h.bias(), SearchBias::Focus(0, 1));
+            }
+            if windows == 3 && counts[3] == [0, 0] {
+                assert_eq!(h.context, Context::Plateau);
+                assert_eq!(h.bias(), SearchBias::Escape);
+                // The progress cursor is inactive. Inspect its next reservation;
+                // begin_step restores tentative state from committed debt.
+                let saved = h.inactive[Context::Progress as usize]
+                    .as_mut()
+                    .unwrap()
+                    .policies[0]
+                    .as_mut()
+                    .unwrap();
+                assert!(saved.weights()[0] > saved.weights()[1]);
+                expected = saved.reserve();
+            }
+            counts[windows][lane] += 1;
+            gap[lane] = 0;
+            gap[1 - lane] += 1;
+            assert!(gap[1 - lane] < 16);
+            h.ledger.attempt(0, lane, true, false);
+            h.ledger.consume(0, Trial::Retain(id));
+            let gain = (windows == 0 && lane == 0)
+                || (windows >= 3 && lane == 1)
+                || h.context == Context::Plateau;
+            let selected = if gain {
+                SoftScore::of(id as i64 + 1)
+            } else {
+                score
+            };
+            h.region(Some((0, 1)));
+            h.committed(id, score, score, selected, Some(selected));
+            score = selected;
+            if h.finish_step().is_some() {
+                windows += 1;
+            }
+        }
+        assert_eq!(windows, 8);
+        assert!(counts[1][0] > counts[1][1]);
+        assert!(counts[7][1] > counts[7][0]);
+        assert_eq!(h.ledger.report.context_changes, 2);
+    }
+}

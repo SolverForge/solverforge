@@ -78,7 +78,7 @@ fn trajectory(
             acceptor: Some(AcceptorConfig::LateAcceptance(Default::default())),
             forager: Some(ForagerConfig::FirstAccepted {}),
             termination: Some(TerminationConfig {
-                step_count_limit: Some(96),
+                step_count_limit: Some(256),
                 ..Default::default()
             }),
             ..Default::default()
@@ -120,7 +120,7 @@ fn trajectory(
         .into_iter()
         .filter(|p| p.dispositions.contains(&CandidateTraceDisposition::Applied))
         .collect();
-    assert_eq!(winners.len(), 96);
+    assert_eq!(winners.len(), 256);
     winners
 }
 
@@ -143,4 +143,36 @@ fn compiled_plateau_changes_an_applied_move_with_the_same_selector() {
         assert_eq!(a.identity, b.identity);
         assert_eq!(a.selector_index, b.selector_index);
     }
+}
+#[test]
+fn sustained_plateau_promotes_reconstruction_without_starving_other_lanes() {
+    use crate::stats::CandidateTraceIdentity;
+    use solverforge_config::MoveThreadCount;
+    let runs = |freeze| {
+        let mut counts = std::collections::BTreeMap::new();
+        for winner in trajectory(freeze, MoveThreadCount::None)
+            .into_iter()
+            .skip(160)
+        {
+            let Some(CandidateTraceIdentity::Operation(op)) = winner.identity else {
+                panic!("list identity required")
+            };
+            let lane = match op.operation.as_str() {
+                "list_eliminate" | "list_chain" => "list_ruin".to_owned(),
+                _ => op.operation,
+            };
+            *counts.entry(lane).or_insert(0usize) += 1;
+        }
+        counts
+    };
+    let ordinary = runs(true);
+    let active = runs(false);
+    assert_eq!(
+        ordinary.keys().collect::<Vec<_>>(),
+        active.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        active["list_ruin"] > ordinary["list_ruin"],
+        "{active:?} vs {ordinary:?}"
+    );
 }

@@ -64,9 +64,21 @@ where
         }
 
         let generation_started = std::time::Instant::now();
-        let Some(candidate_id) =
-            cursor.pull_observed(step_scope.score_director_mut(), resources, work)
-        else {
+        let (candidate, interrupted) = {
+            let (director, stop) = step_scope
+                .phase_scope_mut()
+                .solver_scope_mut()
+                .trial_parts();
+            let mut scan = super::candidates::Generation {
+                work,
+                stop,
+                interrupted: false,
+            };
+            let id = cursor.pull_observed(director, resources, &mut scan);
+            (id, scan.interrupted)
+        };
+        state.interrupted |= interrupted;
+        let Some(candidate_id) = candidate else {
             if let Some(w) = work.ledger() {
                 w.consume(0, Trial::Unscored);
             }
@@ -79,7 +91,8 @@ where
             step_scope,
             &mut state,
         );
-        if should_interrupt_before_evaluation(step_scope)
+        if state.interrupted
+            || should_interrupt_before_evaluation(step_scope)
             || step_scope
                 .phase_scope_mut()
                 .solver_scope_mut()

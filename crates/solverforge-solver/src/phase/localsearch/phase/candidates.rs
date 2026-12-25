@@ -122,10 +122,22 @@ where
                 w.slot(window.len());
             }
             let generation_started = std::time::Instant::now();
-            let Some(candidate_id) =
-                cursor.pull_observed(step_scope.score_director_mut(), resources, work)
-            else {
-                exhausted = !work.ledger().is_some_and(|w| w.deferred);
+            let (candidate, interrupted) = {
+                let (director, stop) = step_scope
+                    .phase_scope_mut()
+                    .solver_scope_mut()
+                    .trial_parts();
+                let mut scan = super::candidates::Generation {
+                    work,
+                    stop,
+                    interrupted: false,
+                };
+                let id = cursor.pull_observed(director, resources, &mut scan);
+                (id, scan.interrupted)
+            };
+            state.interrupted |= interrupted;
+            let Some(candidate_id) = candidate else {
+                exhausted = !interrupted && !work.ledger().is_some_and(|w| w.deferred);
                 break;
             };
             let (slot, candidate) = record_generated_candidate(
@@ -314,4 +326,20 @@ where
     evaluators.finish_step(state.evaluated_moves - consumed_before);
     evaluators.restore_window_buffers(window, results);
     state
+}
+pub(super) struct Generation<'a, W, F> {
+    pub(super) work: &'a mut W,
+    pub(super) stop: F,
+    pub(super) interrupted: bool,
+}
+impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Observe
+    for Generation<'_, W, F>
+{
+    fn ledger(&mut self) -> Option<&mut crate::stats::choice::Ledger> {
+        self.work.ledger()
+    }
+    fn stopped(&mut self) -> bool {
+        self.interrupted |= (self.stop)();
+        self.interrupted
+    }
 }

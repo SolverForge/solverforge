@@ -1,6 +1,6 @@
 //! Indexed mutable cursor arena over one immutable declaration arena.
 
-use super::cartesian::{CartesianSizes, SelectorCompositionCartesianCursor};
+use super::cartesian::{CartesianSizes, Scan, SelectorCompositionCartesianCursor};
 use super::{
     ComposedFlat, CompositionNodeId, SelectorComposition, SelectorCompositionNode,
     SequentialMoveCarrier, StatefulComposedFlat,
@@ -11,6 +11,7 @@ use crate::heuristic::selector::decorator::{
 use crate::heuristic::selector::move_selector::{
     CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
 };
+use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 mod union;
@@ -284,22 +285,16 @@ where
         }
     }
 
-    pub(super) fn next_at<D: Director<S>>(
+    pub(super) fn pull_at<D: Director<S>>(
         &mut self,
         node_id: CompositionNodeId,
         director: &mut D,
         resources: &mut Resources,
+        work: &mut Scan<'_, impl Observe>,
     ) -> Option<CandidateId> {
-        self.pull_at(node_id, director, resources, &mut ())
-    }
-
-    fn pull_at<D: Director<S>>(
-        &mut self,
-        node_id: CompositionNodeId,
-        director: &mut D,
-        resources: &mut Resources,
-        work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CandidateId> {
+        if work.cancelled {
+            return None;
+        }
         if let Some(cursor) = self.flats[node_id.index()].as_mut() {
             if let Some(w) = work.ledger() {
                 w.node = node_id.index();
@@ -334,7 +329,9 @@ where
             }
             CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
             CursorNode::Cartesian(cursor) => {
-                let result = cursor.next(self, director, resources);
+                let outer = std::mem::replace(&mut work.preview, true);
+                let result = cursor.next(self, director, resources, work);
+                work.preview = outer;
                 if let Some(w) = work.ledger() {
                     w.attempt(node_id.index(), 0, result.is_some(), false);
                 }
@@ -451,7 +448,7 @@ where
         director: &mut D,
         resources: &mut Resources,
     ) -> Option<CandidateId> {
-        self.next_at(self.selector.root(), director, resources)
+        self.pull_observed(director, resources, &mut ())
     }
     fn pull_observed<D: Director<S>>(
         &mut self,
@@ -459,7 +456,16 @@ where
         resources: &mut Resources,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
-        self.pull_at(self.selector.root(), director, resources, work)
+        self.pull_at(
+            self.selector.root(),
+            director,
+            resources,
+            &mut Scan {
+                work,
+                preview: false,
+                cancelled: false,
+            },
+        )
     }
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
         self.candidate_at(self.selector.root(), id)

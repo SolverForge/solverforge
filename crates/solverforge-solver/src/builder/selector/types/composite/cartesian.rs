@@ -1,6 +1,29 @@
 //! Indexed owned-pair Cartesian cursor.
 
+use crate::stats::choice::{Ledger, Observe};
 use smallvec::SmallVec;
+
+// A Cartesian pair has one accounting identity. Its descendants inherit
+// cancellation but never publish their own speculative learning events.
+pub(super) struct Scan<'a, W> {
+    pub(super) work: &'a mut W,
+    pub(super) preview: bool,
+    pub(super) cancelled: bool,
+}
+impl<W: Observe> Observe for Scan<'_, W> {
+    fn stopped(&mut self) -> bool {
+        self.cancelled = self.cancelled || self.work.stopped();
+        self.cancelled
+    }
+    fn ledger(&mut self) -> Option<&mut Ledger> {
+        if self.preview {
+            None
+        } else {
+            self.work.ledger()
+        }
+    }
+}
+
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -244,12 +267,16 @@ where
         arena: &mut SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>,
         director: &mut D,
         resources: &mut Resources,
+        scan: &mut Scan<'_, impl Observe>,
     ) -> Option<CandidateId>
     where
         Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
         D: Director<S>,
     {
         loop {
+            if scan.stopped() {
+                return None;
+            }
             if let Some(active) = self.active_row.as_mut() {
                 let row_index = active.row_index;
                 let row = self.rows[row_index]
@@ -261,6 +288,9 @@ where
                     score_state,
                     &row.left,
                     |director, _| {
+                        if scan.stopped() {
+                            return None;
+                        }
                         if !active.right_open {
                             arena.open_node(
                                 self.right,
@@ -271,7 +301,11 @@ where
                             active.right_open = true;
                         }
                         loop {
-                            let Some(id) = arena.next_at(self.right, director, resources) else {
+                            if scan.stopped() {
+                                return None;
+                            }
+                            let Some(id) = arena.pull_at(self.right, director, resources, scan)
+                            else {
                                 break None;
                             };
                             let metadata = {
@@ -317,7 +351,10 @@ where
                 }
                 self.finish_active_row(arena);
             }
-            let left_id = arena.next_at(self.left, director, resources)?;
+            if scan.stopped() {
+                return None;
+            }
+            let left_id = arena.pull_at(self.left, director, resources, scan)?;
             let (left_is_doable, left_signature) = {
                 let left = arena
                     .candidate_at(self.left, left_id)

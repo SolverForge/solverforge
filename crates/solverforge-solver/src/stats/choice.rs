@@ -38,6 +38,11 @@ pub(crate) struct WorkReport {
 }
 /// The unobserved specialization has neither storage nor runtime switches.
 pub trait Observe {
+    /// Check external control while scanning nested candidates.
+    fn stopped(&mut self) -> bool {
+        false
+    }
+
     /// Returns storage only in the instrumented specialization.
     fn ledger(&mut self) -> Option<&mut Ledger> {
         None

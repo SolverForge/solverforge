@@ -18,7 +18,7 @@ fn remaining_path_promotes_the_only_improving_adjacent_change() {
         vec![
             Task {
                 duration: 1,
-                next: None,
+                next: Some(2),
             },
             Task {
                 duration: 1,
@@ -48,7 +48,7 @@ fn remaining_path_promotes_the_only_improving_adjacent_change() {
     assert_eq!(original, reordered);
 }
 // Independent topological schedule over fixed and current machine edges.
-fn makespan(p: &Plan) -> Option<usize> {
+pub(super) fn makespan(p: &Plan) -> Option<usize> {
     let mut end = vec![None; p.tasks.len()];
     for _ in 0..end.len() {
         let (row, finish) = p
@@ -84,7 +84,11 @@ fn two_equal_critical_paths_remain_visible() {
             .enumerate()
             .map(|(i, duration)| Task {
                 duration,
-                next: (i == 2).then_some(3),
+                next: match i {
+                    0 => Some(2),
+                    2 => Some(3),
+                    _ => None,
+                },
             })
             .collect();
         let mut d = create_director(tasks, vec![vec![0, 1, 2], vec![3], vec![4, 5]]);

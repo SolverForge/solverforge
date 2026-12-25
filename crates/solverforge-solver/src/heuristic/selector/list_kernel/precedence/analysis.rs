@@ -120,8 +120,10 @@ pub(crate) fn critical_analysis_from_graph(
             position += 1;
         }
     }
+    #[cfg(test)]
+    let guided = guided && !FREEZE_PRIORITY.get();
     let priority = if guided {
-        best_reversal(&blocks, &route_graph, durations, &summary)
+        best_critical_change(&blocks, &route_graph, durations, &summary)
     } else {
         None
     };
@@ -214,9 +216,9 @@ fn is_critical_node(node: usize, summary: &GraphSummary) -> bool {
 fn usize_to_i64(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
-/// Estimate just the two changed paths. Unrelated tied paths can keep the
+/// Estimate changed paths using existing heads and tails. Unrelated tied paths can keep the
 /// global maximum unchanged. This orders trials, never certifies a score.
-fn best_reversal(
+fn best_critical_change(
     blocks: &[CriticalBlock],
     graph: &PrecedenceRouteGraph,
     durations: &[i64],
@@ -266,6 +268,45 @@ fn best_reversal(
                 choice = Some((index, pos - block.start));
             }
         }
+        if block.len() < 3 {
+            continue;
+        }
+        // Move the endpoint before the block. Propagate its delay through
+        // displaced tasks and include each fixed branch, not just the tail.
+        let last = route[block.end];
+        let mut end = graph
+            .fixed_predecessors(last)
+            .iter()
+            .copied()
+            .chain(block.start.checked_sub(1).map(|p| route[p]))
+            .map(finish)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(durations[last]);
+        let branch = |n: usize| {
+            graph
+                .fixed_successors(n)
+                .iter()
+                .copied()
+                .map(tail)
+                .max()
+                .unwrap_or(0)
+        };
+        let mut estimate = end.saturating_add(branch(last));
+        for &n in &route[block.start..block.end] {
+            end = end.max(timing.earliest[n]).saturating_add(durations[n]);
+            estimate = estimate.max(end.saturating_add(branch(n)));
+        }
+        estimate = estimate
+            .max(end.saturating_add(route.get(block.end + 1).copied().map(tail).unwrap_or(0)));
+        if estimate < best {
+            best = estimate;
+            choice = Some((index, block.endpoint_shift_index()));
+        }
     }
     choice
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FREEZE_PRIORITY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

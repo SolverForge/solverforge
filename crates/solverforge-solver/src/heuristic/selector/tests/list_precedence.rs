@@ -10,9 +10,10 @@ use solverforge_config::SelectionOrder;
 use solverforge_core::domain::{
     EntityCollectionExtractor, EntityDescriptor, PlanningSolution, SolutionDescriptor,
 };
-use solverforge_core::score::SoftScore;
+use solverforge_core::score::HardSoftScore;
 use solverforge_scoring::ScoreDirector;
 
+mod compiled;
 mod move_legality;
 mod priority;
 
@@ -31,11 +32,11 @@ struct Machine {
 struct Plan {
     tasks: Vec<Task>,
     machines: Vec<Machine>,
-    score: Option<SoftScore>,
+    score: Option<HardSoftScore>,
 }
 
 impl PlanningSolution for Plan {
-    type Score = SoftScore;
+    type Score = HardSoftScore;
 
     fn score(&self) -> Option<Self::Score> {
         self.score
@@ -62,7 +63,12 @@ fn descriptor() -> SolutionDescriptor {
         get_machines_mut,
     ));
     let entity_desc = EntityDescriptor::new("Machine", TypeId::of::<Machine>(), "machines")
-        .with_extractor(extractor);
+        .with_extractor(extractor)
+        .with_logical_id(solverforge_core::domain::EntityClassId(0))
+        .with_variable(
+            solverforge_core::domain::VariableDescriptor::list("tasks")
+                .with_logical_id(solverforge_core::domain::VariableId(0)),
+        );
     SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(entity_desc)
 }
 

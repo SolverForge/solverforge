@@ -56,6 +56,8 @@ pub(crate) use permute::PermuteCursor;
 #[cfg(test)]
 pub(crate) use permute::{count_list_permute_moves_for_len, factorial};
 #[cfg(test)]
+pub(crate) use precedence::FREEZE_PRIORITY;
+#[cfg(test)]
 pub(crate) use precedence::{
     critical_analysis, filtered_move_count, filtered_multi_support_swap_count,
     multi_critical_ruin_count, NativePrecedenceEmitter,

@@ -288,3 +288,83 @@ fn seeded_auto_calibration_starts_with_same_temperatures() {
         second.current_temperature_for_level(1)
     );
 }
+#[test]
+fn extreme_operands_and_hard_veto() {
+    let hi = HardSoftScore::of(i64::MAX, i64::MIN);
+    let lo = HardSoftScore::of(i64::MIN, i64::MAX);
+    assert!(worsening_delta_at_first_difference(&lo, &hi).is_none());
+    let (level, delta) = worsening_delta_at_first_difference(&hi, &lo).unwrap();
+    assert_eq!(level, 0);
+    assert_eq!(delta, -i128::from(u64::MAX));
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::NeverAcceptHardRegression,
+        Default::default(),
+        42,
+    );
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &hi);
+    assert!(!Acceptor::<HardSoftSol>::is_accepted(
+        &mut a, &hi, &lo, None
+    ));
+    assert!(Acceptor::<HardSoftSol>::is_accepted(&mut a, &lo, &hi, None));
+    assert_eq!(a.calibration_state.unwrap().samples_seen, 0);
+}
+
+#[test]
+fn outlier_cannot_dominate_temperature() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 5,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    Acceptor::<SimpleSol>::enable_adaptive_history(&mut a);
+    let start = SoftScore::of(0);
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    for _ in 0..10 {
+        assert!(Acceptor::<SimpleSol>::is_accepted(
+            &mut a, &start, &start, None
+        ));
+        Acceptor::<SimpleSol>::search_window(&mut a, false);
+        assert_eq!(a.current_temperature_for_level(0), 0.0);
+    }
+    for scale in [2, 8, 3] {
+        for loss in [scale, scale, 1_000_000_000, scale, scale] {
+            Acceptor::<SimpleSol>::is_accepted(&mut a, &start, &SoftScore::of(-loss), None);
+        }
+        let typical = scale as f64 / std::f64::consts::LN_2;
+        assert_eq!(a.starting_temperatures[0], typical);
+        let old = a.current_temperatures[0];
+        Acceptor::<SimpleSol>::search_window(&mut a, true);
+        assert!(a.current_temperatures[0] < old);
+        for _ in 0..100 {
+            Acceptor::<SimpleSol>::search_window(&mut a, false);
+        }
+        assert_eq!(a.current_temperatures[0], typical);
+    }
+}
+
+#[test]
+fn fixed_decay_trace_preserved() {
+    let mut a = single_level(5.0, 0.98);
+    let mut rng = SmallRng::seed_from_u64(42);
+    let start = SoftScore::of(0);
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    let mut t: f64 = 5.0;
+    for i in 0..128 {
+        Acceptor::<SimpleSol>::search_window(&mut a, i % 2 == 0);
+        assert_eq!(
+            Acceptor::<SimpleSol>::is_accepted(&mut a, &start, &SoftScore::of(-1), None),
+            rng.random::<f64>() < (-1.0 / t).exp()
+        );
+        Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
+        t *= 0.98;
+    }
+}

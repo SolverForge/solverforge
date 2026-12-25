@@ -46,7 +46,7 @@ enum TemperatureSeed {
 #[derive(Debug, Clone)]
 struct CalibrationState {
     config: SimulatedAnnealingCalibration,
-    samples_by_level: Vec<Vec<i64>>,
+    samples_by_level: Vec<Vec<u64>>,
     samples_seen: usize,
 }
 
@@ -62,10 +62,27 @@ impl CalibrationState {
         }
     }
 
-    fn record(&mut self, level: usize, delta_abs: i64) -> bool {
+    fn record(&mut self, level: usize, delta_abs: u64) -> bool {
         self.samples_by_level[level].push(delta_abs);
         self.samples_seen += 1;
         self.samples_seen >= self.config.sample_size
+    }
+
+    // Adaptive levels finish independently. A frequent soft-level change
+    // must not close a mostly empty hard-level sample.
+    fn typical(&mut self, level: usize, loss: u64) -> Option<f64> {
+        let samples = &mut self.samples_by_level[level];
+        samples.push(loss);
+        if samples.len() < self.config.sample_size {
+            return None;
+        }
+        let middle = (samples.len() - 1) / 2;
+        let median = *samples.select_nth_unstable(middle).1;
+        samples.clear();
+        Some(
+            (median as f64 / -self.config.target_acceptance_probability.ln())
+                .max(self.config.fallback_temperature),
+        )
     }
 
     fn temperatures(&self) -> Vec<f64> {
@@ -76,7 +93,7 @@ impl CalibrationState {
                 if samples.is_empty() {
                     self.config.fallback_temperature
                 } else {
-                    let total: i128 = samples.iter().map(|&value| i128::from(value)).sum();
+                    let total: u128 = samples.iter().map(|&value| u128::from(value)).sum();
                     let mean = total as f64 / samples.len() as f64;
                     (mean / denominator).max(self.config.fallback_temperature)
                 }
@@ -100,6 +117,7 @@ pub(crate) struct SimulatedAnnealingAcceptor {
     hill_climbing_temperature: f64,
     hard_regression_policy: HardRegressionPolicy,
     calibration_state: Option<CalibrationState>,
+    adaptive: bool,
     rng: SmallRng,
     level_count: usize,
 }
@@ -201,6 +219,7 @@ impl SimulatedAnnealingAcceptor {
             hill_climbing_temperature,
             hard_regression_policy,
             calibration_state: None,
+            adaptive: false,
             rng,
             level_count: 0,
         }
@@ -243,9 +262,10 @@ fn first_differing_level<Sc: Score>(last_step_score: &Sc, move_score: &Sc) -> Op
 fn worsening_delta_at_first_difference<Sc: Score>(
     last_step_score: &Sc,
     move_score: &Sc,
-) -> Option<(usize, i64)> {
+) -> Option<(usize, i128)> {
     let level = first_differing_level(last_step_score, move_score)?;
-    let delta = move_score.level_number(level) - last_step_score.level_number(level);
+    let delta = i128::from(move_score.level_number(level))
+        - i128::from(last_step_score.level_number(level));
     (delta < 0).then_some((level, delta))
 }
 
@@ -303,6 +323,30 @@ impl<S: PlanningSolution> Acceptor<S> for SimulatedAnnealingAcceptor
 where
     S::Score: Score,
 {
+    fn enable_adaptive_history(&mut self) {
+        self.adaptive = matches!(self.temperature_seed, TemperatureSeed::Calibrated(_));
+    }
+
+    fn search_window(&mut self, progress: bool) {
+        if !self.adaptive {
+            return;
+        }
+        for (t, &ceiling) in self
+            .current_temperatures
+            .iter_mut()
+            .zip(&self.starting_temperatures)
+        {
+            if ceiling <= self.hill_climbing_temperature {
+                continue;
+            }
+            *t = if progress {
+                (*t * 0.875).max(self.hill_climbing_temperature)
+            } else {
+                (*t + ceiling / 8.0).min(ceiling)
+            };
+        }
+    }
+
     fn is_accepted(
         &mut self,
         last_step_score: &S::Score,
@@ -325,8 +369,20 @@ where
         }
 
         if let Some(state) = self.calibration_state.as_mut() {
-            let ready = state.record(level, delta.saturating_abs());
-            if ready {
+            // The difference between two i64 operands fits exactly in u64.
+            let loss = (-delta) as u64;
+            if self.adaptive {
+                if let Some(typical) = state.typical(level, loss) {
+                    let old = self.starting_temperatures[level];
+                    let fraction = if old > 0.0 {
+                        (self.current_temperatures[level] / old).min(1.0)
+                    } else {
+                        1.0
+                    };
+                    self.starting_temperatures[level] = typical;
+                    self.current_temperatures[level] = typical * fraction;
+                }
+            } else if state.record(level, loss) {
                 self.finalize_calibration_if_ready();
             } else {
                 return false;
@@ -365,7 +421,13 @@ where
                     Some(calibration),
                 );
                 self.install_temperatures(vec![0.0; self.level_count]);
-                self.calibration_state = Some(CalibrationState::new(self.level_count, calibration));
+                let mut state = CalibrationState::new(self.level_count, calibration);
+                if self.adaptive {
+                    for samples in &mut state.samples_by_level {
+                        samples.reserve_exact(calibration.sample_size);
+                    }
+                }
+                self.calibration_state = Some(state);
             }
         }
     }
@@ -375,7 +437,7 @@ where
         _step_score: &S::Score,
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
-        if self.calibration_state.is_some() {
+        if !self.adaptive && self.calibration_state.is_some() {
             return;
         }
         for temperature in &mut self.current_temperatures {

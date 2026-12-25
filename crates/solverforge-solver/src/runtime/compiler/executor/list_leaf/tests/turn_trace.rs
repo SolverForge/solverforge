@@ -7,6 +7,13 @@ use crate::stats::choice::{TurnTrace, TURN_TRACE};
 use solverforge_config::{MoveThreadCount, SolverConfig};
 
 fn run(threads: usize, limit: Option<u64>) -> (TurnTrace, Vec<Vec<usize>>, u64, u64) {
+    solve(threads, limit, false)
+}
+fn solve(
+    threads: usize,
+    limit: Option<u64>,
+    partition: bool,
+) -> (TurnTrace, Vec<Vec<usize>>, u64, u64) {
     let mut cfg = SolverConfig::from_toml_str(
         r#"
 random_seed = 11
@@ -51,8 +58,17 @@ variable_name = "visits"
         &descriptor,
         |plan, index| usize::from(index == 0) * plan.routes.len(),
     );
-    let mut scope = SolverScope::new(scored).with_seed(11);
-    scope.inphase_score_calc_count_limit = limit;
+    let mut parent = SolverScope::new(super::support::director(initial_plan()));
+    parent.inphase_score_calc_count_limit = limit.map(|n| n + 1);
+    parent.calculate_score();
+    let shared = parent.child_phase_budget();
+    let mut scope = if partition {
+        parent.child_config(Some(&shared)).build_scope(scored, 11)
+    } else {
+        let mut scope = SolverScope::new(scored).with_seed(11);
+        scope.inphase_score_calc_count_limit = limit;
+        scope
+    };
     scope.start_solving();
     TURN_TRACE.set(Some(TurnTrace::default()));
     runner.solve(&mut scope);
@@ -93,4 +109,14 @@ fn finite_cartesian_allowance_does_not_spend_a_speculative_repair() {
         }
     }
     assert!(exercised);
+}
+#[test]
+fn partition_repair_respects_remaining_parent_scores() {
+    for limit in 3..=16 {
+        for workers in [1, 2, 4] {
+            let child = solve(workers, Some(limit), true);
+            assert_eq!(child.2, limit, "workers {workers}");
+            assert_eq!(child, run(workers, Some(limit)));
+        }
+    }
 }

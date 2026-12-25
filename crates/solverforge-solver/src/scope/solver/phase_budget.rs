@@ -39,6 +39,12 @@ impl PhaseBudget {
         }
     }
 
+    // Nested partitions charge the inherited budget directly. Only the
+    // outermost owner settles those scores into its parent statistics.
+    pub(crate) fn charged_scores(&self) -> u64 {
+        self.score_calculations.load(Ordering::SeqCst)
+    }
+
     fn has_limits(&self) -> bool {
         self.step_count_limit.is_some()
             || self.move_count_limit.is_some()

@@ -1,0 +1,155 @@
+use super::*;
+use crate::phase::construction::grouped_scalar::{
+    assignment_block::ValueBlockReassignmentCursor, assignment_state::ScalarAssignmentState,
+    assignment_value_index::assigned_value_sequence_index,
+};
+fn constrained() -> crate::builder::ScalarAssignmentBinding<ValuePlan> {
+    fixture(false)
+}
+fn fixture(exchange: bool) -> crate::builder::ScalarAssignmentBinding<ValuePlan> {
+    use crate::builder::{ScalarGroupBindingKind, ScalarVariableSlot, ValueSource};
+    use crate::planning::ScalarGroup;
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "ValueRow",
+        |s: &ValuePlan| s.assignments.len(),
+        "value",
+        |s, e, _| s.assignments[e],
+        |s, e, _, v| s.assignments[e] = v,
+        ValueSource::EntitySlice {
+            values_for_entity: if exchange {
+                |_, _, _| &[0, 1]
+            } else {
+                |_, e, _| if e < 2 { &[0, 1] } else { &[1, 2] }
+            },
+        },
+        true,
+    );
+    let mut groups = bind_scalar_groups(
+        vec![
+            ScalarGroup::assignment("values", ScalarTarget::from_descriptor_index(0, "value"))
+                .with_required_entity(|_: &ValuePlan, _| true)
+                .with_capacity_key(|s: &ValuePlan, e, v| Some(s.sequences[e] * 3 + v))
+                .with_assignment_rule(|s: &ValuePlan, left, a, right, b| {
+                    assert_eq!(s.assignments, [Some(0), Some(0), Some(1), Some(1)]);
+                    !(s.score.is_some() && (left, a, right, b) == (2, 2, 3, 2))
+                })
+                .with_sequence_key(|s: &ValuePlan, e, _| Some(s.sequences[e])),
+        ],
+        &[slot],
+    );
+    match groups.remove(0).kind {
+        ScalarGroupBindingKind::Assignment(binding) => binding,
+        _ => panic!("expected assignment binding"),
+    }
+}
+
+fn initial() -> ValuePlan {
+    ValuePlan {
+        assignments: vec![Some(0), Some(0), Some(1), Some(1)],
+        sequences: vec![0, 1, 0, 1],
+        score: None,
+    }
+}
+#[test]
+fn required_slot_never_lost() {
+    let b = constrained();
+    let p = initial();
+    let mut state = ScalarAssignmentState::new(&b, &p);
+    let mut opts = options(0);
+    opts.value_candidate_limit = None;
+    let index = assigned_value_sequence_index(&state, opts);
+    assert_eq!(index.values.len(), 2);
+    for row in 0..2 {
+        assert!(!state.assignment_feasible_after_edits(&b, &p, &[(row, Some(1))]));
+    }
+    assert!(!state.assignment_feasible_after_edits(&b, &p, &[(2, None)]));
+    for (guided, limit, found) in [(false, 4, false), (true, 3, false), (true, 4, true)] {
+        state.guide_penalties = guided;
+        opts.max_rematch_size = limit;
+        let mut block = ValueBlockReassignmentCursor::new(opts, &index);
+        let candidate = block.next(&index, &b, &p, &mut state, &mut || false);
+        assert_eq!(candidate.is_some(), found);
+        if let Some(m) = candidate {
+            let mut result = p.assignments.clone();
+            for edit in m.edits() {
+                result[edit.entity_index] = edit.to_value;
+            }
+            assert_eq!(result, [Some(1), Some(1), Some(2), Some(2)]);
+        }
+    }
+}
+#[test]
+fn paired_exchange_legal_only_simultaneously() {
+    let b = fixture(true);
+    let p = initial();
+    let mut state = ScalarAssignmentState::new(&b, &p);
+    let pair = [(0, Some(1)), (2, Some(0))];
+    for edit in pair {
+        assert!(!state.assignment_feasible_after_edits(&b, &p, &[edit]));
+    }
+    assert!(state.assignment_feasible_after_edits(&b, &p, &pair));
+    assert!(state.assignment_feasible_after_edits(&b, &p, &[pair[1], pair[0]]));
+}
+#[test]
+fn two_destinations_for_one_entity_rejected() {
+    let b = constrained();
+    let p = initial();
+    let mut state = ScalarAssignmentState::new(&b, &p);
+    assert!(!state.assignment_feasible_after_edits(&b, &p, &[(2, Some(2)), (2, Some(1))]));
+}
+#[test]
+fn forbidden_edge_across_window() {
+    let b = constrained();
+    let mut p = initial();
+    p.score = Some(Default::default());
+    let mut state = ScalarAssignmentState::new(&b, &p);
+    state.guide_penalties = true;
+    let mut opts = options(0);
+    opts.value_candidate_limit = None;
+    let index = assigned_value_sequence_index(&state, opts);
+    let mut block = ValueBlockReassignmentCursor::new(opts, &index);
+    assert!(block
+        .next(&index, &b, &p, &mut state, &mut || false)
+        .is_none());
+}
+#[test]
+fn rollback_restores_sparse_membership() {
+    let b = constrained();
+    let p = initial();
+    let mut state = ScalarAssignmentState::new(&b, &p);
+    state.guide_penalties = true;
+    let before = state.index_snapshot();
+    let mut opts = options(0);
+    opts.value_candidate_limit = None;
+    let index = assigned_value_sequence_index(&state, opts);
+    let mut calls = 0;
+    let mut block = ValueBlockReassignmentCursor::new(opts, &index);
+    assert!(block
+        .next(&index, &b, &p, &mut state, &mut || {
+            calls += 1;
+            false
+        })
+        .is_some());
+    for limit in 0..calls {
+        let mut count = 0;
+        let mut block = ValueBlockReassignmentCursor::new(opts, &index);
+        assert!(block
+            .next(&index, &b, &p, &mut state, &mut || {
+                count += 1;
+                count > limit
+            })
+            .is_none());
+        assert_eq!(state.index_snapshot(), before);
+        let mut retry = ValueBlockReassignmentCursor::new(opts, &index);
+        assert_eq!(
+            retry
+                .next(&index, &b, &p, &mut state, &mut || false)
+                .unwrap()
+                .edits()
+                .len(),
+            4
+        );
+    }
+}

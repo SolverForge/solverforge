@@ -148,7 +148,7 @@ fn real_value_cursors_preserve_complete_candidate_order() {
         let mut block = ValueBlockReassignmentCursor::new(opts, &index);
         for (source, target) in directed {
             let candidate = block
-                .next(&index, &binding, &plan, &mut state)
+                .next(&index, &binding, &plan, &mut state, &mut || false)
                 .expect("each directed pair reassigns a two-row block");
             assert_eq!(candidate.edits().len(), 2);
             for edit in candidate.edits() {
@@ -156,7 +156,9 @@ fn real_value_cursors_preserve_complete_candidate_order() {
                 assert_eq!(edit.to_value, Some(target));
             }
         }
-        assert!(block.next(&index, &binding, &plan, &mut state).is_none());
+        assert!(block
+            .next(&index, &binding, &plan, &mut state, &mut || false)
+            .is_none());
         let mut triples = vec![
             (values[0], values[1], values[2]),
             (values[0], values[2], values[1]),
@@ -429,3 +431,5 @@ fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
         assert_eq!(released, [1, 2, 3]);
     }
 }
+#[path = "window_repair.rs"]
+mod window_repair;

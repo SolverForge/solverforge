@@ -118,8 +118,9 @@ where
                 group,
                 solution,
                 state,
+                should_stop,
             );
-            if candidate.is_none() {
+            if candidate.is_none() && !should_stop() {
                 *cursor = AssignmentFamilyCursor::Empty;
             }
             candidate

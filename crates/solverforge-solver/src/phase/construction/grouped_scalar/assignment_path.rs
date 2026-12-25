@@ -293,3 +293,99 @@ where
 {
     compound_move_for_assignment_edits(group, solution, edits, reason)
 }
+/// Stage every arrival before searching: only occupants still blocking the
+/// final window need a path. No speculative state escapes this call.
+pub(super) fn repair_window<S: PlanningSolution>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &mut ScalarAssignmentState,
+    options: ScalarAssignmentMoveOptions,
+    edits: &mut Vec<ScalarEdit<S>>,
+    stop: &mut impl FnMut() -> bool,
+) -> bool {
+    let anchors = edits.len();
+    if anchors >= options.max_rematch_size || options.max_depth == 0 {
+        return false;
+    }
+    let mut overlay = state.take_path_overlay();
+    overlay.clear();
+    let mut scratch = state.take_path_scratch();
+    let search =
+        AugmentingPathSearch::new(group, solution, options, AssignmentMoveIntent::optional());
+    let pinned = |row| {
+        S::HAS_PINNED_ENTITIES && solution.is_entity_pinned(group.target.descriptor_index, row)
+    };
+    let repaired = (|| {
+        for edit in edits.iter() {
+            if stop() || pinned(edit.entity_index()) {
+                return false;
+            }
+            overlay.set_value(state, edit.entity_index(), edit.to_value());
+        }
+        for i in 0..anchors {
+            let row = edits[i].entity_index();
+            let Some(target) = edits[i].to_value() else {
+                return false;
+            };
+            loop {
+                if stop() {
+                    return false;
+                }
+                overlay.blockers(state, group, solution, row, target, &mut scratch.blockers);
+                let Some(&blocker) = scratch.blockers.first() else {
+                    break;
+                };
+                let start = edits.len();
+                if start >= options.max_rematch_size
+                    || pinned(blocker)
+                    || edits.iter().any(|e| e.entity_index() == blocker)
+                {
+                    return false;
+                }
+                let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
+                let mut resolved = false;
+                for value in
+                    group.candidate_values(solution, blocker, options.value_candidate_limit)
+                {
+                    if stop() {
+                        return false;
+                    }
+                    let mark = overlay.checkpoint();
+                    let mut work = AssignmentPathWork::new(
+                        &mut overlay,
+                        &mut scratch.visiting,
+                        edits,
+                        &mut scratch.blockers,
+                    );
+                    if search.discover(
+                        state,
+                        AssignmentRequest::root(blocker, value, depth),
+                        &mut work,
+                        stop,
+                    ) && (start..edits.len()).all(|j| {
+                        !pinned(edits[j].entity_index())
+                            && !edits[..j]
+                                .iter()
+                                .any(|e| e.entity_index() == edits[j].entity_index())
+                    }) {
+                        resolved = true;
+                        break;
+                    }
+                    overlay.rollback(mark);
+                    edits.truncate(start);
+                }
+                if !resolved {
+                    return false;
+                }
+            }
+        }
+        !stop() && state.scalar_edits_feasible(group, solution, edits)
+    })();
+    if !repaired {
+        edits.truncate(anchors);
+    }
+    overlay.clear();
+    state.restore_path_overlay(overlay);
+    state.restore_path_scratch(scratch);
+    repaired
+}

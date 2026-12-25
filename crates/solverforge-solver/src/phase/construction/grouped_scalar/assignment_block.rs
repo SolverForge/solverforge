@@ -24,6 +24,7 @@ pub(super) struct ValueLongWindowCursor {
 }
 
 pub(super) struct ValueBlockReassignmentCursor {
+    options: ScalarAssignmentMoveOptions,
     pairs: ValuePairCoordinates,
     start_pos: usize,
     len: usize,
@@ -195,6 +196,7 @@ impl ValueBlockReassignmentCursor {
             .min(index.sequence_keys.len())
             .max(2);
         Self {
+            options,
             pairs,
             start_pos: 0,
             len: 2,
@@ -208,6 +210,7 @@ impl ValueBlockReassignmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -215,6 +218,9 @@ impl ValueBlockReassignmentCursor {
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
+                    if stop() {
+                        return None;
+                    }
                     if self.start_pos + self.len > index.sequence_keys.len() {
                         break;
                     }
@@ -230,15 +236,29 @@ impl ValueBlockReassignmentCursor {
                         target_value,
                         sequence_window,
                     );
-                    if edits.len() < 2
-                        || !state.assignment_feasible_after_edits(group, solution, &edits)
+                    if edits.len() < 2 {
+                        continue;
+                    }
+                    let direct = state.assignment_feasible_after_edits(group, solution, &edits);
+                    if !direct && !state.guide_penalties {
+                        continue;
+                    }
+                    let mut scalar_edits = edits
+                        .iter()
+                        .map(|(row, value)| group.edit(*row, *value))
+                        .collect::<Vec<_>>();
+                    if !direct
+                        && !super::assignment_path::repair_window(
+                            group,
+                            solution,
+                            state,
+                            self.options,
+                            &mut scalar_edits,
+                            stop,
+                        )
                     {
                         continue;
                     }
-                    let scalar_edits = edits
-                        .iter()
-                        .map(|(entity_index, value)| group.edit(*entity_index, *value))
-                        .collect::<Vec<_>>();
                     if let Some(mov) = move_from_edits(
                         group,
                         solution,

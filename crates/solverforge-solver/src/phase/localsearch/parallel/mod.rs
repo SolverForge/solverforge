@@ -18,3 +18,5 @@ pub(crate) use budget::remaining_evaluation_budget;
 pub(crate) use config::{resolve_evaluation_policy, EvaluationPolicy};
 pub(crate) use pool::{EvaluatorPool, MAX_PARALLEL_EVALUATION_WINDOW};
 pub(crate) use window::evaluate_window;
+#[cfg(test)]
+pub(crate) use window::AFTER_OUTPUT;

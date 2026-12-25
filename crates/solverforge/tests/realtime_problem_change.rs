@@ -272,3 +272,58 @@ fn default_runtime_job_reconstructs_after_a_change() {
     }
     panic!("no attempt queued a change before the default runtime completed");
 }
+#[test]
+fn restart_discards_stale_choice_totals() {
+    static MANAGER: SolverManager<Plan> = SolverManager::new();
+    let (job, mut receiver) = MANAGER.solve(seeded_plan(Phases::Adaptive)).unwrap();
+    let mut next = || receiver.blocking_recv().unwrap();
+    for revision in 0..=1 {
+        next_matching(&mut next, |event| match event {
+            SolverEvent::Progress { metadata }
+                if metadata.telemetry.problem_changes_applied == revision
+                    && metadata
+                        .telemetry
+                        .phases
+                        .iter()
+                        .filter(|p| p.phase_type == "Local Search")
+                        .count()
+                        == revision as usize + 1
+                    && metadata
+                        .telemetry
+                        .phases
+                        .last()
+                        .is_some_and(|p| p.phase_type == "Local Search" && p.step_count >= 16) =>
+            {
+                Some(())
+            }
+            _ => None,
+        });
+        if revision == 0 {
+            MANAGER
+                .add_problem_change(job, new_task("revision"))
+                .unwrap();
+        }
+    }
+    MANAGER.cancel(job).unwrap();
+    let last = next_matching(&mut next, |event| match event {
+        SolverEvent::Cancelled { metadata } => {
+            Some(metadata.telemetry.phases.last().unwrap().step_count)
+        }
+        _ => None,
+    });
+    let trace = MANAGER
+        .get_telemetry_detail(job)
+        .unwrap()
+        .candidate_trace
+        .unwrap();
+    MANAGER.delete(job).unwrap();
+    assert!(trace.truncated);
+    let choices: Vec<_> = trace
+        .search_choices()
+        .filter(|row| row.final_share.is_some())
+        .collect();
+    assert_eq!(choices.len(), 2);
+    assert!(choices.iter().all(|row| row.search == 0));
+    assert!(last >= 16);
+    assert_eq!(choices.iter().map(|row| row.commits).sum::<u64>(), last);
+}

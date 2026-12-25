@@ -117,7 +117,7 @@ fn run_pair(
 }
 
 #[test]
-fn reversed_trial_scores_preserve_the_consumed_transcript() {
+fn reversed_trial_completion_preserves_the_consumed_transcript() {
     use std::time::{Duration, Instant};
     static RIGHT: AtomicBool = AtomicBool::new(false);
     static LEFT: AtomicBool = AtomicBool::new(false);
@@ -137,15 +137,20 @@ fn reversed_trial_scores_preserve_the_consumed_transcript() {
             run_pair(
                 cfg,
                 Some(|plan| {
-                    if plan.workers[1] == Some(2) {
-                        RIGHT.store(true, Ordering::Release);
+                    if plan.workers[1] == Some(2) && !RIGHT.load(Ordering::Acquire) {
+                        crate::phase::localsearch::AFTER_OUTPUT.with(|hook| {
+                            hook.set(Some(|index| {
+                                assert_eq!(index, 1);
+                                RIGHT.store(true, Ordering::Release);
+                            }));
+                        });
                     }
                     if plan.workers[0] == Some(2) {
                         let start = Instant::now();
                         while !RIGHT.load(Ordering::Acquire) {
                             assert!(
                                 start.elapsed() < Duration::from_secs(5),
-                                "second evaluator never reached the right trial"
+                                "second evaluator did not publish the right trial"
                             );
                             std::hint::spin_loop();
                         }
@@ -191,4 +196,58 @@ fn cancellation_discards_retained_gain_but_a_move_limit_commits() {
         (limited.commits, root[0].direct_gain, root[1].evaluated),
         (1, 4, 0)
     );
+}
+#[test]
+fn adaptive_first_accepted_never_opens_a_speculative_provider() {
+    use std::sync::atomic::AtomicUsize;
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn guarded(_: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        assert_eq!(
+            CALLS.fetch_add(1, Ordering::SeqCst),
+            0,
+            "pulled past first accepted repair"
+        );
+        repairs_for(0)
+    }
+    let run = |threads, seed| {
+        CALLS.store(0, Ordering::SeqCst);
+        let mut cfg = two_repairs(threads);
+        cfg.random_seed = Some(seed);
+        cfg.search_policy = Some(solverforge_config::SearchPolicy::Adaptive);
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        phase.forager = Some(ForagerConfig::FirstAccepted {});
+        let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut phase.move_selector else {
+            unreachable!()
+        };
+        union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
+        let mut runner = CompiledRuntimeRunner::compile(
+            &cfg,
+            seeded_repairs(
+                Some(seed),
+                vec![
+                    ConflictRepair::new("left", guarded),
+                    ConflictRepair::new("right", guarded),
+                ],
+            ),
+        )
+        .unwrap();
+        let mut scope =
+            SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)])).with_seed(seed);
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(scope.working_solution().workers[0], Some(2));
+        let trace = scope.stats().snapshot().candidate_trace.unwrap();
+        assert_eq!(trace.choices[0].commits, 1);
+        trace.choices
+    };
+    for seed in 0..16 {
+        assert_eq!(
+            run(MoveThreadCount::None, seed),
+            run(MoveThreadCount::Count(2.try_into().unwrap()), seed)
+        );
+    }
 }

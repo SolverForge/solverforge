@@ -96,5 +96,16 @@ fn drain_window<S, D, M, F: Fn() -> bool + Sync>(
         let mut budget = RepairBudget::new(stop, None);
         let outcome = recorded_trial(candidate, director, reference_score, apply, &mut budget);
         outputs.push((index, outcome, started.elapsed(), budget.record));
+        #[cfg(test)]
+        AFTER_OUTPUT.with(|hook| {
+            if let Some(done) = hook.take() {
+                done(index);
+            }
+        });
     }
+}
+// A test director can signal its peer only after trial rollback and publication.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static AFTER_OUTPUT: std::cell::Cell<Option<fn(usize)>> = const { std::cell::Cell::new(None) };
 }

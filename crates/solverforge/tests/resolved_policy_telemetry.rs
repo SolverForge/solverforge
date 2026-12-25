@@ -210,14 +210,15 @@ fn variable_neighborhood_descent_has_no_accepted_count_horizon() {
         "none"
     );
 }
-#[test]
-fn truncated_trace_still_reports_search_outcomes() {
-    let (_, detail) = completed_with_detail(
-        r#"
+fn sibling_config(cap: usize) -> &'static str {
+    Box::leak(
+        format!(
+            r#"
 random_seed = 7
+move_thread_count = "none"
 search_policy = "adaptive"
 [candidate_trace]
-max_entries = 1
+max_entries = {cap}
 [[phases]]
 type = "construction_heuristic"
 construction_heuristic_type = "list_cheapest_insertion"
@@ -234,8 +235,15 @@ type = "union_move_selector"
 type = "list_change_move_selector"
 [[phases.move_selector.selectors]]
 type = "list_change_move_selector"
-"#,
-    );
+"#
+        )
+        .into_boxed_str(),
+    )
+}
+
+#[test]
+fn truncated_trace_still_reports_search_outcomes() {
+    let (_, detail) = completed_with_detail(sibling_config(1));
     let trace = detail.unwrap();
     assert!(trace.truncated);
     let rows: Vec<solverforge::SearchChoiceOutcome> = trace.search_choices().collect();
@@ -301,4 +309,40 @@ fn first_use_override_and_static_replay() {
         }
     }
     assert!(SolverConfig::from_toml_str("search_polcy = \"adaptive\"").is_err());
+}
+#[test]
+fn manager_jobs_do_not_share_history() {
+    static MANAGER: SolverManager<Plan> = SolverManager::new();
+    let start = || {
+        let mut plan = build_plan();
+        plan.routes[0].visits.clear();
+        plan.solver_toml = sibling_config(8192);
+        MANAGER.solve(plan).unwrap()
+    };
+    let first = start();
+    let second = start();
+    let mut witnesses = Vec::new();
+    for (job, mut events) in [first, second] {
+        loop {
+            match events.blocking_recv().unwrap() {
+                SolverEvent::Completed { .. } => break,
+                SolverEvent::Failed { error, .. } => panic!("{error}"),
+                SolverEvent::Cancelled { .. } => panic!("cancelled"),
+                _ => {}
+            }
+        }
+        let trace = MANAGER
+            .get_telemetry_detail(job)
+            .unwrap()
+            .candidate_trace
+            .unwrap();
+        MANAGER.delete(job).unwrap();
+        assert!(!trace.truncated);
+        let choices: Vec<_> = trace.search_choices().collect();
+        assert!(choices
+            .iter()
+            .any(|r| r.final_share.is_some() && r.commits > 0));
+        witnesses.push((choices, trace.pulls));
+    }
+    assert_eq!(witnesses[0], witnesses[1]);
 }

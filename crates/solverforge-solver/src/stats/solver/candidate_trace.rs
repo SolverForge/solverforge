@@ -15,6 +15,14 @@ impl SolverStats {
         self.candidate_trace = Some(Box::new(candidate_trace));
     }
 
+    // A changed problem can have a different decision tree. Keep the bounded
+    // pull prefix across revisions, but never mix their choice totals.
+    pub(super) fn reset_choice_revision(&mut self) {
+        if let Some(trace) = self.candidate_trace.as_mut() {
+            trace.choices.clear();
+        }
+    }
+
     pub(crate) fn tracing_choices(&self) -> bool {
         self.candidate_trace.is_some()
     }

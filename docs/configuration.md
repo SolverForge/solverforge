@@ -126,7 +126,9 @@ siblings rather than summing the tree. Each `SearchChoiceWork` counts logical
 operations. Speculative pulls and work are separate. The final share is a pair
 (weight, total) for the last active context, not the observed fraction of moves.
 The context change count belongs to the whole search. Truncating the candidate
-prefix does not truncate these totals. Learning also runs without tracing.
+prefix does not truncate these totals. A problem change resets choice totals
+and invocation numbers; the bounded pull prefix still covers the solve.
+Learning also runs without tracing.
 
 A random or shuffled assignment group can learn which move families to try even when it is the only selector. A union needs at least two enabled children with equal or fixed weights. Zero weights stay disabled. Candidate-count, ordered, and Cartesian-internal decisions stay static. An explicit adaptive request with no eligible decision fails compilation. Search learns from committed improvements and the work of consumed candidates; it does not change score comparison or guarantee a better solution.
 

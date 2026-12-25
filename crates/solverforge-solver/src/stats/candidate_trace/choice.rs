@@ -68,7 +68,8 @@ pub struct SearchChoiceOutcome {
 }
 
 impl CandidateTraceTelemetry {
-    /// Iterates bounded decision totals independently of candidate prefix truncation.
+    /// Iterates decision totals for the latest problem revision only.
+    /// A problem change resets invocation numbering, not the solve-wide pull prefix.
     pub fn search_choices(&self) -> impl Iterator<Item = SearchChoiceOutcome> + '_ {
         self.choices
             .iter()

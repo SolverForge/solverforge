@@ -480,6 +480,9 @@ impl SolverStats {
     /// Adds `count` applied problem changes to the solve's total.
     pub fn record_problem_changes_applied(&mut self, count: u64) {
         self.problem_changes_applied += count;
+        if count != 0 {
+            self.reset_choice_revision();
+        }
     }
 
     /// Scored moves whose score beat the reference score, across the solve.

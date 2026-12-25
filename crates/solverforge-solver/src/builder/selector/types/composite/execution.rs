@@ -34,6 +34,7 @@ where
     selector: SelectorComposition<S, Flat, FlatState>,
     stream_state: Option<SelectorCompositionStreamState<FlatState>>,
     adaptive: bool,
+    adaptive_defaults: bool,
     _resources: PhantomData<fn() -> Resources>,
 }
 
@@ -47,12 +48,18 @@ where
             stream_state: Some(new_stream_state(&selector)),
             selector,
             adaptive: false,
+            adaptive_defaults: false,
             _resources: PhantomData,
         }
     }
 
-    pub(crate) fn with_policy(mut self, policy: Option<solverforge_config::SearchPolicy>) -> Self {
+    pub(crate) fn with_policy(
+        mut self,
+        policy: Option<solverforge_config::SearchPolicy>,
+        omitted: bool,
+    ) -> Self {
         self.adaptive = policy == Some(solverforge_config::SearchPolicy::Adaptive);
+        self.adaptive_defaults = self.adaptive && omitted;
         self
     }
 
@@ -78,6 +85,7 @@ where
     {
         SelectorCompositionBorrowedSource {
             adaptive: self.adaptive,
+            adaptive_defaults: self.adaptive_defaults,
             selector: &self.selector,
             stream_state: &mut self.stream_state,
             _marker: PhantomData,
@@ -99,7 +107,7 @@ where
             &mut self.stream_state,
             resources,
             score_director,
-            context,
+            context.with_adaptive_defaults(self.adaptive_defaults),
         )
     }
 }
@@ -132,6 +140,7 @@ where
 {
     selector: &'a SelectorComposition<S, Flat, FlatState>,
     adaptive: bool,
+    adaptive_defaults: bool,
     stream_state: &'a mut Option<SelectorCompositionStreamState<FlatState>>,
     _marker: PhantomData<fn() -> (M, Resources)>,
 }
@@ -154,7 +163,7 @@ where
             self.stream_state,
             resources,
             score_director,
-            context,
+            context.with_adaptive_defaults(self.adaptive_defaults),
         )
     }
 }

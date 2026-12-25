@@ -99,3 +99,41 @@ where
         bounds,
     ))
 }
+/// Rotate the first draw across occupied owners; ordinary draws still run on alternate steps.
+pub(in super::super) fn elimination_source<S, V, DM, IDM>(
+    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    solution: &S,
+    pinned: impl Fn(usize) -> bool,
+    step: u64,
+    limit: usize,
+) -> Option<(usize, usize)>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let count = ListAccess::entity_count(slot, solution);
+    if count < 2 || !step.is_multiple_of(2) || slot.precedence_policy().has_successors() {
+        return None;
+    }
+    let start = ((step / 2) % count as u64) as usize;
+    let occupied = |e| ListAccess::list_len(slot, solution, e) > 0 && !pinned(e);
+    (0..count).filter(|&e| occupied(e)).nth(1)?;
+    let explicit = slot.ownership_policy().is_explicit();
+    (start..count).chain(0..start).find_map(|owner| {
+        let len = ListAccess::list_len(slot, solution, owner);
+        if len == 0 || len > limit || pinned(owner) {
+            return None;
+        }
+        if explicit
+            && !(0..len).all(|pos| {
+                runtime_owner_at(slot, solution, count, owner, pos, true, None)
+                    == Some(OwnerRestriction::Unrestricted)
+            })
+        {
+            return None;
+        }
+        Some((owner, len))
+    })
+}

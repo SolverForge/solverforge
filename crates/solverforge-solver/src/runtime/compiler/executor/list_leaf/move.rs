@@ -434,6 +434,7 @@ where
             RuntimeListRecipe::MultiSwap { .. } => "runtime_list_multi_swap",
             RuntimeListRecipe::GroupChange { .. } => "runtime_list_group_change",
             RuntimeListRecipe::GroupSwap { .. } => "runtime_list_group_swap",
+            RuntimeListRecipe::GroupRuin { plan, .. } if plan.eliminate => "runtime_list_eliminate",
             RuntimeListRecipe::GroupRuin { .. } => "runtime_list_group_ruin",
         }
     }

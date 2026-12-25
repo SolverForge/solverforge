@@ -1,6 +1,6 @@
 //! One streamed cursor for every compiled runtime list neighborhood.
 
-mod groups;
+pub(super) mod groups;
 mod precedence;
 mod probe;
 mod slot;

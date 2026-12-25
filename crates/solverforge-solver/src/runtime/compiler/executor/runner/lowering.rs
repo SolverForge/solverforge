@@ -82,7 +82,7 @@ where
                     (
                         Some(RuntimeLocalSearch::AcceptorForager {
                             phase_termination: None,
-                            selector: selector.with_policy(solver_config.search_policy),
+                            selector: selector.with_policy(solver_config.search_policy, true),
                             components: plan.components,
                             acceptor: None,
                             forager: None,
@@ -171,7 +171,7 @@ where
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,
-                    selector: selector.with_policy(config.search_policy),
+                    selector: selector.with_policy(config.search_policy, omitted_plan.is_some()),
                     components: mandatory.local_search_components,
                     acceptor,
                     forager,

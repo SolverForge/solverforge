@@ -36,6 +36,7 @@ pub struct MoveStreamContext {
     accepted_count_limit: Option<usize>,
     selection_order: SelectionOrder,
     requires_move_signatures: bool,
+    pub(crate) adaptive_defaults: bool,
 }
 
 impl MoveStreamContext {
@@ -52,6 +53,7 @@ impl MoveStreamContext {
             accepted_count_limit,
             selection_order: SelectionOrder::Original,
             requires_move_signatures: true,
+            adaptive_defaults: false,
         }
     }
 
@@ -60,8 +62,14 @@ impl MoveStreamContext {
         self
     }
 
+    pub(crate) fn with_adaptive_defaults(mut self, enabled: bool) -> Self {
+        self.adaptive_defaults = enabled;
+        self
+    }
+
     pub(crate) fn preview(mut self) -> Self {
         self.committed_generation = None;
+        self.adaptive_defaults = false;
         self
     }
 

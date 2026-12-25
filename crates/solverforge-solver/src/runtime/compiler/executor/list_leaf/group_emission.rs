@@ -142,6 +142,7 @@ where
         GroupRuinPlan {
             removed,
             unit_ends,
+            eliminate: false,
             bounds: self.bounds,
             skip_empty_destinations: self.inner.skip_empty_destinations(),
         }
@@ -164,6 +165,25 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
+
+    fn eliminate(&self, entity: usize, len: usize) -> Option<Self::Move> {
+        for &group in &self.group_at[entity] {
+            if group == u32::MAX {
+                continue;
+            }
+            let group = group as usize;
+            if !(0..self.groups.members(group).len()).all(|i| {
+                self.placement
+                    .member_position(&self.groups, group, i)
+                    .is_some_and(|(owner, _)| owner == entity)
+            }) {
+                return None;
+            }
+        }
+        let mut plan = self.group_ruin_plan(std::iter::once((entity, (0..len).collect())));
+        plan.eliminate = true;
+        Some(self.group_ruin(plan))
+    }
 
     fn emit_ruin(&self, _solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         self.group_ruin(self.group_ruin_plan(std::iter::once((entity, indices))))

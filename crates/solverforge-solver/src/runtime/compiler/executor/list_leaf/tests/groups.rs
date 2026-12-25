@@ -230,3 +230,104 @@ fn single_element_moves_keep_grouped_elements_on_their_owner() {
     }
     assert!(crossings > 0, "ungrouped elements still change owner");
 }
+fn whole(slot: Slot) -> Selector {
+    selector(
+        ListLeafKind::Ruin,
+        MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
+        slot,
+    )
+}
+
+#[test]
+fn group_cannot_split_and_failed_elimination_restores_all_owners() {
+    for (grouped, slot) in [
+        (true, grouped_slot(pairs)),
+        (false, Slot::from_static(native_slot(), 0)),
+    ] {
+        let selector = whole(slot);
+        let mut initial = initial_plan();
+        initial.routes.push(Vec::new());
+        let mut d = director(initial.clone());
+        let mut stream = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut stream,
+            &d,
+            MoveStreamContext::default().with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(m.telemetry_label(), "runtime_list_eliminate");
+        assert!(m.is_doable(&d));
+        let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+        let undo = m.trial(&mut d, &mut full);
+        assert!(d.working_solution().routes[0].is_empty());
+        assert!(d.working_solution().routes[2].is_empty());
+        let mut replica = director(initial.clone());
+        m.replay(m.placements(&undo).unwrap(), &mut replica);
+        assert_eq!(
+            d.working_solution().routes,
+            replica.working_solution().routes
+        );
+        if grouped {
+            assert_pairs_together(&d.working_solution().routes, 4);
+        }
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial.routes);
+        assert!(full.record.scores > 1);
+        for limit in 0..full.record.scores {
+            let mut budget =
+                crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+            let undo = m.trial(&mut d, &mut budget);
+            assert!(budget.interrupted && m.left_solution_unchanged(&undo));
+            assert_eq!(d.working_solution().routes, initial.routes);
+        }
+    }
+}
+
+#[test]
+fn fixed_owner_prevents_elimination() {
+    for restricted in [0, usize::MAX] {
+        let slot = if restricted == 0 {
+            native_slot().with_element_owner_fn(Some(|_, &e| (e == 2).then_some(0)))
+        } else {
+            native_slot().with_element_owner_fn(Some(|_, &e| (e == 2).then_some(usize::MAX)))
+        };
+        let selector = whole(Slot::from_static(slot, 0));
+        let d = director(initial_plan());
+        for (step, adaptive) in [(0, true), (1, true), (0, false)] {
+            let mut stream = selector.new_stream_state();
+            let mut cursor = selector.open_cursor_with_stream_state(
+                &mut stream,
+                &d,
+                MoveStreamContext::new(step, 3, None).with_adaptive_defaults(adaptive),
+            );
+            let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+            if adaptive && step == 0 {
+                assert!(m.is_doable(&d));
+                let RuntimeListRecipe::GroupRuin { plan, .. } = m.into_recipe() else {
+                    panic!()
+                };
+                assert!(plan.eliminate && plan.removed.iter().all(|&(owner, _)| owner == 1));
+            } else {
+                assert_eq!(m.telemetry_label(), "runtime_list_ruin");
+            }
+        }
+    }
+}
+use super::super::cursor::groups::elimination_source;
+#[test]
+fn elimination_needs_two_unpinned_occupied_owners() {
+    let slot = Slot::from_static(native_slot(), 0);
+    let mut plan = initial_plan();
+    plan.routes.push(vec![]);
+    for pinned in [0, 1] {
+        assert_eq!(
+            elimination_source(&slot, &plan, |e| e == pinned, 0, 5),
+            None
+        );
+    }
+    assert_eq!(elimination_source(&slot, &plan, |_| false, 0, 3), None);
+    assert_eq!(
+        elimination_source(&slot, &plan, |_| false, 2, 5),
+        Some((1, 4))
+    );
+}

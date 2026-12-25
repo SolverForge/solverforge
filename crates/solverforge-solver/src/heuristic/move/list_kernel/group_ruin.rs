@@ -30,6 +30,7 @@ pub(crate) struct GroupRuinPlan {
     /// End offset in `removed` of each unit.
     pub(crate) unit_ends: SmallVec<[u16; 8]>,
     pub(crate) bounds: JointBounds,
+    pub(crate) eliminate: bool,
     pub(crate) skip_empty_destinations: bool,
 }
 
@@ -52,65 +53,9 @@ impl GroupRuinPlan {
     }
 }
 
-pub(crate) fn group_ruin_is_doable<S, A, D>(
-    access: &A,
-    plan: &GroupRuinPlan,
-    score_director: &D,
-) -> bool
-where
-    S: PlanningSolution,
-    A: ListRuinAccess<S>,
-    D: Director<S>,
-{
-    if plan.removed.is_empty() {
-        return false;
-    }
-    let solution = score_director.working_solution();
-    let descriptor_index = access.descriptor_index();
-    let removed = &plan.removed;
-    if super::group::has_duplicate(removed)
-        || removed
-            .iter()
-            .any(|&(entity, position)| position >= access.list_len(solution, entity))
-        || plan.entities().iter().any(|&entity| {
-            crate::pinning::entity_is_pinned(score_director, descriptor_index, entity)
-        })
-    {
-        return false;
-    }
-    let entity_count = access.entity_count(solution);
-    plan.units().all(|unit| {
-        let restriction = unit_restriction(access, solution, entity_count, &plan.removed[unit]);
-        (0..entity_count).any(|destination| {
-            restriction.allows(destination)
-                && !crate::pinning::entity_is_pinned(score_director, descriptor_index, destination)
-        })
-    })
-}
-
-fn unit_restriction<S, A>(
-    access: &A,
-    solution: &S,
-    entity_count: usize,
-    members: &[(usize, usize)],
-) -> OwnerRestriction
-where
-    S: PlanningSolution,
-    A: ListRuinAccess<S>,
-{
-    if !access.has_owner_binding() {
-        return OwnerRestriction::Unrestricted;
-    }
-    members.iter().fold(
-        OwnerRestriction::Unrestricted,
-        |restriction, &(entity, position)| {
-            let element = access
-                .list_get(solution, entity, position)
-                .expect("a ruined member position holds the member");
-            restriction.and(access.owner_restriction(solution, entity_count, &element))
-        },
-    )
-}
+mod legality;
+pub(crate) use legality::group_ruin_is_doable;
+use legality::unit_restriction;
 
 pub(crate) fn group_ruin_do_move<S, A, D>(
     access: &A,
@@ -163,6 +108,7 @@ where
             .take_while(|_| control.poll())
             .filter(|&destination| {
                 restrictions[unit_index].allows(destination)
+                    && plan.permits(access, score_director.working_solution(), destination)
                     && !crate::pinning::entity_is_pinned(
                         score_director,
                         descriptor_index,
@@ -468,6 +414,9 @@ where
         move_id.push(encode_usize(entity));
         move_id.push(encode_usize(position));
     }
+    if plan.eliminate {
+        move_id.push(hash_str("list_eliminate"));
+    }
     move_id.extend(value_ids.iter().copied());
     MoveTabuSignature::from_self_undoing_identity(scope, move_id)
         .with_entity_tokens(
@@ -488,7 +437,11 @@ where
     CandidateTraceIdentity::logical_move(
         access.descriptor_index(),
         access.variable_name(),
-        "list_group_ruin",
+        if plan.eliminate {
+            "list_eliminate"
+        } else {
+            "list_group_ruin"
+        },
         plan.removed
             .iter()
             .flat_map(|&(entity, position)| [entity, position]),

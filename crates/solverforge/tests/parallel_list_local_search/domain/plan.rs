@@ -58,6 +58,13 @@ fn define_constraints() -> impl ConstraintSet<RoutePlan, HardSoftScore> {
             .for_each(RoutePlan::routes())
             .penalize(|route: &Route| HardSoftScore::of_soft((route.visits.len() as i64).pow(2)))
             .named("balance"),
+        ConstraintFactory::<RoutePlan, HardSoftScore>::new()
+            .for_each(RoutePlan::routes())
+            .penalize(|route: &Route| {
+                let occupancy = if route.occupancy_cost > 0 { !route.visits.is_empty() } else { route.visits.is_empty() };
+                HardSoftScore::of_hard(route.occupancy_cost.abs() * (i64::from(occupancy) + 2 * (route.visits.len() % 2) as i64))
+            })
+            .named("occupancy and odd loads"),
     )
 }
 
@@ -79,6 +86,9 @@ step_count_limit = 40
 
 fn parallel_config(solution: &RoutePlan, _base: SolverConfig) -> SolverConfig {
     let mut text = PARALLEL_SOLVER_TOML.to_owned();
+    if solution.routes.iter().any(|r| r.occupancy_cost != 0) {
+        text.insert_str(0, "search_policy = \"adaptive\"\n");
+    }
     if solution.repair_only {
         text.push_str(r#"
 [phases.move_selector]

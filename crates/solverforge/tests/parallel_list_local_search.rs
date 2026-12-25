@@ -15,6 +15,7 @@ fn seeded_plan(move_threads: usize) -> RoutePlan {
     let routes = (0..3)
         .map(|id| Route {
             id,
+            occupancy_cost: 0,
             visits: Vec::new(),
         })
         .collect();
@@ -212,4 +213,50 @@ fn repair_worker_and_coordinator_agree_after_multiple_windows() {
             .iter()
             .map(|r| &r.visits)));
     }
+}
+fn paired_routes(threads: usize, cost: i64) -> RoutePlan {
+    let mut plan = seeded_plan(threads);
+    plan.routes.truncate(2);
+    plan.visits.truncate(4);
+    for (i, route) in plan.routes.iter_mut().enumerate() {
+        route.occupancy_cost = cost;
+        route.visits = vec![2 * i, 2 * i + 1];
+    }
+    plan
+}
+
+#[test]
+fn last_element_unlocks_gain() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    for threads in [1, 2, 4] {
+        let plan = paired_routes(threads, 1);
+        for source in 0..2 {
+            for index in 0..2 {
+                let mut single = paired_routes(threads, 1);
+                let visit = single.routes[source].visits.remove(index);
+                single.routes[1 - source].visits.push(visit);
+                assert!(solverforge::analyze(&single).score < solverforge::analyze(&plan).score);
+            }
+        }
+        let run = run_plan(&MANAGER, plan);
+        assert!(
+            run.telemetry
+                .applied_move_trace
+                .iter()
+                .any(|m| m.move_label == "runtime_list_eliminate" && m.score_delta > 0.0),
+            "{:?}",
+            run.telemetry.applied_move_trace
+        );
+        assert_eq!(run.plan.score.unwrap().hard(), -1);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert_shadows_follow_routes(&run.plan);
+    }
+}
+
+#[test]
+fn more_owners_can_score_better() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let run = run_plan(&MANAGER, paired_routes(2, -1));
+    assert!(run.plan.routes.iter().all(|route| route.visits.len() == 2));
+    assert_eq!(run.plan.score.unwrap().hard(), 0);
 }

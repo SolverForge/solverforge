@@ -359,3 +359,36 @@ fn trace_toggle_preserves_solution_and_reports_committed_choices() {
         assert!(a > b);
     }
 }
+#[test]
+fn candidate_count_rejects_providers_hidden_inside_a_union() {
+    use solverforge_config::UnionWeighting;
+    let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
+    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+        unreachable!()
+    };
+    let inner = phase.move_selector.take().unwrap();
+    phase.move_selector = Some(MoveSelectorConfig::UnionMoveSelector(
+        UnionMoveSelectorConfig {
+            weighting: Some(UnionWeighting::CandidateCount),
+            selection_order: Some(UnionSelectionOrder::Random),
+            selectors: vec![
+                inner,
+                MoveSelectorConfig::ChangeMoveSelector(Default::default()),
+            ],
+            ..Default::default()
+        },
+    ));
+    let result = CompiledRuntimeRunner::compile(
+        &cfg,
+        with_repairs(vec![ConflictRepair::new("empty", |_, _| {
+            panic!("a size probe called the provider")
+        })]),
+    );
+    let Err(error) = result else {
+        panic!("accepted a provider with no static count")
+    };
+    assert!(
+        error.to_string().contains("statically countable"),
+        "{error}"
+    );
+}

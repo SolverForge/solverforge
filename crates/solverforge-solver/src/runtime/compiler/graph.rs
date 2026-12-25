@@ -193,23 +193,36 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
     }
 
     pub(super) fn requires_score_during_move_root(&self) -> bool {
-        self.requires_score_during_move(self.root)
+        self.any_enabled_leaf(self.root, &|node| {
+            matches!(
+                node,
+                CompiledSelectorNode::Scalar {
+                    kind: ScalarLeafKind::RuinRecreate,
+                    ..
+                } | CompiledSelectorNode::List {
+                    kind: ListLeafKind::Ruin,
+                    ..
+                }
+            )
+        })
     }
 
-    fn requires_score_during_move(&self, id: CompiledSelectorNodeId) -> bool {
+    pub(super) fn contains_provider(&self) -> bool {
+        self.any_enabled_leaf(self.root, &|node| {
+            matches!(node, CompiledSelectorNode::Provider { .. })
+        })
+    }
+
+    fn any_enabled_leaf(
+        &self,
+        id: CompiledSelectorNodeId,
+        test: &impl Fn(&CompiledSelectorNode<S, V, DM, IDM>) -> bool,
+    ) -> bool {
         use CompiledSelectorNode as Node;
         match self.node(id) {
-            Node::Scalar {
-                kind: ScalarLeafKind::RuinRecreate,
-                ..
-            }
-            | Node::List {
-                kind: ListLeafKind::Ruin,
-                ..
-            } => true,
-            Node::Limited { selector, .. } => self.requires_score_during_move(*selector),
+            Node::Limited { selector, .. } => self.any_enabled_leaf(*selector, test),
             Node::Cartesian { left, right, .. } => {
-                self.requires_score_during_move(*left) || self.requires_score_during_move(*right)
+                self.any_enabled_leaf(*left, test) || self.any_enabled_leaf(*right, test)
             }
             Node::Union {
                 children,
@@ -218,14 +231,10 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
                 ..
             } => children.iter().enumerate().any(|(i, child)| {
                 (*weighting != UnionWeighting::Fixed || weights[i] != 0)
-                    && self.requires_score_during_move(*child)
+                    && self.any_enabled_leaf(*child, test)
             }),
-            _ => false,
+            leaf => test(leaf),
         }
-    }
-
-    pub(super) fn contains_provider_root(&self) -> bool {
-        matches!(self.node(self.root), CompiledSelectorNode::Provider { .. })
     }
 }
 

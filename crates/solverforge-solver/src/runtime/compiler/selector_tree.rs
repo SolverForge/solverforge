@@ -322,7 +322,7 @@ where
                     Some("candidate_count union weighting does not accept explicit weights")
                 }
                 solverforge_config::UnionWeighting::CandidateCount
-                    if children.iter().any(|child| child.contains_provider_root()) =>
+                    if children.iter().any(|child| child.contains_provider()) =>
                 {
                     Some("candidate_count union weighting requires statically countable children")
                 }

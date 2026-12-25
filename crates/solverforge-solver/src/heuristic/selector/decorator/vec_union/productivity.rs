@@ -1,5 +1,8 @@
 //! Per-occurrence direct credit. Only consumed turns survive the step.
 const ONE: u128 = 1 << 16;
+// Keep fractional debt when a small live total changes. A full u64 total
+// takes at most 96 bits; summing up to 65535 capped debts fits in i128.
+const TURN: i128 = 1 << 32;
 const LIMIT: u128 = 1 << 47;
 
 #[derive(Default)]
@@ -55,6 +58,8 @@ impl Traversal {
                 let size = t.debt.unsigned_abs();
                 let divisor = u128::from(old);
                 let scale = u128::from(self.total);
+                // Split before multiplying: the remainder and scale each
+                // fit in u64, while the full Q32 product need not fit in u128.
                 let projected = (size / divisor) * scale + (size % divisor) * scale / divisor;
                 t.debt.signum() * i128::try_from(projected).unwrap()
             };
@@ -63,7 +68,7 @@ impl Traversal {
     }
 
     fn center(&mut self, order: &[usize]) {
-        let cap = i128::from(self.total);
+        let cap = i128::from(self.total) * TURN;
         let mut sum = 0;
         for t in &mut self.turns {
             t.debt = t.debt.clamp(-cap, cap);
@@ -102,7 +107,7 @@ impl Traversal {
             if t.weight == 0 {
                 continue;
             }
-            t.debt += i128::from(t.weight);
+            t.debt += i128::from(t.weight) * TURN;
             let score = if t.age >= overdue {
                 (t.age, 0)
             } else {
@@ -116,7 +121,7 @@ impl Traversal {
         }
         let i = best?;
         self.turns[i].age = 0;
-        self.turns[i].debt -= i128::from(self.total);
+        self.turns[i].debt -= i128::from(self.total) * TURN;
         if key.0 != 0 {
             self.center(order);
         }

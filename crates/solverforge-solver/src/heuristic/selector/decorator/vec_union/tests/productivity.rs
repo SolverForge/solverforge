@@ -140,6 +140,23 @@ fn debt_remainders_follow_seeded_order_after_exhaustion() {
 }
 
 #[test]
+fn exhaustion_keeps_fractional_debt_for_surviving_lanes() {
+    for scale in [1, 4, u64::MAX / 6] {
+        let mut p = Productivity::new(&[scale, 2 * scale, 3 * scale], 0, 1);
+        assert_eq!(p.reserve(), Some(2));
+        p.exhausted(2);
+        p.consume(2, false);
+        // In unscaled units the survivors carry (1, 2). Halving the total
+        // and centering gives (-1/4, 1/4). After paying lane 1, the next
+        // comparison is (7/4, 5/4), so lane 0 must go next.
+        for lane in [1, 0] {
+            assert_eq!(p.reserve(), Some(lane));
+            p.consume(lane, true);
+        }
+    }
+}
+
+#[test]
 fn all_exhausted_terminates_and_discarded_suffix_does_not_age() {
     let mut p = Productivity::new(&[2, 0, 1], 0, 1);
     let first = p.reserve().unwrap();

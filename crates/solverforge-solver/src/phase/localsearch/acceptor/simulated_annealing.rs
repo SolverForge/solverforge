@@ -331,12 +331,17 @@ where
         if !self.adaptive {
             return;
         }
-        for (t, &ceiling) in self
+        for (level, (t, &ceiling)) in self
             .current_temperatures
             .iter_mut()
             .zip(&self.starting_temperatures)
+            .enumerate()
         {
-            if ceiling <= self.hill_climbing_temperature {
+            // A feasible plateau is evidence for exploring the objective, not
+            // for undoing the cooling earned while repairing hard violations.
+            if ceiling <= self.hill_climbing_temperature
+                || (!progress && S::Score::level_label(level) == ScoreLevel::Hard)
+            {
                 continue;
             }
             *t = if progress {

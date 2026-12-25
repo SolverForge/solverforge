@@ -352,6 +352,29 @@ fn outlier_cannot_dominate_temperature() {
 }
 
 #[test]
+fn feasible_plateau_reheats_only_the_objective() {
+    let mut a = SimulatedAnnealingAcceptor::auto_calibrate_with_seed(1.0, 42);
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    let start = HardSoftScore::of(0, 0);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    for _ in 0..SimulatedAnnealingCalibration::default().sample_size {
+        for loss in [HardSoftScore::of(-2, 100), HardSoftScore::of(0, -3)] {
+            Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &loss, None);
+        }
+    }
+    Acceptor::<HardSoftSol>::search_window(&mut a, true);
+    let hard = a.current_temperatures[0];
+    let soft = a.current_temperatures[1];
+    assert!(hard > 0.0 && hard < a.starting_temperatures[0]);
+    assert!(soft > 0.0 && soft < a.starting_temperatures[1]);
+    for _ in 0..16 {
+        Acceptor::<HardSoftSol>::search_window(&mut a, false);
+    }
+    assert_eq!(a.current_temperatures[0], hard);
+    assert_eq!(a.current_temperatures[1], a.starting_temperatures[1]);
+}
+
+#[test]
 fn fixed_decay_trace_preserved() {
     let mut a = single_level(5.0, 0.98);
     let mut rng = SmallRng::seed_from_u64(42);

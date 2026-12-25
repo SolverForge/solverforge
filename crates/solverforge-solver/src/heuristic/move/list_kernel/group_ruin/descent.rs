@@ -154,9 +154,17 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         let left = block(i);
         // Move only repaired runs. The untouched subsequences on both
         // owners stay ordered, so the resulting insertion recipe is exact.
-        for (target, length) in targets {
-            for width in (1..=left.len()).rev() {
-                for position in 0..=length {
+        // Remove the run before measuring the insertion coordinate, even
+        // on the same route. This also handles overlapping source and target.
+        for (target, length) in targets.into_iter().chain([(owner, len)]) {
+            let same = target == owner;
+            let min_width = if same { 2 } else { 1 };
+            for width in (min_width..=left.len()).rev() {
+                let last = if same { length - width } else { length };
+                for position in 0..=last {
+                    if same && position == from {
+                        continue;
+                    }
                     let mut next = RuinUndo::from_slice(&rows);
                     for (e, p, _) in &mut next {
                         if *e == owner && *p >= from + width {

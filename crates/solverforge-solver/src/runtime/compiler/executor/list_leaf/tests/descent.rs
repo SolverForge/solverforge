@@ -80,6 +80,24 @@ fn repair_then_descent_crosses_valley_and_bounded_descent_replays_exactly() {
 }
 #[test]
 fn higher_regret_pair_precedes_singleton_and_replays_as_one_unit() {
+    check_pair(|row| i64::from(row.contains(&1) && !row.starts_with(&[1, 2])));
+}
+
+#[test]
+fn intact_pair_crosses_an_untouched_stop_in_either_direction() {
+    for first in [[1, 2, 3, 4], [3, 4, 1, 2]] {
+        check_pair(move |row| match row {
+            [] | [3, 4] | [3, 1, 2, 4, 0] => 0,
+            [0, 1, 2] => 1,
+            r if r == first => 0,
+            [a, b, c, d, 0] if [*a, *b, *c, *d] == first => 1,
+            r if !r.contains(&1) => 2,
+            _ => 10,
+        });
+    }
+}
+
+fn check_pair(cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static) {
     let mut initial = initial_plan();
     initial.elements.truncate(5);
     initial.routes = vec![vec![0, 1, 2], vec![3, 4]];
@@ -90,8 +108,8 @@ fn higher_regret_pair_precedes_singleton_and_replays_as_one_unit() {
             (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
             ChangeSource::Descriptor(0),
         ),
-        |_: &ListPlan, row: &Vec<usize>| row.contains(&1) && !row.starts_with(&[1, 2]),
-        |_: &Vec<usize>| SoftScore::of(1),
+        |_: &ListPlan, _: &Vec<usize>| true,
+        move |row: &Vec<usize>| SoftScore::of(cost(row)),
         false,
     );
     let mut d = ScoreDirector::new(initial.clone(), (penalty,));

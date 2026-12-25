@@ -59,7 +59,7 @@ where
         needs_omitted_local_search,
         config.resolved_random_seed(),
     )?;
-    let phases = if config.phases.is_empty() {
+    let mut phases = if config.phases.is_empty() {
         // Defaults are explicitly retained as a graph node. They are
         // solution-state-sensitive (unassigned elements, owner feasibility),
         // so the future instantiator resolves their child sequence once per
@@ -84,16 +84,34 @@ where
     };
     validate_partition_children(config, source.input())?;
     use solverforge_config::SearchPolicy::Adaptive;
-    if config.search_policy == Some(Adaptive) || config.phases.iter().any(|phase| {
-        matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive))
-    }) {
-        let eligible_default = default_bindings.local_search_plan.as_ref()
-            .is_some_and(|p| (2..=65535).contains(&p.selectors.len()))
-            && (!config.phases.is_empty() || matches!(
-                default_bindings.local_search_policy.eligibility::<S>(config),
-                super::DefaultLocalSearchEligibility::Eligible
-            ));
-        validate_policy(config, eligible_default)?;
+    let phase_opt_in = config.phases.iter().any(
+        |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
+    );
+    if config.search_policy == Some(Adaptive) || phase_opt_in {
+        let assignment = |name: &str| {
+            context
+                .model()
+                .scalar_groups()
+                .iter()
+                .any(|g| g.group_name == name && g.is_assignment())
+        };
+        let eligible_default = default_bindings
+            .local_search_plan
+            .as_ref()
+            .is_some_and(|p| {
+                (2..=65535).contains(&p.selectors.len())
+                    || p.selectors
+                        .iter()
+                        .any(|s| eligible_union(&s.config, &assignment))
+            })
+            && (!config.phases.is_empty()
+                || matches!(
+                    default_bindings
+                        .local_search_policy
+                        .eligibility::<S>(config),
+                    super::DefaultLocalSearchEligibility::Eligible
+                ));
+        resolve_policy(config, &mut phases, eligible_default, &assignment)?;
     }
 
     Ok(CompiledRuntimeGraph {
@@ -259,7 +277,12 @@ fn extension_error(path: &str, kind: RuntimeCompileErrorKind) -> RuntimeCompileE
         kind,
     }
 }
-fn validate_policy(config: &SolverConfig, default: bool) -> Result<(), RuntimeCompileError> {
+fn resolve_policy<S, V, DM, IDM>(
+    config: &SolverConfig,
+    phases: &mut [CompiledRuntimePhase<S, V, DM, IDM>],
+    default: bool,
+    assignment: &impl Fn(&str) -> bool,
+) -> Result<(), RuntimeCompileError> {
     use super::local_search::local_search_shape;
     use solverforge_config::{LocalSearchType, SearchPolicy::Adaptive};
     let mut found = config.phases.is_empty() && default;
@@ -273,28 +296,56 @@ fn validate_policy(config: &SolverConfig, default: bool) -> Result<(), RuntimeCo
             continue;
         }
         let eligible = ls.local_search_type == LocalSearchType::AcceptorForager
-            && ls.move_selector.as_ref().map_or(default, eligible_union);
+            && ls
+                .move_selector
+                .as_ref()
+                .map_or(default, |s| eligible_union(s, assignment));
         if ls.search_policy == Some(Adaptive) && !eligible {
             return Err(local_search_shape(
                 &format!("phases[{i}].search_policy"),
-                "adaptive needs a stratified_random union outside Cartesian products with 2 to 65535 positive fixed or equal weights; use static for other orders",
+                "adaptive needs a random assignment group or a stratified_random union outside Cartesian products with 2 to 65535 positive fixed or equal weights; use static for other orders",
             ));
         }
-        found |= eligible;
+        if eligible {
+            if let CompiledRuntimePhase::LocalSearch(
+                super::graph::CompiledLocalSearch::AcceptorForager {
+                    config: resolved, ..
+                },
+            ) = &mut phases[i]
+            {
+                resolved.search_policy = Some(Adaptive);
+            }
+            found = true;
+        }
     }
     if !found {
         return Err(local_search_shape(
             "search_policy",
-            "adaptive has no eligible local-search union; use static or configure a stratified_random union with 2 to 65535 positive fixed or equal weights",
+            "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static",
         ));
     }
     Ok(())
 }
 
-pub(super) fn eligible_union(selector: &solverforge_config::MoveSelectorConfig) -> bool {
+fn eligible_union(
+    selector: &solverforge_config::MoveSelectorConfig,
+    assignment: &impl Fn(&str) -> bool,
+) -> bool {
     use solverforge_config::{MoveSelectorConfig, UnionSelectionOrder, UnionWeighting};
     match selector {
-        MoveSelectorConfig::LimitedNeighborhood(limit) => eligible_union(&limit.selector),
+        MoveSelectorConfig::GroupedScalarMoveSelector(group) => {
+            assignment(&group.group_name)
+                && matches!(
+                    group.selection_order,
+                    None | Some(
+                        solverforge_config::SelectionOrder::Random
+                            | solverforge_config::SelectionOrder::Shuffled
+                    )
+                )
+        }
+        MoveSelectorConfig::LimitedNeighborhood(limit) => {
+            eligible_union(&limit.selector, assignment)
+        }
         MoveSelectorConfig::UnionMoveSelector(u) => {
             let enabled = |i: usize| u.weighting != UnionWeighting::Fixed || u.weights[i] != 0;
             let count = (0..u.selectors.len()).filter(|&i| enabled(i)).count();
@@ -304,7 +355,7 @@ pub(super) fn eligible_union(selector: &solverforge_config::MoveSelectorConfig) 
                 || u.selectors
                     .iter()
                     .enumerate()
-                    .any(|(i, s)| enabled(i) && eligible_union(s))
+                    .any(|(i, s)| enabled(i) && eligible_union(s, assignment))
         }
         _ => false,
     }

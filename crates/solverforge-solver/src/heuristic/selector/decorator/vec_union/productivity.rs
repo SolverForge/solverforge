@@ -170,12 +170,19 @@ impl Productivity {
         self.tentative.rebase(None, self.order[0]);
     }
     pub(crate) fn consume(&mut self, i: usize, yielded: bool) {
-        let selected = self.committed.next(&self.order, 4 * self.enabled);
-        assert_eq!(selected, Some(i));
+        assert_eq!(self.next_consumed(), i);
         if !yielded {
-            self.committed.turns[i].weight = 0;
-            self.committed.rebase(None, self.order[0]);
+            self.drop_consumed(i);
         }
+    }
+    pub(crate) fn next_consumed(&mut self) -> usize {
+        self.committed
+            .next(&self.order, 4 * self.enabled)
+            .expect("a consumed turn must be live")
+    }
+    pub(crate) fn drop_consumed(&mut self, i: usize) {
+        self.committed.turns[i].weight = 0;
+        self.committed.rebase(None, self.order[0]);
     }
     pub(crate) fn restart(&mut self) {
         if self

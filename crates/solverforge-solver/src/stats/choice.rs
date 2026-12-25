@@ -79,12 +79,15 @@ struct Pending {
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
+    pub(crate) families: Vec<(usize, usize)>,
+    family_edge: Vec<Option<(usize, usize)>>,
+    pub(crate) learn_family: bool,
     pub(crate) policies:
         Vec<Option<crate::heuristic::selector::decorator::vec_union::productivity::Productivity>>,
     pub(crate) report: WorkReport,
     pub(crate) meter: Cost,
     offsets: Vec<usize>,
-    groups: Vec<Vec<usize>>,
+    groups: Vec<Vec<Option<usize>>>,
     width: usize,
     pending: Vec<Pending>,
     touched: Vec<Vec<(usize, usize)>>,
@@ -105,16 +108,25 @@ impl Ledger {
         let mut offsets = Vec::new();
         let mut groups = Vec::new();
         let mut width = 0;
+        let mut families = Vec::new();
+        let mut family_edge = Vec::new();
         for sizes in layout {
             offsets.push(width);
             let mut size = sizes.len();
+            family_edge.resize(width + size, None);
             groups.push(
                 sizes
                     .into_iter()
                     .map(|count| {
+                        if count == 0 {
+                            return None;
+                        }
                         let base = size;
+                        let id = families.len();
+                        families.push((report.nodes.len(), base));
+                        family_edge.extend((0..count).map(|i| Some((id, i))));
                         size += count;
-                        base
+                        Some(base)
                     })
                     .collect(),
             );
@@ -122,7 +134,12 @@ impl Ledger {
             width += size;
         }
         Self {
-            policies: (0..report.nodes.len()).map(|_| None).collect(),
+            policies: (0..report.nodes.len() + families.len())
+                .map(|_| None)
+                .collect(),
+            families,
+            family_edge,
+            learn_family: false,
             meter: Cost::default(),
             protect_effects: false,
             deferred: false,
@@ -173,12 +190,65 @@ impl Ledger {
         }
     }
 
+    pub(crate) fn choose_family(&mut self, offset: usize) -> Option<usize> {
+        let base = self.groups[self.node][self.leaf].expect("assignment family layout");
+        let (id, _) = self.family_edge[self.offsets[self.node] + base]?;
+        let policy = self.policies[self.report.nodes.len() + id].get_or_insert_with(|| {
+            use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
+            crate::heuristic::selector::decorator::vec_union::productivity::Productivity::new(
+                &[1; FAMILY_COUNT],
+                offset % FAMILY_COUNT,
+                1,
+            )
+        });
+        policy.reserve()
+    }
+
     pub(crate) fn family(&mut self, family: usize, yielded: bool, duplicate: bool, start: Cost) {
-        let base = self.groups[self.node][self.leaf];
+        let base = self.groups[self.node][self.leaf].expect("assignment family layout");
+        if self.learn_family && !yielded && !duplicate {
+            let (id, _) = self.family_edge[self.offsets[self.node] + base].unwrap();
+            self.policies[self.report.nodes.len() + id]
+                .as_mut()
+                .unwrap()
+                .exhausted(family);
+        }
         self.attempt(self.node, base + family, yielded, duplicate);
         self.charge(self.node, base + family, start);
     }
 
+    // A group can try the same family repeatedly before yielding a unique
+    // candidate. Replay the deterministic turns from bounded counts, without
+    // storing proposals or calling the generator a second time.
+    fn settle_families(&mut self, index: usize) {
+        use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
+        for &(node, leaf) in &self.touched[index] {
+            let Some(&Some(base)) = self.groups[node].get(leaf) else {
+                continue;
+            };
+            let start = self.offsets[node] + base;
+            let Some(Some((id, 0))) = self.family_edge.get(start).copied() else {
+                continue;
+            };
+            if self.families[id] != (node, base) {
+                continue;
+            }
+            let Some(policy) = &mut self.policies[self.report.nodes.len() + id] else {
+                continue;
+            };
+            let start = index * self.width + start;
+            let entries = &self.pending[start..start + FAMILY_COUNT];
+            let mut left: [u64; FAMILY_COUNT] = std::array::from_fn(|i| entries[i].attempts);
+            for _ in 0..left.iter().sum::<u64>() {
+                let i = policy.next_consumed();
+                left[i] = left[i].checked_sub(1).expect("family traversal diverged");
+                if left[i] == 0 && !entries[i].yielded && entries[i].attempts > entries[i].duplicate
+                {
+                    policy.drop_consumed(i);
+                }
+            }
+        }
+    }
     pub(crate) fn slot(&mut self, index: usize) {
         self.slot = index;
     }
@@ -188,6 +258,10 @@ impl Ledger {
             self.winner.clear();
             self.selected = Some(id);
         }
+        if self.protect_effects && !matches!(trial, Trial::Speculative) {
+            self.settle_families(index);
+        }
+        let rows = self.report.nodes.len();
         for (node, child) in self.touched[index].drain(..) {
             let pending =
                 std::mem::take(&mut self.pending[index * self.width + self.offsets[node] + child]);
@@ -203,7 +277,9 @@ impl Ledger {
             self.report
                 .consumed
                 .push((node, child, pending.attempts, pending.yielded, trial));
-            if let Some(policy) = &mut self.policies[node] {
+            let (key, lane) = self.family_edge[self.offsets[node] + child]
+                .map_or((node, child), |(id, i)| (rows + id, i));
+            if let Some(policy) = &mut self.policies[key] {
                 let c = pending.cost;
                 let cost = [
                     c.opens,
@@ -218,8 +294,10 @@ impl Ledger {
                 .into_iter()
                 .try_fold(u128::from(pending.attempts), u128::checked_add)
                 .unwrap_or(u128::MAX);
-                policy.consume(child, pending.yielded);
-                policy.observe(child, pending.attempts, cost);
+                if key == node {
+                    policy.consume(child, pending.yielded);
+                }
+                policy.observe(lane, pending.attempts, cost);
             }
             counts.work.add_since(pending.cost, Cost::default());
             counts.attempts = counts.attempts.checked_add(pending.attempts).unwrap();
@@ -278,13 +356,16 @@ impl Ledger {
 
     pub(crate) fn commit(&mut self, id: usize, mut visit: impl FnMut(usize, usize, &mut Counts)) {
         assert_eq!(self.selected.take(), Some(id));
+        let rows = self.report.nodes.len();
         for (node, child) in self.winner.drain(..) {
             let counts = &mut self.report.nodes[node][child];
             counts.committed += 1;
             let previous = counts.direct_gain;
             visit(node, child, counts);
-            if let Some(policy) = &mut self.policies[node] {
-                policy.reward(child, counts.direct_gain - previous);
+            let (key, lane) = self.family_edge[self.offsets[node] + child]
+                .map_or((node, child), |(id, i)| (rows + id, i));
+            if let Some(policy) = &mut self.policies[key] {
+                policy.reward(lane, counts.direct_gain - previous);
             }
         }
         self.report.commits = self.report.commits.checked_add(1).unwrap();

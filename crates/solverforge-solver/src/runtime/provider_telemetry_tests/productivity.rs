@@ -102,3 +102,59 @@ fn both_live_branches_receive_fractional_credit() {
     assert_eq!(parallel.updates, report.updates);
     assert_eq!(parallel.consumed, report.consumed);
 }
+#[test]
+fn single_group_changes_family_share() {
+    use crate::builder::context::scalar::group::bind_scalar_groups;
+    use crate::planning::ScalarGroup;
+    let mut cfg = SolverConfig::from_toml_str(
+        r#"
+random_seed = 7
+search_policy = "adaptive"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 80
+"#,
+    )
+    .unwrap();
+    let mut serial = None;
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        cfg.move_thread_count = threads;
+        let slot = shift_slot().with_candidate_values(|plan, _, _| &plan.candidates);
+        let groups = bind_scalar_groups(
+            vec![ScalarGroup::assignment(
+                "assignment",
+                ScalarTarget::from_descriptor_index(0, "worker"),
+            )
+            .with_required_entity(|_: &Shifts, _| true)],
+            &[slot],
+        );
+        let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
+        let context: SearchContext<Shifts, usize, Meter, Meter> =
+            SearchContext::new(descriptor(), model, Some(7)).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 18])).with_seed(7);
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        let report = scope
+            .stats()
+            .snapshot()
+            .candidate_trace
+            .unwrap()
+            .choices
+            .remove(0);
+        assert!(report
+            .updates
+            .iter()
+            .any(|(_, weights)| weights.windows(2).any(|p| p[0] != p[1])));
+        if let Some((updates, consumed)) = serial.take() {
+            assert_eq!(report.updates, updates);
+            assert_eq!(report.consumed, consumed);
+        }
+        serial = Some((report.updates, report.consumed));
+    }
+}

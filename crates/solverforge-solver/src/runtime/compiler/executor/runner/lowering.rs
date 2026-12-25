@@ -161,19 +161,6 @@ where
                     )
                 }
             };
-            let adaptive_policy =
-                config
-                    .search_policy
-                    .or(solver_config.search_policy)
-                    .filter(|_| {
-                        config.move_selector.as_ref().map_or_else(
-                            || {
-                                omitted_plan
-                                    .is_some_and(|p| (2..=65535).contains(&p.selectors.len()))
-                            },
-                            crate::runtime::compiler::compile::eligible_union,
-                        )
-                    });
             let omitted_selector_children =
                 omitted_plan.map_or_else(Vec::new, |plan| plan.candidate_trace_selector_children());
             let declaration = local_search_config_plan(
@@ -184,7 +171,7 @@ where
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,
-                    selector: selector.with_policy(adaptive_policy),
+                    selector: selector.with_policy(config.search_policy),
                     components: mandatory.local_search_components,
                     acceptor,
                     forager,

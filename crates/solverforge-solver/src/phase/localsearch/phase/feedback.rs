@@ -104,7 +104,14 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                     .report
                     .updates
                     .push((i, p.as_ref().unwrap().weights().to_vec()));
-                self.maxima[i].fill(None);
+                if i < self.maxima.len() {
+                    self.maxima[i].fill(None);
+                } else {
+                    let (node, base) = self.ledger.families[i - self.maxima.len()];
+                    self.maxima[node]
+                        [base..base + crate::phase::construction::grouped_scalar::FAMILY_COUNT]
+                        .fill(None);
+                }
             }
         }
     }

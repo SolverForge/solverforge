@@ -386,6 +386,13 @@ where
             self.ordered_offset += usize::from(candidate.is_some());
             candidate
         } else {
+            if let Some(w) = work.ledger() {
+                w.learn_family = w.protect_effects
+                    && matches!(
+                        self.candidate_order,
+                        SelectionOrder::Random | SelectionOrder::Shuffled
+                    );
+            }
             self.inner.pull_observed(director, resources, work)
         }
     }

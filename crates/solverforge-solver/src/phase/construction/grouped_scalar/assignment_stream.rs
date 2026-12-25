@@ -256,8 +256,16 @@ where
             if should_stop() {
                 return None;
             }
-            let slot_index = self.family_pos % self.family_slots.len();
-            self.family_pos = (slot_index + 1) % self.family_slots.len();
+            let slot_index = if let Some(w) = work.ledger().filter(|w| w.learn_family) {
+                let ordinal = w.choose_family(self.options.entity_offset)?;
+                self.family_slots
+                    .iter()
+                    .position(|slot| slot.family as usize == ordinal)?
+            } else {
+                let i = self.family_pos % self.family_slots.len();
+                self.family_pos = (i + 1) % self.family_slots.len();
+                i
+            };
             if self.family_slots[slot_index].exhausted {
                 exhausted_turns += 1;
                 continue;

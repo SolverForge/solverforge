@@ -342,13 +342,10 @@ impl OptionalAdjustmentCursor {
     pub(super) fn release<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
     ) -> Self {
-        let mut targets = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_some()
-        });
-        state.sort_entities_by_current_value_pressure(group, solution, &mut targets);
+        let mut targets = state.assigned_by_pressure(group, solution, true);
         order_candidates(&mut targets, options);
         Self {
             kind: OptionalAdjustmentKind::Release,
@@ -362,16 +359,13 @@ impl OptionalAdjustmentCursor {
     pub(super) fn transfer<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
     ) -> Self {
         let mut targets = ordered_entities(group, solution, |entity_index| {
             !state.is_required(entity_index) && state.current_value(entity_index).is_none()
         });
-        let mut sources = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_some()
-        });
-        state.sort_entities_by_current_value_pressure(group, solution, &mut sources);
+        let mut sources = state.assigned_by_pressure(group, solution, true);
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);
         Self {

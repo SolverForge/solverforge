@@ -1,30 +1,33 @@
 use super::{adjacent_sequences, ScalarAssignmentBinding, ScalarAssignmentState};
 
+use std::cmp::Reverse;
+
+pub(super) type PressureKey = (Reverse<usize>, Reverse<usize>, Option<i64>, usize);
+
 impl ScalarAssignmentState {
-    pub(in super::super) fn sort_entities_by_current_value_pressure<S>(
-        &self,
+    pub(in super::super) fn assigned_by_pressure<S>(
+        &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        entities: &mut [usize],
-    ) {
-        entities.sort_by_key(|entity_index| {
-            let Some(value) = self.current_value(*entity_index) else {
-                return (
-                    usize::MAX,
-                    usize::MAX,
-                    group.entity_order_key(solution, *entity_index),
-                    *entity_index,
-                );
-            };
-            let load = self.assigned_count(value);
-            let run = self.sequence_run_len(group, solution, *entity_index, value);
-            (
-                usize::MAX - run,
-                usize::MAX - load,
-                group.entity_order_key(solution, *entity_index),
-                *entity_index,
-            )
-        });
+        optional_only: bool,
+    ) -> Vec<usize> {
+        // Recompute against the live solution on every open. Only storage survives.
+        self.pressure_keys.clear();
+        for (row, &value) in self.values.iter().enumerate() {
+            let Some(value) = value else { continue };
+            if optional_only && self.is_required(row) {
+                continue;
+            }
+            self.pressure_keys.push((
+                Reverse(self.sequence_run_len(group, solution, row, value)),
+                Reverse(self.assigned_count(value)),
+                group.entity_order_key(solution, row),
+                row,
+            ));
+        }
+        // The row index breaks every tie, so no stable-sort buffer is needed.
+        self.pressure_keys.sort_unstable();
+        self.pressure_keys.drain(..).map(|key| key.3).collect()
     }
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(

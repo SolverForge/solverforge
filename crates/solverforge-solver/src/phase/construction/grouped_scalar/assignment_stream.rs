@@ -1,7 +1,7 @@
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{
-    normalized_move_key, ordered_entities, AssignmentMoveKey, ScalarAssignmentMoveOptions,
+    normalized_move_key, AssignmentMoveKey, ScalarAssignmentMoveOptions,
 };
 use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{AssignmentMoveKind, CapacityCursor, OptionalAdjustmentCursor};
@@ -64,34 +64,21 @@ where
         solution: &S,
         options: ScalarAssignmentMoveOptions,
     ) -> Self {
-        Self::from_family_range(
-            group,
-            solution,
-            options,
-            AssignmentMoveFamily::Required,
-            AssignmentMoveFamily::EjectionReinsert,
-            true,
-        )
+        Self::with_pooled_state(options, ScalarAssignmentState::new(group, solution))
     }
 
-    /// Step cursor seeded from the solve-owned retained base. The state moves
-    /// into the cursor for the step and is handed back through `into_state`.
+    /// Use the retained base directly; only a cold open needs to read every row.
     pub(crate) fn with_pooled_state(
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
         options: ScalarAssignmentMoveOptions,
         state: ScalarAssignmentState,
     ) -> Self {
-        let mut cursor = Self::from_family_range(
-            group,
-            solution,
+        Self::from_family_range_with_state(
             options,
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::EjectionReinsert,
             true,
-        );
-        cursor.state = state;
-        cursor
+            state,
+        )
     }
 
     /// Moves the maintained assignment base out of the step cursor so the
@@ -158,23 +145,6 @@ where
     generator when this one is done. */
     pub(super) fn take_required_rows(&mut self) -> Vec<bool> {
         self.state.take_required()
-    }
-
-    fn from_family_range(
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        options: ScalarAssignmentMoveOptions,
-        family: AssignmentMoveFamily,
-        stop_after: AssignmentMoveFamily,
-        spread_budget: bool,
-    ) -> Self {
-        Self::from_family_range_with_state(
-            options,
-            family,
-            stop_after,
-            spread_budget,
-            ScalarAssignmentState::new(group, solution),
-        )
     }
 
     fn from_family_range_with_state(
@@ -461,25 +431,15 @@ where
                 )
             }
             AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::entity_values(
-                {
-                    let mut entities = ordered_entities(group, solution, |entity_index| {
-                        self.state.current_value(entity_index).is_some()
-                    });
-                    self.state.sort_entities_by_current_value_pressure(
-                        group,
-                        solution,
-                        &mut entities,
-                    );
-                    entities
-                },
+                self.state.assigned_by_pressure(group, solution, false),
                 options,
                 AssignmentMoveKind::Reassignment,
             ),
             AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::transfer(group, solution, &self.state, options),
+                OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options),
             ),
             AssignmentMoveFamily::OptionalRelease => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::release(group, solution, &self.state, options),
+                OptionalAdjustmentCursor::release(group, solution, &mut self.state, options),
             ),
             AssignmentMoveFamily::EjectionReinsert => AssignmentFamilyCursor::CycleWindow(
                 CycleWindowCursor::ejection(group, solution, &self.state, options),

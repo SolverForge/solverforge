@@ -173,7 +173,7 @@ where
                                 pooled.refresh_rows(assignment, solution, rows, false);
                             }
                             crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(
-                                assignment, solution, options, *pooled,
+                                options, *pooled,
                             )
                         }
                         // Structural change (entity count moved): the sparse

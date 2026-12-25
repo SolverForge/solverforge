@@ -35,6 +35,7 @@ pub(crate) struct ScalarAssignmentState {
     overlay: OverlayScratch,
     path_overlay: AssignmentPathOverlay,
     path_scratch: PathScratch,
+    pressure_keys: Vec<pressure::PressureKey>,
 }
 
 /* The visited set and blocker list one augmenting-path discovery uses,
@@ -125,6 +126,7 @@ impl ScalarAssignmentState {
             overlay: OverlayScratch::default(),
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
+            pressure_keys: Vec::new(),
         };
         for entity in 0..entity_count {
             state.refresh_rows(
@@ -135,6 +137,14 @@ impl ScalarAssignmentState {
             );
         }
         state
+    }
+
+    #[cfg(test)]
+    pub(super) fn pressure_storage(&self) -> (*const (), usize) {
+        (
+            self.pressure_keys.as_ptr().cast(),
+            self.pressure_keys.capacity(),
+        )
     }
 
     pub(crate) fn row_count(&self) -> usize {

@@ -7,16 +7,14 @@ use crate::builder::ScalarAssignmentBinding;
 pub(super) struct AssignmentPathOverlay {
     changed: FastMap<usize, Option<usize>>,
     journal: Vec<(usize, Option<Option<usize>>)>,
-    left_members: Vec<usize>,
-    right_members: Vec<usize>,
+    members: Vec<usize>,
 }
 
 impl AssignmentPathOverlay {
     pub(super) fn clear(&mut self) {
         self.changed.clear();
         self.journal.clear();
-        self.left_members.clear();
-        self.right_members.clear();
+        self.members.clear();
     }
 
     pub(super) fn checkpoint(&self) -> usize {
@@ -134,9 +132,9 @@ impl AssignmentPathOverlay {
             .into_iter()
             .flatten()
         {
-            self.collect_members(state, group, solution, value, adjacent, true);
+            self.collect_members(state, group, solution, value, adjacent);
             blockers.extend(
-                self.left_members
+                self.members
                     .iter()
                     .copied()
                     .filter(|blocker| *blocker != entity),
@@ -160,8 +158,8 @@ impl AssignmentPathOverlay {
             return true;
         };
         if let Some(previous) = sequence.checked_sub(1) {
-            self.collect_members(state, group, solution, value, previous, true);
-            if self.left_members.iter().copied().any(|left| {
+            self.collect_members(state, group, solution, value, previous);
+            if self.members.iter().copied().any(|left| {
                 left != entity
                     && !group.assignment_edge_allowed(solution, left, value, entity, value)
             }) {
@@ -169,8 +167,8 @@ impl AssignmentPathOverlay {
             }
         }
         if let Some(next) = sequence.checked_add(1) {
-            self.collect_members(state, group, solution, value, next, false);
-            if self.right_members.iter().copied().any(|right| {
+            self.collect_members(state, group, solution, value, next);
+            if self.members.iter().copied().any(|right| {
                 right != entity
                     && !group.assignment_edge_allowed(solution, entity, value, right, value)
             }) {
@@ -187,14 +185,9 @@ impl AssignmentPathOverlay {
         solution: &S,
         value: usize,
         sequence: usize,
-        left: bool,
     ) {
         let changed = &self.changed;
-        let members = if left {
-            &mut self.left_members
-        } else {
-            &mut self.right_members
-        };
+        let members = &mut self.members;
         members.clear();
         for entity in state.sequence_members(value, sequence) {
             if changed

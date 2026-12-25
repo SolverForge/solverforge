@@ -1,0 +1,251 @@
+use super::*;
+use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
+use crate::stats::choice::{Ledger, Trial};
+
+fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |plan: &Plan| plan.values.len(),
+        "value",
+        |plan, entity, _| plan.values[entity],
+        |plan, entity, _, value| plan.values[entity] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0, 1, 2, 3],
+        },
+        true,
+    );
+    let mut group = bind_scalar_groups(
+        vec![
+            ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
+                .with_sequence_key(|_: &Plan, row, _| Some(row)),
+        ],
+        &[slot],
+    )
+    .remove(0);
+    group
+        .assignment_mut()
+        .expect("assignment binding")
+        .target_mut()
+        .set_construction_binding_index(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!("expected assignment");
+    };
+    let plan = Plan {
+        values: vec![Some(0), Some(0), None, Some(2), Some(3), Some(2)],
+        score: None,
+    };
+
+    (binding, plan)
+}
+
+#[test]
+fn adaptive_family_order_preserves_unique_finite_edits() {
+    let (binding, plan) = fixture("assignment");
+    let mut expected = FastSet::default();
+    for adaptive in [false, true] {
+        let options = ScalarAssignmentMoveOptions::for_selector(
+            ScalarGroupLimits::new(),
+            None,
+            usize::MAX,
+            5,
+        );
+        let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
+        let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+        work.learn_family = adaptive;
+        work.protect_effects = adaptive;
+        let mut edits = FastSet::default();
+        loop {
+            let candidate = cursor.pull_family(&binding, &plan, &mut || false, &mut work);
+            work.attempt(0, 0, candidate.is_some(), false);
+            work.consume(0, Trial::Unscored);
+            let Some(mov) = candidate else { break };
+            assert!(edits.insert(normalized_move_key(&mov)));
+        }
+        let lanes = &work.report.nodes[0][1..];
+        let duplicates = lanes.iter().map(|l| l.duplicate).sum::<u64>();
+        assert!(duplicates > 0);
+        assert_eq!(
+            lanes
+                .iter()
+                .map(|l| l.attempts - l.failed - l.duplicate)
+                .sum::<u64>(),
+            edits.len() as u64
+        );
+        if adaptive {
+            assert_eq!(edits, expected);
+        } else {
+            expected = edits;
+        }
+    }
+}
+
+#[test]
+fn duplicate_is_charged_once_to_its_proposing_slot() {
+    use solverforge_core::fast_hash::FastMap;
+    let (binding, plan) = fixture("shared");
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 5);
+    // Independently enumerate each source before the stream deduplicates it.
+    let mut sources = FastMap::<AssignmentMoveKey, Vec<usize>>::default();
+    let mut raw = [0u64; FAMILY_COUNT];
+    let mut isolated = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
+    for i in 0..isolated.family_slots.len() {
+        let origin = isolated.family_slots[i].family as usize;
+        while let Some(m) = isolated.next_slot_move(&binding, &plan, i, &mut || false, &mut ()) {
+            raw[origin] += 1;
+            sources
+                .entry(normalized_move_key(&m))
+                .or_default()
+                .push(origin);
+        }
+    }
+    assert!(sources
+        .values()
+        .any(|ids| ids.iter().any(|id| *id != ids[0])));
+    for adaptive in [false, true] {
+        let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
+        let mut w = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+        w.learn_family = adaptive;
+        w.protect_effects = adaptive;
+        let mut unique = [0u64; FAMILY_COUNT];
+        loop {
+            let start = w.report.consumed.len();
+            let candidate = cursor.pull_family(&binding, &plan, &mut || false, &mut w);
+            w.attempt(0, 0, candidate.is_some(), false);
+            w.consume(0, Trial::Unscored);
+            let Some(m) = candidate else { break };
+            let mut origins = w.report.consumed[start..]
+                .iter()
+                .filter(|e| e.1 != 0 && e.3);
+            let lane = origins.next().unwrap().1 - 1;
+            assert!(origins.next().is_none());
+            assert!(sources[&normalized_move_key(&m)].contains(&lane));
+            unique[lane] += 1;
+        }
+        for (i, c) in w.report.nodes[0][1..].iter().enumerate() {
+            assert_eq!(c.duplicate, raw[i] - unique[i], "family {i}");
+            assert_eq!(c.attempts, raw[i] + 1);
+            assert_eq!(c.failed, 1);
+        }
+    }
+}
+
+#[test]
+fn same_family_two_groups_independent() {
+    let mut w = Ledger::new(vec![vec![FAMILY_COUNT, FAMILY_COUNT]], 1);
+    w.learn_family = true;
+    w.protect_effects = true;
+    let mut smooth = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    smooth.learn_family = true;
+    smooth.protect_effects = true;
+    for epoch in 0..2 {
+        let mut counts = [[0; FAMILY_COUNT]; 2];
+        let mut fixed = [0; FAMILY_COUNT];
+        for step in 0..(FAMILY_COUNT * 128) {
+            w.start_step();
+            smooth.start_step();
+            let control = smooth.choose_family(5).unwrap();
+            fixed[control] += 1;
+            smooth.family(control, true, false, smooth.meter);
+            smooth.attempt(0, 0, true, false);
+            smooth.consume(0, Trial::Reject);
+            for (group, turns) in counts.iter_mut().enumerate() {
+                w.leaf = group;
+                let lane = w.choose_family(5).unwrap();
+                if epoch == 0 && step < FAMILY_COUNT * 8 {
+                    assert_eq!(lane, control);
+                }
+                turns[lane] += 1;
+                w.family(lane, true, false, w.meter);
+                w.attempt(0, group, true, false);
+                w.consume(0, Trial::Retain(step));
+                w.commit(step, None, |_, _, row| {
+                    if lane == (group ^ epoch) {
+                        row.direct_gain += 4
+                    }
+                });
+            }
+            for policy in w.policies.iter_mut().flatten() {
+                policy.finish();
+            }
+        }
+        assert_eq!(fixed, [128; FAMILY_COUNT]);
+        for (group, turns) in counts.iter().enumerate() {
+            assert!(turns.iter().all(|n| *n > 0));
+            let winner = group ^ epoch;
+            assert!(turns[winner] > fixed[winner]);
+            assert!(turns[winner] > turns[winner ^ 1]);
+        }
+    }
+}
+#[test]
+fn construction_ignores_search_weights() {
+    let (binding, plan) = fixture("construction");
+    let required = || {
+        let mut cursor = ScalarAssignmentMoveCursor::required(
+            &binding,
+            &plan,
+            ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+            vec![true; plan.values.len()],
+        );
+        let mut keys = Vec::new();
+        while let Some(m) = cursor.next_move_with_control(&binding, &plan, &mut || false) {
+            keys.push(normalized_move_key(&m));
+        }
+        keys
+    };
+    let before = required();
+    assert!(!before.is_empty());
+    let ring = first_edits(&binding, &plan, false, false);
+    let smooth = first_edits(&binding, &plan, true, false);
+    let learned = first_edits(&binding, &plan, true, true);
+    assert_ne!(ring, smooth);
+    assert_ne!(smooth, learned);
+    assert_ne!(ring, learned);
+    assert_eq!(before, required());
+}
+
+// Keep the solution and the tie order fixed. Only the learned arm applies
+// window updates; the smooth control retains the same debts and base shares.
+fn first_edits(
+    binding: &ScalarAssignmentBinding<Plan>,
+    plan: &Plan,
+    smooth: bool,
+    learn: bool,
+) -> Vec<AssignmentMoveKey> {
+    let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 1, 5);
+    let mut state = ScalarAssignmentState::new(binding, plan);
+    let mut w = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    w.protect_effects = smooth;
+    w.learn_family = smooth;
+    let mut edits = Vec::new();
+    let mut updates = 0;
+    for i in 0..512 {
+        w.start_step();
+        let mut cursor = ScalarAssignmentMoveCursor::with_pooled_state(options, state);
+        let m = cursor
+            .pull_family(binding, plan, &mut || false, &mut w)
+            .unwrap();
+        let key = normalized_move_key(&m);
+        let gain = if edits.first().is_none_or(|first| first == &key) {
+            4
+        } else {
+            0
+        };
+        edits.push(key);
+        w.attempt(0, 0, true, false);
+        w.trial(0, m.edits().len() as u128, true);
+        w.consume(0, Trial::Retain(i));
+        w.commit(i, None, |_, _, c| c.direct_gain += gain);
+        if learn && w.policies[1].as_mut().unwrap().finish() {
+            updates += 1;
+        }
+        state = cursor.into_state();
+    }
+    if learn {
+        assert!(updates > 1);
+    }
+    edits
+}

@@ -25,6 +25,13 @@ impl<S> GroupedScalarSelector<S> {
         }
     }
 
+    pub(crate) fn family_count(&self) -> usize {
+        match self.group.kind {
+            crate::builder::ScalarGroupBindingKind::Assignment(_) => crate::phase::construction::grouped_scalar::FAMILY_COUNT,
+            _ => 0,
+        }
+    }
+
     fn effective_max_moves_per_step(&self, solution: &S) -> usize {
         if let Some(max_moves_per_step) = self.max_moves_per_step {
             return max_moves_per_step;
@@ -235,6 +242,29 @@ where
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
+    pub(crate) fn pull_group(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe) -> Option<CandidateId> {
+        if should_stop() {
+            return None;
+        }
+        self.activate(solution);
+        if self.next_index < self.store.len() {
+            let id = CandidateId::new(self.next_index);
+            self.next_index += 1;
+            return Some(id);
+        }
+        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.group.kind else {
+            return None;
+        };
+        let assignment_cursor = self.assignment_cursor.as_mut()?;
+        let mov = assignment_cursor
+            .pull_family(assignment, solution, should_stop, work)?
+            .with_require_hard_improvement(self.require_hard_improvement);
+        let id = self.store.push(mov);
+        self.next_index = id.index() + 1;
+        Some(id)
+    }
+
     /// Hands the assignment base back to the solve-owned slot when the step
     /// closes. Steps that never activated keep the returned pool as retained
     /// state; steps after activation move the maintained base back.
@@ -266,25 +296,7 @@ where
     where
         ShouldStop: FnMut() -> bool,
     {
-        if should_stop() {
-            return None;
-        }
-        self.activate(solution);
-        if self.next_index < self.store.len() {
-            let id = CandidateId::new(self.next_index);
-            self.next_index += 1;
-            return Some(id);
-        }
-        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.group.kind else {
-            return None;
-        };
-        let assignment_cursor = self.assignment_cursor.as_mut()?;
-        let mov = assignment_cursor
-            .next_move_with_control(assignment, solution, should_stop)?
-            .with_require_hard_improvement(self.require_hard_improvement);
-        let id = self.store.push(mov);
-        self.next_index = id.index() + 1;
-        Some(id)
+        self.pull_group(solution, should_stop, &mut ())
     }
 
     fn candidate(

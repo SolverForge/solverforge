@@ -294,11 +294,11 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
     }
 }
 
-/// Runs one phase with an explicit evaluator, so tests can drive the `auto`
-/// evaluator with a fixed policy.
 #[cfg(test)]
+pub(crate) use run_local_search as solve_local_search_with_evaluator;
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn solve_local_search_with_evaluator<S, D, BestCb, M, Source, A, Fo, E>(
+pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     move_source: &mut Source,
     resources: &mut Source::Resources,
     acceptor: &mut A,
@@ -316,19 +316,38 @@ pub(crate) fn solve_local_search_with_evaluator<S, D, BestCb, M, Source, A, Fo, 
     Fo: LocalSearchForager<S, M>,
     E: StepEvaluator<S, D, M>,
 {
-    run_local_search(
-        move_source,
-        resources,
-        acceptor,
-        forager,
-        step_limit,
-        evaluator,
-        solver_scope,
-    );
+    if solver_scope.stats().tracing_choices() {
+        let mut work = crate::stats::choice::Ledger::new(
+            move_source.choice_layout(),
+            super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
+        );
+        run_observed(
+            move_source,
+            resources,
+            acceptor,
+            forager,
+            step_limit,
+            evaluator,
+            solver_scope,
+            &mut work,
+        );
+        solver_scope.stats_mut().record_choices(work.report);
+    } else {
+        run_observed(
+            move_source,
+            resources,
+            acceptor,
+            forager,
+            step_limit,
+            evaluator,
+            solver_scope,
+            &mut (),
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
+fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
     move_source: &mut Source,
     resources: &mut Source::Resources,
     acceptor: &mut A,
@@ -336,6 +355,7 @@ fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     step_limit: Option<u64>,
     evaluator: &mut E,
     solver_scope: &mut SolverScope<S, D, BestCb>,
+    work: &mut impl crate::stats::choice::Observe,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -375,6 +395,7 @@ fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             &mut phase_scope,
             &mut last_step_score,
             evaluator,
+            work,
         ) {
             StepOutcome::Continue | StepOutcome::Restart => continue,
             StepOutcome::Terminate => break,

@@ -414,6 +414,16 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
         resources: &mut Resources,
     ) -> Option<CandidateId>;
 
+    /// Pulls with phase-owned work accounting. Ordinary selectors have no compiled choices.
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        _work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.next_candidate_with_resources(director, resources)
+    }
+
     /// Borrows the live candidate `id`.
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>>;
 

@@ -86,6 +86,7 @@ where
         forager: &mut Fo,
         requires_move_signatures: bool,
         state: CandidateLoopState,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> CandidateLoopState
     where
         BestCb: ProgressCallback<S>,
@@ -106,6 +107,7 @@ where
                 requires_move_signatures,
                 &mut self.pool,
                 state,
+                work,
             )
         } else {
             let state = sequential::evaluate_candidates(
@@ -117,6 +119,7 @@ where
                 forager,
                 requires_move_signatures,
                 state,
+                work,
             );
             // Keep the window target current for the first parallel step.
             self.pool

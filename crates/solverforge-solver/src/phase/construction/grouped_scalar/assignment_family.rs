@@ -154,6 +154,8 @@ pub(super) enum AssignmentMoveFamily {
     Done,
 }
 
+pub(crate) const FAMILY_COUNT: usize = AssignmentMoveFamily::Done as usize;
+
 impl AssignmentMoveFamily {
     pub(super) fn take_next(&mut self) -> Option<Self> {
         let current = *self;

@@ -74,7 +74,7 @@ impl SolverStats {
             },
             candidate_trace: if include_applied_move_trace {
                 self.candidate_trace
-                    .as_ref()
+                    .as_deref()
                     .map(CandidateTraceTelemetry::snapshot)
             } else {
                 None

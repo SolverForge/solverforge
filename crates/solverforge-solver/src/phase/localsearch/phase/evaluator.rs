@@ -37,6 +37,7 @@ where
         forager: &mut Fo,
         requires_move_signatures: bool,
         state: CandidateLoopState,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> CandidateLoopState
     where
         BestCb: ProgressCallback<S>,
@@ -78,6 +79,7 @@ where
         forager: &mut Fo,
         requires_move_signatures: bool,
         state: CandidateLoopState,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> CandidateLoopState
     where
         BestCb: ProgressCallback<S>,
@@ -94,6 +96,7 @@ where
             forager,
             requires_move_signatures,
             state,
+            work,
         )
     }
 
@@ -127,6 +130,7 @@ where
         forager: &mut Fo,
         requires_move_signatures: bool,
         state: CandidateLoopState,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> CandidateLoopState
     where
         BestCb: ProgressCallback<S>,
@@ -144,6 +148,7 @@ where
             requires_move_signatures,
             self,
             state,
+            work,
         )
     }
 

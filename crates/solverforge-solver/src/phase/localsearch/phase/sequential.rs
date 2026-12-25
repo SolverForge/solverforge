@@ -1,26 +1,22 @@
 //! The one-evaluator candidate loop: pull, check, trial and decide one
 //! candidate at a time on the main director.
 
+use crate::stats::choice::Trial;
 use solverforge_core::domain::PlanningSolution;
-use solverforge_core::score::Score;
 use solverforge_scoring::Director;
-use tracing::trace;
 
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
-use crate::phase::localsearch::evaluation::{
-    evaluate_candidate, record_evaluated_move, CandidateEvaluation,
-};
-use crate::phase::localsearch::{Acceptor, ForagerDecision, LocalSearchForager};
+use crate::phase::localsearch::evaluation::evaluate_candidate;
+use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
-use crate::stats::{CandidateTraceDisposition, CandidateTraceSource};
+use crate::stats::CandidateTraceDisposition;
 
 use super::candidates::CandidateLoopState;
-use super::decision::{record_rejected_trace, PROGRESS_POLL_INTERVAL};
-use super::{candidate_selector_label, take_trace_token};
+use super::decision::{consume_candidate, record_generated_candidate};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn evaluate_candidates<S, D, BestCb, M, C, Resources, A, Fo>(
@@ -32,6 +28,7 @@ pub(super) fn evaluate_candidates<S, D, BestCb, M, C, Resources, A, Fo>(
     forager: &mut Fo,
     requires_move_signatures: bool,
     mut state: CandidateLoopState,
+    work: &mut impl crate::stats::choice::Observe,
 ) -> CandidateLoopState
 where
     S: PlanningSolution,
@@ -68,53 +65,27 @@ where
 
         let generation_started = std::time::Instant::now();
         let Some(candidate_id) =
-            cursor.next_candidate_with_resources(step_scope.score_director_mut(), resources)
+            cursor.pull_observed(step_scope.score_director_mut(), resources, work)
         else {
+            if let Some(w) = work.ledger() {
+                w.consume(0, Trial::Unscored);
+            }
             break;
         };
-        let selector_index = cursor.selector_index(candidate_id);
-        let mov = cursor
-            .candidate(candidate_id)
-            .expect("discovered candidate id must remain borrowable");
-        let move_label = mov.telemetry_label();
-        let trace_token = step_scope.phase_scope_mut().record_candidate_pull(
-            CandidateTraceSource::LocalSearch,
-            selector_index,
-            candidate_id.index(),
-            None,
-            &mov,
+        let (slot, mov) = record_generated_candidate(
+            cursor,
+            candidate_id,
+            generation_started,
+            step_scope,
+            &mut state,
         );
-        let generation_elapsed = generation_started.elapsed();
-        state.generated_moves += 1;
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_generated(move_label);
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_generated_move_lazy(
-                    selector_index,
-                    || candidate_selector_label(&mov),
-                    generation_elapsed,
-                );
-        } else {
-            step_scope
-                .phase_scope_mut()
-                .record_generated_move(generation_elapsed);
-        }
-        if step_scope.progress_polling_required()
-            && state.generated_moves.is_multiple_of(PROGRESS_POLL_INTERVAL)
-        {
-            step_scope.phase_scope_mut().report_progress_if_due();
-        }
-
         if should_interrupt_before_evaluation(step_scope)
             || step_scope
                 .phase_scope_mut()
                 .solver_scope_mut()
                 .should_terminate()
         {
-            if let Some(token) = trace_token {
+            if let Some(token) = slot.trace_token {
                 step_scope
                     .phase_scope_mut()
                     .record_candidate_trace_disposition(
@@ -122,154 +93,31 @@ where
                         CandidateTraceDisposition::InterruptedBeforeEvaluation,
                     );
             }
+            if let Some(w) = work.ledger() {
+                w.consume(0, Trial::Unscored);
+            }
             state.interrupted = true;
             break;
         }
-        state.evaluated_moves += 1;
-
-        let evaluation_started = std::time::Instant::now();
-        let move_score = match evaluate_candidate(
-            &mov,
+        let started = std::time::Instant::now();
+        if let Some(id) = consume_candidate(
+            mov,
             step_scope,
+            &slot,
+            |mov, scope| {
+                evaluate_candidate(mov, scope, last_step_score, slot.selector_index, started)
+            },
+            || started.elapsed(),
             last_step_score,
-            selector_index,
-            evaluation_started,
+            acceptor,
+            forager,
+            requires_move_signatures,
+            &mut state,
+            work,
+            0,
         ) {
-            CandidateEvaluation::Scored(score) => {
-                if let Some(token) = trace_token {
-                    step_scope
-                        .phase_scope_mut()
-                        .record_candidate_trace_disposition(
-                            token,
-                            CandidateTraceDisposition::Evaluated,
-                        );
-                }
-                step_scope
-                    .phase_scope_mut()
-                    .record_move_kind_evaluated(move_label, score.compare(&last_step_score));
-                score
-            }
-            CandidateEvaluation::NotDoable => {
-                record_rejected_trace(
-                    step_scope,
-                    trace_token,
-                    CandidateTraceDisposition::NotDoable,
-                );
-                assert!(cursor.release_candidate(candidate_id));
-                continue;
-            }
-            CandidateEvaluation::RejectedByHardImprovement(_) => {
-                record_rejected_trace(
-                    step_scope,
-                    trace_token,
-                    CandidateTraceDisposition::RejectedByHardImprovement,
-                );
-                assert!(cursor.release_candidate(candidate_id));
-                continue;
-            }
-            CandidateEvaluation::RejectedByScoreImprovement(_) => {
-                record_rejected_trace(
-                    step_scope,
-                    trace_token,
-                    CandidateTraceDisposition::RejectedByScoreImprovement,
-                );
-                assert!(cursor.release_candidate(candidate_id));
-                continue;
-            }
-        };
-        // Moves that own a prebuilt signature lend it; dynamic builders produce
-        // one that lives for this decision alone.
-        let move_signature =
-            requires_move_signatures.then(|| mov.tabu_signature(step_scope.score_director()));
-
-        let accepted =
-            acceptor.is_accepted(&last_step_score, &move_score, move_signature.as_deref());
-
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        if accepted {
-            step_scope
-                .phase_scope_mut()
-                .record_move_kind_accepted(move_label);
-            state.accepted_labels.record(move_label);
-            if let Some(selector_index) = selector_index {
-                step_scope
-                    .phase_scope_mut()
-                    .record_selector_move_accepted(selector_index);
-            } else {
-                step_scope.phase_scope_mut().record_move_accepted();
-            }
-            state.accepted_moves += 1;
-        } else {
-            if let Some(token) = trace_token {
-                step_scope
-                    .phase_scope_mut()
-                    .record_candidate_trace_disposition(
-                        token,
-                        CandidateTraceDisposition::AcceptorRejected,
-                    );
-            }
-            if let Some(selector_index) = selector_index {
-                step_scope
-                    .phase_scope_mut()
-                    .record_selector_move_acceptor_rejected(selector_index);
-            } else {
-                step_scope.phase_scope_mut().record_move_acceptor_rejected();
-            }
-            step_scope
-                .phase_scope_mut()
-                .record_move_kind_acceptor_rejected(
-                    move_label,
-                    move_score.compare(&last_step_score),
-                );
-        }
-
-        trace!(
-            event = "step",
-            step = step_scope.step_index(),
-            move_index = candidate_id.index(),
-            score = %move_score,
-            accepted = accepted,
-        );
-
-        if accepted {
-            match forager.add_move_index(candidate_id, move_score) {
-                ForagerDecision::Keep => {
-                    if let Some(token) = trace_token {
-                        state.accepted_trace_tokens.push((candidate_id, token));
-                    }
-                }
-                ForagerDecision::Release => {
-                    if let Some(token) = trace_token {
-                        step_scope
-                            .phase_scope_mut()
-                            .record_candidate_trace_disposition(
-                                token,
-                                CandidateTraceDisposition::ForagerIgnored,
-                            );
-                    }
-                    assert!(cursor.release_candidate(candidate_id));
-                }
-                ForagerDecision::Replace(replaced_id) => {
-                    if let Some(token) =
-                        take_trace_token(&mut state.accepted_trace_tokens, replaced_id)
-                    {
-                        step_scope
-                            .phase_scope_mut()
-                            .record_candidate_trace_disposition(
-                                token,
-                                CandidateTraceDisposition::ForagerIgnored,
-                            );
-                    }
-                    if let Some(token) = trace_token {
-                        state.accepted_trace_tokens.push((candidate_id, token));
-                    }
-                    assert!(cursor.release_candidate(replaced_id));
-                }
-            }
-        } else {
-            assert!(cursor.release_candidate(candidate_id));
+            assert!(cursor.release_candidate(id));
         }
     }
-
     state
 }

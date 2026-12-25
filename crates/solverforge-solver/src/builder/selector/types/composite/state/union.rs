@@ -23,11 +23,11 @@ impl SelectorCompositionUnionCursor {
     pub(super) fn next(
         &mut self,
         children: &[CompositionNodeId],
-        mut pull: impl FnMut(CompositionNodeId) -> Option<CandidateId>,
+        mut pull: impl FnMut(usize, CompositionNodeId) -> Option<CandidateId>,
     ) -> Option<CandidateId> {
         let (index, id) = self
             .scheduler
-            .next_child(children.len(), |index| pull(children[index]))?;
+            .next_child(children.len(), |index| pull(index, children[index]))?;
         let global = CandidateId::new(self.discovered.len());
         self.discovered.push((index, children[index], id));
         Some(global)

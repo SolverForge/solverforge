@@ -3,16 +3,17 @@
 
 use std::time::{Duration, Instant};
 
+use crate::stats::choice::Trial;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 use tracing::trace;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
-use crate::phase::localsearch::evaluation::{
-    account_trial, record_evaluated_elapsed, CandidateEvaluation, TrialOutcome,
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, ResourceMoveCursor,
 };
+use crate::phase::localsearch::evaluation::{record_evaluated_elapsed, CandidateEvaluation};
 use crate::phase::localsearch::{Acceptor, ForagerDecision, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken, CandidateTraceSource};
@@ -32,13 +33,13 @@ pub(in crate::phase::localsearch) struct WindowSlot {
 
 /// Records one pulled candidate: trace pull, generation counters and
 /// telemetry, and the periodic progress poll.
-pub(super) fn record_generated_candidate<S, D, BestCb, M, C, Resources>(
-    cursor: &C,
+pub(super) fn record_generated_candidate<'a, S, D, BestCb, M, C, Resources>(
+    cursor: &'a C,
     candidate_id: CandidateId,
     generation_started: Instant,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     state: &mut CandidateLoopState,
-) -> WindowSlot
+) -> (WindowSlot, MoveCandidateRef<'a, S, M>)
 where
     S: PlanningSolution,
     D: Director<S>,
@@ -81,34 +82,42 @@ where
     {
         step_scope.phase_scope_mut().report_progress_if_due();
     }
-    WindowSlot {
-        id: candidate_id,
-        selector_index,
-        move_label,
-        trace_token,
-    }
+    (
+        WindowSlot {
+            id: candidate_id,
+            selector_index,
+            move_label,
+            trace_token,
+        },
+        mov,
+    )
 }
 
 /// Feeds one trial result through accounting, the acceptor and the forager,
-/// and releases the candidate when the step no longer needs it.
+/// and returns the ID to release after the candidate borrow ends.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
-    cursor: &mut C,
+pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
+    mov: MoveCandidateRef<'_, S, M>,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     slot: &WindowSlot,
-    outcome: TrialOutcome<S::Score>,
-    elapsed: Duration,
+    evaluate: impl FnOnce(
+        &MoveCandidateRef<'_, S, M>,
+        &mut StepScope<'_, '_, '_, S, D, BestCb>,
+    ) -> CandidateEvaluation<S::Score>,
+    elapsed: impl FnOnce() -> Duration,
     last_step_score: S::Score,
     acceptor: &mut A,
     forager: &mut Fo,
     requires_move_signatures: bool,
     state: &mut CandidateLoopState,
-) where
+    work: &mut impl crate::stats::choice::Observe,
+    index: usize,
+) -> Option<CandidateId>
+where
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
     M: Move<S>,
-    C: ResourceMoveCursor<S, M, Resources>,
     A: Acceptor<S>,
     Fo: LocalSearchForager<S, M>,
 {
@@ -118,17 +127,7 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
     let trace_token = slot.trace_token;
     state.evaluated_moves += 1;
 
-    let mov = cursor
-        .candidate(candidate_id)
-        .expect("discovered candidate id must remain borrowable");
-    let move_score = match account_trial(
-        &mov,
-        step_scope,
-        last_step_score,
-        selector_index,
-        elapsed,
-        outcome,
-    ) {
+    let move_score = match evaluate(&mov, step_scope) {
         CandidateEvaluation::Scored(score) => {
             if let Some(token) = trace_token {
                 step_scope
@@ -144,31 +143,37 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
             score
         }
         CandidateEvaluation::NotDoable => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::NotDoable);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::NotDoable,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
         CandidateEvaluation::RejectedByHardImprovement(_) => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Reject);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::RejectedByHardImprovement,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
         CandidateEvaluation::RejectedByScoreImprovement(_) => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Reject);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::RejectedByScoreImprovement,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
     };
     // Moves that own a prebuilt signature lend it; dynamic builders produce
@@ -178,7 +183,10 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
 
     let accepted = acceptor.is_accepted(&last_step_score, &move_score, move_signature.as_deref());
 
-    record_evaluated_elapsed(step_scope, selector_index, elapsed);
+    record_evaluated_elapsed(step_scope, selector_index, elapsed());
+    if let (false, Some(w)) = (accepted, work.ledger()) {
+        w.consume(index, Trial::Reject);
+    }
     if accepted {
         step_scope
             .phase_scope_mut()
@@ -224,11 +232,18 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
     if accepted {
         match forager.add_move_index(candidate_id, move_score) {
             ForagerDecision::Keep => {
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Retain(candidate_id.index()));
+                }
                 if let Some(token) = trace_token {
                     state.accepted_trace_tokens.push((candidate_id, token));
                 }
+                None
             }
             ForagerDecision::Release => {
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Accepted);
+                }
                 if let Some(token) = trace_token {
                     step_scope
                         .phase_scope_mut()
@@ -237,9 +252,12 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
                             CandidateTraceDisposition::ForagerIgnored,
                         );
                 }
-                assert!(cursor.release_candidate(candidate_id));
+                Some(candidate_id)
             }
             ForagerDecision::Replace(replaced_id) => {
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Retain(candidate_id.index()));
+                }
                 if let Some(token) = take_trace_token(&mut state.accepted_trace_tokens, replaced_id)
                 {
                     step_scope
@@ -252,11 +270,11 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
                 if let Some(token) = trace_token {
                     state.accepted_trace_tokens.push((candidate_id, token));
                 }
-                assert!(cursor.release_candidate(replaced_id));
+                Some(replaced_id)
             }
         }
     } else {
-        assert!(cursor.release_candidate(candidate_id));
+        Some(candidate_id)
     }
 }
 
@@ -324,7 +342,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
     }
 }
 
-pub(super) fn record_rejected_trace<S, D, BestCb>(
+fn record_rejected_trace<S, D, BestCb>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     trace_token: Option<CandidateTracePullToken>,
     disposition: CandidateTraceDisposition,

@@ -237,6 +237,16 @@ where
         if should_stop() {
             return None;
         }
+        self.pull_family(group, solution, should_stop, &mut ())
+    }
+
+    pub(crate) fn pull_family(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CompoundScalarMove<S>> {
         if self.options.max_moves == 0 || self.yielded >= self.options.max_moves {
             return None;
         }
@@ -252,8 +262,12 @@ where
                 exhausted_turns += 1;
                 continue;
             }
+            let family = self.family_slots[slot_index].family as usize;
             let Some(candidate) = self.next_slot_move(group, solution, slot_index, should_stop)
             else {
+                if let Some(w) = work.ledger() {
+                    w.family(family, false, false);
+                }
                 if should_stop() {
                     return None;
                 }
@@ -261,7 +275,11 @@ where
                 continue;
             };
             exhausted_turns = 0;
-            if !self.seen.insert(normalized_move_key(&candidate)) {
+            let unique = self.seen.insert(normalized_move_key(&candidate));
+            if let Some(w) = work.ledger() {
+                w.family(family, unique, !unique);
+            }
+            if !unique {
                 continue;
             }
             self.yielded += 1;

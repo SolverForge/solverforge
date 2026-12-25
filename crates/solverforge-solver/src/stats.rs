@@ -1,5 +1,6 @@
 pub(crate) mod candidate_trace;
 pub(crate) mod candidate_trace_qualified;
+pub(crate) mod choice;
 pub(crate) mod phase;
 pub(crate) mod solver;
 pub(crate) mod telemetry;

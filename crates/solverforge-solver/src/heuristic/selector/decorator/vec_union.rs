@@ -255,9 +255,25 @@ where
         director: &mut D,
         resources: &mut Resources,
     ) -> Option<CandidateId> {
+        self.pull_observed(director, resources, &mut ())
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
         let cursor_count = self.cursors.len();
         let (cursor_index, child_index) = self.scheduler.next_child(cursor_count, |index| {
-            self.cursors[index].next_candidate_with_resources(director, resources)
+            if let Some(w) = work.ledger() {
+                w.leaf = index;
+            }
+            let result = self.cursors[index].pull_observed(director, resources, work);
+            if let Some(w) = work.ledger() {
+                w.attempt(w.node, index, result.is_some(), false);
+            }
+            result
         })?;
         let global_id = CandidateId::new(self.discovered.len());
         self.discovered.push((cursor_index, child_index));

@@ -206,6 +206,20 @@ where
     /// retain only selector state.
     type Resources = Resources;
 
+    fn choice_layout(&self) -> Vec<Vec<usize>> {
+        use super::SelectorCompositionNode::*;
+        self.selector
+            .nodes
+            .iter()
+            .map(|node| match node {
+                Flat(flat) => flat.family_counts(),
+                Union { children, .. } => vec![0; children.len()],
+                Cartesian { .. } => vec![0],
+                Limited { .. } => Vec::new(),
+            })
+            .collect()
+    }
+
     type Cursor<'state>
         = SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources>
     where
@@ -248,6 +262,15 @@ where
     ) -> Option<CandidateId> {
         self.inner_mut()
             .next_candidate_with_resources(director, resources)
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.inner_mut().pull_observed(director, resources, work)
     }
 
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {

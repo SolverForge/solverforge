@@ -9,6 +9,7 @@ use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor}
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
+use crate::phase::localsearch::evaluation::account_trial;
 use crate::phase::localsearch::parallel::{
     evaluate_window, remaining_evaluation_budget, EvaluatorPool, MAX_PARALLEL_EVALUATION_WINDOW,
 };
@@ -57,6 +58,7 @@ pub(super) fn evaluate_candidate_windows<S, D, BestCb, M, C, Resources, A, Fo>(
     requires_move_signatures: bool,
     evaluators: &mut EvaluatorPool<S, D, M>,
     mut state: CandidateLoopState,
+    work: &mut impl crate::stats::choice::Observe,
 ) -> CandidateLoopState
 where
     S: PlanningSolution,
@@ -105,22 +107,31 @@ where
                 break;
             }
 
+            if let Some(w) = work.ledger() {
+                w.slot(window.len());
+            }
             let generation_started = std::time::Instant::now();
             let Some(candidate_id) =
-                cursor.next_candidate_with_resources(step_scope.score_director_mut(), resources)
+                cursor.pull_observed(step_scope.score_director_mut(), resources, work)
             else {
                 exhausted = true;
                 break;
             };
-            window.push(record_generated_candidate(
-                &*cursor,
-                candidate_id,
-                generation_started,
-                step_scope,
-                &mut state,
-            ));
+            window.push(
+                record_generated_candidate(
+                    &*cursor,
+                    candidate_id,
+                    generation_started,
+                    step_scope,
+                    &mut state,
+                )
+                .0,
+            );
         }
         if window.is_empty() {
+            if let Some(w) = work.ledger() {
+                w.close_window(exhausted);
+            }
             break;
         }
 
@@ -132,6 +143,9 @@ where
                 .solver_scope_mut()
                 .should_terminate()
         {
+            if let Some(w) = work.ledger() {
+                w.close_window(false);
+            }
             interrupt_window_at(cursor, step_scope, &window, 0, false);
             state.interrupted = true;
             break;
@@ -178,18 +192,37 @@ where
             let (outcome, elapsed) = results[index]
                 .take()
                 .expect("every window slot has a trial result");
-            consume_candidate(
-                cursor,
+            let mov = cursor
+                .candidate(window[index].id)
+                .expect("window candidate must remain borrowable");
+            if let Some(id) = consume_candidate(
+                mov,
                 step_scope,
                 &window[index],
-                outcome,
-                elapsed,
+                |mov, scope| {
+                    account_trial(
+                        mov,
+                        scope,
+                        last_step_score,
+                        window[index].selector_index,
+                        elapsed,
+                        outcome,
+                    )
+                },
+                || elapsed,
                 last_step_score,
                 acceptor,
                 forager,
                 requires_move_signatures,
                 &mut state,
-            );
+                work,
+                index,
+            ) {
+                assert!(cursor.release_candidate(id));
+            }
+        }
+        if let Some(w) = work.ledger() {
+            w.close_window(exhausted && !forager.is_quit_early() && !state.interrupted);
         }
         if state.interrupted || exhausted {
             break;

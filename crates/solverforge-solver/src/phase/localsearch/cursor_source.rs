@@ -50,6 +50,11 @@ where
     /// a mutable resource in any one of them.
     type Resources: CursorResources;
 
+    /// Dense compiled nodes, with family counts per child. Never probes candidates.
+    fn choice_layout(&self) -> Vec<Vec<usize>> {
+        Vec::new()
+    }
+
     /// The cursor has no mutable resource field. The shared phase loop lends
     /// `Resources` only for each candidate pull through
     /// [`ResourceMoveCursor::next_candidate_with_resources`].

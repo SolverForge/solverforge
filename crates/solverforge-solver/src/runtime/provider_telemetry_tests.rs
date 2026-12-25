@@ -224,16 +224,108 @@ step_count_limit = 20
             SearchContext::new(descriptor(), model, Some(7)).unwrap();
         let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
         let mut scope = SolverScope::new(ShiftDirector::new(vec![None; 3]));
+        enable_work_trace(&mut scope);
         scope.start_solving();
         runner.solve(&mut scope);
         let telemetry = scope.stats().snapshot();
         let steps: Vec<_> = telemetry.phases.iter().map(|p| p.step_count).collect();
         assert_eq!(steps, [3, 20, 20]);
+        let trace = telemetry.candidate_trace.unwrap();
+        assert_eq!(trace.choices.len(), 2);
+        for report in &trace.choices {
+            assert_eq!(report.commits, 20);
+            let group = report
+                .nodes
+                .iter()
+                .find(|row| row.len() > crate::phase::construction::grouped_scalar::FAMILY_COUNT)
+                .unwrap();
+            assert_eq!(
+                group[0].committed,
+                group[1..].iter().map(|c| c.committed).sum::<u64>()
+            );
+            assert!(group[0].committed > 0);
+            assert!(group[1..].iter().any(|c| c.failed > 0));
+        }
         assert!(scope.working_solution().workers.iter().all(Option::is_some));
         assert_eq!(
             hard_score(scope.working_solution()),
             HardSoftScore::of(0, 0)
         );
+    }
+}
+
+fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
+    use crate::stats::{
+        CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
+    };
+    scope.enable_candidate_trace(
+        CandidateTraceHeader::new(
+            "compiled-choices".to_string(),
+            CandidateTraceExecutionPolicy::known("test", std::iter::empty::<(String, String)>()),
+            CandidateTracePhasePlan::known(
+                "test",
+                std::iter::empty::<(String, String)>(),
+                Vec::new(),
+            ),
+            None,
+        ),
+        16,
+    );
+}
+
+#[test]
+fn same_label_different_children_and_accepted_loser_gets_no_commit() {
+    use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionSelectionOrder};
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        let union = |selectors| {
+            MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+                selection_order: UnionSelectionOrder::Sequential,
+                selectors,
+                ..Default::default()
+            })
+        };
+        let mut cfg = config();
+        cfg.move_thread_count = threads;
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        phase.move_selector = Some(union(vec![
+            branch("empty"),
+            union(vec![branch("left"), branch("right")]),
+        ]));
+        let mut runner = CompiledRuntimeRunner::compile(
+            &cfg,
+            with_repairs(vec![
+                ConflictRepair::new("empty", |_, _| Vec::new()),
+                ConflictRepair::new("left", |_, _| repairs_for(0)),
+                ConflictRepair::new("right", |_, _| repairs_for(1)),
+            ]),
+        )
+        .unwrap();
+        let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        let stats = scope.stats().snapshot();
+        assert_eq!(stats.moves_accepted, 2);
+        let trace = stats.candidate_trace.unwrap();
+        let report = &trace.choices[0];
+        let root = report.nodes.last().unwrap();
+        assert_eq!(
+            (root[0].attempts, root[0].failed, root[0].evaluated),
+            (1, 1, 0)
+        );
+        assert_eq!((root[1].evaluated, root[1].committed), (2, 1));
+        let nested = &report.nodes[3];
+        let winner = usize::from(scope.working_solution().workers[1] == Some(2));
+        assert_eq!((nested[0].accepted, nested[1].accepted), (1, 1));
+        assert_eq!(nested[winner].committed, 1);
+        assert_eq!(nested[1 - winner].committed, 0);
+        assert_eq!(report.commits, stats.moves_applied);
+        assert_eq!(report.commits, 1);
     }
 }
 
@@ -263,9 +355,18 @@ fn union_solve(
     phase.forager = Some(ForagerConfig::FirstAccepted {});
     let mut runner = CompiledRuntimeRunner::compile(&config, with_repairs(providers)).unwrap();
     let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
+    enable_work_trace(&mut scope);
     scope.start_solving();
     runner.solve(&mut scope);
     assert_eq!(scope.stats().step_count(), 1);
+    let stats = scope.stats().snapshot();
+    let trace = stats.candidate_trace.unwrap();
+    let report = &trace.choices[0];
+    let root = report.nodes.last().unwrap();
+    assert_eq!(report.commits, 1);
+    assert_eq!(root[0].committed, 1);
+    assert_eq!(root[1].attempts, 0);
+    assert_eq!(root[1].speculative, stats.moves_speculative);
     assert_eq!(
         hard_score(scope.working_solution()),
         HardSoftScore::of(0, 0)

@@ -53,7 +53,7 @@ pub struct SolverStats {
     current_phase: Option<RunningPhase>,
     scalar_assignment_required_remaining_by_group: BTreeMap<&'static str, u64>,
     problem_changes_applied: u64,
-    candidate_trace: Option<CandidateTraceTelemetry>,
+    candidate_trace: Option<Box<CandidateTraceTelemetry>>,
     // Boxed so a solve that never resolves a plan keeps the stats one word
     // wider, not one plan wider.
     resolved_phase_plan: Option<Box<CandidateTracePhasePlan>>,

@@ -52,6 +52,10 @@ where
 {
     fn new_stream_state(&self) -> FlatState;
 
+    fn family_counts(&self) -> Vec<usize> {
+        Vec::new()
+    }
+
     fn size<D: Director<S>>(&self, score_director: &D) -> usize;
 
     fn validate_cursor<D: Director<S>>(&self, score_director: &D);

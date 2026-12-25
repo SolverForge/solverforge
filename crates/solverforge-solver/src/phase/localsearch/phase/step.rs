@@ -36,6 +36,7 @@ pub(super) fn execute_step<S, M, Source, A, Fo, D, BestCb, E>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     last_step_score: &mut S::Score,
     evaluator: &mut E,
+    work: &mut impl crate::stats::choice::Observe,
 ) -> StepOutcome
 where
     S: PlanningSolution,
@@ -47,6 +48,9 @@ where
     BestCb: ProgressCallback<S>,
     E: StepEvaluator<S, D, M>,
 {
+    if let Some(w) = work.ledger() {
+        w.start_step();
+    }
     let mut step_scope = StepScope::new(phase_scope);
     evaluator.step_started(step_scope.phase_scope().solver_scope());
 
@@ -97,6 +101,7 @@ where
         forager,
         requires_move_signatures,
         CandidateLoopState::new(interrupted),
+        work,
     );
     resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
 
@@ -152,6 +157,9 @@ where
         step_scope.apply_committed_change(|score_director| {
             cursor.apply_owned_candidate(selected_index, score_director);
         });
+        if let Some(w) = work.ledger() {
+            w.commit(selected_index.index());
+        }
         evaluator.step_committed(
             step_scope
                 .phase_scope()

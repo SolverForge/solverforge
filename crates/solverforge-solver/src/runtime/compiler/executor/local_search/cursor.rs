@@ -105,6 +105,7 @@ where
         &mut self,
         solution: &S,
         resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let store = &mut self.store;
         match &mut self.inner {
@@ -117,10 +118,11 @@ where
                 Some(store.push(RuntimeNeighborhoodMove::List(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {
-                let mov = cursor
+                let cursor = cursor
                     .as_mut()
-                    .expect("grouped leaf cursor must remain live during the step")
-                    .next_owned_candidate(solution)?;
+                    .expect("grouped leaf cursor must remain live during the step");
+                let id = cursor.pull_group(solution, &mut || false, work)?;
+                let mov = cursor.take_candidate(id);
                 Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
@@ -147,7 +149,16 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
-        self.push_next(director.working_solution(), resources)
+        self.push_next(director.working_solution(), resources, &mut ())
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.push_next(director.working_solution(), resources, work)
     }
 
     fn candidate(
@@ -346,6 +357,15 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
+        self.pull_observed(director, resources, &mut ())
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
         if self.candidate_order.requires_complete_stream() {
             self.prepare_order(director, resources);
             let candidate = self
@@ -353,11 +373,13 @@ where
                 .as_ref()
                 .and_then(|candidates| candidates.get(self.ordered_offset))
                 .copied();
+            if let (Some(w), Some(id)) = (work.ledger(), candidate) {
+                w.attempt(w.node, self.inner.selector_index(id).unwrap(), true, false);
+            }
             self.ordered_offset += usize::from(candidate.is_some());
             candidate
         } else {
-            self.inner
-                .next_candidate_with_resources(director, resources)
+            self.inner.pull_observed(director, resources, work)
         }
     }
 

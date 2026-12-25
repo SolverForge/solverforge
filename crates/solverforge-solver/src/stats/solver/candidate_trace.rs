@@ -12,7 +12,17 @@ impl SolverStats {
             self.candidate_trace.is_none(),
             "candidate trace may be enabled only once per solve"
         );
-        self.candidate_trace = Some(candidate_trace);
+        self.candidate_trace = Some(Box::new(candidate_trace));
+    }
+
+    pub(crate) fn tracing_choices(&self) -> bool {
+        self.candidate_trace.is_some()
+    }
+
+    pub(crate) fn record_choices(&mut self, report: crate::stats::choice::WorkReport) {
+        if let Some(trace) = self.candidate_trace.as_mut() {
+            trace.choices.push(report);
+        }
     }
 
     pub(crate) fn prepare_candidate_trace_pull(&mut self) -> CandidateTraceRecordDecision {
@@ -24,7 +34,7 @@ impl SolverStats {
 
     pub(crate) fn begin_candidate_trace_phase(&mut self) -> Option<usize> {
         self.candidate_trace
-            .as_mut()
+            .as_deref_mut()
             .map(CandidateTraceTelemetry::begin_phase)
     }
 

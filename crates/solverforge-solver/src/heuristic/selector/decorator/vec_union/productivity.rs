@@ -1,0 +1,284 @@
+//! Per-occurrence direct credit. Only consumed turns survive the step.
+const ONE: u128 = 1 << 16;
+const LIMIT: u128 = 1 << 47;
+
+#[derive(Default)]
+struct Lane {
+    gain: u128,
+    work: u128,
+    reward: u128,
+    cost: u128,
+    raw: u128,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Turn {
+    debt: i128,
+    age: u64,
+    weight: u64,
+}
+
+struct Traversal {
+    turns: Vec<Turn>,
+    total: u64,
+}
+
+impl Traversal {
+    fn new(weights: &[u64]) -> Self {
+        Self {
+            turns: weights
+                .iter()
+                .map(|&weight| Turn {
+                    weight,
+                    ..Turn::default()
+                })
+                .collect(),
+            total: weights.iter().sum(),
+        }
+    }
+
+    fn rebase(&mut self, weights: Option<&[u64]>, offset: usize) {
+        let old = self.total;
+        self.total = weights.map_or_else(
+            || self.turns.iter().map(|t| t.weight).sum(),
+            |w| w.iter().sum(),
+        );
+        for (i, t) in self.turns.iter_mut().enumerate() {
+            let returning = t.weight == 0;
+            if let Some(w) = weights {
+                t.weight = w[i];
+            }
+            t.debt = if returning || t.weight == 0 || old == 0 {
+                0
+            } else {
+                let size = t.debt.unsigned_abs();
+                let divisor = u128::from(old);
+                let scale = u128::from(self.total);
+                let projected = (size / divisor) * scale + (size % divisor) * scale / divisor;
+                t.debt.signum() * i128::try_from(projected).unwrap()
+            };
+        }
+        self.center(offset);
+    }
+
+    fn center(&mut self, offset: usize) {
+        let cap = i128::from(self.total);
+        let mut sum = 0;
+        for t in &mut self.turns {
+            t.debt = t.debt.clamp(-cap, cap);
+            sum += t.debt;
+        }
+        while sum != 0 {
+            let available = self
+                .turns
+                .iter()
+                .filter(|t| t.weight != 0 && t.debt * sum.signum() > -cap)
+                .count() as i128;
+            let share = (sum.abs() / available).max(1);
+            for i in 0..self.turns.len() {
+                let j = (offset + i) % self.turns.len();
+                let t = &mut self.turns[j];
+                if t.weight == 0 {
+                    continue;
+                }
+                let delta = sum.clamp(-share, share).clamp(t.debt - cap, t.debt + cap);
+                t.debt -= delta;
+                sum -= delta;
+                if sum == 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn next(&mut self, order: &[usize], overdue: u64) -> Option<usize> {
+        if self.total == 0 {
+            return None;
+        }
+        let mut best = None;
+        let mut key = (0, i128::MIN);
+        for &i in order {
+            let t = &mut self.turns[i];
+            if t.weight == 0 {
+                continue;
+            }
+            t.debt += i128::from(t.weight);
+            let score = if t.age >= overdue {
+                (t.age, 0)
+            } else {
+                (0, t.debt)
+            };
+            if score > key {
+                best = Some(i);
+                key = score;
+            }
+            t.age += 1;
+        }
+        let i = best?;
+        self.turns[i].age = 0;
+        self.turns[i].debt -= i128::from(self.total);
+        if key.0 != 0 {
+            self.center(order[0]);
+        }
+        Some(i)
+    }
+}
+
+pub(crate) struct Productivity {
+    base: Vec<u64>,
+    weights: Vec<u64>,
+    order: Vec<usize>,
+    lanes: Vec<Lane>,
+    enabled: u64,
+    attempts: u128,
+    committed: Traversal,
+    tentative: Traversal,
+    pub(crate) shifts: u64,
+    pub(crate) failures: u64,
+    damaged: bool,
+}
+
+impl Productivity {
+    pub(crate) fn new(base: &[u64], offset: usize, stride: usize) -> Self {
+        let enabled = base.iter().filter(|&&w| w != 0).count() as u64;
+        assert!((2..=65535).contains(&enabled));
+        Self {
+            base: base.to_vec(),
+            weights: base.to_vec(),
+            order: (0..base.len())
+                .map(|i| (offset + i * stride) % base.len())
+                .collect(),
+            lanes: base.iter().map(|_| Lane::default()).collect(),
+            enabled,
+            attempts: 0,
+            committed: Traversal::new(base),
+            tentative: Traversal::new(base),
+            shifts: 0,
+            failures: 0,
+            damaged: false,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn weights(&self) -> &[u64] {
+        &self.weights
+    }
+    pub(crate) fn reserve(&mut self) -> Option<usize> {
+        self.tentative.next(&self.order, 4 * self.enabled)
+    }
+    pub(crate) fn exhausted(&mut self, i: usize) {
+        self.tentative.turns[i].weight = 0;
+        self.tentative.rebase(None, self.order[0]);
+    }
+    pub(crate) fn consume(&mut self, i: usize, yielded: bool) {
+        let selected = self.committed.next(&self.order, 4 * self.enabled);
+        assert_eq!(selected, Some(i));
+        if !yielded {
+            self.committed.turns[i].weight = 0;
+            self.committed.rebase(None, self.order[0]);
+        }
+    }
+    pub(crate) fn restart(&mut self) {
+        if self
+            .committed
+            .turns
+            .iter()
+            .zip(&self.weights)
+            .any(|(t, &w)| t.weight != w)
+        {
+            self.committed.rebase(Some(&self.weights), self.order[0]);
+        }
+        self.tentative.turns.copy_from_slice(&self.committed.turns);
+        self.tentative.total = self.committed.total;
+    }
+    pub(crate) fn observe(&mut self, i: usize, attempts: u64, cost: u128) {
+        let lane = &mut self.lanes[i];
+        if let (Some(a), Some(w)) = (
+            self.attempts.checked_add(attempts.into()),
+            lane.cost.checked_add(cost),
+        ) {
+            self.attempts = a;
+            lane.cost = w;
+        } else {
+            self.damaged = true;
+        }
+    }
+    pub(crate) fn reward(&mut self, i: usize, gain: u128) {
+        let lane = &mut self.lanes[i];
+        if let Some(g) = lane.reward.checked_add(gain) {
+            lane.reward = g;
+        } else {
+            self.damaged = true;
+        }
+    }
+    pub(crate) fn finish(&mut self) -> bool {
+        if !self.damaged
+            && (self.attempts < 8 * u128::from(self.enabled)
+                || self
+                    .lanes
+                    .iter()
+                    .zip(&self.base)
+                    .any(|(l, &w)| w != 0 && l.cost == 0))
+        {
+            return false;
+        }
+        if self.damaged || self.update().is_none() {
+            self.lanes.fill_with(Lane::default);
+            self.weights.copy_from_slice(&self.base);
+            self.failures += 1;
+            self.damaged = false;
+        }
+        self.attempts = 0;
+        true
+    }
+    fn update(&mut self) -> Option<()> {
+        let mut gain = 0u128;
+        let mut work = 0u128;
+        for l in &mut self.lanes {
+            l.gain = (l.gain / 2).checked_add(l.reward.checked_mul(ONE)?)?;
+            l.work = (l.work / 2).checked_add(l.cost.checked_mul(ONE)?)?;
+            l.cost = 0;
+            l.reward = 0;
+            gain = gain.checked_add(l.gain)?;
+            work = work.checked_add(l.work)?;
+        }
+        while gain >= LIMIT || work >= LIMIT {
+            gain = 0;
+            work = 0;
+            for l in &mut self.lanes {
+                l.gain /= 2;
+                l.work /= 2;
+                gain += l.gain;
+                work += l.work;
+            }
+            self.shifts += 1;
+        }
+        if gain == 0 || work == 0 {
+            self.weights.copy_from_slice(&self.base);
+            return Some(());
+        }
+        let n = u128::from(self.enabled);
+        let mut common = 0;
+        for (l, &base) in self.lanes.iter_mut().zip(&self.base) {
+            // After normalization each product including the Q16 scale is < 2^126.
+            let num = (n * l.gain + gain) * work;
+            let den = (n * l.work + work) * gain;
+            let rate = ((num * ONE + den / 2) / den).clamp(ONE / 2, ONE * 2);
+            l.raw = u128::from(base) * rate;
+            let mut r = l.raw;
+            while r != 0 {
+                (common, r) = (r, common % r);
+            }
+        }
+        let mut scale = common;
+        loop {
+            let rounded = |v: u128| ((v + scale / 2) / scale).max(u128::from(v != 0));
+            if self.lanes.iter().map(|l| rounded(l.raw)).sum::<u128>() <= u128::from(u64::MAX) {
+                for (w, l) in self.weights.iter_mut().zip(&self.lanes) {
+                    *w = rounded(l.raw) as u64;
+                }
+                return Some(());
+            }
+            scale = scale.checked_mul(2)?;
+        }
+    }
+}

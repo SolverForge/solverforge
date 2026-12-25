@@ -111,6 +111,12 @@ neighborhood for diversification without taking an equal share of the step.
 `limited_neighborhood` remains the explicit cap for configured exhaustive
 selectors.
 
+#### Adaptive union scheduling
+
+Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase takes precedence. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
+
+This opt-in needs at least two enabled children with equal or fixed weights. Zero weights stay disabled. Candidate-count, ordered, and Cartesian-internal decisions stay static. An explicit adaptive request with no eligible union fails compilation. Search learns from committed improvements and the work of consumed candidates; it does not change score comparison or guarantee a better solution.
+
 ### [Omitted and explicit components](https://solverforge.org/docs/solverforge/solver/phases/#resolved-phase-plan)
 
 ### [Variable Neighborhood Descent](https://solverforge.org/docs/solverforge/solver/phases/#variable-neighborhood-descent)

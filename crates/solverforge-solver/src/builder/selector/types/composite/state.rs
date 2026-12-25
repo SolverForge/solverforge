@@ -185,6 +185,7 @@ where
                     *selection_order,
                     context,
                     resolve_union_weights(*weighting, weights, &sizes),
+                    *weighting != solverforge_config::UnionWeighting::CandidateCount,
                 );
                 // A disabled child is never scheduled, so it is never opened.
                 for (index, &child) in children.iter().enumerate() {

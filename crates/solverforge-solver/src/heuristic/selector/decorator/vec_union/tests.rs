@@ -7,6 +7,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use super::*;
+#[path = "tests/productivity.rs"]
+mod productivity;
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::move_selector::{CandidateStore, ResourceMoveCursor};
 use std::rc::Rc;

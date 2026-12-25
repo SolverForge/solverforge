@@ -107,17 +107,23 @@ impl UnionScheduler {
         mut pull: impl FnMut(usize, &mut W) -> Option<CandidateId>,
     ) -> Option<(usize, CandidateId)> {
         let pending = work.ledger().and_then(|w| w.resume[node].take());
-        let mut next = pending.or_else(|| self.reserve(count));
+        let mut next = pending.or_else(|| self.choose(count, node, work));
         while let Some(index) = next {
             let start = work.ledger().map(|w| w.meter);
             let result = pull(index, work);
             if let Some(w) = work.ledger() {
                 if w.deferred {
+                    w.carried[node].add_since(w.meter, start.unwrap());
                     w.resume[node] = Some(index);
                     return None;
                 }
                 w.attempt(node, index, result.is_some(), false);
                 w.charge(node, index, start.unwrap());
+                if result.is_none() {
+                    if let Some(policy) = &mut w.policies[node] {
+                        policy.exhausted(index);
+                    }
+                }
             }
             if let Some(id) = result {
                 return Some((index, id));
@@ -129,11 +135,35 @@ impl UnionScheduler {
                 self.live_cursor_count -= 1;
                 self.total_live_weight -= self.weights[index];
             }
-            next = self.reserve(count);
+            next = self.choose(count, node, work);
         }
         None
     }
 
+    pub(crate) fn activate(&self, node: usize, w: &mut crate::stats::choice::Ledger) {
+        if w.protect_effects
+            && self.selection_order == UnionSelectionOrder::StratifiedRandom
+            && w.policies[node].is_none()
+            && (2..=65535).contains(&self.live_cursor_count)
+        {
+            w.policies[node] = Some(super::productivity::Productivity::new(
+                &self.weights,
+                self.cursor_offset,
+                self.cursor_stride,
+            ));
+        }
+    }
+    fn choose(
+        &mut self,
+        count: usize,
+        node: usize,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<usize> {
+        if let Some(policy) = work.ledger().and_then(|w| w.policies[node].as_mut()) {
+            return policy.reserve();
+        }
+        self.reserve(count)
+    }
     fn reserve(&mut self, cursor_count: usize) -> Option<usize> {
         match self.selection_order {
             UnionSelectionOrder::Sequential => {

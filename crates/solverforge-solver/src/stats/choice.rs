@@ -24,6 +24,8 @@ pub(crate) struct WorkReport {
     pub(crate) nodes: Vec<Vec<Counts>>,
     pub(crate) commits: u64,
     #[cfg(test)]
+    pub(crate) updates: Vec<(usize, Vec<u64>)>,
+    #[cfg(test)]
     pub(crate) consumed: Vec<(usize, usize, u64, bool, Trial)>,
 }
 /// The unobserved specialization has neither storage nor runtime switches.
@@ -54,7 +56,7 @@ pub(crate) struct Cost {
 
 impl Cost {
     // Every subtotal is a subset of the phase's monotone operation counters.
-    fn add_since(&mut self, now: Self, start: Self) {
+    pub(crate) fn add_since(&mut self, now: Self, start: Self) {
         self.opens += now.opens - start.opens;
         self.pressure_keys += now.pressure_keys - start.pressure_keys;
         self.comparisons += now.comparisons - start.comparisons;
@@ -77,6 +79,8 @@ struct Pending {
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
+    pub(crate) policies:
+        Vec<Option<crate::heuristic::selector::decorator::vec_union::productivity::Productivity>>,
     pub(crate) report: WorkReport,
     pub(crate) meter: Cost,
     offsets: Vec<usize>,
@@ -90,6 +94,7 @@ pub struct Ledger {
     pub(crate) protect_effects: bool,
     pub(crate) deferred: bool,
     pub(crate) resume: Vec<Option<usize>>,
+    pub(crate) carried: Vec<Cost>,
     pub(crate) node: usize,
     pub(crate) leaf: usize,
 }
@@ -117,10 +122,12 @@ impl Ledger {
             width += size;
         }
         Self {
+            policies: (0..report.nodes.len()).map(|_| None).collect(),
             meter: Cost::default(),
             protect_effects: false,
             deferred: false,
             resume: vec![None; report.nodes.len()],
+            carried: vec![Cost::default(); report.nodes.len()],
             report,
             offsets,
             groups,
@@ -150,6 +157,9 @@ impl Ledger {
     pub(crate) fn charge(&mut self, node: usize, child: usize, start: Cost) {
         let entry = &mut self.pending[self.slot * self.width + self.offsets[node] + child];
         entry.cost.add_since(self.meter, start);
+        entry
+            .cost
+            .add_since(std::mem::take(&mut self.carried[node]), Cost::default());
     }
 
     pub(crate) fn trial(&mut self, index: usize, endpoints: u128, scored: bool) {
@@ -193,6 +203,24 @@ impl Ledger {
             self.report
                 .consumed
                 .push((node, child, pending.attempts, pending.yielded, trial));
+            if let Some(policy) = &mut self.policies[node] {
+                let c = pending.cost;
+                let cost = [
+                    c.opens,
+                    c.pressure_keys,
+                    c.comparisons,
+                    c.index_rows,
+                    c.probes,
+                    c.endpoints,
+                    c.scores,
+                    c.undos,
+                ]
+                .into_iter()
+                .try_fold(u128::from(pending.attempts), u128::checked_add)
+                .unwrap_or(u128::MAX);
+                policy.consume(child, pending.yielded);
+                policy.observe(child, pending.attempts, cost);
+            }
             counts.work.add_since(pending.cost, Cost::default());
             counts.attempts = counts.attempts.checked_add(pending.attempts).unwrap();
             counts.failed += pending.attempts - u64::from(pending.yielded) - pending.duplicate;
@@ -239,7 +267,11 @@ impl Ledger {
     }
 
     pub(crate) fn start_step(&mut self) {
+        for policy in self.policies.iter_mut().flatten() {
+            policy.restart();
+        }
         self.resume.fill(None);
+        self.carried.fill(Cost::default());
         self.winner.clear();
         self.selected = None;
     }
@@ -249,7 +281,11 @@ impl Ledger {
         for (node, child) in self.winner.drain(..) {
             let counts = &mut self.report.nodes[node][child];
             counts.committed += 1;
+            let previous = counts.direct_gain;
             visit(node, child, counts);
+            if let Some(policy) = &mut self.policies[node] {
+                policy.reward(child, counts.direct_gain - previous);
+            }
         }
         self.report.commits = self.report.commits.checked_add(1).unwrap();
     }

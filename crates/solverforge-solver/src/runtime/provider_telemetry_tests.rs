@@ -281,6 +281,8 @@ fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
 
 #[path = "provider_telemetry_tests/feedback.rs"]
 mod feedback;
+#[path = "provider_telemetry_tests/productivity.rs"]
+mod productivity;
 
 fn branch(name: &str) -> MoveSelectorConfig {
     MoveSelectorConfig::ConflictRepairMoveSelector(ConflictRepairMoveSelectorConfig {

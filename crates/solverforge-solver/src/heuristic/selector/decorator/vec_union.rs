@@ -62,6 +62,7 @@ pub(crate) fn resolve_union_weights(
     }
 }
 
+pub(crate) mod productivity;
 mod scheduler;
 pub(crate) use scheduler::UnionScheduler;
 

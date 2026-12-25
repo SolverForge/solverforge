@@ -6,6 +6,7 @@ use solverforge_config::UnionSelectionOrder;
 
 pub(super) struct SelectorCompositionUnionCursor {
     scheduler: UnionScheduler,
+    eligible: bool,
     discovered: Vec<(usize, CompositionNodeId, CandidateId)>,
 }
 impl SelectorCompositionUnionCursor {
@@ -14,8 +15,10 @@ impl SelectorCompositionUnionCursor {
         order: UnionSelectionOrder,
         context: MoveStreamContext,
         weights: Vec<u64>,
+        eligible: bool,
     ) -> Self {
         Self {
+            eligible,
             scheduler: UnionScheduler::new(children.len(), order, context, weights),
             discovered: Vec::new(),
         }
@@ -27,6 +30,11 @@ impl SelectorCompositionUnionCursor {
         work: &mut W,
         mut pull: impl FnMut(CompositionNodeId, &mut W) -> Option<CandidateId>,
     ) -> Option<CandidateId> {
+        if self.eligible {
+            if let Some(w) = work.ledger() {
+                self.scheduler.activate(node, w);
+            }
+        }
         let (index, id) =
             self.scheduler
                 .next_observed(children.len(), node, work, |index, work| {

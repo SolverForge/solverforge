@@ -83,6 +83,18 @@ where
             .collect::<Result<Vec<_>, _>>()?
     };
     validate_partition_children(config, source.input())?;
+    use solverforge_config::SearchPolicy::Adaptive;
+    if config.search_policy == Some(Adaptive) || config.phases.iter().any(|phase| {
+        matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive))
+    }) {
+        let eligible_default = default_bindings.local_search_plan.as_ref()
+            .is_some_and(|p| (2..=65535).contains(&p.selectors.len()))
+            && (!config.phases.is_empty() || matches!(
+                default_bindings.local_search_policy.eligibility::<S>(config),
+                super::DefaultLocalSearchEligibility::Eligible
+            ));
+        validate_policy(config, eligible_default)?;
+    }
 
     Ok(CompiledRuntimeGraph {
         source,
@@ -245,5 +257,55 @@ fn extension_error(path: &str, kind: RuntimeCompileErrorKind) -> RuntimeCompileE
     RuntimeCompileError {
         path: path.to_string(),
         kind,
+    }
+}
+fn validate_policy(config: &SolverConfig, default: bool) -> Result<(), RuntimeCompileError> {
+    use super::local_search::local_search_shape;
+    use solverforge_config::{LocalSearchType, SearchPolicy::Adaptive};
+    let mut found = config.phases.is_empty() && default;
+    for (i, phase) in config.phases.iter().enumerate() {
+        let PhaseConfig::LocalSearch(ls) = phase else {
+            // Partition children were validated recursively with inherited policy.
+            found |= matches!(phase, PhaseConfig::PartitionedSearch(_));
+            continue;
+        };
+        if ls.search_policy.or(config.search_policy) != Some(Adaptive) {
+            continue;
+        }
+        let eligible = ls.local_search_type == LocalSearchType::AcceptorForager
+            && ls.move_selector.as_ref().map_or(default, eligible_union);
+        if ls.search_policy == Some(Adaptive) && !eligible {
+            return Err(local_search_shape(
+                &format!("phases[{i}].search_policy"),
+                "adaptive needs a stratified_random union outside Cartesian products with 2 to 65535 positive fixed or equal weights; use static for other orders",
+            ));
+        }
+        found |= eligible;
+    }
+    if !found {
+        return Err(local_search_shape(
+            "search_policy",
+            "adaptive has no eligible local-search union; use static or configure a stratified_random union with 2 to 65535 positive fixed or equal weights",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn eligible_union(selector: &solverforge_config::MoveSelectorConfig) -> bool {
+    use solverforge_config::{MoveSelectorConfig, UnionSelectionOrder, UnionWeighting};
+    match selector {
+        MoveSelectorConfig::LimitedNeighborhood(limit) => eligible_union(&limit.selector),
+        MoveSelectorConfig::UnionMoveSelector(u) => {
+            let enabled = |i: usize| u.weighting != UnionWeighting::Fixed || u.weights[i] != 0;
+            let count = (0..u.selectors.len()).filter(|&i| enabled(i)).count();
+            (u.selection_order == UnionSelectionOrder::StratifiedRandom
+                && u.weighting != UnionWeighting::CandidateCount
+                && (2..=65535).contains(&count))
+                || u.selectors
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| enabled(i) && eligible_union(s))
+        }
+        _ => false,
     }
 }

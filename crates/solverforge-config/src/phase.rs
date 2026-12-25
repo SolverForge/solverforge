@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 use crate::acceptor::AcceptorConfig;
 use crate::forager::{ForagerConfig, ScoreTieBreak};
 use crate::move_selector::{MoveSelectorConfig, VariableTargetConfig};
+
+/// How compatible local-search unions distribute candidate opportunities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchPolicy {
+    /// Keep declared weights throughout the phase.
+    Static,
+    /// Learn shares from committed progress and consumed work.
+    Adaptive,
+}
 use crate::solver_config::MoveThreadCount;
 use crate::termination::TerminationConfig;
 
@@ -187,6 +197,9 @@ pub enum LocalSearchType {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct LocalSearchConfig {
+    /// Local-search scheduling policy. A phase overrides the solver; omission preserves static traversal unless inherited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_policy: Option<crate::SearchPolicy>,
     /// Local search type.
     #[serde(default)]
     pub local_search_type: LocalSearchType,

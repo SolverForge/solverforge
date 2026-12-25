@@ -390,7 +390,7 @@ fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
             break;
         }
 
-        match execute_step(
+        let outcome = execute_step(
             move_source,
             resources,
             acceptor,
@@ -399,7 +399,9 @@ fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
             &mut last_step_score,
             evaluator,
             work,
-        ) {
+        );
+        work.finish_step();
+        match outcome {
             StepOutcome::Continue | StepOutcome::Restart => continue,
             StepOutcome::Terminate => break,
         }

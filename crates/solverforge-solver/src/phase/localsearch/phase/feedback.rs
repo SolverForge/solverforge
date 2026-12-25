@@ -3,6 +3,7 @@ use crate::stats::choice::{Counts, Ledger, Observe};
 use solverforge_core::score::{Score, ScoreLevel};
 
 pub(super) trait Feedback<Sc: Score>: Observe {
+    fn finish_step(&mut self) {}
     fn committed(&mut self, id: usize, previous: Sc, incumbent: Sc, selected: Sc, best: Option<Sc>);
 }
 
@@ -95,6 +96,18 @@ impl Progress {
 }
 
 impl<Sc: Score> Feedback<Sc> for History<Sc> {
+    fn finish_step(&mut self) {
+        for (i, p) in self.ledger.policies.iter_mut().enumerate() {
+            if p.as_mut().is_some_and(|p| p.finish()) {
+                #[cfg(test)]
+                self.ledger
+                    .report
+                    .updates
+                    .push((i, p.as_ref().unwrap().weights().to_vec()));
+                self.maxima[i].fill(None);
+            }
+        }
+    }
     fn committed(
         &mut self,
         id: usize,

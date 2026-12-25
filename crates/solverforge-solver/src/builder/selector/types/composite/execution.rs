@@ -32,6 +32,7 @@ where
 {
     selector: SelectorComposition<S, Flat, FlatState>,
     stream_state: Option<SelectorCompositionStreamState<FlatState>>,
+    adaptive: bool,
     _resources: PhantomData<fn() -> Resources>,
 }
 
@@ -44,8 +45,14 @@ where
         Self {
             stream_state: Some(new_stream_state(&selector)),
             selector,
+            adaptive: false,
             _resources: PhantomData,
         }
+    }
+
+    pub(crate) fn with_policy(mut self, policy: Option<solverforge_config::SearchPolicy>) -> Self {
+        self.adaptive = policy == Some(solverforge_config::SearchPolicy::Adaptive);
+        self
     }
 
     /// Discards retained stream state derived from an earlier working
@@ -69,6 +76,7 @@ where
         Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
     {
         SelectorCompositionBorrowedSource {
+            adaptive: self.adaptive,
             selector: &self.selector,
             stream_state: &mut self.stream_state,
             _marker: PhantomData,
@@ -122,6 +130,7 @@ where
     Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
 {
     selector: &'a SelectorComposition<S, Flat, FlatState>,
+    adaptive: bool,
     stream_state: &'a mut Option<SelectorCompositionStreamState<FlatState>>,
     _marker: PhantomData<fn() -> (M, Resources)>,
 }
@@ -205,6 +214,10 @@ where
     /// shared phase loop at each candidate pull. The source and its cursor
     /// retain only selector state.
     type Resources = Resources;
+
+    fn adaptive_search(&self) -> bool {
+        self.adaptive
+    }
 
     fn choice_layout(&self) -> Vec<Vec<usize>> {
         use super::SelectorCompositionNode::*;

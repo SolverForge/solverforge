@@ -117,3 +117,80 @@ fn elimination_needs_two_unpinned_occupied_owners() {
         Some((0, 4, false))
     );
 }
+#[test]
+fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
+    use super::super::super::move_access::RuntimeListMoveAccess;
+    use crate::heuristic::r#move::list_kernel::{group_ruin_trial, group_ruin_undo_move, Control};
+
+    struct Cut {
+        left: u64,
+        stopped: bool,
+        scores: u64,
+    }
+    impl Control for Cut {
+        fn poll(&mut self) -> bool {
+            !self.stopped
+        }
+        fn edit(&mut self) -> bool {
+            self.stopped |= self.left == 0;
+            if self.stopped {
+                return false;
+            }
+            self.left -= 1;
+            true
+        }
+        fn score(&mut self) -> bool {
+            assert!(!self.stopped);
+            self.scores += 1;
+            true
+        }
+    }
+    for step in [0, 1, 17] {
+        let mut initial = initial_plan();
+        initial.elements.push(8);
+        initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7], vec![8]];
+        let mut d = director(initial.clone());
+        let selector = whole(grouped_slot(three_pairs));
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut state,
+            &d,
+            MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        let mut full = RepairBudget::new(&|| false, None);
+        let undo = m.trial(&mut d, &mut full);
+        let expected = d.working_solution().routes.clone();
+        assert_ne!(expected, initial.routes);
+        m.undo_move(&mut d, undo);
+        let RuntimeListRecipe::GroupRuin {
+            access: RuntimeListMoveAccess::Static(access),
+            plan,
+        } = m.into_recipe()
+        else {
+            panic!("expected a static group repair")
+        };
+        assert_eq!(plan.chain, step != 0);
+        assert_eq!(plan.eliminate, step == 0);
+        assert!(full.record.edits > full.record.scores);
+        for left in 0..=full.record.edits {
+            let mut cut = Cut {
+                left,
+                stopped: false,
+                scores: 0,
+            };
+            let undo = group_ruin_trial(access, &plan, &mut d, &mut cut);
+            assert_eq!(cut.left, 0);
+            if left < full.record.edits {
+                assert!(cut.stopped && undo.is_empty());
+                assert_eq!(d.working_solution().routes, initial.routes);
+            } else {
+                assert!(!cut.stopped);
+                assert_eq!(cut.scores, full.record.scores);
+                assert_eq!(d.working_solution().routes, expected);
+            }
+            group_ruin_undo_move(access, &plan, undo, &mut d);
+            assert_eq!(d.working_solution().routes, initial.routes);
+        }
+    }
+}

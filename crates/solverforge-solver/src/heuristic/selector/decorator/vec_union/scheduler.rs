@@ -1,5 +1,5 @@
 //! Canonical union child scheduling shared by ordinary and indexed cursors.
-use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext, StreamSeed};
 use solverforge_config::UnionSelectionOrder;
 
 /// The one canonical scheduler for a vector selector union.
@@ -15,7 +15,7 @@ pub(crate) struct UnionScheduler {
     live_cursor_count: usize,
     cursor_offset: usize,
     cursor_stride: usize,
-    context: MoveStreamContext,
+    seed: StreamSeed,
     random_draw: u64,
     weights: Vec<u64>,
     weighted_current: Vec<i128>,
@@ -75,7 +75,7 @@ impl UnionScheduler {
             live_cursor_count,
             cursor_offset,
             cursor_stride,
-            context,
+            seed: context.stream_seed(),
             random_draw: 0,
             weighted_current: vec![0; cursor_count],
             weights,
@@ -185,7 +185,7 @@ impl UnionScheduler {
             UnionSelectionOrder::Random => {
                 if self.live_cursor_count > 0 {
                     let draw = self
-                        .context
+                        .seed
                         .random_seed(0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw))
                         % self.total_live_weight;
                     self.random_draw = self.random_draw.wrapping_add(1);

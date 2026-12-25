@@ -313,7 +313,21 @@ impl MoveStreamContext {
     }
 
     fn mixed_seed(self, salt: u64) -> u64 {
-        splitmix64(self.step_seed ^ self.step_index.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt)
+        self.stream_seed().random_seed(salt)
+    }
+
+    pub(crate) fn stream_seed(self) -> StreamSeed {
+        StreamSeed(self.step_seed ^ self.step_index.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+}
+
+/// The part of the step context needed for subsequent salted draws.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamSeed(u64);
+
+impl StreamSeed {
+    pub(crate) fn random_seed(self, salt: u64) -> u64 {
+        splitmix64(self.0 ^ salt)
     }
 }
 

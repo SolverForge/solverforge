@@ -215,7 +215,7 @@ where
     >,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-    context: MoveStreamContext,
+    candidate_seed: u64,
     ordered_candidates: Option<Vec<CandidateId>>,
     ordered_offset: usize,
 }
@@ -242,7 +242,7 @@ where
             inner,
             candidate_order,
             candidate_metric,
-            context,
+            candidate_seed: context.random_seed(0xA17E_93C4_D58B_6201),
             ordered_candidates: None,
             ordered_offset: 0,
         }
@@ -320,8 +320,7 @@ where
                 candidates.sort_by(|(_, left), (_, right)| left.total_cmp(right));
             }
             SelectionOrder::Probabilistic => {
-                let mut rng =
-                    StdRng::seed_from_u64(self.context.random_seed(0xA17E_93C4_D58B_6201));
+                let mut rng = StdRng::seed_from_u64(self.candidate_seed);
                 let mut weighted = Vec::with_capacity(candidates.len());
                 for (candidate_id, weight) in candidates {
                     assert!(

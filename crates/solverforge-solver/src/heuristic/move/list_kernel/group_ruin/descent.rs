@@ -73,6 +73,7 @@ fn exchange(rows: &mut RuinUndo, i: usize, j: usize) {
 
 pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     access: &A,
+    destinations: &[usize],
     plan: &GroupRuinPlan,
     d: &mut D,
     control: &mut impl Control,
@@ -93,6 +94,16 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             .map(|&(e, _, _)| access.list_len(d.working_solution(), e))
             .collect();
         let len = lengths[i];
+        // Reuse the legal, occupied owner set collected before regret repair.
+        // Freeze the target lengths for this boundary before any probe.
+        let targets: SmallVec<[(usize, usize); 8]> = destinations
+            .iter()
+            .copied()
+            .filter(|&e| e != owner)
+            .take(if plan.widen { remaining } else { 0 })
+            .take_while(|_| control.poll())
+            .map(|e| (e, access.list_len(d.working_solution(), e)))
+            .collect();
         let mut attempt = |mut next: RuinUndo| -> Option<bool> {
             if remaining == 0 || !control.poll() {
                 return None;
@@ -141,6 +152,32 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 .collect::<SmallVec<[usize; 8]>>()
         };
         let left = block(i);
+        // Move only repaired runs. The untouched subsequences on both
+        // owners stay ordered, so the resulting insertion recipe is exact.
+        for (target, length) in targets {
+            for width in (1..=left.len()).rev() {
+                for position in 0..=length {
+                    let mut next = RuinUndo::from_slice(&rows);
+                    for (e, p, _) in &mut next {
+                        if *e == owner && *p >= from + width {
+                            *p -= width;
+                        }
+                        if *e == target && *p >= position {
+                            *p += width;
+                        }
+                    }
+                    for (offset, &idx) in left[..width].iter().enumerate() {
+                        next[idx].0 = target;
+                        next[idx].1 = position + offset;
+                    }
+                    match attempt(next) {
+                        None => return,
+                        Some(true) => continue 'boundary,
+                        _ => {}
+                    }
+                }
+            }
+        }
         for width in 4..=left.len() {
             let mut next = RuinUndo::from_slice(&rows);
             for k in 0..width / 2 {

@@ -21,7 +21,7 @@ pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     }
 
     /// Optional whole-owner draw in an adaptive default neighborhood.
-    fn eliminate(&self, _entity: usize, _len: usize) -> Option<Self::Move> {
+    fn eliminate(&self, _entity: usize, _len: usize, _widen: bool) -> Option<Self::Move> {
         None
     }
 

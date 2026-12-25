@@ -31,6 +31,7 @@ pub(crate) struct GroupRuinPlan {
     pub(crate) unit_ends: SmallVec<[u16; 8]>,
     pub(crate) bounds: JointBounds,
     pub(crate) eliminate: bool,
+    pub(crate) widen: bool,
     pub(crate) chain: bool,
     pub(crate) skip_empty_destinations: bool,
 }
@@ -232,6 +233,7 @@ where
     if plan.eliminate {
         descent::improve(
             access,
+            &destinations,
             plan,
             score_director,
             control,

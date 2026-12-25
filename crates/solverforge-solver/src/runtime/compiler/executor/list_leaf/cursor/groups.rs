@@ -106,7 +106,8 @@ pub(in super::super) fn elimination_source<S, V, DM, IDM>(
     pinned: impl Fn(usize) -> bool,
     step: u64,
     limit: usize,
-) -> Option<(usize, usize)>
+    bias: crate::heuristic::selector::move_selector::SearchBias,
+) -> Option<(usize, usize, bool)>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -117,7 +118,15 @@ where
     if count < 2 || !step.is_multiple_of(2) || slot.precedence_policy().has_successors() {
         return None;
     }
-    let start = ((step / 2) % count as u64) as usize;
+    use crate::heuristic::selector::move_selector::SearchBias;
+    let start = match bias {
+        SearchBias::Focus(descriptor, row)
+            if descriptor == slot.descriptor_index() && row < count =>
+        {
+            row
+        }
+        _ => ((step / 2) % count as u64) as usize,
+    };
     let occupied = |e| ListAccess::list_len(slot, solution, e) > 0 && !pinned(e);
     (0..count).filter(|&e| occupied(e)).nth(1)?;
     let explicit = slot.ownership_policy().is_explicit();
@@ -134,7 +143,11 @@ where
         {
             return None;
         }
-        Some((owner, len))
+        Some((
+            owner,
+            len,
+            matches!(bias, SearchBias::Broaden | SearchBias::Escape),
+        ))
     })
 }
 /// Sample a pending transfer and a displacement without guessing capacity

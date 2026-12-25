@@ -313,24 +313,6 @@ fn fixed_owner_prevents_elimination() {
         }
     }
 }
-use super::super::cursor::groups::elimination_source;
-#[test]
-fn elimination_needs_two_unpinned_occupied_owners() {
-    let slot = Slot::from_static(native_slot(), 0);
-    let mut plan = initial_plan();
-    plan.routes.push(vec![]);
-    for pinned in [0, 1] {
-        assert_eq!(
-            elimination_source(&slot, &plan, |e| e == pinned, 0, 5),
-            None
-        );
-    }
-    assert_eq!(elimination_source(&slot, &plan, |_| false, 0, 3), None);
-    assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 2, 5),
-        Some((1, 4))
-    );
-}
 fn three_pairs(plan: &ListPlan, element: usize, members: &mut Vec<usize>) {
     if element < 6 {
         pairs(plan, element, members);

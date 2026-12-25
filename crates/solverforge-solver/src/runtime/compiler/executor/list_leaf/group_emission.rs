@@ -143,6 +143,7 @@ where
             removed,
             unit_ends,
             eliminate: false,
+            widen: false,
             chain: false,
             bounds: self.bounds,
             skip_empty_destinations: self.inner.skip_empty_destinations(),
@@ -194,7 +195,7 @@ where
         Some(self.group_ruin(plan))
     }
 
-    fn eliminate(&self, entity: usize, len: usize) -> Option<Self::Move> {
+    fn eliminate(&self, entity: usize, len: usize, widen: bool) -> Option<Self::Move> {
         for &group in &self.group_at[entity] {
             if group == u32::MAX {
                 continue;
@@ -210,6 +211,7 @@ where
         }
         let mut plan = self.group_ruin_plan(std::iter::once((entity, (0..len).collect())));
         plan.eliminate = true;
+        plan.widen = widen;
         Some(self.group_ruin(plan))
     }
 

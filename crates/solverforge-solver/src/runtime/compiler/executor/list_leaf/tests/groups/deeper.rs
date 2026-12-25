@@ -91,3 +91,29 @@ fn fourth_link_closes_on_the_only_unused_owner() {
     m.undo_move(&mut d, undo);
     assert_eq!(d.working_solution().routes, initial.routes);
 }
+use super::super::super::cursor::groups::elimination_source;
+use crate::heuristic::selector::move_selector::SearchBias::{Focus, Ordinary};
+#[test]
+fn elimination_needs_two_unpinned_occupied_owners() {
+    let slot = Slot::from_static(native_slot(), 0);
+    let mut plan = initial_plan();
+    plan.routes.push(vec![]);
+    for pinned in [0, 1] {
+        assert_eq!(
+            elimination_source(&slot, &plan, |e| e == pinned, 0, 5, Ordinary),
+            None
+        );
+    }
+    assert_eq!(
+        elimination_source(&slot, &plan, |_| false, 0, 3, Ordinary),
+        None
+    );
+    assert_eq!(
+        elimination_source(&slot, &plan, |_| false, 2, 5, Ordinary),
+        Some((1, 4, false))
+    );
+    assert_eq!(
+        elimination_source(&slot, &plan, |_| false, 2, 5, Focus(0, 0)),
+        Some((0, 4, false))
+    );
+}

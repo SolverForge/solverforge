@@ -92,7 +92,7 @@ where
     E: RuinEmitter<S>,
 {
     pub(crate) store: CandidateStore<S, E::Move>,
-    elimination: Option<(usize, usize)>,
+    elimination: Option<(usize, usize, bool)>,
     escape: bool,
     chain: Option<SmallVec<[(usize, usize); 4]>>,
     emitter: E,
@@ -140,7 +140,7 @@ where
         self
     }
 
-    pub(crate) fn with_elimination(mut self, source: Option<(usize, usize)>) -> Self {
+    pub(crate) fn with_elimination(mut self, source: Option<(usize, usize, bool)>) -> Self {
         self.elimination = source;
         self
     }
@@ -159,8 +159,8 @@ where
     }
 
     fn next_ruin_move(&mut self, solution: &S) -> Option<E::Move> {
-        if let Some((owner, len)) = self.elimination.take() {
-            if let Some(candidate) = self.emitter.eliminate(owner, len) {
+        if let Some((owner, len, widen)) = self.elimination.take() {
+            if let Some(candidate) = self.emitter.eliminate(owner, len, widen) {
                 return Some(candidate);
             }
         }

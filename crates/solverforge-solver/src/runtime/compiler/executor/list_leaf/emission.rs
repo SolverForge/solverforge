@@ -329,6 +329,7 @@ where
             unit_ends: (1..=sources.len() as u16).collect(),
             bounds: Default::default(),
             eliminate: false,
+            widen: false,
             chain: true,
             skip_empty_destinations: false,
         };
@@ -338,12 +339,13 @@ where
         }))
     }
 
-    fn eliminate(&self, entity: usize, len: usize) -> Option<Self::Move> {
+    fn eliminate(&self, entity: usize, len: usize, widen: bool) -> Option<Self::Move> {
         let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
             removed: (0..len).map(|pos| (entity, pos)).collect(),
             unit_ends: (1..=u16::try_from(len).ok()?).collect(),
             bounds: Default::default(),
             eliminate: true,
+            widen,
             chain: false,
             skip_empty_destinations: false,
         };

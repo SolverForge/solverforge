@@ -350,6 +350,7 @@ where
                     &is_pinned,
                     context.step_index(),
                     max_ruin_count,
+                    context.bias,
                 )
             } else {
                 None

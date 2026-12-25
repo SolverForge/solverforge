@@ -141,9 +141,18 @@ fn mid_solve_weight_change_rescores_under_the_new_multipliers() {
 
 #[test]
 fn weighted_job_switches_to_unit_weights_and_back() {
+    check_weight_switches(Phases::ConstructionAndSearch);
+}
+
+#[test]
+fn adaptive_job_switches_to_unit_weights_and_back() {
+    check_weight_switches(Phases::Adaptive);
+}
+
+fn check_weight_switches(phases: Phases) {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
 
-    let mut plan = seeded_plan(Phases::ConstructionAndSearch);
+    let mut plan = seeded_plan(phases);
     plan.weights = weights_of(MIXED);
     let (job_id, mut receiver) = MANAGER.solve(plan).expect("job starts");
     let mut next_event = || receiver.blocking_recv().expect("event stream stays open");

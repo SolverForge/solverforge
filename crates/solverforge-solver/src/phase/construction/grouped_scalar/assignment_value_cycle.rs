@@ -63,7 +63,6 @@ impl ValueWindowCycleCursor {
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
                     self.len += 1;
                     let edits = self.window_edits(
-                        index,
                         group,
                         solution,
                         state,
@@ -100,7 +99,6 @@ impl ValueWindowCycleCursor {
 
     fn window_edits<S>(
         &self,
-        index: &AssignedValueSequenceIndex,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &ScalarAssignmentState,
@@ -115,7 +113,6 @@ impl ValueWindowCycleCursor {
         let (first, second, third) = cycle;
         for sequence_key in sequence_window {
             self.push_cycle_edits(
-                index,
                 &mut touched,
                 &mut edits,
                 group,
@@ -128,7 +125,6 @@ impl ValueWindowCycleCursor {
                 },
             );
             self.push_cycle_edits(
-                index,
                 &mut touched,
                 &mut edits,
                 group,
@@ -141,7 +137,6 @@ impl ValueWindowCycleCursor {
                 },
             );
             self.push_cycle_edits(
-                index,
                 &mut touched,
                 &mut edits,
                 group,
@@ -160,7 +155,6 @@ impl ValueWindowCycleCursor {
     #[allow(clippy::too_many_arguments)]
     fn push_cycle_edits<S>(
         &self,
-        index: &AssignedValueSequenceIndex,
         touched: &mut FastSet<usize>,
         edits: &mut Vec<(usize, Option<usize>)>,
         group: &ScalarAssignmentBinding<S>,
@@ -170,10 +164,7 @@ impl ValueWindowCycleCursor {
     ) where
         S: PlanningSolution,
     {
-        let Some(entities) = index
-            .by_value_sequence
-            .get(&(step.from_value, step.sequence_key))
-        else {
+        let Some(entities) = state.sequence_rows(step.from_value, step.sequence_key) else {
             return;
         };
         for entity_index in entities {

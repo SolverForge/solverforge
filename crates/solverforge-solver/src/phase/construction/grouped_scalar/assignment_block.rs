@@ -7,7 +7,7 @@ use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
-use solverforge_core::fast_hash::{FastMap, FastSet};
+use solverforge_core::fast_hash::FastSet;
 
 pub(super) struct ValueWindowCursor {
     pairs: ValuePairCoordinates,
@@ -69,7 +69,6 @@ impl ValueLongWindowCursor {
                         &index.sequence_keys[self.start_pos..self.start_pos + len];
                     self.start_pos += 1;
                     let edits = value_window_edits(
-                        &index.by_value_sequence,
                         group,
                         solution,
                         state,
@@ -147,7 +146,6 @@ impl ValueWindowCursor {
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
                     self.len += 1;
                     let edits = value_window_edits(
-                        &index.by_value_sequence,
                         group,
                         solution,
                         state,
@@ -225,7 +223,6 @@ impl ValueBlockReassignmentCursor {
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
                     self.len += 1;
                     let edits = self.window_edits(
-                        index,
                         group,
                         solution,
                         state,
@@ -264,7 +261,6 @@ impl ValueBlockReassignmentCursor {
     #[allow(clippy::too_many_arguments)]
     fn window_edits<S>(
         &self,
-        index: &AssignedValueSequenceIndex,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &ScalarAssignmentState,
@@ -277,9 +273,7 @@ impl ValueBlockReassignmentCursor {
     {
         let mut edits = Vec::new();
         for sequence_key in sequence_window {
-            if let Some(source_entities) =
-                index.by_value_sequence.get(&(source_value, *sequence_key))
-            {
+            if let Some(source_entities) = state.sequence_rows(source_value, *sequence_key) {
                 for entity_index in source_entities {
                     if state.current_value(*entity_index) != Some(target_value)
                         && group.value_is_legal(solution, *entity_index, Some(target_value))
@@ -295,7 +289,6 @@ impl ValueBlockReassignmentCursor {
 
 #[allow(clippy::too_many_arguments)]
 fn value_window_edits<S>(
-    by_value_sequence: &FastMap<(usize, usize), Vec<usize>>,
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
@@ -309,7 +302,7 @@ where
     let mut edits = Vec::new();
     let mut touched = FastSet::default();
     for sequence_key in sequence_window {
-        if let Some(left_entities) = by_value_sequence.get(&(left_value, *sequence_key)) {
+        if let Some(left_entities) = state.sequence_rows(left_value, *sequence_key) {
             for entity_index in left_entities {
                 if touched.insert(*entity_index)
                     && state.current_value(*entity_index) != Some(right_value)
@@ -319,7 +312,7 @@ where
                 }
             }
         }
-        if let Some(right_entities) = by_value_sequence.get(&(right_value, *sequence_key)) {
+        if let Some(right_entities) = state.sequence_rows(right_value, *sequence_key) {
             for entity_index in right_entities {
                 if touched.insert(*entity_index)
                     && state.current_value(*entity_index) != Some(left_value)

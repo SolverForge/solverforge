@@ -258,7 +258,7 @@ where
                 let score_state = director.snapshot_score_state();
                 let undo = row.left.do_move(director);
                 if !active.right_open {
-                    arena.open_node(self.right, resources, director, self.context);
+                    arena.open_node(self.right, resources, director, self.context.preview());
                     active.right_open = true;
                 }
                 let inspected = loop {

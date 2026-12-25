@@ -59,6 +59,7 @@ impl<S> ScalarAssignmentMoveCursor<S>
 where
     S: PlanningSolution,
 {
+    #[cfg(test)]
     pub(crate) fn new(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
@@ -67,7 +68,7 @@ where
         Self::with_pooled_state(options, ScalarAssignmentState::new(group, solution))
     }
 
-    /// Use the retained base directly; only a cold open needs to read every row.
+    /// Use the retained base directly; membership has already been validated.
     pub(crate) fn with_pooled_state(
         options: ScalarAssignmentMoveOptions,
         state: ScalarAssignmentState,
@@ -179,12 +180,8 @@ where
         }
     }
 
-    /* Carries the cursor across a finished placement instead of rebuilding
-    it: `touched` (sorted, deduplicated) holds every row an edit of the
-    placement's candidates names, so it covers the committed move. Rows whose
-    value changed are refreshed in the assignment state, required rows that
-    gained a value leave the value degrees, and generation resumes after
-    `placed`. Returns whether any row changed. */
+    // Touched rows cover writes, not dependencies of solution-wide hooks.
+    // Reopen required discovery when a previously optional row becomes required.
     pub(super) fn resume_after_placement(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -214,10 +211,20 @@ where
             }
         }
         let any_changed = !changed.is_empty();
-        self.state
-            .refresh_rows(group, solution, changed.iter().copied(), true);
+        let new_obligation = if any_changed && group.has_membership_hooks() {
+            let rows = (0..self.state.row_count()).map(|i| (i, group.current_value(solution, i)));
+            self.state.refresh_rows(group, solution, rows, true)
+        } else {
+            self.state
+                .refresh_rows(group, solution, changed.iter().copied(), true)
+        };
         for slot in &mut self.family_slots {
-            slot.cursor.resume_after_placement(placed);
+            if new_obligation && slot.family == AssignmentMoveFamily::Required {
+                slot.cursor = AssignmentFamilyCursor::Empty;
+                slot.exhausted = false;
+            } else {
+                slot.cursor.resume_after_placement(placed);
+            }
         }
         self.index_cache = None;
         self.seen.clear();
@@ -353,22 +360,12 @@ where
     /// are pure reads of the committed solution/state (every candidate
     /// build rolls back), so the content is identical across opens within
     /// a step.
-    fn build_index_if_needed(
-        &mut self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        work: &mut impl crate::stats::choice::Observe,
-    ) {
+    fn build_index_if_needed(&mut self, work: &mut impl crate::stats::choice::Observe) {
         if self.index_cache.is_none() {
             if let Some(w) = work.ledger() {
-                w.meter.index_rows += self.state.row_count() as u128;
+                w.meter.index_rows += self.state.sequence_entries().len() as u128;
             }
-            self.index_cache = Some(assigned_value_sequence_index(
-                group,
-                solution,
-                &self.state,
-                self.options,
-            ));
+            self.index_cache = Some(assigned_value_sequence_index(&self.state, self.options));
         }
     }
 
@@ -418,7 +415,7 @@ where
                 PairWindowCursor::paired(group, solution, &self.state, options),
             ),
             AssignmentMoveFamily::ValueWindowSwap => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueWindow(
                     super::assignment_block::ValueWindowCursor::new(
                         options,
@@ -427,7 +424,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueLongWindowSwap => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueLongWindow(
                     super::assignment_block::ValueLongWindowCursor::new(
                         options,
@@ -436,7 +433,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueRunGapSwap => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueRunGapSwap(
                     super::assignment_value_run::ValueRunGapSwapCursor::new(
                         options,
@@ -445,7 +442,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueRunRelease => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueRunRelease(
                     super::assignment_value_release::ValueRunReleaseCursor::new(
                         options,
@@ -454,7 +451,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueWindowCycle => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueWindowCycle(
                     super::assignment_value_cycle::ValueWindowCycleCursor::new(
                         options,
@@ -463,7 +460,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueBlockReassignment => {
-                self.build_index_if_needed(group, solution, work);
+                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueBlockReassignment(
                     super::assignment_block::ValueBlockReassignmentCursor::new(
                         options,

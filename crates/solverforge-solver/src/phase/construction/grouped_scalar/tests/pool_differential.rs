@@ -34,6 +34,13 @@ impl PlanningSolution for PoolPlan {
 }
 
 fn pool_group() -> crate::builder::ScalarGroupBinding<PoolPlan> {
+    bind_pool(ScalarGroup::assignment(
+        "pool_group",
+        ScalarTarget::from_descriptor_index(0, "value"),
+    ))
+}
+
+fn bind_pool(declaration: ScalarGroup<PoolPlan>) -> crate::builder::ScalarGroupBinding<PoolPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -45,16 +52,10 @@ fn pool_group() -> crate::builder::ScalarGroupBinding<PoolPlan> {
         ValueSource::CountableRange { from: 0, to: 3 },
         true,
     );
-    let mut group = bind_scalar_groups(
-        vec![ScalarGroup::assignment(
-            "pool_group",
-            ScalarTarget::from_descriptor_index(0, "value"),
-        )],
-        &[slot],
-    )
-    .into_iter()
-    .next()
-    .expect("one binding");
+    let mut group = bind_scalar_groups(vec![declaration], &[slot])
+        .into_iter()
+        .next()
+        .expect("one binding");
     group
         .assignment_mut()
         .expect("assignment binding")
@@ -174,5 +175,48 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
                 "step {step}: pooled stream diverged from the rebuilt stream"
             );
         }
+    }
+}
+#[test]
+fn global_callback_sees_new_state_without_an_assignment_change() {
+    let group = bind_pool(
+        ScalarGroup::assignment(
+            "pool_group",
+            ScalarTarget::from_descriptor_index(0, "value"),
+        )
+        .with_required_entity(|p: &PoolPlan, row| p.score.is_some() && row == 2)
+        .with_capacity_key(|p: &PoolPlan, row, value| {
+            Some(row * 10 + value + 100 * usize::from(p.score.is_some()))
+        })
+        .with_sequence_key(|p: &PoolPlan, row, _| Some(row + usize::from(p.score.is_some()))),
+    );
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, None, false);
+    let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
+        unreachable!()
+    };
+    let mut director = ScoreDirector::simple(
+        PoolPlan {
+            values: vec![Some(0), Some(1), None],
+            score: None,
+        },
+        SolutionDescriptor::new("PoolPlan", TypeId::of::<PoolPlan>()),
+        |_, _| 1,
+    );
+    let mut pool = None;
+    for score in [None, Some(SoftScore::default()), None] {
+        director.working_solution_mut().score = score;
+        let solution = director.working_solution();
+        let mut cursor =
+            selector.open_cursor_with_retained_state(&mut pool, &director, Default::default());
+        let stream = pooled_stream(&mut cursor, solution);
+        pool = cursor.into_pooled_assignment();
+        let retained = pool.as_ref().unwrap();
+        let rebuilt = ScalarAssignmentState::new(binding, solution);
+        assert_eq!(retained.index_snapshot(), rebuilt.index_snapshot());
+        assert_eq!(retained.is_required(2), rebuilt.is_required(2));
+        let mut cold =
+            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+        assert_eq!(stream, pooled_stream(&mut cold, solution));
     }
 }

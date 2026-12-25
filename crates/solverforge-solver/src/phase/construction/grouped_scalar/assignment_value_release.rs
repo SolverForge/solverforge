@@ -51,7 +51,7 @@ impl ValueRunReleaseCursor {
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
                     self.len += 1;
-                    let edits = self.window_release_edits(index, state, value, sequence_window);
+                    let edits = self.window_release_edits(state, value, sequence_window);
                     if edits.len() < 2
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -82,14 +82,13 @@ impl ValueRunReleaseCursor {
 
     fn window_release_edits(
         &self,
-        index: &AssignedValueSequenceIndex,
         state: &ScalarAssignmentState,
         value: usize,
         sequence_window: &[usize],
     ) -> Vec<(usize, Option<usize>)> {
         let mut edits = Vec::new();
         for sequence_key in sequence_window {
-            let Some(entities) = index.by_value_sequence.get(&(value, *sequence_key)) else {
+            let Some(entities) = state.sequence_rows(value, *sequence_key) else {
                 return Vec::new();
             };
             for entity_index in entities {

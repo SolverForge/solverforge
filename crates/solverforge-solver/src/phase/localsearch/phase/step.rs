@@ -76,6 +76,12 @@ where
     let generation_started = Instant::now();
     let stream_context =
         MoveStreamContext::new(step_index, step_seed, forager.accepted_count_limit())
+            .at_generation(
+                step_scope
+                    .phase_scope()
+                    .solver_scope()
+                    .working_solution_generation(),
+            )
             .with_move_signatures(requires_move_signatures);
     let mut cursor =
         move_source.open_cursor(resources, step_scope.score_director(), stream_context);

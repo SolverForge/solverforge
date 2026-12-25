@@ -156,41 +156,21 @@ where
                     max_moves_per_step,
                     entity_offset,
                 );
-                // Solve-owned pool: the retained base is handed into the step
-                // cursor (owned there during enumeration) and re-returned to
-                // the slot when the step closes. Rows whose committed value
-                // moved since the last pull are re-derived in place by the
-                // maintenance kernel (departures before arrivals, keys read
-                // from the committed base). A missing pool builds once here.
-                self.assignment_cursor = Some(
-                    match self.pooled_assignment.take() {
-                        Some(mut pooled)
-                            if pooled.row_count() == assignment.entity_count(solution) =>
-                        {
-                            let changed = (0..pooled.row_count())
-                                .filter(|&entity| {
-                                    pooled.current_value(entity)
-                                        != assignment.current_value(solution, entity)
-                                })
-                                .collect::<Vec<_>>();
-                            if !changed.is_empty() {
-                                let rows = changed.into_iter().map(|entity| {
-                                    (entity, assignment.current_value(solution, entity))
-                                });
-                                pooled.refresh_rows(assignment, solution, rows, false);
-                            }
-                            crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(
-                                options, *pooled,
-                            )
+                // Callbacks can read facts and shadows outside the assigned row.
+                // Only an identical committed generation proves the keys unchanged.
+                let generation = context.committed_generation;
+                let mut state = match self.pooled_assignment.take() {
+                    Some(mut pooled) if pooled.row_count() == assignment.entity_count(solution) => {
+                        if generation.is_none() || pooled.committed_generation != generation {
+                            let rows = (0..pooled.row_count()).map(|i| (i, assignment.current_value(solution, i)));
+                            pooled.refresh_rows(assignment, solution, rows, false);
                         }
-                        // Structural change (entity count moved): the sparse
-                        // row keys may shift globally, so rebuild from the
-                        // committed solution.
-                        _ => crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::new(
-                            assignment, solution, options,
-                        ),
-                    },
-                );
+                        *pooled
+                    }
+                    _ => ScalarAssignmentState::new(assignment, solution),
+                };
+                state.committed_generation = generation;
+                self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
                 self.require_hard_improvement = require_hard_improvement;
             }
             crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {

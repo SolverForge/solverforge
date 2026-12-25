@@ -123,7 +123,7 @@ fn real_value_cursors_preserve_complete_candidate_order() {
         }
         order_candidates(&mut pairs, opts);
         order_candidates(&mut directed, opts);
-        let index = assigned_value_sequence_index(&binding, &plan, &state, opts);
+        let index = assigned_value_sequence_index(&state, opts);
         let mut window = ValueWindowCursor::new(opts, &index);
         let mut long = ValueLongWindowCursor::new(opts, &index);
         for (left, right) in pairs {
@@ -197,7 +197,7 @@ fn real_gap_swap_releases_an_island_after_filling_the_gap() {
         score: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &plan);
-    let index = assigned_value_sequence_index(&binding, &plan, &state, options(0));
+    let index = assigned_value_sequence_index(&state, options(0));
     let mut cursor = ValueRunGapSwapCursor::new(options(0), &index);
     for released_entity in [0, 2, 3] {
         let candidate = cursor

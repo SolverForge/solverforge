@@ -22,7 +22,7 @@ impl ScalarAssignmentState {
         solution: &S,
         rows: impl IntoIterator<Item = (usize, Option<usize>)>,
         keep_required: bool,
-    ) {
+    ) -> bool {
         let updates: SmallVec<[MembershipUpdate; 8]> = rows
             .into_iter()
             .map(|(entity, value)| MembershipUpdate {
@@ -31,6 +31,13 @@ impl ScalarAssignmentState {
                 required: group.is_required(solution, entity),
                 capacity_key: value.and_then(|value| group.capacity_key(solution, entity, value)),
                 sequence_key: value.and_then(|value| group.sequence_key(solution, entity, value)),
+            })
+            .filter(|update| {
+                let i = update.entity;
+                self.values[i] != update.value
+                    || self.capacity_keys[i] != update.capacity_key
+                    || self.sequence_keys[i] != update.sequence_key
+                    || self.required[i] != (update.required || (keep_required && self.required[i]))
             })
             .collect();
         // Retract every old row before inserting any final membership. Keys come
@@ -47,6 +54,9 @@ impl ScalarAssignmentState {
                 }
             }
         }
+        let new_obligation = updates
+            .iter()
+            .any(|u| u.value.is_none() && u.required && !self.required[u.entity]);
         for update in updates {
             let entity = update.entity;
             self.values[entity] = update.value;
@@ -63,6 +73,7 @@ impl ScalarAssignmentState {
                 }
             }
         }
+        new_obligation
     }
 }
 

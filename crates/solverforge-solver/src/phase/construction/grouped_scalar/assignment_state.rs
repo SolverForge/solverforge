@@ -23,6 +23,7 @@ no member list. */
 type Members = SmallVec<[usize; 2]>;
 
 pub(crate) struct ScalarAssignmentState {
+    pub(crate) committed_generation: Option<std::num::NonZeroU64>,
     values: Vec<Option<usize>>,
     capacity_keys: Vec<Option<usize>>,
     sequence_keys: Vec<Option<usize>>,
@@ -88,7 +89,7 @@ impl ScalarAssignmentState {
         }
     }
 
-    pub(super) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {
+    pub(crate) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {
         Self::build(group, solution, Vec::new(), false)
     }
 
@@ -116,6 +117,7 @@ impl ScalarAssignmentState {
             required.resize(entity_count, false);
         }
         let mut state = Self {
+            committed_generation: None,
             values: vec![None; entity_count],
             capacity_keys: vec![None; entity_count],
             sequence_keys: vec![None; entity_count],
@@ -169,6 +171,16 @@ impl ScalarAssignmentState {
         self.sequence_keys.get(entity).copied().flatten()
     }
 
+    pub(super) fn sequence_entries(&self) -> impl ExactSizeIterator<Item = &(usize, usize)> {
+        self.assigned_by_sequence.keys()
+    }
+
+    pub(super) fn sequence_rows(&self, value: usize, sequence: usize) -> Option<&[usize]> {
+        self.assigned_by_sequence
+            .get(&(value, sequence))
+            .map(Members::as_slice)
+    }
+
     pub(super) fn assigned_count(&self, value: usize) -> usize {
         self.assigned_by_value
             .get(&value)
@@ -216,10 +228,7 @@ impl ScalarAssignmentState {
     }
 
     pub(super) fn sequence_members(&self, value: usize, sequence: usize) -> &[usize] {
-        self.assigned_by_sequence
-            .get(&(value, sequence))
-            .map(Members::as_slice)
-            .unwrap_or(&[])
+        self.sequence_rows(value, sequence).unwrap_or_default()
     }
 
     #[cfg(test)]

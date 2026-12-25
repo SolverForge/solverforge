@@ -211,9 +211,16 @@ fn pooled_activation_does_not_build_a_discarded_assignment_state() {
         |_, _| 1,
     );
     let mut pool = None;
-    for expected in [8, 0] {
-        let mut cursor =
-            selector.open_cursor_with_retained_state(&mut pool, &director, Default::default());
+    let committed =
+        crate::heuristic::selector::move_selector::MoveStreamContext::default().at_generation(0);
+    for (context, expected) in [
+        (committed, 8),
+        (committed, 0),
+        (committed.at_generation(1), 8),
+        (committed.preview(), 8),
+        (committed, 8),
+    ] {
+        let mut cursor = selector.open_cursor_with_retained_state(&mut pool, &director, context);
         let id = cursor.next_candidate(director.working_solution()).unwrap();
         assert_eq!(union_edit_rows(&cursor.take_candidate(id)), [(0, Some(1))]);
         pool = cursor.into_pooled_assignment();

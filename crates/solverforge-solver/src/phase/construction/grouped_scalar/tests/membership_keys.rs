@@ -121,15 +121,13 @@ fn value_index_uses_recorded_membership_keys_without_reinvoking_callbacks() {
     SEQUENCE_READS.store(0, Ordering::Relaxed);
     CAPACITY_READS.store(0, Ordering::Relaxed);
     let index = assigned_value_sequence_index(
-        &group,
-        &plan,
         &state,
         ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
     );
     assert_eq!(index.values, vec![0, 2]);
     assert_eq!(index.sequence_keys, vec![0, 2]);
-    assert_eq!(index.by_value_sequence.get(&(2, 0)), Some(&vec![0]));
-    assert_eq!(index.by_value_sequence.get(&(0, 2)), Some(&vec![2]));
+    assert_eq!(state.sequence_members(2, 0), &[0]);
+    assert_eq!(state.sequence_members(0, 2), &[2]);
     assert_eq!(
         SEQUENCE_READS.load(Ordering::Relaxed),
         0,
@@ -218,4 +216,53 @@ fn overlay_retracts_recorded_capacity_membership_and_leaves_base_unchanged() {
     assert_eq!(state.index_snapshot(), before);
     assert_eq!(state.capacity_keys, vec![Some(2), None, Some(6)]);
     assert_eq!(state.sequence_keys, vec![Some(0), None, Some(2)]);
+}
+#[test]
+fn rollback_does_not_grow_touch_history() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let plan = Plan {
+        values: vec![Some(0), Some(1)],
+        key_epoch: 0,
+        sequence_reads: &READS,
+        capacity_reads: &READS,
+    };
+    let state = ScalarAssignmentState::new(&binding(), &plan);
+    let mut overlay = AssignmentPathOverlay::default();
+    let root = overlay.checkpoint();
+    overlay.set_value(&state, 0, Some(2));
+    for _ in 0..64 {
+        let inner = overlay.checkpoint();
+        for value in 0..64 {
+            overlay.set_value(&state, 0, Some(value % 3));
+            overlay.set_value(&state, 1, None);
+        }
+        assert_eq!(overlay.touch_count(), 3);
+        overlay.rollback(inner);
+        assert_eq!(overlay.current_value(&state, 0), Some(2));
+        assert_eq!(overlay.current_value(&state, 1), Some(1));
+    }
+    overlay.rollback(root);
+    assert_eq!(overlay.touch_count(), 0);
+    assert_eq!(overlay.current_value(&state, 0), Some(0));
+}
+#[test]
+fn placement_rekeys_untouched_rows_after_shadow_change() {
+    use super::super::assignment_stream::{ResumeScratch, ScalarAssignmentMoveCursor};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let mut plan = Plan {
+        values: vec![Some(0), Some(1), None, None],
+        key_epoch: 0,
+        sequence_reads: &READS,
+        capacity_reads: &READS,
+    };
+    let group = binding();
+    let options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    let mut cursor = ScalarAssignmentMoveCursor::required(&group, &plan, options, Vec::new());
+    plan.values[2] = Some(2);
+    plan.key_epoch = 1;
+    assert!(cursor.resume_after_placement(&group, &plan, &[2], 2, &mut ResumeScratch::default()));
+    let state = cursor.into_state();
+    let fresh = ScalarAssignmentState::new(&group, &plan);
+    assert_eq!(state.index_snapshot(), fresh.index_snapshot());
+    assert_eq!(state.required, fresh.required);
 }

@@ -30,6 +30,7 @@ where
 /// Per-step parameters a move stream is opened with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoveStreamContext {
+    pub(crate) committed_generation: Option<std::num::NonZeroU64>,
     step_index: u64,
     step_seed: u64,
     accepted_count_limit: Option<usize>,
@@ -45,12 +46,23 @@ impl MoveStreamContext {
         accepted_count_limit: Option<usize>,
     ) -> Self {
         Self {
+            committed_generation: None,
             step_index,
             step_seed,
             accepted_count_limit,
             selection_order: SelectionOrder::Original,
             requires_move_signatures: true,
         }
+    }
+
+    pub(crate) fn at_generation(mut self, generation: u64) -> Self {
+        self.committed_generation = std::num::NonZeroU64::new(generation.wrapping_add(1));
+        self
+    }
+
+    pub(crate) fn preview(mut self) -> Self {
+        self.committed_generation = None;
+        self
     }
 
     pub(crate) const fn with_move_signatures(mut self, required: bool) -> Self {

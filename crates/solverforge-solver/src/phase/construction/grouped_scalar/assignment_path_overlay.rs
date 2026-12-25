@@ -3,9 +3,15 @@ use solverforge_core::fast_hash::FastMap;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
 
+pub(super) struct PathMark {
+    start: usize,
+    parent: usize,
+}
+
 #[derive(Default)]
 pub(super) struct AssignmentPathOverlay {
     changed: FastMap<usize, Option<usize>>,
+    frame: usize,
     journal: Vec<(usize, Option<Option<usize>>)>,
     members: Vec<usize>,
 }
@@ -14,11 +20,19 @@ impl AssignmentPathOverlay {
     pub(super) fn clear(&mut self) {
         self.changed.clear();
         self.journal.clear();
+        self.frame = 0;
         self.members.clear();
     }
 
-    pub(super) fn checkpoint(&self) -> usize {
+    #[cfg(test)]
+    pub(super) fn touch_count(&self) -> usize {
         self.journal.len()
+    }
+
+    pub(super) fn checkpoint(&mut self) -> PathMark {
+        let start = self.journal.len();
+        let parent = std::mem::replace(&mut self.frame, start);
+        PathMark { start, parent }
     }
 
     pub(super) fn current_value(
@@ -42,11 +56,19 @@ impl AssignmentPathOverlay {
             return;
         }
         let previous = self.changed.insert(entity, value);
-        self.journal.push((entity, previous));
+        // First touch per frame, even when an ancestor edited the same row.
+        if previous.is_none()
+            || !self.journal[self.frame..]
+                .iter()
+                .any(|&(row, _)| row == entity)
+        {
+            self.journal.push((entity, previous));
+        }
     }
 
-    pub(super) fn rollback(&mut self, checkpoint: usize) {
-        while self.journal.len() > checkpoint {
+    pub(super) fn rollback(&mut self, checkpoint: PathMark) {
+        self.frame = checkpoint.parent;
+        while self.journal.len() > checkpoint.start {
             let (entity, previous) = self.journal.pop().expect("journal length was checked");
             match previous {
                 Some(value) => {

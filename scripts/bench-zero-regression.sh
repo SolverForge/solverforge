@@ -109,7 +109,7 @@ RESULTS=${RESULTS:-"/tmp/solverforge-zero-regression-$(date +%Y%m%d-%H%M%S)"}
 # score-director churn through uni, join, self-join, shared grouped, and balance
 # constraints; see crates/solverforge-solver/benches/selector_cursor_gate/
 # scoring_cases.rs and scoring_join_cases.rs.
-DEFAULT_CASES=(list_change list_swap nearby_change nearby_swap sublist_change sublist_swap union cartesian k_opt ruin scalar_change scalar_swap construction_full construction_first_fit assignment_required assignment_neighborhood route_rows group_ruin list_recreate list_scored)
+DEFAULT_CASES=(list_change list_swap nearby_change nearby_swap sublist_change sublist_swap union cartesian k_opt ruin scalar_change scalar_swap construction_full construction_first_fit assignment_required assignment_neighborhood route_rows group_ruin list_recreate list_scored list_precedence)
 if [[ -n ${BENCH_CASES:-} ]]; then
     read -r -a CASES <<<"$BENCH_CASES"
 else
@@ -171,7 +171,7 @@ measure_iterations_for_case() {
         printf '%s\n' "$ROUTE_ROWS_MEASURE_ITERATIONS"
     elif [[ $case_name == group_ruin ]]; then
         printf '%s\n' "$GROUP_RUIN_MEASURE_ITERATIONS"
-    elif [[ $case_name =~ ^(list_recreate|list_scored)$ ]]; then
+    elif [[ $case_name =~ ^(list_recreate|list_scored|list_precedence)$ ]]; then
         printf '%s\n' "$FLEET_MEASURE_ITERATIONS"
     elif [[ $case_name == assignment_neighborhood ]]; then
         printf '%s\n' "$ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS"

@@ -49,14 +49,84 @@ fn fleet_neighborhood(move_selector: MoveSelectorConfig) -> FleetNeighborhood {
 /* Pulls every candidate of one step once for the order hash and count,
 then times `iterations()` steps that do, score and undo each candidate. */
 fn fleet_scored_case(case: &str, move_selector: MoveSelectorConfig) {
-    let mut director = fleet_director();
+    measure_fleet(
+        case,
+        &mut fleet_director(),
+        fleet_neighborhood(move_selector),
+    );
+}
+
+// Reuse list storage as machine queues. Jobs run down the columns, so a
+// local reorder can change completion times on several downstream machines.
+fn list_precedence() {
+    fn duration(_: &FleetPlan, task: usize) -> usize {
+        1 + task * 7 % 13
+    }
+    fn successors(plan: &FleetPlan, task: usize, out: &mut Vec<usize>) {
+        let next = task + FLEET_VISITS_PER_ROUTE;
+        if next < fleet_element_count(plan) {
+            out.push(next);
+        }
+    }
+    fn machine(_: &FleetPlan, task: usize) -> Option<usize> {
+        Some(task / FLEET_VISITS_PER_ROUTE)
+    }
+    let VariableSlot::List(slot) = fleet_slot() else {
+        unreachable!()
+    };
+    let slot = slot
+        .with_precedence_hooks(Some(duration), Some(successors))
+        .with_element_owner_fn(Some(|plan, task| machine(plan, *task)));
+    let context = SearchContext::new(
+        fleet_descriptor(),
+        RuntimeModel::new(vec![VariableSlot::List(slot)]),
+        Some(SEED),
+    )
+    .expect("the machine queues must bind");
+    let selector = MoveSelectorConfig::ListPrecedenceMoveSelector(
+        solverforge_config::ListPrecedenceMoveConfig {
+            selection_order: CANONICAL,
+            selection_metric: None,
+            target: VariableTargetConfig::default(),
+        },
+    );
+    let neighborhood = FleetRunner::compile(&local_search_config(selector), context)
+        .expect("the precedence selector must compile")
+        .into_local_search_neighborhood()
+        .expect("the first phase must be local search");
+    let constraints = solverforge_scoring::ListPrecedenceMakespanConstraint::new(
+        solverforge_core::ConstraintRef::new("", "makespan"),
+        0,
+        fleet_element_count,
+        duration,
+        successors,
+        fleet_entity_count,
+        fleet_list_len,
+        fleet_list_get,
+    )
+    .with_expected_owner(Some(machine));
+    let mut director =
+        ScoreDirector::with_descriptor(fleet_plan(), constraints, fleet_descriptor(), |plan, _| {
+            plan.routes.len()
+        });
+    let initial = director.calculate_score();
+    assert_eq!(initial.hard(), 0);
+    assert!(initial.soft() < 0);
+    measure_fleet("list_precedence", &mut director, neighborhood);
+    assert_eq!(director.calculate_score(), initial);
+}
+
+fn measure_fleet(
+    case: &str,
+    director: &mut impl Director<FleetPlan>,
+    mut neighborhood: FleetNeighborhood,
+) {
     black_box(director.calculate_score());
-    let mut neighborhood = fleet_neighborhood(move_selector);
     let mut order_hash = FNV_OFFSET;
     let mut expected_count = 0;
     {
-        let mut cursor = neighborhood.open_cursor(&director, step_context());
-        while let Some(candidate_id) = cursor.next_candidate(&mut director) {
+        let mut cursor = neighborhood.open_cursor(director, step_context());
+        while let Some(candidate_id) = cursor.next_candidate(director) {
             cursor
                 .visit_candidate(candidate_id, FleetTraceFold(&mut order_hash))
                 .expect("a pulled candidate stays live until released");
@@ -64,14 +134,15 @@ fn fleet_scored_case(case: &str, move_selector: MoveSelectorConfig) {
             expected_count += 1;
         }
     }
+    assert!(expected_count > 0);
     emit(case, expected_count, || {
         let mut count = 0;
         let mut scores = FNV_OFFSET;
         for _ in 0..iterations() {
-            let mut cursor = neighborhood.open_cursor(&director, step_context());
-            while let Some(candidate_id) = cursor.next_candidate(&mut director) {
+            let mut cursor = neighborhood.open_cursor(director, step_context());
+            while let Some(candidate_id) = cursor.next_candidate(director) {
                 cursor
-                    .visit_candidate(candidate_id, FleetDoScoreUndo(&mut director, &mut scores))
+                    .visit_candidate(candidate_id, FleetDoScoreUndo(director, &mut scores))
                     .expect("a pulled candidate stays live until released");
                 assert!(cursor.release_candidate(candidate_id));
                 count += 1;

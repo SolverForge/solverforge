@@ -231,6 +231,7 @@ fn main() {
     run_case!(case, matched, "group_ruin", group_ruin);
     run_case!(case, matched, "list_recreate", list_recreate);
     run_case!(case, matched, "list_scored", list_scored);
+    run_case!(case, matched, "list_precedence", list_precedence);
     run_case!(case, matched, "scoring", scoring);
     run_case!(case, matched, "scoring_joins", scoring_joins);
     run_case!(case, matched, "scoring_weights_one", scoring_weights_one);

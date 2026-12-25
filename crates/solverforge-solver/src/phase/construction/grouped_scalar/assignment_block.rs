@@ -36,7 +36,10 @@ impl ValueLongWindowCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
+        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
+        if let Some(target) = index.target {
+            pairs.start_at_target(&index.values, target);
+        }
 
         let base_len = options
             .max_rematch_size
@@ -111,7 +114,10 @@ impl ValueWindowCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
+        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
+        if let Some(target) = index.target {
+            pairs.start_at_target(&index.values, target);
+        }
 
         let max_len = options
             .max_depth
@@ -188,7 +194,10 @@ impl ValueBlockReassignmentCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
+        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
+        if let Some(target) = index.target {
+            pairs.start_at_target(&index.values, target);
+        }
 
         let max_len = options
             .max_depth

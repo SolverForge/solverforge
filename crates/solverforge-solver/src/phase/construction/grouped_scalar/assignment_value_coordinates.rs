@@ -17,13 +17,20 @@ pub(super) struct ValuePairCoordinates {
 }
 
 impl ValuePairCoordinates {
-    // Rotate the directed ring, retaining its exact length and every source.
+    // Rotate the ring without changing its length or canonical pair orientation.
     pub(super) fn start_at_target(&mut self, values: &[usize], target: usize) {
-        debug_assert!(self.kind == ValuePairKind::Directed);
         if self.remaining == 0 {
             return;
         }
         if let Some(left) = values.iter().position(|&v| v == target) {
+            if self.kind == ValuePairKind::Unordered {
+                if left != self.left && left != self.right {
+                    let partner = self.left;
+                    self.left = left.min(partner);
+                    self.right = left.max(partner);
+                }
+                return;
+            }
             let rank = self.right - usize::from(self.right > self.left);
             self.left = left;
             self.right = rank + usize::from(rank >= left);

@@ -158,7 +158,13 @@ fn only_committed_guided_opens_read_penalties() {
         3
     );
     // A director without attributable penalties still exposes ordinary moves.
-    let unsupported = ScoreDirector::new(director.working_solution().clone(), ());
+    let unsupported = ScoreDirector::new(
+        Plan {
+            values: vec![Some(0), Some(2), Some(0)],
+            score: None,
+        },
+        (),
+    );
     let mut ordinary = selector.open_cursor_with_retained_state(&mut None, &unsupported, committed);
     let mut fresh = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
     fresh.protect_effects = true;
@@ -221,6 +227,12 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         &[slot],
     )
     .remove(0);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(
+        group.clone(),
+        None,
+        Some(4096),
+        false,
+    );
     let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
         panic!()
     };
@@ -277,6 +289,60 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     let mut guided = walk(&mut state);
     assert_eq!(guided[0], [(2, Some(1)), (4, Some(0))]);
     let winner = guided[0].to_owned();
+    // Same production-line schedule, same family shares. The only difference
+    // between adjacent opens is permission to consult the committed penalties.
+    let enumerate = |generation, adaptive| {
+        use crate::stats::choice::Trial;
+        let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+        work.learn_family = adaptive;
+        work.protect_effects = adaptive;
+        let mut cursor = selector.open_cursor_with_retained_state(
+            &mut None,
+            &director,
+            MoveStreamContext::default().at_generation(generation),
+        );
+        let mut edits = Vec::new();
+        let mut queries = 0;
+        loop {
+            let id = cursor.pull_group(
+                solution,
+                &mut || false,
+                &mut work,
+                |d, s, r| director.penalized_rows(d, s, r),
+                |d, r| {
+                    queries += 1;
+                    director.penalized_sequences(d, r)
+                },
+            );
+            work.attempt(0, 0, id.is_some(), false);
+            work.consume(0, Trial::Unscored);
+            let Some(id) = id else { break };
+            let m = cursor.take_candidate(id);
+            let mut rows = m
+                .edits()
+                .iter()
+                .map(|e| (e.entity_index, e.to_value))
+                .collect::<Vec<_>>();
+            rows.sort_unstable();
+            edits.push(rows);
+        }
+        let enabled = adaptive && generation % 2 == 0;
+        assert_eq!(queries, usize::from(enabled));
+        let state = cursor.into_pooled_assignment().unwrap();
+        assert_eq!(state.sequence_target, enabled.then_some(1));
+        assert!(edits.contains(&winner));
+        assert!(edits.len() < 4096);
+        edits
+    };
+    let mut baseline = enumerate(0, false);
+    let mut unguided = enumerate(1, true);
+    let mut targeted = enumerate(0, true);
+    assert_ne!(targeted, unguided);
+    baseline.sort_unstable();
+    unguided.sort_unstable();
+    targeted.sort_unstable();
+    assert_eq!(baseline, unguided);
+    assert_eq!(baseline, targeted);
     guided.sort();
     ordinary.sort();
     assert_eq!(ordinary, guided);

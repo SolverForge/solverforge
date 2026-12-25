@@ -433,3 +433,65 @@ fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
 }
 #[path = "window_repair.rs"]
 mod window_repair;
+#[test]
+fn nominated_line_leads_each_window_without_changing_coverage() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_block::{
+            ValueBlockReassignmentCursor, ValueLongWindowCursor, ValueWindowCursor,
+        },
+        assignment_state::ScalarAssignmentState,
+        assignment_value_index::assigned_value_sequence_index,
+    };
+    let binding = binding();
+    let plan = ValuePlan {
+        assignments: vec![Some(0), Some(1), Some(2), Some(0), Some(1), Some(2)],
+        sequences: vec![0, 0, 0, 1, 1, 1],
+        score: None,
+    };
+    for offset in [0, 1, 2, 5, usize::MAX] {
+        let mut opts = options(offset);
+        opts.max_depth = 2;
+        opts.max_rematch_size = 2;
+        let walk = |target| {
+            let mut state = ScalarAssignmentState::new(&binding, &plan);
+            state.sequence_target = target;
+            let index = assigned_value_sequence_index(&state, opts);
+            let mut short = ValueWindowCursor::new(opts, &index);
+            let mut long = ValueLongWindowCursor::new(opts, &index);
+            let mut block = ValueBlockReassignmentCursor::new(opts, &index);
+            let mut moves = Vec::new();
+            for kind in 0..3 {
+                let mut first = true;
+                while let Some(m) = match kind {
+                    0 => short.next(&index, &binding, &plan, &mut state),
+                    1 => long.next(&index, &binding, &plan, &mut state),
+                    _ => block.next(&index, &binding, &plan, &mut state, &mut || false),
+                } {
+                    if first && target.is_some() {
+                        assert!(
+                            m.edits()
+                                .iter()
+                                .any(|e| plan.assignments[e.entity_index] == target),
+                            "window {kind} target {target:?}"
+                        );
+                    }
+                    first = false;
+                    moves.push((
+                        kind,
+                        m.edits()
+                            .iter()
+                            .map(|e| (e.entity_index, e.to_value))
+                            .collect::<Vec<_>>(),
+                    ));
+                }
+                assert!(!first);
+            }
+            moves.sort_unstable();
+            moves
+        };
+        let baseline = walk(None);
+        for target in 0..3 {
+            assert_eq!(walk(Some(target)), baseline);
+        }
+    }
+}

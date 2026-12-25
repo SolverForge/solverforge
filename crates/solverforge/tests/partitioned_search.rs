@@ -220,3 +220,29 @@ fn auto_threads_follow_the_recommended_partition_count() {
     }
     assert!(distinct_threads(&records) <= expected);
 }
+
+const SCORE_LIMITED: &str = r#"
+[termination]
+best_score_limit = "0hard/-16soft"
+
+[[phases]]
+type = "partitioned_search"
+partitioner = "by_task_id"
+
+[[phases.child_phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "first_fit"
+"#;
+
+#[test]
+fn a_solve_score_limit_is_checked_on_the_merged_solution() {
+    // A solved partition costs 2, less than the limit for all 8 tasks. That
+    // must not stop the solve before the partitions are merged.
+    let solution = solve(Plan::new(SCORE_LIMITED));
+
+    assert!(solution
+        .tasks
+        .iter()
+        .all(|task| task.resource_idx.is_some()));
+    assert_eq!(solution.score.map(|score| score.soft()), Some(-8));
+}

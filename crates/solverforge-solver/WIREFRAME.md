@@ -728,7 +728,7 @@ working solution without cloning.
 
 ### Partitioned Search
 
-**`PartitionedSearchPhase<S, PD, Part, SDF, PF, CP>`** — Generic over partitioner, score director factory, phase factory, child phases. The score director factory runs on the solving thread for each partition before the partitions are dispatched; each partition initializes its score on the thread that solves it. Child scopes inherit runtime control, environment mode, remaining time limit, in-phase limits, and deterministic child seeds, but retained-job publication stays on the parent scope. The runtime phase-relative termination overlay is not propagated into a child scope. Pause checkpoints are emitted only from the parent full-solution boundary; child pause/cancel/config termination outcomes prevent partition merge.
+**`PartitionedSearchPhase<S, PD, Part, SDF, PF, CP>`** — Generic over partitioner, score director factory, phase factory, child phases. The score director factory runs on the solving thread for each partition before the partitions are dispatched; each partition initializes its score on the thread that solves it. Child scopes inherit runtime control, environment mode, remaining time limit, in-phase step, move and score-calculation limits, and deterministic child seeds, but retained-job publication stays on the parent scope. The runtime phase-relative termination overlay is not propagated into a child scope, and neither is the solve's `best_score_limit`: only the parent sees the merged solution's score. Pause checkpoints are emitted only from the parent full-solution boundary; child pause/cancel/config termination outcomes prevent partition merge.
 
 **`FunctionalPartitioner<S, PF, MF>`** — Closure-based partitioner.
 
@@ -753,7 +753,7 @@ any `F: for<'a> Fn(SolverProgressRef<'a, S>) + Send + Sync`. Its public
 
 ### `SolverScope<'t, S, D, ProgressCb = ()>`
 
-Top-level scope for a retained solve. Holds score director, current score, best solution, best score, RNG, active timing, stats, runtime bridge, terminal reason, termination state, and the internal configured-runtime publication gate. Configured execution defers best-solution publication until the compiled graph proves mandatory structural completion; partial construction scores remain internal.
+Top-level scope for a retained solve. Holds score director, current score, best solution, best score, RNG, active timing, stats, runtime bridge, terminal reason, termination state, and the internal configured-runtime publication gate. Configured execution defers best-solution publication until the compiled graph proves mandatory structural completion; partial construction scores remain internal and do not meet a `best_score_limit`.
 
 Custom phases draw randomness through `random_below(upper: usize) -> usize` (panics for `upper == 0`) and `random_u64() -> u64`, both from the solve's seeded generator; the generator itself is crate-private, so a `rand` upgrade is not a public API change.
 

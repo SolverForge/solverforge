@@ -233,7 +233,11 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
             } else {
                 Duration::ZERO
             };
-            termination.is_reached(self.total_step_count, elapsed)
+            termination.is_reached(
+                self.total_step_count,
+                elapsed,
+                self.best_solution_publication_enabled,
+            )
         })
     }
 

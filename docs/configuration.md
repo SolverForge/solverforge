@@ -68,7 +68,7 @@ fn solver_config_for_solution(solution: &Schedule, config: SolverConfig) -> Solv
 
 ## [Termination is always binding](https://solverforge.org/docs/solverforge/solver/termination/)
 
-A budget that expires before required assignments finish fails the solve. An invalid `best_score_limit` also fails. Move and score-calculation counts are not `TerminationConfig` keys.
+A budget that expires before required assignments finish fails the solve. An invalid `best_score_limit` also fails. A valid one is met only by a solution with all required assignments; a partition of a `partitioned_search` phase does not check the solve's limit. Move and score-calculation counts are not `TerminationConfig` keys.
 
 ## [Choosing a constraint set](https://solverforge.org/docs/solverforge/solver/settings/#score-director)
 

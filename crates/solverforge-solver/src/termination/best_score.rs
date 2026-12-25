@@ -44,10 +44,7 @@ where
     Sc: Score,
 {
     fn is_terminated(&mut self, solver_scope: &SolverScope<S, D, BestCb>) -> bool {
-        solver_scope
-            .best_score()
-            .map(|score| *score >= self.target_score)
-            .unwrap_or(false)
+        solver_scope.best_score_reaches(self.target_score)
     }
 
     fn install_inphase_limits(&self, solver_scope: &mut SolverScope<S, D, BestCb>) {

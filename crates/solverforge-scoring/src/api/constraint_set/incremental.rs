@@ -8,7 +8,7 @@ use solverforge_core::ConstraintRef;
 
 use super::super::analysis::{ConstraintAnalysis, DetailedConstraintMatch};
 use super::edit_coupling::{EditCoupling, ListField};
-use super::metadata::{ConstraintMetadata, ConstraintResult};
+use super::metadata::{deduplicate_constraint_metadata, ConstraintMetadata, ConstraintResult};
 use super::weighting::{scale_contribution, scale_contribution_parts};
 use crate::constraint::score_sum::checked;
 
@@ -52,6 +52,20 @@ pub trait SingleConstraint {}
 ///
 /// See `docs/extend-scoring.md` for a worked example.
 pub trait IncrementalConstraint<S, Sc: Score>: SingleConstraint + Send + Sync {
+    /// Append directly penalized source indices for this descriptor; return rows inspected.
+    /// Only visit indices in `subset` when present. If supplied, weights
+    /// on a set are in structural slot order; disabled terminals contribute nothing.
+    fn append_penalized_rows(
+        &self,
+        solution: &S,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        let _ = (solution, descriptor, subset, rows);
+        0
+    }
+
     /// Computes this constraint's whole score from scratch, without reading
     /// or changing retained state.
     fn evaluate(&self, solution: &S) -> Sc;
@@ -252,6 +266,21 @@ pub trait IncrementalConstraint<S, Sc: Score>: SingleConstraint + Send + Sync {
 /// set and for tuples of nested `ConstraintSet` values. This keeps composition
 /// fully monomorphized without virtual dispatch.
 pub trait ConstraintSet<S, Sc: Score>: Send + Sync {
+    /// Append directly penalized source indices for this descriptor; return rows inspected.
+    /// Only visit indices in `subset` when present. If supplied, weights
+    /// on a set are in structural slot order; disabled terminals contribute nothing.
+    fn append_penalized_rows_all(
+        &self,
+        solution: &S,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        weights: Option<&[u32]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        let _ = (solution, descriptor, subset, weights, rows);
+        0
+    }
+
     /// Evaluates all constraints and returns the total score.
     fn evaluate_all(&self, solution: &S) -> Sc;
 
@@ -445,33 +474,4 @@ pub trait ConstraintSet<S, Sc: Score>: Send + Sync {
             false,
         )
     }
-}
-
-pub(super) fn push_constraint_metadata<'a>(
-    metadata: &mut Vec<ConstraintMetadata<'a>>,
-    candidate: ConstraintMetadata<'a>,
-) {
-    if let Some(existing) = metadata
-        .iter()
-        .find(|item| item.constraint_ref == candidate.constraint_ref)
-    {
-        assert_eq!(
-            existing.is_hard,
-            candidate.is_hard,
-            "constraint `{}` has conflicting hard/non-hard metadata",
-            candidate.full_name()
-        );
-        return;
-    }
-    metadata.push(candidate);
-}
-
-pub(super) fn deduplicate_constraint_metadata<'a>(
-    candidates: Vec<ConstraintMetadata<'a>>,
-) -> Vec<ConstraintMetadata<'a>> {
-    let mut metadata = Vec::new();
-    for candidate in candidates {
-        push_constraint_metadata(&mut metadata, candidate);
-    }
-    metadata
 }

@@ -27,6 +27,22 @@ pub struct DirectorScoreState<Sc> {
 /// - Notifying about variable changes for incremental updates
 /// - Providing access to solution metadata via descriptors
 pub trait Director<S: PlanningSolution>: Send {
+    /// Replace `rows` with sorted, unique source indices directly penalized in the
+    /// current working solution. Call at a committed boundary for search guidance.
+    /// `subset` restricts the query to those source indices; `None` checks all.
+    /// Returns source rows inspected; unsupported evidence is omitted. Before
+    /// initialization and after reset, the result is empty until scoring resumes.
+    fn penalized_rows(
+        &self,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        let _ = (descriptor, subset);
+        rows.clear();
+        0
+    }
+
     /// Returns a reference to the working solution.
     fn working_solution(&self) -> &S;
 

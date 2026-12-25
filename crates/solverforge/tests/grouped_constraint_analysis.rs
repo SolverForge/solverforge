@@ -68,3 +68,11 @@ fn grouped_constraints_justify_their_score_like_the_equivalent_join() {
     let assigned = &analyses[2];
     assert_eq!(assigned.matches.len(), 2, "both nurses earn a reward");
 }
+#[test]
+fn group_match_is_not_entity_blame() {
+    let mut director = ScoreDirector::new(roster(), define_constraints());
+    assert_eq!(director.calculate_score(), HardSoftScore::of(-2, 3));
+    let mut rows = vec![0, 1];
+    assert_eq!(director.penalized_rows(0, None, &mut rows), 0);
+    assert!(rows.is_empty());
+}

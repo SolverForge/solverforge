@@ -1,4 +1,5 @@
 //! Logical work at one compiled decision, independent of move labels.
+mod penalties;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub(crate) work: Cost,
@@ -79,6 +80,7 @@ struct Pending {
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
+    pub(crate) penalties: penalties::Penalties,
     pub(crate) families: Vec<(usize, usize)>,
     family_edge: Vec<Option<(usize, usize)>>,
     pub(crate) learn_family: bool,
@@ -140,6 +142,7 @@ impl Ledger {
             families,
             family_edge,
             learn_family: false,
+            penalties: penalties::Penalties::default(),
             meter: Cost::default(),
             protect_effects: false,
             deferred: false,

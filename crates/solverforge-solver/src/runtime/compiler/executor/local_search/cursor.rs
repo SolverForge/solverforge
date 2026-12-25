@@ -103,10 +103,11 @@ where
     /// carrier value and copied again into the store.
     fn push_next(
         &mut self,
-        solution: &S,
+        director: &impl Director<S>,
         resources: &mut ProviderExecutionResources<S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
+        let solution = director.working_solution();
         let store = &mut self.store;
         match &mut self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
@@ -121,7 +122,12 @@ where
                 let cursor = cursor
                     .as_mut()
                     .expect("grouped leaf cursor must remain live during the step");
-                let id = cursor.pull_group(solution, &mut || false, work)?;
+                let id = cursor.pull_group(
+                    solution,
+                    &mut || false,
+                    work,
+                    |descriptor, subset, rows| director.penalized_rows(descriptor, subset, rows),
+                )?;
                 let mov = cursor.take_candidate(id);
                 Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))
             }
@@ -152,7 +158,7 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
-        self.push_next(director.working_solution(), resources, &mut ())
+        self.push_next(director, resources, &mut ())
     }
 
     fn pull_observed<D: Director<S>>(
@@ -161,7 +167,7 @@ where
         resources: &mut ProviderExecutionResources<S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
-        self.push_next(director.working_solution(), resources, work)
+        self.push_next(director, resources, work)
     }
 
     fn candidate(

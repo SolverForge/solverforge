@@ -444,6 +444,7 @@ pub use stream::{
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `penalized_rows` | `fn penalized_rows(&self, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Replace the buffer with sorted distinct directly penalized descriptor rows; returns rows inspected. Query at a committed boundary. |
 | `working_solution` | `fn working_solution(&self) -> &S` | Current solution reference |
 | `working_solution_mut` | `fn working_solution_mut(&mut self) -> &mut S` | Mutable solution reference |
 | `calculate_score` | `fn calculate_score(&mut self) -> S::Score` | Full score calculation |
@@ -458,6 +459,7 @@ pub use stream::{
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
+| `append_penalized_rows` | `fn append_penalized_rows(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Append only directly attributable penalty rows. Unsupported and aggregate matches add none. |
 | `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
 | `snapshot_score_state` | `fn snapshot_score_state(&self) -> DirectorScoreState<S::Score>` | Snapshot committed score state for speculative evaluation |
 | `restore_score_state` | `fn restore_score_state(&mut self, state: DirectorScoreState<S::Score>)` | Restore a previously snapshotted committed score state |
@@ -502,6 +504,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `append_penalized_rows_all` | `fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize` | Forward source attribution in structural weight order, skipping disabled slots. |
 | `evaluate_all` | `fn evaluate_all(&self, solution: &S) -> Sc` | Sum all constraints |
 | `constraint_count` | `fn constraint_count(&self) -> usize` | Number of constraints |
 | `edit_coupling_all` | `fn edit_coupling_all(&self, _solution: &S, _descriptor_index: usize, _list: ListField<S>) -> EditCoupling` | The most coupled member's `edit_coupling`; `()` is `Unaffected`. Default: `Coupled` |

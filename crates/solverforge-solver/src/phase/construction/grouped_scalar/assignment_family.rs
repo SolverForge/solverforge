@@ -48,7 +48,7 @@ impl AssignmentFamilyCursor {
                 && state.current_value(entity).is_none()
                 && !is_completed(entity)
         });
-        Self::entity_values(entities, options, AssignmentMoveKind::Optional)
+        Self::entity_values(entities, options, AssignmentMoveKind::Optional, None)
     }
 
     pub(super) fn required_entity_values<S, ShouldStop>(
@@ -116,8 +116,14 @@ impl AssignmentFamilyCursor {
         mut entities: Vec<usize>,
         options: ScalarAssignmentMoveOptions,
         kind: AssignmentMoveKind,
+        penalties: Option<&solverforge_core::fast_hash::FastSet<usize>>,
     ) -> Self {
         order_candidates(&mut entities, options);
+        if let Some(penalties) = penalties.filter(|set| !set.is_empty()) {
+            if let Some(first) = entities.iter().position(|row| penalties.contains(row)) {
+                entities[..=first].rotate_right(1);
+            }
+        }
         Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,

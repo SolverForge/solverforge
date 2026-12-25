@@ -473,6 +473,9 @@ where
                     .assigned_by_pressure(group, solution, false, work),
                 options,
                 AssignmentMoveKind::Reassignment,
+                work.ledger()
+                    .filter(|_| self.state.guide_penalties)
+                    .and_then(|w| w.penalties.active(group.target.descriptor_index)),
             ),
             AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
                 OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options, work),

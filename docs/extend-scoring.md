@@ -10,6 +10,8 @@ For an executable implementation, start with the [custom constraint test](../cra
 
 ## [Notifications and terminal scoring](https://solverforge.org/reference/extend-scoring/#notifications-and-terminal-scoring)
 
+Implement `append_penalized_rows` only when a penalty identifies an editable source row. Append indices local to the requested descriptor, never retained storage IDs. When `subset` is supplied, inspect only those rows; a row whose penalty disappeared must contribute nothing. Return the number of source rows inspected. Leave the default for group-only evidence. The director clears the caller’s buffer and removes duplicates in `penalized_rows`; search reads it at committed boundaries.
+
 ## [Evaluation ownership](https://solverforge.org/reference/extend-scoring/#evaluation-ownership)
 
 ## [Group results and replacement deltas](https://solverforge.org/reference/extend-scoring/#group-results-and-replacement-deltas)

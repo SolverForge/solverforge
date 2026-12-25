@@ -24,6 +24,19 @@ where
         1
     }
 
+    fn append_penalized_rows_all(
+        &self,
+        solution: &S,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        weights: Option<&[u32]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        if weights.is_some_and(|slots| slots[0] == 0) {
+            return 0;
+        }
+        self.append_penalized_rows(solution, descriptor, subset, rows)
+    }
     fn edit_coupling_all(
         &self,
         solution: &S,

@@ -158,6 +158,20 @@ where
         }
         let previous_score = *last_step_score;
         evaluator.step_selected(&selected_move, selected_score);
+        if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
+            w.penalties
+                .commit(stream_context.committed_generation, |index| {
+                    let model = step_scope.score_director().solution_descriptor();
+                    selected_move.for_each_affected_entity(&mut |edit| {
+                        let scalar = model
+                            .entity_descriptors
+                            .get(edit.descriptor_index)
+                            .and_then(|entity| entity.find_variable(edit.variable_name))
+                            .is_some_and(|variable| !variable.variable_type.is_list());
+                        index.changed(edit.descriptor_index, edit.entity_index, scalar);
+                    });
+                });
+        }
         step_scope.apply_committed_change(|score_director| {
             cursor.apply_owned_candidate(selected_index, score_director);
         });

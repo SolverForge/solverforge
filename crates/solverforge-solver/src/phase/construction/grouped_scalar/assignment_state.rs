@@ -36,6 +36,7 @@ pub(crate) struct ScalarAssignmentState {
     overlay: OverlayScratch,
     path_overlay: AssignmentPathOverlay,
     path_scratch: PathScratch,
+    pub(crate) guide_penalties: bool,
     pressure_keys: Vec<pressure::PressureKey>,
     run_lengths: Vec<usize>,
 }
@@ -129,6 +130,7 @@ impl ScalarAssignmentState {
             overlay: OverlayScratch::default(),
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
+            guide_penalties: false,
             pressure_keys: Vec::new(),
             run_lengths: Vec::new(),
         };

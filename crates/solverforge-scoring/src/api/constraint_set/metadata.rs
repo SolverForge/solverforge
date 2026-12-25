@@ -45,3 +45,31 @@ impl<'a> ConstraintMetadata<'a> {
         self.constraint_ref.full_name()
     }
 }
+pub(super) fn push_constraint_metadata<'a>(
+    metadata: &mut Vec<ConstraintMetadata<'a>>,
+    candidate: ConstraintMetadata<'a>,
+) {
+    if let Some(existing) = metadata
+        .iter()
+        .find(|item| item.constraint_ref == candidate.constraint_ref)
+    {
+        assert_eq!(
+            existing.is_hard,
+            candidate.is_hard,
+            "constraint `{}` has conflicting hard/non-hard metadata",
+            candidate.full_name()
+        );
+        return;
+    }
+    metadata.push(candidate);
+}
+
+pub(super) fn deduplicate_constraint_metadata<'a>(
+    candidates: Vec<ConstraintMetadata<'a>>,
+) -> Vec<ConstraintMetadata<'a>> {
+    let mut metadata = Vec::new();
+    for candidate in candidates {
+        push_constraint_metadata(&mut metadata, candidate);
+    }
+    metadata
+}

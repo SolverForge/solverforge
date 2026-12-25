@@ -280,8 +280,19 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
     for offset in [0, 1, 4, 5, usize::MAX] {
         let mut expected = [0, 1, 5, 3, 4];
         expected.rotate_left(offset % 5);
-        KEYS.store(0, Ordering::Relaxed);
         let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
+        cursor.state.guide_penalties = false;
+        if offset == 4 || offset == usize::MAX {
+            cursor.state.guide_penalties = true;
+            work.penalties
+                .refresh(std::num::NonZeroU64::MIN, 0, |_, _, rows| {
+                    rows.extend([2, 3]); // 2 is unassigned and ineligible.
+                    6
+                });
+            let first = expected.iter().position(|&i| i == 3).unwrap();
+            expected[..=first].rotate_right(1);
+        }
+        KEYS.store(0, Ordering::Relaxed);
         let mut family = cursor
             .open_family_cursor(
                 &binding,
@@ -478,3 +489,5 @@ fn adaptive_family_order_preserves_unique_finite_edits() {
         }
     }
 }
+#[path = "index_laziness/guidance.rs"]
+mod guidance;

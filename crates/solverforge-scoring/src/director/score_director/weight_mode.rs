@@ -76,6 +76,9 @@ pub(crate) mod sealed {
     /// unweighted constraint-set methods verbatim; `WeightedMode` passes its
     /// bound multipliers to the weighted ones.
     pub trait Mode {
+        fn bound_weights(&self) -> Option<&[u32]> {
+            None
+        }
         fn unbound() -> Self;
 
         fn bind<S, C>(&mut self, solution: &S, constraints: &C)
@@ -224,6 +227,9 @@ pub(crate) mod sealed {
     }
 
     impl Mode for WeightedMode {
+        fn bound_weights(&self) -> Option<&[u32]> {
+            Some(&self.multipliers)
+        }
         fn unbound() -> Self {
             Self::default()
         }

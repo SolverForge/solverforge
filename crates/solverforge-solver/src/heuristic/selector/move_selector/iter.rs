@@ -27,6 +27,14 @@ where
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchBias {
+    Ordinary,
+    Focus(usize, usize),
+    Broaden,
+    Escape,
+}
+
 /// Per-step parameters a move stream is opened with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoveStreamContext {
@@ -37,15 +45,30 @@ pub struct MoveStreamContext {
     selection_order: SelectionOrder,
     requires_move_signatures: bool,
     pub(crate) adaptive_defaults: bool,
+    pub(crate) bias: SearchBias,
 }
 
 impl MoveStreamContext {
+    pub(crate) fn escape(self) -> bool {
+        self.adaptive_defaults && self.bias == SearchBias::Escape
+    }
+    pub(crate) fn nearby_rank(self, offset: usize, len: usize) -> usize {
+        if self.adaptive_defaults && matches!(self.bias, SearchBias::Broaden | SearchBias::Escape) {
+            len - 1 - offset
+        } else {
+            offset
+        }
+    }
+    pub(crate) fn focused_source(self, descriptor: usize, entities: &[usize]) -> usize {
+        match self.bias {
+            SearchBias::Focus(d, row) if self.adaptive_defaults && d == descriptor => {
+                entities.iter().position(|&e| e == row).unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
     /// Creates a context with `SelectionOrder::Original` order.
-    pub const fn new(
-        step_index: u64,
-        step_seed: u64,
-        accepted_count_limit: Option<usize>,
-    ) -> Self {
+    pub const fn new(step_index: u64, step_seed: u64, accepted_count_limit: Option<usize>) -> Self {
         Self {
             committed_generation: None,
             step_index,
@@ -54,6 +77,7 @@ impl MoveStreamContext {
             selection_order: SelectionOrder::Original,
             requires_move_signatures: true,
             adaptive_defaults: false,
+            bias: SearchBias::Ordinary,
         }
     }
 
@@ -64,12 +88,16 @@ impl MoveStreamContext {
 
     pub(crate) fn with_adaptive_defaults(mut self, enabled: bool) -> Self {
         self.adaptive_defaults = enabled;
+        if !enabled {
+            self.bias = SearchBias::Ordinary;
+        }
         self
     }
 
     pub(crate) fn preview(mut self) -> Self {
         self.committed_generation = None;
         self.adaptive_defaults = false;
+        self.bias = SearchBias::Ordinary;
         self
     }
 
@@ -227,10 +255,7 @@ impl MoveStreamContext {
         if len <= 1 {
             return;
         }
-        if !matches!(
-            self.selection_order,
-            SelectionOrder::Shuffled
-        ) {
+        if !matches!(self.selection_order, SelectionOrder::Shuffled) {
             // Random selects coordinates WITH REPLACEMENT, so the gather is
             // not a permutation and must read a fixed source snapshot.
             let canonical = values.to_vec();

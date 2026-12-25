@@ -45,6 +45,8 @@ mod snapshot;
 /// ```
 #[derive(Debug)]
 pub struct SolverStats {
+    #[cfg(test)]
+    pub(crate) freeze_plateau_order: bool,
     start_time: Option<Instant>,
     pause_started_at: Option<Instant>,
     // Work outside any phase plus every finished phase, folded together.
@@ -79,6 +81,8 @@ struct RunningPhase {
 impl Default for SolverStats {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            freeze_plateau_order: false,
             start_time: None,
             pause_started_at: None,
             folded: PhaseStats::new(0, "Solve"),

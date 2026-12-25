@@ -29,6 +29,7 @@ where
     route_lens: Vec<usize>,
     entity_count: usize,
     context: MoveStreamContext,
+    focus: usize,
     source_idx: usize,
     source_pos_offset: usize,
     current_source: (usize, usize),
@@ -63,6 +64,7 @@ where
             store: CandidateStore::new(),
             emitter,
             probe,
+            focus: context.focused_source(descriptor_index, &entities),
             entities,
             route_lens,
             entity_count,
@@ -99,8 +101,16 @@ where
 
     fn load_next_source(&mut self, solution: &S) -> bool {
         while self.source_idx < self.entities.len() {
-            let source_entity = self.entities[self.source_idx];
-            let source_len = self.route_lens[self.source_idx];
+            // Keep the original indices for pair uniqueness and distance ties.
+            let source = if self.source_idx == 0 {
+                self.focus
+            } else if self.source_idx == self.focus {
+                0
+            } else {
+                self.source_idx
+            };
+            let source_entity = self.entities[source];
+            let source_len = self.route_lens[source];
             if source_len == 0 {
                 self.source_idx += 1;
                 self.source_pos_offset = 0;
@@ -164,7 +174,7 @@ where
 
                 if !self.fixed_to_current_entity {
                     for (destination_idx, &destination_entity) in self.entities.iter().enumerate() {
-                        if destination_idx == self.source_idx {
+                        if destination_idx == source {
                             continue;
                         }
                         // The owner restriction depends only on the destination entity.
@@ -215,8 +225,10 @@ where
             return None;
         }
         let (source_entity, source_position) = self.current_source;
-        let (destination_entity, destination_position) =
-            self.destinations.destination(self.destination_offset);
+        let (destination_entity, destination_position) = self.destinations.destination(
+            self.context
+                .nearby_rank(self.destination_offset, self.destinations.len()),
+        );
         self.destination_offset += 1;
         Some(self.emitter.emit_change(
             source_entity,

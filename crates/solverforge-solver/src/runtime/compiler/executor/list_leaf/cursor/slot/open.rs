@@ -371,7 +371,8 @@ where
                         max_ruin_count,
                     )
                     .with_elimination(elimination)
-                    .with_chain(chain),
+                    .with_chain(chain)
+                    .with_escape(context.escape()),
                 );
             }
             RuntimeListSlotCursor::Ruin(
@@ -384,7 +385,8 @@ where
                     max_ruin_count,
                 )
                 .with_elimination(elimination)
-                .with_chain(chain),
+                .with_chain(chain)
+                .with_escape(context.escape()),
             )
         }
         RuntimeListNeighborhoodSpec::GroupChange {

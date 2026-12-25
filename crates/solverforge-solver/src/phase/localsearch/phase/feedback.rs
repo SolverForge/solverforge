@@ -1,8 +1,13 @@
 //! Score credit belongs to the committed path, after incumbent publication.
+use crate::heuristic::selector::move_selector::SearchBias;
 use crate::stats::choice::{Counts, Ledger, Observe};
 use solverforge_core::score::{Score, ScoreLevel};
 
 pub(super) trait Feedback<Sc: Score>: Observe {
+    fn bias(&self) -> SearchBias {
+        SearchBias::Ordinary
+    }
+    fn region(&mut self, _region: Option<(usize, usize)>) {}
     fn begin_step(&mut self, _score: Sc) {}
     fn finish_step(&mut self) {}
     fn committed(&mut self, id: usize, previous: Sc, incumbent: Sc, selected: Sc, best: Option<Sc>);
@@ -31,6 +36,9 @@ pub(super) struct History<Sc> {
     inactive: [Option<Inactive<Sc>>; 3],
     drought: u8,
     promoted: bool,
+    region: Option<(usize, usize)>,
+    last: Option<(usize, usize)>,
+    preference: SearchBias,
     pub(super) ledger: Ledger,
     maxima: Vec<Vec<Option<Sc>>>,
 }
@@ -51,6 +59,9 @@ impl<Sc: Score> History<Sc> {
             inactive: [None, None, None],
             drought: 0,
             promoted: false,
+            region: None,
+            last: None,
+            preference: SearchBias::Ordinary,
         }
     }
 }
@@ -121,6 +132,19 @@ impl Progress {
 }
 
 impl<Sc: Score> Feedback<Sc> for History<Sc> {
+    fn region(&mut self, region: Option<(usize, usize)>) {
+        self.region = region;
+    }
+    fn bias(&self) -> SearchBias {
+        if !self.ledger.protect_effects || self.context == Context::Repair {
+            return SearchBias::Ordinary;
+        }
+        match self.drought {
+            0 => self.preference,
+            1 => SearchBias::Broaden,
+            _ => SearchBias::Escape,
+        }
+    }
     fn begin_step(&mut self, score: Sc) {
         if self.ledger.protect_effects {
             let next = if !score.is_feasible() {
@@ -190,6 +214,15 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         best: Option<Sc>,
     ) {
         let progress = Progress::classify(previous, incumbent, selected, best);
+        let region = self.region.take();
+        self.preference = match region {
+            Some((d, r)) if progress.incumbent || progress.restored => SearchBias::Focus(d, r),
+            Some(_) if region == self.last && selected.compare(&previous).is_eq() => {
+                SearchBias::Broaden
+            }
+            _ => SearchBias::Ordinary,
+        };
+        self.last = region;
         if progress.incumbent || progress.restored {
             self.drought = 0;
             self.promoted = self.context != Context::Repair;

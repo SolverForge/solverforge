@@ -93,6 +93,7 @@ where
 {
     pub(crate) store: CandidateStore<S, E::Move>,
     elimination: Option<(usize, usize)>,
+    escape: bool,
     chain: Option<[(usize, usize); 2]>,
     emitter: E,
     rng: SmallRng,
@@ -119,6 +120,7 @@ where
             store: CandidateStore::new(),
             elimination: None,
             chain: None,
+            escape: false,
             emitter,
             rng,
             source_pool,
@@ -126,6 +128,11 @@ where
             min_ruin_count,
             max_ruin_count,
         }
+    }
+
+    pub(crate) fn with_escape(mut self, enabled: bool) -> Self {
+        self.escape = enabled;
+        self
     }
 
     pub(crate) fn with_chain(mut self, sources: Option<[(usize, usize); 2]>) -> Self {
@@ -142,7 +149,9 @@ where
     fn choose_ruin_count(&mut self, eligible_len: usize) -> usize {
         let min = self.min_ruin_count.min(eligible_len);
         let max = self.max_ruin_count.min(eligible_len);
-        if min == max {
+        if std::mem::take(&mut self.escape) {
+            max
+        } else if min == max {
             min
         } else {
             self.rng.random_range(min..=max)

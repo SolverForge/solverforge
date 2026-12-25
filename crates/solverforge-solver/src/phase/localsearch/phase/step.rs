@@ -76,7 +76,7 @@ where
 
     let interrupted = should_interrupt_before_candidate(&step_scope);
     let generation_started = Instant::now();
-    let stream_context =
+    let mut stream_context =
         MoveStreamContext::new(step_index, step_seed, forager.accepted_count_limit())
             .at_generation(
                 step_scope
@@ -85,6 +85,16 @@ where
                     .working_solution_generation(),
             )
             .with_move_signatures(requires_move_signatures);
+    stream_context.bias = work.bias();
+    #[cfg(test)]
+    if step_scope
+        .phase_scope()
+        .solver_scope()
+        .stats()
+        .freeze_plateau_order
+    {
+        stream_context.bias = crate::heuristic::selector::move_selector::SearchBias::Ordinary;
+    }
     let mut cursor =
         move_source.open_cursor(resources, step_scope.score_director(), stream_context);
     step_scope
@@ -188,6 +198,10 @@ where
             selected_score,
         );
         if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
+            let mut region = None;
+            selected_move.for_each_affected_entity(&mut |edit| {
+                region.get_or_insert((edit.descriptor_index, edit.entity_index));
+            });
             w.penalties
                 .commit(stream_context.committed_generation, |index| {
                     let model = step_scope.score_director().solution_descriptor();
@@ -200,6 +214,7 @@ where
                         index.changed(edit.descriptor_index, edit.entity_index, scalar);
                     });
                 });
+            work.region(region);
         }
         step_scope.apply_committed_change(|score_director| {
             if let Some((_, steps)) = repair {

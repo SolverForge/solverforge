@@ -124,7 +124,8 @@ fn plateau_is_not_exhaustion() {
     let score = SoftScore::of(0);
     h.begin_step(score);
     h.ledger.policies[0] = Some(Productivity::new(&[1, 1], 0, 1));
-    for _ in 0..2 {
+    for expected in [SearchBias::Ordinary, SearchBias::Broaden] {
+        assert_eq!(h.bias(), expected);
         assert_eq!(h.context, Context::Progress);
         let p = h.ledger.policies[0].as_mut().unwrap();
         p.observe(0, 8, 24);
@@ -133,13 +134,24 @@ fn plateau_is_not_exhaustion() {
         h.begin_step(score);
     }
     assert_eq!(h.context, Context::Plateau);
+    assert_eq!(h.bias(), SearchBias::Escape);
     assert!(h.ledger.policies[0].is_none());
     h.ledger.attempt(0, 1, true, false);
     h.ledger.consume(0, Trial::Retain(7));
     let best = SoftScore::of(1);
+    h.region(Some((0, 1)));
     h.committed(7, score, score, best, Some(best));
     h.finish_step();
     h.begin_step(best);
     assert_eq!(h.context, Context::Progress);
     assert!(h.ledger.policies[0].is_some());
+    assert_eq!(h.bias(), SearchBias::Focus(0, 1));
+    let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
+    h.ledger.attempt(0, lane, true, false);
+    h.ledger.consume(0, Trial::Retain(8));
+    h.region(Some((0, 1)));
+    h.committed(8, best, best, best, None);
+    h.finish_step();
+    h.begin_step(best);
+    assert_eq!(h.bias(), SearchBias::Broaden);
 }

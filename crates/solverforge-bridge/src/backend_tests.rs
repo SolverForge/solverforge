@@ -10,6 +10,8 @@ mod search;
 #[derive(Clone)]
 struct DynamicRows {
     native: bool,
+    ordered: bool,
+    policy: Option<solverforge_config::SearchPolicy>,
     task_values: Vec<Option<usize>>,
     vehicle_routes: Vec<Vec<usize>>,
     candidates: Vec<usize>,
@@ -149,6 +151,8 @@ impl DynamicModelBackend for DynamicRows {
 fn one_rust_state_type_can_host_multiple_logical_entity_classes() {
     let mut model = DynamicRows {
         native: false,
+        ordered: false,
+        policy: None,
         task_values: vec![None, Some(1)],
         vehicle_routes: vec![vec![0, 2], vec![1]],
         candidates: vec![0, 1, 2],
@@ -179,6 +183,8 @@ fn one_rust_state_type_can_host_multiple_logical_entity_classes() {
 fn dynamic_scalar_slot_carries_logical_identity() {
     let mut model = DynamicRows {
         native: false,
+        ordered: false,
+        policy: None,
         task_values: vec![None],
         vehicle_routes: Vec::new(),
         candidates: vec![2, 4, 6],
@@ -201,6 +207,8 @@ fn dynamic_scalar_slot_carries_logical_identity() {
 fn dynamic_list_slot_carries_logical_identity() {
     let mut model = DynamicRows {
         native: false,
+        ordered: false,
+        policy: None,
         task_values: Vec::new(),
         vehicle_routes: vec![vec![1], vec![2, 3]],
         candidates: Vec::new(),

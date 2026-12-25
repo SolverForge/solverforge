@@ -1,0 +1,161 @@
+use super::support::{descriptor, initial_plan, native_slot, ListPlan};
+use crate::builder::{CustomSearchPhase, RuntimeModel, SearchContext, VariableSlot};
+use crate::phase::{partitioned::SolutionPartitioner, Phase};
+use crate::runtime::compiler::{
+    compile_runtime_graph, executor::CompiledRuntimePhaseRunner, CompiledRuntimeExecutor,
+    RuntimeGraphInput,
+};
+use crate::scope::{ProgressCallback, SolverScope};
+use crate::stats::{
+    CandidateTraceDisposition, CandidateTraceExecutionPolicy, CandidateTraceHeader,
+    CandidateTraceIdentity, CandidateTracePhasePlan,
+};
+use solverforge_config::{MoveThreadCount, SolverConfig};
+use solverforge_scoring::{Director, ScoreDirector};
+use std::sync::Mutex;
+
+#[derive(Debug)]
+struct Routes;
+impl SolutionPartitioner<ListPlan> for Routes {
+    fn partition(&self, original: &ListPlan) -> Vec<ListPlan> {
+        original
+            .routes
+            .iter()
+            .map(|route| {
+                let mut child = initial_plan();
+                child.elements.truncate(route.len());
+                child.routes = vec![child.elements.clone()];
+                child
+            })
+            .collect()
+    }
+    fn merge(&self, original: &ListPlan, parts: Vec<ListPlan>) -> ListPlan {
+        let mut result = original.clone();
+        for (i, p) in parts.into_iter().enumerate() {
+            result.routes[i] = p.routes[0].iter().map(|&k| original.routes[i][k]).collect();
+        }
+        result
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+struct Decisions {
+    moves: Vec<(usize, CandidateTraceIdentity)>,
+    report: crate::stats::choice::WorkReport,
+    route: Vec<usize>,
+}
+static RECORDS: Mutex<Vec<Decisions>> = Mutex::new(Vec::new());
+#[derive(Debug)]
+struct Record(bool);
+impl CustomSearchPhase<ListPlan> for Record {
+    fn solve<D: Director<ListPlan>, Cb: ProgressCallback<ListPlan>>(
+        &mut self,
+        scope: &mut SolverScope<'_, ListPlan, D, Cb>,
+    ) {
+        if self.0 {
+            let empty = std::iter::empty::<(String, String)>;
+            scope.enable_candidate_trace(
+                CandidateTraceHeader::new(
+                    "partition".into(),
+                    CandidateTraceExecutionPolicy::known("child", empty()),
+                    CandidateTracePhasePlan::known("child", empty(), vec![]),
+                    None,
+                ),
+                512,
+            );
+            return;
+        }
+        let mut trace = scope.stats().snapshot().candidate_trace.unwrap();
+        assert!(!trace.truncated);
+        assert_eq!(trace.choices.len(), 1);
+        let report = trace.choices.remove(0);
+        assert_eq!(trace.pulls.last().unwrap().step_index, 47);
+        assert_eq!(scope.stats().moves_applied(), report.commits);
+        let moves = trace
+            .pulls
+            .into_iter()
+            .filter(|p| p.dispositions.contains(&CandidateTraceDisposition::Applied))
+            .map(|p| (p.selector_index.unwrap(), p.identity.unwrap()))
+            .collect();
+        RECORDS.lock().unwrap().push(Decisions {
+            moves,
+            report,
+            route: scope.working_solution().routes[0].clone(),
+        });
+    }
+    fn phase_type_name(&self) -> &'static str {
+        "record"
+    }
+}
+fn run(threads: &str, first: usize) -> Vec<Decisions> {
+    let mut cfg = SolverConfig::from_toml_str(&format!(
+        r#"
+random_seed=11
+search_policy="adaptive"
+[[phases]]
+type="partitioned_search"
+partitioner="routes"
+thread_count={threads}
+[[phases.child_phases]]
+type="custom"
+name="start"
+[[phases.child_phases]]
+type="local_search"
+[phases.child_phases.termination]
+step_count_limit=48
+[phases.child_phases.forager]
+type="first_accepted"
+[phases.child_phases.move_selector]
+type="union_move_selector"
+[[phases.child_phases.move_selector.selectors]]
+type="list_change_move_selector"
+[[phases.child_phases.move_selector.selectors]]
+type="list_swap_move_selector"
+[[phases.child_phases]]
+type="custom"
+name="end"
+"#
+    ))
+    .unwrap();
+    cfg.move_thread_count = MoveThreadCount::None;
+    let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+    let ctx = SearchContext::new(descriptor(), model, Some(11)).unwrap();
+    let (context, extensions) = ctx
+        .defaults()
+        .partitioner("routes", |_| Routes)
+        .phase("start", |_| Record(true))
+        .phase("end", |_| Record(false))
+        .into_runtime_parts();
+    let graph = compile_runtime_graph(&cfg, RuntimeGraphInput::new(context, extensions)).unwrap();
+    let mut runner =
+        CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let descriptor = descriptor();
+    let mut plan = initial_plan();
+    plan.routes[0].truncate(first);
+    plan.elements.truncate(first + 4);
+    plan.routes[1] = (first..first + 4).collect();
+    let scored = ScoreDirector::with_replicas(plan, (), |_| (), &descriptor, |p, _| p.routes.len());
+    let mut scope = SolverScope::new(scored).with_seed(11);
+    scope.start_solving();
+    runner.solve(&mut scope);
+    let mut records = std::mem::take(&mut *RECORDS.lock().unwrap());
+    records.sort_by_key(|r| r.route.len());
+    assert_eq!(records.len(), 2);
+    for r in &records {
+        // A step may end with no accepted candidate. Every actual winner
+        // must agree with the ledger and belong to this child's lanes.
+        assert_eq!(r.moves.len() as u64, r.report.commits);
+        for lane in 0..2 {
+            assert!(r.moves.iter().any(|(i, _)| *i == lane));
+        }
+        assert!(!r.report.updates.is_empty());
+    }
+    records
+}
+#[test]
+fn partition_reset_is_local() {
+    let serial = run("\"none\"", 3);
+    assert_eq!(serial, run("{count=2}", 3));
+    let changed = run("\"none\"", 2);
+    assert_ne!(serial[0], changed[0]);
+    assert_eq!(serial[1], changed[1]);
+}

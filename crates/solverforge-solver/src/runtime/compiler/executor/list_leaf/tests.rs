@@ -10,6 +10,7 @@ mod move_size;
 mod moves;
 mod nearby_recreate;
 mod parity;
+mod partition;
 mod ruin_access;
 mod stream_pools;
 mod support;

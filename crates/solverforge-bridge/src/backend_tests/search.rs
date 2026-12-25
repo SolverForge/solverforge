@@ -18,7 +18,6 @@ impl Solvable for DynamicRows {
         let mut config = SolverConfig::from_toml_str(
             r#"
 random_seed = 7
-search_policy = "adaptive"
 [candidate_trace]
 max_entries = 512
 [[phases]]
@@ -34,6 +33,22 @@ type = "change_move_selector"
 "#,
         )
         .unwrap();
+        config.search_policy = self.policy;
+        if self.ordered {
+            use solverforge_config::{MoveSelectorConfig, PhaseConfig, SelectionOrder};
+            let PhaseConfig::LocalSearch(ls) = &mut config.phases[0] else {
+                unreachable!()
+            };
+            let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut ls.move_selector else {
+                unreachable!()
+            };
+            for leaf in &mut union.selectors {
+                let MoveSelectorConfig::ChangeMoveSelector(change) = leaf else {
+                    unreachable!()
+                };
+                change.selection_order = Some(SelectionOrder::Original);
+            }
+        }
         config.move_thread_count = solverforge_config::MoveThreadCount::None;
         let descriptor = SolutionDescriptor::new("DynamicRows", TypeId::of::<Self>()).with_entity(
             EntityDescriptor::new("Task", TypeId::of::<Self>(), "tasks")
@@ -111,33 +126,103 @@ type = "change_move_selector"
     }
 }
 
+fn run_search(
+    native: bool,
+    ordered: bool,
+    policy: Option<solverforge_config::SearchPolicy>,
+) -> (
+    solverforge_solver::CandidateTraceTelemetry,
+    Vec<Option<usize>>,
+) {
+    static MANAGER: SolverManager<DynamicRows> = SolverManager::new();
+
+    let (id, mut events) = MANAGER
+        .solve(DynamicRows {
+            native,
+            ordered,
+            policy,
+            task_values: vec![Some(0); 8],
+            candidates: vec![0, 1, 2],
+            vehicle_routes: vec![],
+            score: None,
+        })
+        .unwrap();
+    let final_values = loop {
+        match events.blocking_recv().unwrap() {
+            SolverEvent::Completed { solution, .. } => break solution.task_values.clone(),
+            SolverEvent::Failed { error, .. } => panic!("{error}"),
+            SolverEvent::Cancelled { .. } => panic!("cancelled"),
+            _ => {}
+        }
+    };
+    let trace = MANAGER
+        .get_telemetry_detail(id)
+        .unwrap()
+        .candidate_trace
+        .unwrap();
+    MANAGER.delete(id).unwrap();
+    (trace, final_values)
+}
+#[test]
+fn automatic_native_and_dynamic_agree() {
+    use solverforge_config::SearchPolicy;
+    use solverforge_solver::CandidateTraceDisposition::Applied;
+    let run = |native, ordered, policy| {
+        let (trace, values) = run_search(native, ordered, policy);
+        assert!(!trace.truncated);
+        fn find<'a>(
+            node: &'a solverforge_solver::CandidateTracePhasePlan,
+            key: &str,
+        ) -> Option<&'a str> {
+            node.attributes
+                .iter()
+                .find(|a| a.key == key)
+                .map(|a| a.value.as_str())
+                .or_else(|| node.children.iter().find_map(|c| find(c, key)))
+        }
+        let attr = |key: &str| find(&trace.header.resolved_phase_plan, key);
+
+        assert_eq!(attr("search_policy"), Some("static"));
+        assert_eq!(
+            attr("search_policy_reason"),
+            Some(if policy.is_none() {
+                "not_qualified"
+            } else {
+                "solver_request"
+            })
+        );
+        let moves = trace
+            .pulls
+            .into_iter()
+            .filter(|p| p.dispositions.contains(&Applied))
+            .map(|p| (p.selector_index.unwrap(), p.identity.unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(moves.len(), 48);
+        (moves, values)
+    };
+    // Random leaves preserve each backend's historical salts. Compare exact
+    // edits with static replay there and across backends for original order.
+    for native in [true, false] {
+        assert_eq!(
+            run(native, false, None),
+            run(native, false, Some(SearchPolicy::Static))
+        );
+    }
+    let typed = run(true, true, None);
+    let dynamic = run(false, true, None);
+    assert_eq!(typed, run(true, true, Some(SearchPolicy::Static)));
+    assert_eq!(dynamic, run(false, true, Some(SearchPolicy::Static)));
+    assert_eq!(typed.1, dynamic.1);
+    assert_eq!(typed.0, dynamic.0);
+}
 #[test]
 fn bridge_and_native_expose_the_same_adaptive_choices() {
-    static MANAGER: SolverManager<DynamicRows> = SolverManager::new();
     let run = |native| {
-        let (id, mut events) = MANAGER
-            .solve(DynamicRows {
-                native,
-                task_values: vec![Some(0); 8],
-                candidates: vec![0, 1, 2],
-                vehicle_routes: vec![],
-                score: None,
-            })
-            .unwrap();
-        loop {
-            match events.blocking_recv().unwrap() {
-                SolverEvent::Completed { .. } => break,
-                SolverEvent::Failed { error, .. } => panic!("{error}"),
-                SolverEvent::Cancelled { .. } => panic!("cancelled"),
-                _ => {}
-            }
-        }
-        let trace = MANAGER
-            .get_telemetry_detail(id)
-            .unwrap()
-            .candidate_trace
-            .unwrap();
-        MANAGER.delete(id).unwrap();
+        let (trace, _) = run_search(
+            native,
+            false,
+            Some(solverforge_config::SearchPolicy::Adaptive),
+        );
         let rows: Vec<_> = trace
             .search_choices()
             .filter(|r| r.final_share.is_some())

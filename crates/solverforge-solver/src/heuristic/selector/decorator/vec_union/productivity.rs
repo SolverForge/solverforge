@@ -157,6 +157,8 @@ pub(crate) struct Productivity {
     weights: Vec<u64>,
     order: Vec<usize>,
     lanes: Vec<Lane>,
+    active_level: Option<usize>,
+    dormant: Vec<(Option<usize>, Vec<u128>)>,
     enabled: u64,
     attempts: u128,
     committed: Traversal,
@@ -172,6 +174,8 @@ impl Productivity {
         assert!((2..=65535).contains(&enabled));
         Self {
             comparison: None,
+            active_level: None,
+            dormant: Vec::new(),
             base: base.to_vec(),
             weights: base.to_vec(),
             order: (0..base.len())
@@ -356,6 +360,8 @@ impl Productivity {
                 c.active = false;
             }
             self.lanes.fill_with(Lane::default);
+            self.dormant.clear();
+            self.active_level = None;
             self.weights.copy_from_slice(&self.base);
             self.failures += 1;
             self.damaged = false;
@@ -365,10 +371,48 @@ impl Productivity {
         self.attempts = 0;
         true
     }
+    // The effort denominator is shared: each turn paid for the whole score.
+    // Keep distinct numerators, including the comparison-only channel. A dry
+    // window decays the last active channel without selecting a new one.
+    fn select_level(&mut self, level: Option<usize>) {
+        if self.active_level == level {
+            return;
+        }
+        if self.lanes.iter().all(|l| l.gain == 0) && self.dormant.is_empty() {
+            self.active_level = level;
+            return;
+        }
+        let slot = self
+            .dormant
+            .iter()
+            .position(|(key, _)| *key == level)
+            .unwrap_or_else(|| {
+                self.dormant.push((level, vec![0; self.lanes.len()]));
+                self.dormant.len() - 1
+            });
+        let (key, saved) = &mut self.dormant[slot];
+        std::mem::swap(key, &mut self.active_level);
+        for (lane, stored) in self.lanes.iter_mut().zip(saved) {
+            std::mem::swap(&mut lane.gain, stored);
+        }
+    }
+
+    fn decay_dormant(&mut self) {
+        for (_, saved) in &mut self.dormant {
+            for gain in saved {
+                *gain /= 2;
+            }
+        }
+    }
+
     fn update(&mut self) -> Option<()> {
         let mut gain = 0u128;
         let mut work = 0u128;
         let dominant = self.lanes.iter().filter_map(|l| l.priority).min();
+        if dominant.is_some() || self.lanes.iter().any(|l| l.reward != 0) {
+            self.select_level(dominant);
+        }
+        self.decay_dormant();
         for l in &mut self.lanes {
             if l.priority.take() != dominant {
                 l.reward = 0;
@@ -389,6 +433,7 @@ impl Productivity {
                 gain += l.gain;
                 work += l.work;
             }
+            self.decay_dormant();
             self.shifts += 1;
         }
         if gain == 0 || work == 0 {

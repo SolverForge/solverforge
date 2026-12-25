@@ -188,6 +188,30 @@ fn exact_rate_oracle_on_small_windows() {
     }
 }
 #[test]
+fn repair_priority_isolated_across_windows_and_decays_while_inactive() {
+    for (old, next) in [
+        (Some(2), Some(0)),
+        (Some(0), Some(1)),
+        (None, Some(0)),
+        (Some(1), None),
+    ] {
+        let mut p = Productivity::new(&[1, 1], 0, 1);
+        let mut settle = |lane, gain, level| {
+            p.observe(0, 8, 24);
+            p.observe(1, 8, 24);
+            p.credit(lane, gain, level);
+            assert!(p.finish());
+            [p.weights()[0], p.weights()[1]]
+        };
+        assert_eq!(settle(0, 16, old), [3, 1]);
+        assert_eq!(settle(1, 1, next), [1, 3]);
+        // 16 halves twice while switching away and back. The newly
+        // earned four must tie it, with no contribution from the other level.
+        assert_eq!(settle(1, 4, old), [1, 1]);
+    }
+}
+
+#[test]
 fn earlier_repair_level_excludes_lower_gains() {
     let mut p = Productivity::new(&[1, 1], 0, 1);
     p.observe(0, 8, 24);

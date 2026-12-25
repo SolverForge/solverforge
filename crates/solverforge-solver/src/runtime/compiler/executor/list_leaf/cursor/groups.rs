@@ -137,3 +137,43 @@ where
         Some((owner, len))
     })
 }
+/// Sample a pending transfer and a displacement without guessing capacity
+/// from the model. Only the completed chain will be scored.
+pub(super) fn chain_sources<S, V, DM, IDM>(
+    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    solution: &S,
+    pinned: impl Fn(usize) -> bool,
+    step: u64,
+) -> Option<[(usize, usize); 2]>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let n = ListAccess::entity_count(slot, solution);
+    if n < 3 || step % 4 != 1 || slot.precedence_policy().has_successors() {
+        return None;
+    }
+    (0..n).filter(|&e| !pinned(e)).nth(2)?;
+    let draw = step / 4;
+    let start = (draw % n as u64) as usize;
+    let explicit = slot.ownership_policy().is_explicit();
+    let mut owners = (start..n).chain(0..start).filter_map(|owner| {
+        let len = ListAccess::list_len(slot, solution, owner);
+        if len == 0 || pinned(owner) {
+            return None;
+        }
+        // A grouped draw can expand to any other position of this owner.
+        if explicit
+            && !(0..len).all(|pos| {
+                runtime_owner_at(slot, solution, n, owner, pos, true, None)
+                    == Some(OwnerRestriction::Unrestricted)
+            })
+        {
+            return None;
+        }
+        Some((owner, ((draw / n as u64) % len as u64) as usize))
+    });
+    Some([owners.next()?, owners.next()?])
+}

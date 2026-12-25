@@ -93,6 +93,7 @@ where
 {
     pub(crate) store: CandidateStore<S, E::Move>,
     elimination: Option<(usize, usize)>,
+    chain: Option<[(usize, usize); 2]>,
     emitter: E,
     rng: SmallRng,
     source_pool: RuinSourcePool,
@@ -117,6 +118,7 @@ where
         Self {
             store: CandidateStore::new(),
             elimination: None,
+            chain: None,
             emitter,
             rng,
             source_pool,
@@ -124,6 +126,11 @@ where
             min_ruin_count,
             max_ruin_count,
         }
+    }
+
+    pub(crate) fn with_chain(mut self, sources: Option<[(usize, usize); 2]>) -> Self {
+        self.chain = sources;
+        self
     }
 
     pub(crate) fn with_elimination(mut self, source: Option<(usize, usize)>) -> Self {
@@ -148,6 +155,12 @@ where
                 return Some(candidate);
             }
         }
+        if let Some(sources) = self.chain.take() {
+            if let Some(candidate) = self.emitter.chain(sources) {
+                return Some(candidate);
+            }
+        }
+        self.remaining_moves -= 1;
         let route = self.rng.random_range(0..self.source_pool.route_count());
         let eligible_len = self.source_pool.position_count(route);
         let ruin_count = self.choose_ruin_count(eligible_len);
@@ -205,7 +218,6 @@ where
         if self.remaining_moves == 0 || self.source_pool.is_empty() {
             return None;
         }
-        self.remaining_moves -= 1;
         let move_value = self.next_ruin_move(solution)?;
         Some(self.store.push(move_value))
     }

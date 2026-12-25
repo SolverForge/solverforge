@@ -31,6 +31,7 @@ pub(crate) struct GroupRuinPlan {
     pub(crate) unit_ends: SmallVec<[u16; 8]>,
     pub(crate) bounds: JointBounds,
     pub(crate) eliminate: bool,
+    pub(crate) chain: bool,
     pub(crate) skip_empty_destinations: bool,
 }
 
@@ -53,6 +54,7 @@ impl GroupRuinPlan {
     }
 }
 
+mod chain;
 mod legality;
 pub(crate) use legality::group_ruin_is_doable;
 use legality::unit_restriction;
@@ -100,6 +102,16 @@ where
     }
     let mut values = super::replay::remove_members(access, &plan.removed, score_director);
 
+    if plan.chain {
+        return chain::transfer(
+            access,
+            plan,
+            score_director,
+            control,
+            &mut values,
+            &restrictions,
+        );
+    }
     // One pass in the plan's unit order: each unit takes its best bounded
     // joint placement given the units placed before it.
     let mut placements = RuinUndo::new();
@@ -414,6 +426,9 @@ where
         move_id.push(encode_usize(entity));
         move_id.push(encode_usize(position));
     }
+    if plan.chain {
+        move_id.push(hash_str("list_chain"));
+    }
     if plan.eliminate {
         move_id.push(hash_str("list_eliminate"));
     }
@@ -437,7 +452,9 @@ where
     CandidateTraceIdentity::logical_move(
         access.descriptor_index(),
         access.variable_name(),
-        if plan.eliminate {
+        if plan.chain {
+            "list_chain"
+        } else if plan.eliminate {
             "list_eliminate"
         } else {
             "list_group_ruin"

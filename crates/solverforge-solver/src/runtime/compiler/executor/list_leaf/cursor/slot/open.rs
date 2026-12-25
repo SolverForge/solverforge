@@ -337,11 +337,15 @@ where
                     max_routes,
                 ));
             }
+            let chain = context
+                .adaptive_defaults
+                .then(|| chain_sources(slot, solution, &is_pinned, context.step_index()))
+                .flatten();
             let elimination = if context.adaptive_defaults {
                 elimination_source(
                     slot,
                     solution,
-                    is_pinned,
+                    &is_pinned,
                     context.step_index(),
                     max_ruin_count,
                 )
@@ -364,7 +368,8 @@ where
                         min_ruin_count,
                         max_ruin_count,
                     )
-                    .with_elimination(elimination),
+                    .with_elimination(elimination)
+                    .with_chain(chain),
                 );
             }
             RuntimeListSlotCursor::Ruin(
@@ -376,7 +381,8 @@ where
                     min_ruin_count,
                     max_ruin_count,
                 )
-                .with_elimination(elimination),
+                .with_elimination(elimination)
+                .with_chain(chain),
             )
         }
         RuntimeListNeighborhoodSpec::GroupChange {

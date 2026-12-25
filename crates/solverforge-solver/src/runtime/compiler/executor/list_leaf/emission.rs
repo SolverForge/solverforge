@@ -323,12 +323,28 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
+    fn chain(&self, sources: [(usize, usize); 2]) -> Option<Self::Move> {
+        let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
+            removed: SmallVec::from_slice(&sources),
+            unit_ends: smallvec::smallvec![1, 2],
+            bounds: Default::default(),
+            eliminate: false,
+            chain: true,
+            skip_empty_destinations: false,
+        };
+        Some(self.move_from_recipe(RuntimeListRecipe::GroupRuin {
+            access: self.move_access(),
+            plan,
+        }))
+    }
+
     fn eliminate(&self, entity: usize, len: usize) -> Option<Self::Move> {
         let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
             removed: (0..len).map(|pos| (entity, pos)).collect(),
             unit_ends: (1..=u16::try_from(len).ok()?).collect(),
             bounds: Default::default(),
             eliminate: true,
+            chain: false,
             skip_empty_destinations: false,
         };
         Some(self.move_from_recipe(RuntimeListRecipe::GroupRuin {

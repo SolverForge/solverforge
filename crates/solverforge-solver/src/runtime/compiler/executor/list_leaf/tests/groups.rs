@@ -331,3 +331,154 @@ fn elimination_needs_two_unpinned_occupied_owners() {
         Some((1, 4))
     );
 }
+fn three_pairs(plan: &ListPlan, element: usize, members: &mut Vec<usize>) {
+    if element < 6 {
+        pairs(plan, element, members);
+    }
+}
+
+#[test]
+fn pending_group_cannot_escape_and_interruption_at_depth_restores() {
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7]];
+    let mut d = director(initial.clone());
+    let selector = whole(grouped_slot(three_pairs));
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    assert!(m.is_doable(&d));
+    let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut full);
+    // All ways to merge each ordered pair with the untouched members.
+    let mut legal = Vec::new();
+    for i in 0..2 {
+        for j in i + 1..3 {
+            for k in 0..4 {
+                for l in k + 1..5 {
+                    let mut b = vec![6];
+                    b.insert(i, 0);
+                    b.insert(j, 1);
+                    let mut c = vec![4, 5, 7];
+                    c.insert(k, 2);
+                    c.insert(l, 3);
+                    legal.push(vec![vec![], b, c]);
+                }
+            }
+        }
+    }
+    assert_eq!(full.record.scores as usize, legal.len());
+    assert_eq!(d.working_solution().routes, legal[0]);
+    assert_pairs_together(&d.working_solution().routes, 3);
+    let mut replica = director(initial.clone());
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
+    assert_eq!(replica.working_solution().routes, legal[0]);
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    for limit in 0..full.record.scores {
+        let mut budget =
+            crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+        let discarded = m.trial(&mut d, &mut budget);
+        assert!(budget.interrupted && m.left_solution_unchanged(&discarded));
+        assert_eq!(d.working_solution().routes, initial.routes);
+    }
+}
+#[test]
+fn two_hop_chain_unlocks_feasible_transfer() {
+    use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "terminal loads"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, row: &Vec<usize>| {
+            !matches!(row.as_slice(), [] | [6, 0, 1] | [4, 5, 7, 2, 3])
+        },
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+    let selector = whole(grouped_slot(three_pairs));
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let undo = m.do_move(&mut d);
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![], vec![6, 0, 1], vec![4, 5, 7, 2, 3]]
+    );
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
+fn closed_cycle_terminates_and_owner_hook_is_authoritative() {
+    let slot = Slot::from_static(
+        native_slot().with_element_owner_fn(Some(|_, &e| (e == 1).then_some(0))),
+        0,
+    );
+    let selector = whole(slot);
+    let mut initial = initial_plan();
+    initial.routes.push(Vec::new());
+    let d = director(initial);
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_ruin");
+}
+#[test]
+fn chain_bound_preserves_the_ordinary_seeded_stream() {
+    let mut initial = initial_plan();
+    initial.elements = (0..36).collect();
+    initial.routes = (0..3).map(|i| (12 * i..12 * i + 12).collect()).collect();
+    let mut d = director(initial.clone());
+    let selector = whole(Slot::from_static(native_slot(), 0));
+    let stream = |adaptive| {
+        let mut state = selector.new_stream_state();
+        selector.open_cursor_with_stream_state(
+            &mut state,
+            &d,
+            MoveStreamContext::new(1, 3, None).with_adaptive_defaults(adaptive),
+        )
+    };
+    let mut adaptive = stream(true);
+    let mut ordinary = stream(false);
+    let m = adaptive.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut full);
+    assert_eq!(full.record.scores, 64);
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    while let Some(expected) = ordinary.next_owned_candidate(d.working_solution()) {
+        let actual = adaptive.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(
+            actual.candidate_trace_identity(),
+            expected.candidate_trace_identity()
+        );
+    }
+    assert!(adaptive
+        .next_owned_candidate(d.working_solution())
+        .is_none());
+}

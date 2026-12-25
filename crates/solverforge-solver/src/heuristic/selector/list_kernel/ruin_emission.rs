@@ -16,6 +16,10 @@ use crate::heuristic::r#move::Move;
 pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     type Move: Move<S>;
 
+    fn chain(&self, _sources: [(usize, usize); 2]) -> Option<Self::Move> {
+        None
+    }
+
     /// Optional whole-owner draw in an adaptive default neighborhood.
     fn eliminate(&self, _entity: usize, _len: usize) -> Option<Self::Move> {
         None

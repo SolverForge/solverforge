@@ -255,6 +255,11 @@ One named constraint set a dynamic solve can score with. `Clone + Copy`.
 
 ## Scope
 
+For dynamic solves with candidate tracing enabled, retrieve the retained job's
+telemetry detail before deletion. The trace's `search_choices()` reports the
+compiled decisions through the same Rust API as native solves. A host binding
+must explicitly export these rows; completion events omit the trace.
+
 - Stable logical IDs for dynamic entity, fact, and variable classes.
 - Dynamic planning-model backend and slot contracts.
 - Explicit dynamic-list mutation and metadata capability contracts.

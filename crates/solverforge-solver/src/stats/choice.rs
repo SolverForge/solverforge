@@ -23,6 +23,8 @@ pub(crate) struct Counts {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WorkReport {
     pub(crate) nodes: Vec<Vec<Counts>>,
+    pub(crate) context_changes: u64,
+    pub(crate) shares: Vec<Vec<Option<(u64, u64)>>>,
     pub(crate) commits: u64,
     #[cfg(test)]
     pub(crate) updates: Vec<(usize, Vec<u64>)>,
@@ -360,6 +362,34 @@ impl Ledger {
         }
         self.slot = 0;
         self.deferred = false;
+    }
+
+    pub(crate) fn into_report(mut self) -> WorkReport {
+        let rows = self.report.nodes.len();
+        self.report.shares = self
+            .report
+            .nodes
+            .iter()
+            .map(|row| vec![None; row.len()])
+            .collect();
+        for (index, policy) in self.policies.iter().enumerate() {
+            let Some(policy) = policy else { continue };
+            let (node, base) = if index < rows {
+                (index, 0)
+            } else {
+                self.families[index - rows]
+            };
+            let weights = policy.weights();
+            let total = weights
+                .iter()
+                .copied()
+                .try_fold(0_u64, u64::checked_add)
+                .expect("bounded scheduler weights");
+            for (lane, &weight) in weights.iter().enumerate() {
+                self.report.shares[node][base + lane] = Some((weight, total));
+            }
+        }
+        self.report
     }
 
     pub(crate) fn start_step(&mut self) {

@@ -10,6 +10,7 @@ use super::{
     QualifiedCandidateTraceRunProvenance,
 };
 
+pub(crate) mod choice;
 pub(crate) mod identity;
 pub(crate) use identity::CandidateTracePullToken;
 pub(crate) use identity::{

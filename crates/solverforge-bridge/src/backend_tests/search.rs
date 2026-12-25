@@ -1,0 +1,188 @@
+use super::*;
+use crate::{try_run_dynamic_solver_with_config_parts, DynamicConstraintProvider};
+use solverforge_config::SolverConfig;
+use solverforge_core::domain::{EntityDescriptor, SolutionDescriptor, VariableDescriptor};
+use solverforge_solver::{
+    try_run_solver_with_config_and_search, QualifiedCandidateTraceRunProvenance,
+    RuntimeBuildResult, RuntimeModel, ScalarVariableSlot, ScoreAnalysis, SearchContext, Solvable,
+    SolverEvent, SolverManager, SolverRuntime, ValueSource, VariableSlot,
+};
+use std::any::TypeId;
+
+impl Solvable for DynamicRows {
+    fn solve(
+        self,
+        runtime: SolverRuntime<Self>,
+        provenance: Option<QualifiedCandidateTraceRunProvenance>,
+    ) -> RuntimeBuildResult<()> {
+        let mut config = SolverConfig::from_toml_str(
+            r#"
+random_seed = 7
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 512
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 48
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+"#,
+        )
+        .unwrap();
+        config.move_thread_count = solverforge_config::MoveThreadCount::None;
+        let descriptor = SolutionDescriptor::new("DynamicRows", TypeId::of::<Self>()).with_entity(
+            EntityDescriptor::new("Task", TypeId::of::<Self>(), "tasks")
+                .with_logical_id(EntityClassId(0))
+                .with_variable(
+                    VariableDescriptor::genuine("worker").with_logical_id(VariableId(0)),
+                ),
+        );
+        let count = |s: &Self, _: usize| s.task_values.len();
+        // A flat score isolates scheduling and accounting from constraint implementations.
+        let provider = DynamicConstraintProvider {
+            name: "flat",
+            constraints: |_: &Self| (),
+            analyze: |_| ScoreAnalysis {
+                score: DynamicScore::soft(0),
+                constraints: vec![],
+            },
+        };
+        let slot = if self.native {
+            VariableSlot::Scalar(
+                ScalarVariableSlot::new(
+                    0,
+                    0,
+                    "Task",
+                    |s: &Self| s.task_values.len(),
+                    "worker",
+                    |s, i, _| s.task_values[i],
+                    |s, i, _, v| s.task_values[i] = v,
+                    ValueSource::EntitySlice {
+                        values_for_entity: |s: &Self, _, _| &s.candidates,
+                    },
+                    false,
+                )
+                .with_candidate_values(|s, _, _| &s.candidates),
+            )
+        } else {
+            VariableSlot::DynamicScalar(DynamicScalarVariableSlot::new(
+                EntityClassId(0),
+                VariableId(0),
+                "Task",
+                "worker",
+                false,
+            ))
+        };
+        type Meter = solverforge_solver::DefaultCrossEntityDistanceMeter;
+        let model: RuntimeModel<Self, usize, Meter, Meter> = RuntimeModel::new(vec![slot]);
+        if self.native {
+            try_run_solver_with_config_and_search(
+                self,
+                provider.constraints,
+                descriptor,
+                count,
+                runtime,
+                config,
+                |_| {},
+                provenance,
+                move |cfg, desc| {
+                    Ok(SearchContext::new(desc, model, cfg.resolved_random_seed())?.defaults())
+                },
+            )?;
+        } else {
+            try_run_dynamic_solver_with_config_parts(
+                self,
+                &[provider],
+                descriptor,
+                count,
+                runtime,
+                config,
+                |_| {},
+                provenance,
+                model,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn bridge_and_native_expose_the_same_adaptive_choices() {
+    static MANAGER: SolverManager<DynamicRows> = SolverManager::new();
+    let run = |native| {
+        let (id, mut events) = MANAGER
+            .solve(DynamicRows {
+                native,
+                task_values: vec![Some(0); 8],
+                candidates: vec![0, 1, 2],
+                vehicle_routes: vec![],
+                score: None,
+            })
+            .unwrap();
+        loop {
+            match events.blocking_recv().unwrap() {
+                SolverEvent::Completed { .. } => break,
+                SolverEvent::Failed { error, .. } => panic!("{error}"),
+                SolverEvent::Cancelled { .. } => panic!("cancelled"),
+                _ => {}
+            }
+        }
+        let trace = MANAGER
+            .get_telemetry_detail(id)
+            .unwrap()
+            .candidate_trace
+            .unwrap();
+        MANAGER.delete(id).unwrap();
+        let rows: Vec<_> = trace
+            .search_choices()
+            .filter(|r| r.final_share.is_some())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.iter().map(|r| r.commits).sum::<u64>(), 48);
+        assert!(rows.iter().all(|r| r.context_changes > 0));
+        assert!(!trace.truncated);
+        use solverforge_solver::CandidateTraceDisposition::{Applied, NotDoable};
+        let applied: Vec<_> = trace
+            .pulls
+            .iter()
+            .filter(|p| p.dispositions.contains(&Applied))
+            .map(|p| p.selector_index.unwrap())
+            .collect();
+        for row in &rows {
+            let skipped = trace
+                .pulls
+                .iter()
+                .filter(|p| {
+                    p.selector_index == Some(row.lane) && p.dispositions.contains(&NotDoable)
+                })
+                .count() as u64;
+            assert_eq!(row.attempts, row.evaluated + skipped);
+            assert_eq!(
+                row.commits,
+                applied.iter().filter(|&&lane| lane == row.lane).count() as u64
+            );
+            assert_eq!(
+                row.attempts,
+                trace
+                    .pulls
+                    .iter()
+                    .filter(|p| p.selector_index == Some(row.lane))
+                    .count() as u64
+            );
+        }
+        // Compare decisions across backends, accounting for each backend's
+        // non-doable candidates against its own full pull stream above.
+        (
+            applied,
+            rows.iter()
+                .map(|r| (r.evaluated, r.work, r.context_changes, r.final_share))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(run(true), run(false));
+}

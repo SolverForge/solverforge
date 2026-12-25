@@ -173,6 +173,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 std::mem::swap(&mut self.maxima, &mut incoming.maxima);
                 std::mem::swap(&mut self.ledger.policies, &mut incoming.policies);
                 self.inactive[self.context as usize] = Some(incoming);
+                self.ledger.report.context_changes += 1;
                 self.context = next;
             }
         }

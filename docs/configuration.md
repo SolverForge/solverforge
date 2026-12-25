@@ -117,6 +117,17 @@ For Rust `UnionMoveSelectorConfig` literals, wrap explicit `selection_order` and
 
 Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase takes precedence. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
 
+With candidate tracing enabled, retrieve `get_telemetry_detail(job_id)` before
+deleting the job. Call `search_choices()` on its candidate trace. The completion
+event itself omits this detail.
+Each `SearchChoiceOutcome` identifies a search invocation, selector node and lane,
+so equal labels remain distinct. A move can pass through several nodes: compare
+siblings rather than summing the tree. Each `SearchChoiceWork` counts logical
+operations. Speculative pulls and work are separate. The final share is a pair
+(weight, total) for the last active context, not the observed fraction of moves.
+The context change count belongs to the whole search. Truncating the candidate
+prefix does not truncate these totals. Learning also runs without tracing.
+
 A random or shuffled assignment group can learn which move families to try even when it is the only selector. A union needs at least two enabled children with equal or fixed weights. Zero weights stay disabled. Candidate-count, ordered, and Cartesian-internal decisions stay static. An explicit adaptive request with no eligible decision fails compilation. Search learns from committed improvements and the work of consumed candidates; it does not change score comparison or guarantee a better solution.
 
 On alternate committed generations, adaptive assignment reassignment tries one eligible row with a direct penalty first, then continues the ordinary order. The first guided opening indexes matching single-entity penalties. Subsequent openings revisit changed scalar rows. List edits or a replaced solution invalidate the index. Aggregate penalties do not identify individual rows. For consecutive runs and indexed presence, the gap-swap cursor can start with a penalized value when its entire assignment and all sequence points match the scoring group. Other values remain reachable.

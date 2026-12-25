@@ -133,6 +133,7 @@ pub use scope::solver::SolverProgressKind;
 pub use scope::solver::SolverProgressRef;
 pub use scope::solver::SolverScope;
 pub use scope::step::StepScope;
+pub use stats::candidate_trace::choice::{SearchChoiceOutcome, SearchChoiceWork};
 pub use stats::candidate_trace::identity::CandidateTraceCompositeIdentity;
 pub use stats::candidate_trace::identity::CandidateTraceConstructionTarget;
 pub use stats::candidate_trace::identity::CandidateTraceCoordinate;

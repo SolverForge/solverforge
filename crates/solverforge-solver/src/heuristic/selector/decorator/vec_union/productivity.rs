@@ -159,7 +159,6 @@ impl Productivity {
             damaged: false,
         }
     }
-    #[cfg(test)]
     pub(crate) fn weights(&self) -> &[u64] {
         &self.weights
     }

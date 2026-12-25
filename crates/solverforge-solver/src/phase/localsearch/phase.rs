@@ -334,7 +334,11 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             solver_scope,
             &mut work,
         );
-        solver_scope.stats_mut().record_choices(work.ledger.report);
+        if solver_scope.stats().tracing_choices() {
+            solver_scope
+                .stats_mut()
+                .record_choices(work.ledger.into_report());
+        }
     } else {
         run_observed(
             move_source,

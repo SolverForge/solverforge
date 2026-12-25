@@ -311,3 +311,51 @@ fn no_phase_static_preserves_default_construction() {
         );
     }
 }
+#[test]
+fn trace_toggle_preserves_solution_and_reports_committed_choices() {
+    for workers in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
+        cfg.search_policy = Some(SearchPolicy::Adaptive);
+        cfg.move_thread_count = workers;
+        let run = |trace| {
+            let mut runner = CompiledRuntimeRunner::compile(
+                &cfg,
+                with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
+            )
+            .unwrap();
+            let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(7);
+            if trace {
+                enable_work_trace(&mut scope);
+            }
+            scope.start_solving();
+            runner.solve(&mut scope);
+            (
+                scope.working_solution().workers.clone(),
+                scope.stats().snapshot().candidate_trace,
+            )
+        };
+        let (solution, report) = run(true);
+        let (silent, absent) = run(false);
+        assert_eq!(solution, silent);
+        assert!(absent.is_none());
+        let trace = report.unwrap();
+        let choices: Vec<crate::SearchChoiceOutcome> =
+            trace.search_choices().filter(|row| row.node == 2).collect();
+        assert_eq!(choices.len(), 2);
+        assert_eq!(
+            (choices[0].node, choices[0].lane, choices[1].lane),
+            (2, 0, 1)
+        );
+        assert_eq!((choices[0].commits, choices[1].commits), (48, 0));
+        assert!(choices[0].work.scores >= 48);
+        assert!(choices[1].attempts > 0);
+        let (a, total) = choices[0].final_share.unwrap();
+        let (b, other) = choices[1].final_share.unwrap();
+        assert_eq!(total, other);
+        assert_eq!(a + b, total);
+        assert!(a > b);
+    }
+}

@@ -993,7 +993,9 @@ phase when the plan is published, so compiling a runner allocates nothing for it
 
 Candidate tracing is opt-in through `SolverConfig::candidate_trace` and is
 recorded at the engine candidate-pull boundary. `CANDIDATE_TRACE_FORMAT_VERSION`
-is `3`. `CandidateTraceTelemetry` contains the immutable `header`, configured
+is `3`. `CandidateTraceTelemetry::search_choices()` yields `SearchChoiceOutcome`
+rows with separate consumed and speculative `SearchChoiceWork` totals per edge.
+`CandidateTraceTelemetry` contains the immutable `header`, configured
 `max_entries`, total pull count, retained ordered prefix, truncation flag,
 `prefix_digest`, and `unencoded_identity_count`. `is_complete()` requires an
 untruncated fully terminal prefix with a canonical identity for every retained

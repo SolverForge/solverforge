@@ -17,6 +17,15 @@ step_count_limit = 20
 ";
 
 fn completed_telemetry(solver_toml: &'static str) -> SolverTelemetry {
+    completed_with_detail(solver_toml).0
+}
+
+fn completed_with_detail(
+    solver_toml: &'static str,
+) -> (
+    SolverTelemetry,
+    Option<solverforge::CandidateTraceTelemetry>,
+) {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
 
     let mut plan = build_plan();
@@ -36,10 +45,12 @@ fn completed_telemetry(solver_toml: &'static str) -> SolverTelemetry {
             _ => {}
         }
     };
+    let detail = MANAGER.get_telemetry_detail(job_id).unwrap();
+    assert!(telemetry.candidate_trace.is_none());
     MANAGER
         .delete(job_id)
         .expect("completed job should delete cleanly");
-    telemetry
+    (telemetry, detail.candidate_trace)
 }
 
 #[test]
@@ -198,4 +209,45 @@ fn variable_neighborhood_descent_has_no_accepted_count_horizon() {
         attribute(&local_search, "forager_accepted_count_limit"),
         "none"
     );
+}
+#[test]
+fn truncated_trace_still_reports_search_outcomes() {
+    let (_, detail) = completed_with_detail(
+        r#"
+random_seed = 7
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 1
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "list_cheapest_insertion"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 20
+[phases.acceptor]
+type = "tabu_search"
+entity_tabu_size = 1
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+"#,
+    );
+    let trace = detail.unwrap();
+    assert!(trace.truncated);
+    let rows: Vec<solverforge::SearchChoiceOutcome> = trace.search_choices().collect();
+    assert!(rows
+        .iter()
+        .any(|row| row.commits > 0 && row.work.scores > 1));
+    let siblings: Vec<_> = rows
+        .iter()
+        .filter(|row| row.final_share.is_some())
+        .collect();
+    assert_eq!(siblings.len(), 2);
+    assert_eq!(siblings[0].node, siblings[1].node);
+    assert_ne!(siblings[0].lane, siblings[1].lane);
+    assert!(siblings.iter().all(|row| row.attempts > 0));
 }

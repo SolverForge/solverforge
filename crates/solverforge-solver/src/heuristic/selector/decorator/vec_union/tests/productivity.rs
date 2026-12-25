@@ -107,6 +107,39 @@ fn equal_yield_favors_cheaper_child_and_reward_shift_recovers() {
 }
 
 #[test]
+fn debt_remainders_follow_seeded_order_after_exhaustion() {
+    // Reverse the physical layout but keep the same seeded visit order.
+    // Removing and restoring lanes must not distinguish these two cursors.
+    for size in 3..=11 {
+        let base: Vec<_> = (1..=size as u64).collect();
+        let reverse: Vec<_> = base.iter().copied().rev().collect();
+        for offset in 0..size {
+            let mut a = Productivity::new(&base, offset, 1);
+            let mut b = Productivity::new(&reverse, size - 1 - offset, size - 1);
+            for round in 0..64 {
+                a.restart();
+                b.restart();
+                for turn in 0..size {
+                    let Some(i) = a.reserve() else {
+                        assert_eq!(b.reserve(), None);
+                        break;
+                    };
+                    let j = size - 1 - i;
+                    assert_eq!(b.reserve(), Some(j), "{size} {offset} {round} {turn}");
+                    let yielded = (round + turn) % 3 != 0;
+                    if !yielded {
+                        a.exhausted(i);
+                        b.exhausted(j);
+                    }
+                    a.consume(i, yielded);
+                    b.consume(j, yielded);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn all_exhausted_terminates_and_discarded_suffix_does_not_age() {
     let mut p = Productivity::new(&[2, 0, 1], 0, 1);
     let first = p.reserve().unwrap();

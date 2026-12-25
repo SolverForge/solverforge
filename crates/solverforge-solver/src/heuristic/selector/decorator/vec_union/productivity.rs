@@ -38,7 +38,7 @@ impl Traversal {
         }
     }
 
-    fn rebase(&mut self, weights: Option<&[u64]>, offset: usize) {
+    fn rebase(&mut self, weights: Option<&[u64]>, order: &[usize]) {
         let old = self.total;
         self.total = weights.map_or_else(
             || self.turns.iter().map(|t| t.weight).sum(),
@@ -59,10 +59,10 @@ impl Traversal {
                 t.debt.signum() * i128::try_from(projected).unwrap()
             };
         }
-        self.center(offset);
+        self.center(order);
     }
 
-    fn center(&mut self, offset: usize) {
+    fn center(&mut self, order: &[usize]) {
         let cap = i128::from(self.total);
         let mut sum = 0;
         for t in &mut self.turns {
@@ -76,8 +76,7 @@ impl Traversal {
                 .filter(|t| t.weight != 0 && t.debt * sum.signum() > -cap)
                 .count() as i128;
             let share = (sum.abs() / available).max(1);
-            for i in 0..self.turns.len() {
-                let j = (offset + i) % self.turns.len();
+            for &j in order {
                 let t = &mut self.turns[j];
                 if t.weight == 0 {
                     continue;
@@ -119,7 +118,7 @@ impl Traversal {
         self.turns[i].age = 0;
         self.turns[i].debt -= i128::from(self.total);
         if key.0 != 0 {
-            self.center(order[0]);
+            self.center(order);
         }
         Some(i)
     }
@@ -199,7 +198,7 @@ impl Productivity {
     }
     pub(crate) fn exhausted(&mut self, i: usize) {
         self.tentative.turns[i].weight = 0;
-        self.tentative.rebase(None, self.order[0]);
+        self.tentative.rebase(None, &self.order);
     }
     pub(crate) fn consume(&mut self, i: usize, yielded: bool) {
         assert_eq!(self.next_consumed(), i);
@@ -240,10 +239,10 @@ impl Productivity {
     pub(crate) fn drop_consumed(&mut self, i: usize) {
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
             c.frozen.turns[i].weight = 0;
-            c.frozen.rebase(None, self.order[0]);
+            c.frozen.rebase(None, &self.order);
         }
         self.committed.turns[i].weight = 0;
-        self.committed.rebase(None, self.order[0]);
+        self.committed.rebase(None, &self.order);
     }
     pub(crate) fn restart(&mut self) {
         #[cfg(test)]
@@ -265,7 +264,7 @@ impl Productivity {
             .zip(&self.weights)
             .any(|(t, &w)| t.weight != w)
         {
-            self.committed.rebase(Some(&self.weights), self.order[0]);
+            self.committed.rebase(Some(&self.weights), &self.order);
         }
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
             if c.frozen
@@ -274,7 +273,7 @@ impl Productivity {
                 .zip(&c.weights)
                 .any(|(t, &w)| t.weight != w)
             {
-                c.frozen.rebase(Some(&c.weights), self.order[0]);
+                c.frozen.rebase(Some(&c.weights), &self.order);
             }
         }
         self.tentative.turns.copy_from_slice(&self.committed.turns);

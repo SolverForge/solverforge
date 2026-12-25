@@ -15,6 +15,7 @@ struct domain::CascadePropagation: pub struct CascadePropagation { /* private fi
     domain::CascadePropagation: pub fn new<S: PlanningSolution>(solution: &S) -> Self
     domain::CascadePropagation: pub fn rebuild_dependencies<S: PlanningSolution>(&mut self, solution: &S)
     domain::CascadePropagation: pub fn refresh_all<S: PlanningSolution>(solution: &mut S)
+    domain::CascadePropagation: pub fn propagate_in_list_order<S, W>( &mut self, solution: &mut S, changed: &[usize], before_write: W, ) where S: PlanningSolution, W: FnMut(&S, usize),
     domain::CascadePropagation: pub fn propagate<S, I, W>( &mut self, solution: &mut S, changed: I, before_write: W, ) where S: PlanningSolution, I: IntoIterator<Item = usize>, W: FnMut(&S, usize),
 struct domain::DynamicListAccessCapabilities: pub struct DynamicListAccessCapabilities { pub set: bool, pub replace: bool, pub reverse: bool, pub sublist: bool, }
 struct domain::DynamicListMetadataCapabilities: pub struct DynamicListMetadataCapabilities { pub element_owner: bool, pub construction_order_key: bool, pub precedence_duration: bool, pub precedence_successors: bool, pub cross_position_distance: bool, pub intra_position_distance: bool, pub route: bool, pub savings: bool, }

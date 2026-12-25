@@ -17,6 +17,8 @@ const TASKS: usize = 1;
 #[derive(Clone, Debug, Default)]
 struct Task {
     duration: i64,
+    earliest: i64,
+    travel_from: Vec<i64>,
     waits_on: Option<usize>,
     machine: Option<usize>,
     previous: Option<usize>,
@@ -39,9 +41,16 @@ impl Shop {
     }
 
     fn compute_start(&self, task: usize) -> Option<i64> {
-        let mut start = 0;
+        let mut start = self.tasks[task].earliest;
         if let Some(previous) = self.tasks[task].previous {
-            start = start.max(self.end(previous)?);
+            start = start.max(
+                self.end(previous)?
+                    + self.tasks[task]
+                        .travel_from
+                        .get(previous)
+                        .copied()
+                        .unwrap_or_default(),
+            );
         }
         if let Some(dependency) = self.tasks[task].waits_on {
             start = start.max(self.end(dependency)?);
@@ -105,6 +114,7 @@ impl PlanningSolution for Shop {
     }
 
     fn cascading_next(&self, element: usize) -> Option<usize> {
+        ARC_READS.with(|n| n.set(n.get() + 1));
         self.tasks[element].next
     }
 
@@ -176,6 +186,7 @@ type StartCost = IncrementalUniConstraint<
 
 thread_local! {
     // Rows weighed by `start_cost`, to count which rows a move rescores.
+    static ARC_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -353,10 +364,16 @@ fn random_moves_and_undos_on_three_machines_keep_the_score_fresh() {
     let waits: Vec<(usize, usize)> = (5..15)
         .map(|task| (task, (task * 3) % 5 + task / 5 - 1))
         .collect();
+    for dependencies in [waits.as_slice(), &[]] {
+        exercise_changes(&durations, dependencies);
+    }
+}
+
+fn exercise_changes(durations: &[i64], waits: &[(usize, usize)]) {
     let mut director = director(
         vec![(0..5).collect(), (5..10).collect(), (10..13).collect()],
-        &durations,
-        &waits,
+        durations,
+        waits,
     );
     assert_matches_fresh(&mut director);
     let mut random = Lcg(11);
@@ -405,5 +422,65 @@ fn random_moves_and_undos_on_three_machines_keep_the_score_fresh() {
             change(&mut director, &[0, 1, 2], |machines| *machines = before);
             assert_matches_fresh(&mut director);
         }
+    }
+}
+#[test]
+fn time_window_wait_propagates_only_until_the_first_unchanged_departure() {
+    for delay in [3, 80] {
+        let mut d = director(vec![(0..128).collect(), vec![128]], &[1; 129], &[]);
+        let s = d.working_solution_mut();
+        s.tasks[128].duration = delay;
+        s.tasks[4].earliest = 50;
+        d.reset();
+        let original = d.calculate_score();
+        assert_matches_fresh(&mut d);
+        for trial in [true, false, true] {
+            ARC_READS.with(|n| n.set(0));
+            COST_CALLS.with(|n| n.set(0));
+            change(&mut d, &[1, 0], |routes| {
+                if trial {
+                    let row = routes[1].remove(0);
+                    routes[0].insert(0, row);
+                } else {
+                    let row = routes[0].remove(0);
+                    routes[1].push(row);
+                }
+            });
+            let visits = ARC_READS.with(|n| n.get());
+            let weighed = COST_CALLS.with(|n| n.get());
+            let window = if trial { 50.max(delay + 4) } else { 50 };
+            assert_eq!(d.working_solution().tasks[4].start, Some(window));
+            assert_eq!(d.working_solution().tasks[127].start, Some(window + 123));
+            assert_matches_fresh(&mut d);
+            if !trial {
+                assert_eq!(d.calculate_score(), original);
+            }
+            if delay == 3 {
+                assert!(weighed <= 10, "{weighed} row weights");
+                assert!(
+                    visits <= 6,
+                    "{visits} successor probes past a waiting boundary"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn asymmetric_reverse_matches_fresh() {
+    let mut d = director(vec![(0..8).collect()], &[1; 8], &[]);
+    for (to, task) in d.working_solution_mut().tasks.iter_mut().enumerate() {
+        task.travel_from = (0..8).map(|from| if from > to { 9 } else { 1 }).collect();
+    }
+    d.reset();
+    let original = d.calculate_score();
+    for reversed in [true, false, true] {
+        change(&mut d, &[0], |routes| routes[0][1..7].reverse());
+        assert_matches_fresh(&mut d);
+        assert_eq!(
+            d.working_solution().tasks[7].start,
+            Some(if reversed { 54 } else { 14 })
+        );
+        assert_eq!(d.calculate_score() == original, !reversed);
     }
 }

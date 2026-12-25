@@ -358,6 +358,7 @@ peers every element is its own node. `Default`.
 - `new<S: PlanningSolution>(&S) -> Self` — state with the dependency index and groups built.
 - `rebuild_dependencies<S: PlanningSolution>(&mut self, &S)` — rebuilds the index and the groups and resizes scratch; panics on a dependency or peer to a missing element.
 - `refresh_all<S: PlanningSolution>(&mut S)` — recomputes every cascading value.
+- `propagate_in_list_order<S, W>(&mut self, &mut S, changed: &[usize], before_write: W)` — for initialized disjoint lists, supply changed elements once in final order per owner, owners contiguous, detached elements last. Independent chains stop at unchanged outputs; joint groups and dependencies use graph propagation.
 - `propagate<S, I, W>(&mut self, &mut S, changed: I, before_write: W)` with `I: IntoIterator<Item = usize>`, `W: FnMut(&S, usize)` — recomputes the downstream cone of the nodes of the `changed` elements in dependency order: each node at most once, after the inputs of all its members in the cone, its members in ascending element order, and only when a member is changed, an input changed value, or a member is held by a list but unset; elements on a dependency cycle are unset. `before_write` sees the solution before each write.
 
 #### `EntityCollectionExtractor<S, E>`

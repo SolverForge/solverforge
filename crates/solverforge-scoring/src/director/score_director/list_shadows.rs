@@ -69,6 +69,7 @@ struct CascadeRows {
     source: usize,
     // Elements a refreshed owner holds after the move, and the list of them.
     held: Vec<bool>,
+    overlapping: bool,
     held_elements: Vec<usize>,
     // Elements the notified owners held before the move.
     recorded: Vec<usize>,
@@ -194,6 +195,7 @@ impl ListShadowRows {
                 open_changes: 0,
                 source: 0,
                 held: vec![false; count],
+                overlapping: false,
                 held_elements: Vec::new(),
                 recorded: Vec::new(),
                 seeds: Vec::new(),
@@ -238,6 +240,8 @@ impl ListShadowRows {
                 if !cascade.held[element] {
                     cascade.held[element] = true;
                     cascade.held_elements.push(element);
+                } else {
+                    cascade.overlapping = true;
                 }
                 if self.is_pending.get(element).copied().unwrap_or(false)
                     || solution.list_structure_unchanged(
@@ -294,6 +298,7 @@ impl ListShadowRows {
             source,
             held,
             held_elements,
+            overlapping,
             recorded,
             seeds,
             ..
@@ -326,7 +331,7 @@ impl ListShadowRows {
         seeds.extend(self.pending.iter().map(|entry| entry.element));
         let pending = &mut self.pending;
         let is_pending = &mut self.is_pending;
-        propagation.propagate(solution, seeds.iter().copied(), |solution, element| {
+        let retract = |solution: &S, element: usize| {
             if !is_pending.get(element).copied().unwrap_or(false) {
                 delta = delta + constraints.retract_row(solution, element, source);
                 if element >= is_pending.len() {
@@ -340,7 +345,14 @@ impl ListShadowRows {
                     owner_index: usize::MAX,
                 });
             }
-        });
+        };
+        if std::mem::take(overlapping) {
+            propagation.propagate(solution, seeds.iter().copied(), retract);
+        } else {
+            // Refresh appended changed elements in final order, one owner at
+            // a time. The unheld rows were appended last, after all owners.
+            propagation.propagate_in_list_order(solution, seeds, retract);
+        }
         for entry in self.pending.drain(..) {
             delta = delta + constraints.insert_row(solution, entry.element, entry.source);
             self.is_pending[entry.element] = false;

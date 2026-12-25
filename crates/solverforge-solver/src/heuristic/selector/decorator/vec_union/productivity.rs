@@ -185,6 +185,18 @@ impl Productivity {
         self.committed.rebase(None, self.order[0]);
     }
     pub(crate) fn restart(&mut self) {
+        #[cfg(test)]
+        crate::stats::choice::TURN_TRACE.with_borrow_mut(|trace| {
+            if let Some(t) = trace {
+                t.debts.push(
+                    self.committed
+                        .turns
+                        .iter()
+                        .map(|turn| (turn.debt, turn.age, turn.weight))
+                        .collect(),
+                );
+            }
+        });
         if self
             .committed
             .turns

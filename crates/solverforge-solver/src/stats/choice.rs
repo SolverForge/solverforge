@@ -434,3 +434,14 @@ pub(crate) enum Trial {
     Retain(usize),
     Speculative,
 }
+#[cfg(test)]
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct TurnTrace {
+    pub(crate) seeds: Vec<u64>,
+    pub(crate) debts: Vec<Vec<(i128, u64, u64)>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TURN_TRACE: std::cell::RefCell<Option<TurnTrace>> = const { std::cell::RefCell::new(None) };
+}

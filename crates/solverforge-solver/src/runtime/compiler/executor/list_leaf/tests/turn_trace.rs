@@ -14,6 +14,18 @@ fn solve(
     limit: Option<u64>,
     partition: bool,
 ) -> (TurnTrace, Vec<Vec<usize>>, u64, u64) {
+    observed(threads, limit, partition, false).0
+}
+type ResultRow = (TurnTrace, Vec<Vec<usize>>, u64, u64);
+fn observed(
+    threads: usize,
+    limit: Option<u64>,
+    partition: bool,
+    trace: bool,
+) -> (ResultRow, Vec<crate::SearchChoiceOutcome>) {
+    use crate::stats::{
+        CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
+    };
     let mut cfg = SolverConfig::from_toml_str(
         r#"
 random_seed = 11
@@ -69,14 +81,35 @@ variable_name = "visits"
         scope.inphase_score_calc_count_limit = limit;
         scope
     };
+    if trace {
+        let empty = std::iter::empty::<(String, String)>;
+        scope.enable_candidate_trace(
+            CandidateTraceHeader::new(
+                "accounting".into(),
+                CandidateTraceExecutionPolicy::known("child", empty()),
+                CandidateTracePhasePlan::known("child", empty(), vec![]),
+                None,
+            ),
+            1,
+        );
+    }
     scope.start_solving();
     TURN_TRACE.set(Some(TurnTrace::default()));
     runner.solve(&mut scope);
+    let rows = scope
+        .stats()
+        .snapshot()
+        .candidate_trace
+        .map(|t| t.search_choices().collect())
+        .unwrap_or_default();
     (
-        TURN_TRACE.take().unwrap(),
-        scope.working_solution().routes.clone(),
-        scope.stats().score_calculations(),
-        scope.stats().moves_applied(),
+        (
+            TURN_TRACE.take().unwrap(),
+            scope.working_solution().routes.clone(),
+            scope.stats().score_calculations(),
+            scope.stats().moves_applied(),
+        ),
+        rows,
     )
 }
 
@@ -201,5 +234,35 @@ variable_name = "visits"
             "no stale commit before restart"
         );
         assert_eq!(scope.working_solution_generation(), generation + 1 + 48);
+    }
+}
+#[test]
+fn truncated_trace_balances_cartesian_score_work() {
+    for limit in [None, Some(3), Some(9), Some(16), Some(73)] {
+        let mut baseline = None;
+        for workers in [1, 2, 4] {
+            let (result, mut rows) = observed(workers, limit, false, true);
+            assert_eq!(result, run(workers, limit));
+            // The root union accounts for both branches inclusively.
+            let root = rows.last().unwrap().node;
+            rows.retain(|row| row.node == root);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows.iter().map(|r| r.commits).sum::<u64>(), result.3);
+            let charged = rows
+                .iter()
+                .map(|r| r.work.scores + r.speculative_work.scores)
+                .sum::<u128>();
+            assert_eq!(
+                // Initial incumbent and local-search entry are outside the union.
+                charged + 2,
+                u128::from(result.2),
+                "{workers} {limit:?} {rows:?}"
+            );
+            for row in &mut rows {
+                row.speculative_attempts = 0;
+                row.speculative_work = crate::stats::choice::Cost::default().into();
+            }
+            assert_eq!(baseline.get_or_insert_with(|| rows.clone()), &rows);
+        }
     }
 }

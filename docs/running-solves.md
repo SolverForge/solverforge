@@ -122,7 +122,15 @@ search nodes. Reasons distinguish phase and solver requests (`phase_request`,
 `solver_request`), incompatible inherited choices (`incompatible_selector`) and
 an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
 attributes there as well. For per-edge totals, enable candidate tracing and
-read the retained job detail before deletion. The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
+read the retained job detail before deletion. On the candidate trace, inspect
+`search_choices()` and look for a `redirect` on the selected lane. It gives the
+previous and updated shares, the update boundary, the first consumed turn that
+changed, and the lane the old weights would have chosen. The comparison uses the
+same starting state and stops at the first difference. It survives pull-prefix
+truncation. Absence of a redirect does not prove learning was disabled; a weight
+change need not change any turn before the next update.
+
+The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
 exercises this path and compares every static pull with omission.
 
 Run the public examples from the workspace root:

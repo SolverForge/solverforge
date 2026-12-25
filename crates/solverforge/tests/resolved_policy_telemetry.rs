@@ -242,6 +242,36 @@ type = "list_change_move_selector"
 }
 
 #[test]
+fn changed_share_redirects_a_consumed_pull_after_trace_truncation() {
+    let mut baseline = None;
+    for workers in [r#""none""#, "{ count = 2 }", "{ count = 4 }"] {
+        let config = sibling_config(1)
+            .replace(r#""none""#, workers)
+            .replace("type = \"tabu_search\"\nentity_tabu_size = 1", "type = \"simulated_annealing\"\nlevel_temperatures = [1.0, 1000.0]\n[phases.forager]\ntype = \"first_accepted\"")
+            .replace("step_count_limit = 20", "step_count_limit = 256")
+            .replacen("list_change_move_selector", "list_swap_move_selector", 1);
+        let (_, detail) = completed_with_detail(Box::leak(config.into_boxed_str()));
+        let trace = detail.unwrap();
+        assert!(trace.truncated);
+        let event = trace
+            .search_choices()
+            .find_map(|row| row.redirect.map(|event| (row.node, row.lane, event)))
+            .expect("an updated share must change a consumed turn");
+        let (_, lane, change) = event;
+        assert_ne!(lane, change.previous_lane);
+        assert!(change.attempt > change.updated_after);
+        assert_eq!((change.updated_after, change.attempt), (16, 17));
+        assert_eq!((lane, change.previous_lane), (0, 1));
+        assert_eq!((change.before, change.after), ((1, 2), (3, 4)));
+        assert_ne!(
+            u128::from(change.before.0) * u128::from(change.after.1),
+            u128::from(change.after.0) * u128::from(change.before.1)
+        );
+        assert_eq!(*baseline.get_or_insert(event), event);
+    }
+}
+
+#[test]
 fn truncated_trace_still_reports_search_outcomes() {
     let (_, detail) = completed_with_detail(sibling_config(1));
     let trace = detail.unwrap();

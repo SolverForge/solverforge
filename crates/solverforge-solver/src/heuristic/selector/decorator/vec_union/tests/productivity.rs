@@ -1,6 +1,50 @@
 use super::super::productivity::Productivity;
 
 #[test]
+fn redirect_agrees_with_a_frozen_scheduler_and_ignores_speculation() {
+    for offset in 0..2 {
+        for rewarded in [None, Some(0), Some(1)] {
+            let mut observed = Productivity::new(&[1, 1], offset, 1);
+            let mut frozen = Productivity::new(&[1, 1], offset, 1);
+            for _ in 0..16 {
+                let lane = observed.reserve().unwrap();
+                assert_eq!(frozen.reserve(), Some(lane));
+                frozen.consume(lane, true);
+                observed.consume(lane, true);
+                observed.observe(lane, 1, 1);
+            }
+            if let Some(lane) = rewarded {
+                observed.reward(lane, 1);
+            }
+            assert!(observed.finish_observed(true));
+            observed.restart();
+            frozen.restart();
+            for _ in 0..32 {
+                assert!(observed.reserve().is_some());
+            }
+            assert!(observed.redirect().is_none());
+            observed.restart();
+            let mut different = false;
+            for attempt in 17..=32 {
+                let lane = observed.reserve().unwrap();
+                let old = frozen.reserve().unwrap();
+                observed.consume(lane, true);
+                frozen.consume(old, true);
+                if !different && lane != old {
+                    let (actual, event) = observed.redirect().unwrap();
+                    assert_eq!((actual, event.previous_lane), (lane, old));
+                    assert_eq!((event.updated_after, event.attempt), (16, attempt));
+                    different = true;
+                } else {
+                    assert!(observed.redirect().is_none());
+                }
+            }
+            assert_eq!(different, rewarded.is_some());
+        }
+    }
+}
+
+#[test]
 fn learning_survives_cursor_close() {
     for side in 0..2 {
         for seed in 0..256 {

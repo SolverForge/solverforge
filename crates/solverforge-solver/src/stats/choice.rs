@@ -29,6 +29,7 @@ pub(crate) struct WorkReport {
     pub(crate) transferred: u64,
     pub(crate) nodes: Vec<Vec<Counts>>,
     pub(crate) context_changes: u64,
+    pub(crate) redirects: std::collections::BTreeMap<(usize, usize), crate::SearchChoiceRedirect>,
     pub(crate) shares: Vec<Vec<Option<(u64, u64)>>>,
     pub(crate) commits: u64,
     #[cfg(test)]
@@ -112,6 +113,7 @@ pub struct Ledger {
     slot: usize,
     winner: Vec<(usize, usize)>,
     selected: Option<usize>,
+    pub(crate) trace_turns: bool,
     pub(crate) protect_effects: bool,
     pub(crate) deferred: bool,
     pub(crate) resume: Vec<Option<usize>>,
@@ -164,6 +166,7 @@ impl Ledger {
             penalties: penalties::Penalties::default(),
             sequences: Vec::new(),
             meter: Cost::default(),
+            trace_turns: false,
             protect_effects: false,
             deferred: false,
             resume: vec![None; report.nodes.len()],

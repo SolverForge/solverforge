@@ -125,7 +125,34 @@ impl Traversal {
     }
 }
 
+// Trace only. Replay the same consumed prefix with the preceding window's
+// weights. Stop at the first divergence: later outcomes are unknowable.
+struct Comparison {
+    frozen: Traversal,
+    weights: Vec<u64>,
+    updated_after: u64,
+    attempts: u64,
+    active: bool,
+    complete: bool,
+    event: Option<(usize, crate::SearchChoiceRedirect)>,
+}
+
+impl Comparison {
+    fn new(weights: &[u64]) -> Self {
+        Self {
+            frozen: Traversal::new(weights),
+            weights: weights.to_vec(),
+            updated_after: 0,
+            attempts: 0,
+            active: false,
+            complete: false,
+            event: None,
+        }
+    }
+}
+
 pub(crate) struct Productivity {
+    comparison: Option<Box<Comparison>>,
     base: Vec<u64>,
     weights: Vec<u64>,
     order: Vec<usize>,
@@ -144,6 +171,7 @@ impl Productivity {
         let enabled = base.iter().filter(|&&w| w != 0).count() as u64;
         assert!((2..=65535).contains(&enabled));
         Self {
+            comparison: None,
             base: base.to_vec(),
             weights: base.to_vec(),
             order: (0..base.len())
@@ -176,11 +204,40 @@ impl Productivity {
         }
     }
     pub(crate) fn next_consumed(&mut self) -> usize {
-        self.committed
+        let actual = self
+            .committed
             .next(&self.order, 4 * self.enabled)
-            .expect("a consumed turn must be live")
+            .expect("a consumed turn must be live");
+        if let Some(c) = &mut self.comparison {
+            c.attempts += 1;
+            if c.active {
+                let other = c
+                    .frozen
+                    .next(&self.order, 4 * self.enabled)
+                    .expect("matching prefixes have identical live lanes");
+                if actual != other {
+                    c.event = Some((
+                        actual,
+                        crate::SearchChoiceRedirect {
+                            updated_after: c.updated_after,
+                            attempt: c.attempts,
+                            previous_lane: other,
+                            before: (c.weights[actual], c.weights.iter().sum()),
+                            after: (self.weights[actual], self.weights.iter().sum()),
+                        },
+                    ));
+                    c.active = false;
+                    c.complete = true;
+                }
+            }
+        }
+        actual
     }
     pub(crate) fn drop_consumed(&mut self, i: usize) {
+        if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
+            c.frozen.turns[i].weight = 0;
+            c.frozen.rebase(None, self.order[0]);
+        }
         self.committed.turns[i].weight = 0;
         self.committed.rebase(None, self.order[0]);
     }
@@ -205,6 +262,16 @@ impl Productivity {
             .any(|(t, &w)| t.weight != w)
         {
             self.committed.rebase(Some(&self.weights), self.order[0]);
+        }
+        if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
+            if c.frozen
+                .turns
+                .iter()
+                .zip(&c.weights)
+                .any(|(t, &w)| t.weight != w)
+            {
+                c.frozen.rebase(Some(&c.weights), self.order[0]);
+            }
         }
         self.tentative.turns.copy_from_slice(&self.committed.turns);
         self.tentative.total = self.committed.total;
@@ -252,7 +319,14 @@ impl Productivity {
             self.damaged = true;
         }
     }
+    pub(crate) fn redirect(&mut self) -> Option<(usize, crate::SearchChoiceRedirect)> {
+        self.comparison.as_mut()?.event.take()
+    }
+    #[cfg(test)]
     pub(crate) fn finish(&mut self) -> bool {
+        self.finish_observed(false)
+    }
+    pub(crate) fn finish_observed(&mut self, trace: bool) -> bool {
         if !self.damaged
             && (self.attempts < 8 * u128::from(self.enabled)
                 || self
@@ -263,11 +337,30 @@ impl Productivity {
         {
             return false;
         }
+        if trace {
+            let c = self.comparison.get_or_insert_with(|| {
+                let mut c = Comparison::new(&self.weights);
+                c.attempts = self.attempts as u64;
+                Box::new(c)
+            });
+            if !c.complete {
+                c.frozen.turns.copy_from_slice(&self.committed.turns);
+                c.frozen.total = self.committed.total;
+                c.weights.copy_from_slice(&self.weights);
+                c.updated_after = c.attempts;
+                c.active = true;
+            }
+        }
         if self.damaged || self.update().is_none() {
+            if let Some(c) = &mut self.comparison {
+                c.active = false;
+            }
             self.lanes.fill_with(Lane::default);
             self.weights.copy_from_slice(&self.base);
             self.failures += 1;
             self.damaged = false;
+        } else if let Some(c) = &mut self.comparison {
+            c.active &= c.weights != self.weights;
         }
         self.attempts = 0;
         true

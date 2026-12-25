@@ -214,13 +214,29 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
     fn finish_step(&mut self) -> Option<bool> {
         let mut completed = false;
         for (i, p) in self.ledger.policies.iter_mut().enumerate() {
-            if p.as_mut().is_some_and(|p| p.finish()) {
+            let Some(policy) = p.as_mut() else { continue };
+            if self.ledger.trace_turns {
+                if let Some((lane, mut event)) = policy.redirect() {
+                    let (node, base) = if i < self.maxima.len() {
+                        (i, 0)
+                    } else {
+                        self.ledger.families[i - self.maxima.len()]
+                    };
+                    event.previous_lane += base;
+                    self.ledger
+                        .report
+                        .redirects
+                        .entry((node, base + lane))
+                        .or_insert(event);
+                }
+            }
+            if policy.finish_observed(self.ledger.trace_turns) {
                 completed = true;
                 #[cfg(test)]
                 self.ledger
                     .report
                     .updates
-                    .push((i, p.as_ref().unwrap().weights().to_vec()));
+                    .push((i, policy.weights().to_vec()));
                 if i < self.maxima.len() {
                     self.maxima[i].fill(None);
                 } else {

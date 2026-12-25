@@ -36,6 +36,22 @@ impl From<Cost> for SearchChoiceWork {
     }
 }
 
+/// First consumed turn that differs from retaining the previous window's weights.
+/// Attempt numbers are one-based within the same scheduler and search context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchChoiceRedirect {
+    /// Number of consumed attempts when the weights changed.
+    pub updated_after: u64,
+    /// Consumed attempt that first took a different lane.
+    pub attempt: u64,
+    /// Lane that the previous weights would have selected.
+    pub previous_lane: usize,
+    /// Selected lane's previous configured window weight and total, before exhaustion.
+    pub before: (u64, u64),
+    /// Selected lane's new window weight and total, before exhaustion.
+    pub after: (u64, u64),
+}
+
 /// One compiled decision edge. Nested decisions can share the same committed move.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SearchChoiceOutcome {
@@ -65,6 +81,8 @@ pub struct SearchChoiceOutcome {
     pub context_changes: u64,
     /// Final active-context scheduler share (weight, total), absent without a learned scheduler.
     pub final_share: Option<(u64, u64)>,
+    /// First observed redirect to this lane, if captured before another in its context.
+    pub redirect: Option<SearchChoiceRedirect>,
 }
 
 impl CandidateTraceTelemetry {
@@ -97,6 +115,7 @@ impl CandidateTraceTelemetry {
                                 speculative_work: counts.speculative_work.into(),
                                 context_changes: report.context_changes,
                                 final_share: report.shares[node][lane],
+                                redirect: report.redirects.get(&(node, lane)).copied(),
                             })
                     })
             })

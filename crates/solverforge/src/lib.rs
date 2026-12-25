@@ -197,7 +197,7 @@ pub use solverforge_solver::{
     CandidateTracePhaseAttribute, CandidateTracePhasePlan, CandidateTraceProvenanceStatus,
     CandidateTraceQualificationError, CandidateTraceQualificationStatus, CandidateTraceSource,
     CandidateTraceTelemetry, QualifiedCandidateTraceRunProvenance, SearchChoiceOutcome,
-    SearchChoiceWork, CANDIDATE_TRACE_FORMAT_VERSION,
+    SearchChoiceRedirect, SearchChoiceWork, CANDIDATE_TRACE_FORMAT_VERSION,
 };
 pub use solverforge_solver::{
     PhaseScope, ProgressCallback, SolverProgressKind, SolverProgressRef, SolverScope, StepScope,

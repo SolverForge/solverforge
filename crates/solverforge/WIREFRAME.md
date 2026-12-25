@@ -208,7 +208,7 @@ The root keeps these; `solverforge::config` has every configuration type:
   `CandidateTraceOperationIdentity`, `CandidateTracePhaseAttribute`,
   `CandidateTracePhasePlan`, `CandidateTraceProvenanceStatus`,
   `CandidateTraceQualificationError`, `CandidateTraceQualificationStatus`,
-  `CandidateTraceSource`, `CandidateTraceTelemetry`, `SearchChoiceOutcome`, `SearchChoiceWork`,
+  `CandidateTraceSource`, `CandidateTraceTelemetry`, `SearchChoiceOutcome`, `SearchChoiceRedirect`, `SearchChoiceWork`,
   `QualifiedCandidateTraceRunProvenance`, and
   `CANDIDATE_TRACE_FORMAT_VERSION`
 - `ScoreAnalysis`

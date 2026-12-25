@@ -327,6 +327,7 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             move_source.choice_layout(),
             super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
         );
+        work.ledger.trace_turns = adaptive && solver_scope.stats().tracing_choices();
         work.ledger.protect_effects = adaptive;
         run_observed(
             move_source,

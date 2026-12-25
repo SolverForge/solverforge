@@ -15,6 +15,7 @@ pub(super) fn runtime_precedence_analysis<S, V, DM, IDM>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     solution: &S,
     route_graph: Option<PrecedenceRouteGraph>,
+    guided: bool,
 ) -> Option<CriticalAnalysis>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -35,6 +36,7 @@ where
         &durations,
         &entities,
         route_graph,
+        guided,
     ))
 }
 

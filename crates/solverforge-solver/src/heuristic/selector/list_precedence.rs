@@ -178,11 +178,13 @@ where
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor<'a> {
-        let analysis = self.analysis(score_director);
+        let analysis = self.analysis(
+            score_director,
+            context.adaptive_defaults && context.step_index().is_multiple_of(2),
+        );
         let emitter = self.emitter();
         ListPrecedenceMoveCursor::new(PrecedenceCursor::new(
-            analysis.blocks,
-            analysis.route_graph,
+            analysis,
             context,
             emitter,
             self.descriptor_index,
@@ -190,7 +192,7 @@ where
     }
 
     fn size<D: Director<S>>(&self, score_director: &D) -> usize {
-        let mut analysis = self.analysis(score_director);
+        let mut analysis = self.analysis(score_director, false);
         analysis
             .blocks
             .iter()
@@ -208,7 +210,7 @@ where
     V: Clone + PartialEq + Send + Sync + Debug + 'static,
     ES: EntitySelector<S>,
 {
-    fn analysis<D: Director<S>>(&self, score_director: &D) -> CriticalAnalysis {
+    fn analysis<D: Director<S>>(&self, score_director: &D, guided: bool) -> CriticalAnalysis {
         critical_analysis(
             score_director,
             &self.entity_selector,
@@ -222,6 +224,7 @@ where
                 self.list_len,
                 self.list_get,
             ),
+            guided,
         )
     }
 

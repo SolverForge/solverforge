@@ -14,6 +14,7 @@ use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 
 mod move_legality;
+mod priority;
 
 #[derive(Clone, Debug)]
 struct Task {

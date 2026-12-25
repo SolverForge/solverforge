@@ -1,0 +1,123 @@
+use super::*;
+
+fn order(director: &ScoreDirector<Plan, ()>, guided: bool) -> Vec<ListMoveUnion<Plan, usize>> {
+    let s = selector();
+    let mut cursor = s.open_cursor_with_context(
+        director,
+        MoveStreamContext::default().with_adaptive_defaults(guided),
+    );
+    let mut moves = Vec::new();
+    while let Some(id) = cursor.next_candidate(director.working_solution()) {
+        moves.push(cursor.take_candidate(id));
+    }
+    moves
+}
+#[test]
+fn remaining_path_promotes_the_only_improving_adjacent_change() {
+    let director = create_director(
+        vec![
+            Task {
+                duration: 1,
+                next: None,
+            },
+            Task {
+                duration: 1,
+                next: None,
+            },
+            Task {
+                duration: 1,
+                next: Some(3),
+            },
+            Task {
+                duration: 10,
+                next: None,
+            },
+        ],
+        vec![vec![0, 1, 2], vec![3]],
+    );
+    let ordinary = order(&director, false);
+    let guided = order(&director, true);
+    assert!(
+        matches!(&guided[0], ListMoveUnion::ListChange(m) if m.source_position()==1 && m.dest_position()==3)
+    );
+    let mut original = move_debug_order(ordinary);
+    let mut reordered = move_debug_order(guided);
+    assert_ne!(original[0], reordered[0]);
+    original.sort();
+    reordered.sort();
+    assert_eq!(original, reordered);
+}
+// Independent topological schedule over fixed and current machine edges.
+fn makespan(p: &Plan) -> Option<usize> {
+    let mut end = vec![None; p.tasks.len()];
+    for _ in 0..end.len() {
+        let (row, finish) = p
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| end[*i].is_none())
+            .find_map(|(i, t)| {
+                let fixed = p
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, u)| (u.next == Some(i)).then_some(j));
+                let machine = p
+                    .machines
+                    .iter()
+                    .flat_map(|m| m.tasks.windows(2))
+                    .filter_map(|w| (w[1] == i).then_some(w[0]));
+                let start = fixed
+                    .chain(machine)
+                    .try_fold(0usize, |s, j| Some(s.max(end[j]?)))?;
+                Some((i, start + t.duration))
+            })?;
+        end[row] = Some(finish);
+    }
+    end.into_iter().flatten().max()
+}
+#[test]
+fn two_equal_critical_paths_remain_visible() {
+    for other in [12, 13] {
+        let tasks = [1, 1, 1, 10, 0, other]
+            .into_iter()
+            .enumerate()
+            .map(|(i, duration)| Task {
+                duration,
+                next: (i == 2).then_some(3),
+            })
+            .collect();
+        let mut d = create_director(tasks, vec![vec![0, 1, 2], vec![3], vec![4, 5]]);
+        let moves = order(&d, true);
+        let includes_zero = |moves: &[ListMoveUnion<Plan, usize>]| {
+            moves.iter().any(|m|matches!(m,ListMoveUnion::ListChange(c) if c.source_entity_index()==2 && c.source_position()==0 && c.dest_position()==2))
+        };
+        assert_eq!(includes_zero(&moves), other == 13);
+        let undo = moves[0].do_move(&mut d);
+        assert_eq!(d.working_solution().machines[0].tasks, [0, 2, 1]);
+        assert_eq!(makespan(d.working_solution()), Some(other));
+        assert!(includes_zero(&order(&d, true)));
+        moves[0].undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().machines[0].tasks, [0, 1, 2]);
+        assert_eq!(makespan(d.working_solution()), Some(13));
+    }
+}
+#[test]
+fn cycle_rejected_before_commit() {
+    let d = create_director(
+        vec![
+            Task {
+                duration: 0,
+                next: Some(1),
+            },
+            Task {
+                duration: 2,
+                next: None,
+            },
+        ],
+        vec![vec![0, 1]],
+    );
+    let moves = order(&d, true);
+    assert_eq!(moves.len(), 1);
+    assert!(matches!(moves[0], ListMoveUnion::ListRuin(_)));
+}

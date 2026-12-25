@@ -127,14 +127,16 @@ where
             )
         }
         RuntimeListNeighborhoodSpec::Precedence => {
-            let Some(analysis) =
-                runtime_precedence_analysis(slot, solution, precedence_route_graph)
-            else {
+            let Some(analysis) = runtime_precedence_analysis(
+                slot,
+                solution,
+                precedence_route_graph,
+                context.adaptive_defaults && context.step_index().is_multiple_of(2),
+            ) else {
                 return RuntimeListSlotCursor::Empty;
             };
             RuntimeListSlotCursor::Precedence(PrecedenceCursor::new(
-                analysis.blocks,
-                analysis.route_graph,
+                analysis,
                 context,
                 RuntimeListEmitter::new(slot, move_access, false),
                 descriptor_index,

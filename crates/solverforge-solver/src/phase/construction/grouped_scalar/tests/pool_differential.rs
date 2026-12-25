@@ -220,3 +220,63 @@ fn global_callback_sees_new_state_without_an_assignment_change() {
         assert_eq!(stream, pooled_stream(&mut cold, solution));
     }
 }
+#[test]
+fn retained_index_matches_rebuild_after_each_writer() {
+    use crate::heuristic::selector::move_selector::MoveStreamContext;
+    use crate::stats::choice::Ledger;
+    let group = pool_group();
+    let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
+        unreachable!()
+    };
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, Some(8), false);
+    for size in [4, 64, 4096] {
+        let mut director = ScoreDirector::simple(
+            PoolPlan {
+                values: vec![Some(0); size],
+                score: None,
+            },
+            SolutionDescriptor::new("PoolPlan", TypeId::of::<PoolPlan>()),
+            |_, _| 1,
+        );
+        let mut pool = None;
+        let mut w = Ledger::new(vec![vec![selector.family_count()]], 1);
+        w.protect_effects = true;
+        for (generation, expected) in [(0, size), (1, 1), (2, 2), (4, size), (5, size)] {
+            let context = MoveStreamContext::default().at_generation(generation);
+            let plan = director.working_solution_mut();
+            plan.values[0] = Some(generation as usize % 3);
+            if generation == 2 {
+                plan.values[size - 1] = None;
+            }
+            if generation == 5 {
+                plan.values[1] = Some(2);
+            }
+            let solution = director.working_solution();
+            let mut cursor =
+                selector.open_cursor_with_retained_state(&mut pool, &director, context);
+            w.start_step();
+            w.meter.index_rows = 0;
+            cursor.pull_group(solution, &mut || false, &mut w, |_, _, _| 0, |_, _| 0);
+            pool = cursor.into_pooled_assignment();
+            assert_eq!(
+                w.meter.index_rows, expected as u128,
+                "generation {generation}"
+            );
+            let rebuilt = ScalarAssignmentState::new(binding, solution);
+            assert_eq!(
+                pool.as_ref().unwrap().index_snapshot(),
+                rebuilt.index_snapshot()
+            );
+            w.membership.begin(context.committed_generation);
+            w.membership.touch(0, 0, true);
+            w.membership.touch(0, 0, true);
+            if generation == 1 {
+                w.membership.touch(0, size - 1, true);
+            }
+            if generation == 4 {
+                w.membership.touch(0, 1, false);
+            }
+        }
+    }
+}

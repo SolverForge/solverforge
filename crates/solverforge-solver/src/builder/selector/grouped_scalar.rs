@@ -156,19 +156,32 @@ where
                     max_moves_per_step,
                     entity_offset,
                 );
-                // Callbacks can read facts and shadows outside the assigned row.
-                // Only an identical committed generation proves the keys unchanged.
+                // Only plain scalar membership is row-local. Metadata callbacks
+                // can read unrelated facts or shadows, even for an unchanged value.
                 let generation = context.committed_generation;
+                let mut visits=0;
                 let mut state = match self.pooled_assignment.take() {
                     Some(mut pooled) if pooled.row_count() == assignment.entity_count(solution) => {
                         if generation.is_none() || pooled.committed_generation != generation {
-                            let rows = (0..pooled.row_count()).map(|i| (i, assignment.current_value(solution, i)));
-                            pooled.refresh_rows(assignment, solution, rows, false);
+                            let touched=work.ledger().filter(|w|w.protect_effects && !assignment.has_membership_hooks())
+                                .and_then(|w|w.membership.rows(pooled.committed_generation,generation));
+                            let read=|i| {visits+=1; (i,assignment.current_value(solution,i))};
+                            if let Some(rows)=touched {
+                                let local=rows.iter().filter_map(|&(d,i)| (d==assignment.target.descriptor_index).then_some(i));
+                                pooled.refresh_rows(assignment,solution,local.map(read),false);
+                            } else {
+                                pooled.refresh_rows(assignment,solution,(0..pooled.row_count()).map(read),false);
+                            }
                         }
                         *pooled
                     }
-                    _ => ScalarAssignmentState::new(assignment, solution),
+                    _ => {
+                        let fresh=ScalarAssignmentState::new(assignment, solution);
+                        visits=fresh.row_count();
+                        fresh
+                    }
                 };
+                if let Some(w)=work.ledger(){w.meter.index_rows+=visits as u128;}
                 state.committed_generation = generation;
                 state.guide_penalties = false;
                 state.sequence_target = None;

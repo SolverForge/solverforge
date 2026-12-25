@@ -327,3 +327,125 @@ fn run_pressure_only_revisits_split_and_joined_runs() {
         assert_eq!(work.meter.probes, 0);
     }
 }
+#[test]
+fn exhaustive_membership_trial_undo_and_commit() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let group = binding();
+    let domain = [None, Some(0), Some(1), Some(2)];
+    for mask in 0..256 {
+        let mut plan = Plan {
+            values: (0..4).map(|i| domain[(mask >> (2 * i)) & 3]).collect(),
+            key_epoch: 0,
+            sequence_reads: &READS,
+            capacity_reads: &READS,
+        };
+        let mut state = ScalarAssignmentState::new(&group, &plan);
+        let before = state.index_snapshot();
+        for a in 0..4 {
+            for b in a + 1..4 {
+                for x in domain {
+                    for y in domain {
+                        let old = [(a, plan.values[a]), (b, plan.values[b])];
+                        let edits = [(a, x), (b, y)];
+                        let mut overlay = AssignmentPathOverlay::default();
+                        let root = overlay.checkpoint();
+                        for (row, v) in edits {
+                            overlay.set_value(&state, row, v);
+                            plan.values[row] = v;
+                        }
+                        for (i, &v) in plan.values.iter().enumerate() {
+                            assert_eq!(overlay.current_value(&state, i), v);
+                        }
+                        overlay.rollback(root);
+                        for (row, v) in old {
+                            assert_eq!(overlay.current_value(&state, row), v);
+                        }
+                        assert_eq!(state.index_snapshot(), before);
+                        state.refresh_rows(&group, &plan, edits, false);
+                        for (i, v) in plan.values.iter().enumerate() {
+                            if let Some(value) = v {
+                                let rows = (0..4)
+                                    .filter(|&j| j % 3 == i % 3 && plan.values[j] == *v)
+                                    .collect::<Vec<_>>();
+                                assert_eq!(state.capacity_occupants(i % 3 * 3 + value), rows);
+                                assert_eq!(state.sequence_members(*value, i), [i]);
+                            }
+                        }
+                        for (row, v) in old {
+                            plan.values[row] = v;
+                        }
+                        state.refresh_rows(&group, &plan, old, false);
+                        assert_eq!(state.index_snapshot(), before);
+                    }
+                }
+            }
+        }
+    }
+}
+#[test]
+fn sparse_refresh_is_independent_of_horizon_and_rule_density() {
+    static KEYS: AtomicUsize = AtomicUsize::new(0);
+    static EDGES: AtomicUsize = AtomicUsize::new(0);
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |p: &Plan| p.values.len(),
+        "value",
+        |p, i, _| p.values[i],
+        |p, i, _, v| p.values[i] = v,
+        ValueSource::CountableRange { from: 0, to: 3 },
+        true,
+    );
+    let declaration =
+        ScalarGroup::assignment("sparse", ScalarTarget::from_descriptor_index(0, "value"))
+            .with_sequence_key(|p: &Plan, i, _| {
+                p.sequence_reads.fetch_add(1, Ordering::Relaxed);
+                let horizon = p.key_epoch / 512;
+                Some(
+                    horizon
+                        + if i == 0 {
+                            0
+                        } else if i <= p.key_epoch % 512 {
+                            1
+                        } else {
+                            4
+                        },
+                )
+            })
+            .with_assignment_rule(|p: &Plan, left, _, right, _| {
+                p.capacity_reads.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(left, 0);
+                assert!(right <= p.key_epoch % 512);
+                true
+            });
+    let ScalarGroupBindingKind::Assignment(group) = bind_scalar_groups(vec![declaration], &[slot])
+        .remove(0)
+        .kind
+    else {
+        unreachable!()
+    };
+    for horizon in [0, 100, 1_000_000] {
+        for density in [0, 1, 16, 128] {
+            let mut plan = Plan {
+                values: vec![Some(1); 257],
+                key_epoch: horizon * 512 + density,
+                sequence_reads: &KEYS,
+                capacity_reads: &EDGES,
+            };
+            plan.values[0] = None;
+            let mut state = ScalarAssignmentState::new(&group, &plan);
+            EDGES.store(0, Ordering::Relaxed);
+            assert!(state.assignment_feasible_after_edits(&group, &plan, &[(0, Some(1))]));
+            assert_eq!(EDGES.load(Ordering::Relaxed), density);
+            plan.values[0] = Some(1);
+            KEYS.store(0, Ordering::Relaxed);
+            state.refresh_rows(&group, &plan, [(0, Some(1))], false);
+            assert_eq!(KEYS.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                state.index_snapshot(),
+                ScalarAssignmentState::new(&group, &plan).index_snapshot()
+            );
+        }
+    }
+}

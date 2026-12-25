@@ -1,6 +1,7 @@
 //! Logical work at one compiled decision, independent of move labels.
 #[cfg(test)]
 pub(crate) mod delayed;
+mod membership;
 mod penalties;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
@@ -88,6 +89,7 @@ struct Pending {
 pub struct Ledger {
     #[cfg(test)]
     pub(crate) study: Option<delayed::Study>,
+    pub(crate) membership: membership::Membership,
     pub(crate) penalties: penalties::Penalties,
     pub(crate) sequences: Vec<solverforge_scoring::SequenceMember>,
     pub(crate) families: Vec<(usize, usize)>,
@@ -153,6 +155,7 @@ impl Ledger {
             families,
             family_edge,
             learn_family: false,
+            membership: membership::Membership::default(),
             penalties: penalties::Penalties::default(),
             sequences: Vec::new(),
             meter: Cost::default(),

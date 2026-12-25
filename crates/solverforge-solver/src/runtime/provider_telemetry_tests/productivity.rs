@@ -435,3 +435,60 @@ fn fixed_outer_order_does_not_freeze_an_omitted_inner_order() {
         assert_ne!(serial.consumed, frozen.consumed);
     }
 }
+#[test]
+fn compiled_delayed_credit_moves_one_unit_on_the_same_repair() {
+    use crate::stats::choice::delayed::ENABLED;
+    fn chain(plan: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        let worker = ScalarTarget::from_descriptor_index(0, "worker");
+        match plan.workers[0] {
+            Some(n @ 0..=1) => vec![RepairCandidate::new(
+                "advance",
+                vec![worker.set(0, Some(n + 1))],
+            )],
+            _ => vec![],
+        }
+    }
+    let run = |delayed| {
+        let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
+        cfg.search_policy = Some(SearchPolicy::Adaptive);
+        cfg.move_thread_count = MoveThreadCount::None;
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        let Some(MoveSelectorConfig::UnionMoveSelector(u)) = &mut phase.move_selector else {
+            unreachable!()
+        };
+        u.selectors = vec![branch("left"), branch("right")];
+        let mut runner = CompiledRuntimeRunner::compile(
+            &cfg,
+            with_repairs(vec![
+                ConflictRepair::new("left", chain),
+                ConflictRepair::new("right", chain),
+            ]),
+        )
+        .unwrap();
+        let workers = [0, 0, 0, 0, 0, 1, 1, 2].into_iter().map(Some).collect();
+        let mut scope = SolverScope::new(ShiftDirector::new(workers)).with_seed(7);
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        ENABLED.set(delayed);
+        runner.solve(&mut scope);
+        ENABLED.set(false);
+        assert_eq!(scope.working_solution().workers[0], Some(2));
+        scope
+            .stats()
+            .snapshot()
+            .candidate_trace
+            .unwrap()
+            .choices
+            .remove(0)
+    };
+    let direct = run(false);
+    let mut delayed = run(true);
+    assert_eq!(direct.commits, 2);
+    assert_eq!(std::mem::take(&mut delayed.transferred), 1, "{delayed:?}");
+    assert_eq!(direct.nodes, delayed.nodes);
+    assert_eq!(direct.consumed, delayed.consumed);
+    assert_eq!(direct.shares[2], [Some((1, 2)); 2]);
+    assert_eq!(delayed.shares[2], [Some((7, 16)), Some((9, 16))]);
+}

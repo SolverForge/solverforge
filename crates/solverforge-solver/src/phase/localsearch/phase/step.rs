@@ -203,8 +203,16 @@ where
         );
         if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
             let mut region = None;
+            #[cfg(test)]
+            if let Some(study) = &mut w.study {
+                study.begin(stream_context.committed_generation);
+            }
             selected_move.for_each_affected_entity(&mut |edit| {
                 region.get_or_insert((edit.descriptor_index, edit.entity_index));
+                #[cfg(test)]
+                if let Some(study) = &mut w.study {
+                    study.edit(edit);
+                }
             });
             w.penalties
                 .commit(stream_context.committed_generation, |index| {
@@ -218,6 +226,13 @@ where
                         index.changed(edit.descriptor_index, edit.entity_index, scalar);
                     });
                 });
+            if let Some(signature) = &accepted_move_signature {
+                use std::hash::{Hash, Hasher};
+                let mut hash = solverforge_core::fast_hash::FastHasher::default();
+                signature.scope().hash(&mut hash);
+                signature.move_id().hash(&mut hash);
+                work.fingerprint(hash.finish());
+            }
             work.region(region);
         }
         step_scope.apply_committed_change(|score_director| {

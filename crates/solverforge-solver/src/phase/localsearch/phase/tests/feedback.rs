@@ -190,3 +190,85 @@ fn cancel_at_window_capacity_drops_failed_tail_and_retained_winner() {
         assert_eq!((row[1].committed, row[1].direct_gain), (1, 4));
     }
 }
+#[test]
+fn collision_does_not_prune() {
+    let mut history = History::new(vec![vec![0, 0]], 1);
+    history.ledger.protect_effects = true;
+    let score = SoftScore::of(0);
+    for (i, key) in [7, 11, 7].into_iter().enumerate() {
+        history.begin_step(score);
+        history.ledger.attempt(0, i % 2, true, false);
+        history.ledger.consume(0, Trial::Retain(i));
+        history.region(Some((0, i)));
+        history.fingerprint(key);
+        history.committed(i, score, score, score, None);
+        assert_eq!(
+            history.bias(),
+            if i == 2 {
+                SearchBias::Broaden
+            } else {
+                SearchBias::Ordinary
+            }
+        );
+        assert_eq!(history.ledger.report.commits, (i + 1) as u64);
+    }
+    let mut recent = Recent::default();
+    assert!(!recent.insert(0));
+    for id in 1..=recent.keys.len() {
+        assert!(!recent.insert(id as u64));
+    }
+    assert!(!recent.insert(0));
+    assert!(recent.insert(0));
+}
+#[test]
+fn delayed_credit_is_conserved() {
+    use crate::heuristic::{
+        r#move::MoveAffectedEntity, selector::decorator::vec_union::productivity::Productivity,
+    };
+    let run = |delayed: bool, generation: u64, row: usize, var: &str, descriptor: usize| {
+        let mut h = History::new(vec![vec![0, 0]], 1);
+        h.ledger.protect_effects = true;
+        if delayed {
+            h.ledger.study = Some(Default::default());
+        }
+        let score = SoftScore::of(0);
+        h.begin_step(score);
+        h.ledger.policies[0] = Some(Productivity::new(&[1, 1], 0, 1));
+        for i in 0..2 {
+            h.begin_step(score);
+            let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
+            assert_eq!(lane, i);
+            if let Some(s) = &mut h.ledger.study {
+                s.begin(std::num::NonZeroU64::new(if i == 0 {
+                    1
+                } else {
+                    generation
+                }));
+                s.edit(MoveAffectedEntity {
+                    descriptor_index: i * descriptor,
+                    entity_index: i * row,
+                    variable_name: if i == 0 { "a" } else { var },
+                });
+            }
+            h.ledger.attempt(0, lane, true, false);
+            h.ledger.consume(0, Trial::Retain(i));
+            let new = SoftScore::of(i as i64);
+            h.committed(i, score, score, new, Some(new));
+        }
+        assert_eq!(
+            h.ledger.report.nodes[0]
+                .iter()
+                .map(|c| c.direct_gain)
+                .sum::<u128>(),
+            4
+        );
+        let policy = h.ledger.policies[0].as_ref().unwrap();
+        [policy.pending_reward(0), policy.pending_reward(1)]
+    };
+    assert_eq!(run(true, 2, 0, "a", 0), [1, 3]);
+    assert_eq!(run(false, 2, 0, "a", 0), [0, 4]);
+    assert_eq!(run(true, 3, 0, "a", 0), [0, 4]);
+    assert_eq!(run(true, 2, 1, "a", 0), [0, 4]);
+    assert_eq!(run(true, 2, 0, "b", 0), [0, 4]);
+    assert_eq!(run(true, 2, 0, "a", 1), [0, 4]);
+}

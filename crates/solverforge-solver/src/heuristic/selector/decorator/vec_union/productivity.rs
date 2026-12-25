@@ -222,6 +222,10 @@ impl Productivity {
         }
     }
     #[cfg(test)]
+    pub(crate) fn pending_reward(&self, i: usize) -> u128 {
+        self.lanes[i].reward
+    }
+    #[cfg(test)]
     pub(crate) fn reward(&mut self, i: usize, gain: u128) {
         self.credit(i, gain, None);
     }

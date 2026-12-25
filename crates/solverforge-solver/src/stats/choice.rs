@@ -1,4 +1,6 @@
 //! Logical work at one compiled decision, independent of move labels.
+#[cfg(test)]
+pub(crate) mod delayed;
 mod penalties;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
@@ -22,6 +24,8 @@ pub(crate) struct Counts {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WorkReport {
+    #[cfg(test)]
+    pub(crate) transferred: u64,
     pub(crate) nodes: Vec<Vec<Counts>>,
     pub(crate) context_changes: u64,
     pub(crate) shares: Vec<Vec<Option<(u64, u64)>>>,
@@ -82,6 +86,8 @@ struct Pending {
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
+    #[cfg(test)]
+    pub(crate) study: Option<delayed::Study>,
     pub(crate) penalties: penalties::Penalties,
     pub(crate) sequences: Vec<solverforge_scoring::SequenceMember>,
     pub(crate) families: Vec<(usize, usize)>,
@@ -139,6 +145,8 @@ impl Ledger {
             width += size;
         }
         Self {
+            #[cfg(test)]
+            study: delayed::ENABLED.get().then(delayed::Study::default),
             policies: (0..report.nodes.len() + families.len())
                 .map(|_| None)
                 .collect(),
@@ -418,8 +426,24 @@ impl Ledger {
             let (key, lane) = self.family_edge[self.offsets[node] + child]
                 .map_or((node, child), |(id, i)| (rows + id, i));
             if let Some(policy) = &mut self.policies[key] {
-                policy.credit(lane, counts.direct_gain - previous, priority);
+                let gain = counts.direct_gain - previous;
+                #[cfg(test)]
+                if let Some(prior) = self
+                    .study
+                    .as_mut()
+                    .and_then(|s| s.recipient(key, lane, gain))
+                {
+                    self.report.transferred += 1;
+                    policy.credit(prior, 1, priority);
+                    policy.credit(lane, gain - 1, priority);
+                    continue;
+                }
+                policy.credit(lane, gain, priority);
             }
+        }
+        #[cfg(test)]
+        if let Some(study) = &mut self.study {
+            study.finish();
         }
         self.report.commits = self.report.commits.checked_add(1).unwrap();
     }

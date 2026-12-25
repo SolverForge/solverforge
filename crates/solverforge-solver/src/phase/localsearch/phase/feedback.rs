@@ -7,6 +7,7 @@ pub(super) trait Feedback<Sc: Score>: Observe {
     fn bias(&self) -> SearchBias {
         SearchBias::Ordinary
     }
+    fn fingerprint(&mut self, _key: u64) {}
     fn region(&mut self, _region: Option<(usize, usize)>) {}
     fn begin_step(&mut self, _score: Sc) {}
     fn finish_step(&mut self) -> Option<bool> {
@@ -33,7 +34,28 @@ struct Inactive<Sc> {
     maxima: Vec<Vec<Option<Sc>>>,
 }
 
+// These keys are hints only. Keeping a bounded prefix length also makes
+// zero a valid fingerprint, including on the very first commit.
+#[derive(Default)]
+struct Recent {
+    keys: [u64; 16],
+    next: usize,
+    len: usize,
+}
+
+impl Recent {
+    fn insert(&mut self, key: u64) -> bool {
+        let seen = self.keys[..self.len].contains(&key);
+        self.keys[self.next] = key;
+        self.next = (self.next + 1) % self.keys.len();
+        self.len = (self.len + 1).min(self.keys.len());
+        seen
+    }
+}
+
 pub(super) struct History<Sc> {
+    recent: Recent,
+    fingerprint: Option<u64>,
     context: Context,
     inactive: [Option<Inactive<Sc>>; 3],
     drought: u8,
@@ -57,6 +79,8 @@ impl<Sc: Score> History<Sc> {
         Self {
             ledger,
             maxima,
+            recent: Recent::default(),
+            fingerprint: None,
             context: Context::Progress,
             inactive: [None, None, None],
             drought: 0,
@@ -134,6 +158,9 @@ impl Progress {
 }
 
 impl<Sc: Score> Feedback<Sc> for History<Sc> {
+    fn fingerprint(&mut self, key: u64) {
+        self.fingerprint = Some(key);
+    }
     fn region(&mut self, region: Option<(usize, usize)>) {
         self.region = region;
     }
@@ -175,6 +202,11 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 self.inactive[self.context as usize] = Some(incoming);
                 self.ledger.report.context_changes += 1;
                 self.context = next;
+                self.recent = Recent::default();
+                #[cfg(test)]
+                if let Some(study) = &mut self.ledger.study {
+                    *study = Default::default();
+                }
             }
         }
         self.ledger.start_step();
@@ -220,9 +252,17 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
     ) {
         let progress = Progress::classify(previous, incumbent, selected, best);
         let region = self.region.take();
+        let repeated = self
+            .fingerprint
+            .take()
+            .is_some_and(|key| self.recent.insert(key));
         self.preference = match region {
             Some((d, r)) if progress.incumbent || progress.restored => SearchBias::Focus(d, r),
-            Some(_) if region == self.last && selected.compare(&previous).is_eq() => {
+            _ if !progress.incumbent
+                && !progress.restored
+                && selected.compare(&previous).is_eq()
+                && (repeated || (region.is_some() && region == self.last)) =>
+            {
                 SearchBias::Broaden
             }
             _ => SearchBias::Ordinary,
@@ -237,6 +277,10 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         } else {
             None
         };
+        #[cfg(test)]
+        if let Some(study) = &mut self.ledger.study {
+            study.incumbent = progress.incumbent;
+        }
         self.ledger.commit(id, priority, |node, child, counts| {
             progress.record(selected, &mut self.maxima[node][child], counts);
         });

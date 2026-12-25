@@ -139,6 +139,14 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         self.stats.record_move_speculative();
     }
 
+    pub(crate) fn record_inner_scores(&mut self, count: u64) {
+        if count == 0 { return; }
+        self.stats.record_inner_scores(count);
+        if let Some(budget) = self.phase_budget {
+            budget.score_calculations.fetch_add(count, Ordering::SeqCst);
+        }
+    }
+
     pub(crate) fn record_score_calculation(&mut self) {
         self.stats.record_score_calculation();
         if let Some(phase_budget) = self.phase_budget {

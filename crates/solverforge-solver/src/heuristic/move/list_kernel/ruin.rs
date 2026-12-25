@@ -132,12 +132,41 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
+    ruin_trial(
+        access,
+        sources,
+        skip_empty_destinations,
+        destinations,
+        score_director,
+        &mut (),
+    )
+}
+
+pub(crate) fn ruin_trial<S, A, D>(
+    access: &A,
+    sources: &RuinSources,
+    skip_empty_destinations: bool,
+    destinations: &RecreateDestinations,
+    score_director: &mut D,
+    control: &mut impl super::Control,
+) -> RuinUndo
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
     let descriptor_index = access.descriptor_index();
     let mut removed = SmallVec::<[(usize, usize, A::Element); 8]>::new();
     for (source, indices) in sources {
         score_director.before_variable_changed(descriptor_index, source);
         let mut source_removed = SmallVec::<[(usize, A::Element); 8]>::new();
         for &index in indices.iter().rev() {
+            if !control.edit() {
+                score_director.after_variable_changed(descriptor_index, source);
+                removed.extend(source_removed.into_iter().map(|(i, v)| (source, i, v)));
+                restore_values(access, removed, score_director);
+                return RuinUndo::new();
+            }
             source_removed.push((
                 index,
                 access.list_remove(score_director.working_solution_mut(), source, index),
@@ -170,6 +199,7 @@ where
         skip_empty_destinations,
         destinations,
         score_director,
+        control,
     )
 }
 

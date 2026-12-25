@@ -42,6 +42,7 @@ pub(super) fn recreate<S, A, D>(
     skip_empty_destinations: bool,
     destinations: &RecreateDestinations,
     score_director: &mut D,
+    control: &mut impl super::Control,
 ) -> RuinUndo
 where
     S: PlanningSolution,
@@ -60,17 +61,23 @@ where
     // Owner-local scores can still distinguish identical lists on different
     // owners. Only prune when the score is unaffected and no graph applies.
     let interchangeable_empty = coupling == EditCoupling::Unaffected && cached;
-    let nearby = nearby_owners(access, destinations, entity_count, score_director);
+    let nearby = nearby_owners(access, destinations, entity_count, score_director, control);
     let mut bests: SmallVec<[Best<S::Score>; 8]> = SmallVec::from_elem(None, remaining.len());
     // The owner the previous placement changed; `None` re-trials every owner.
     let mut changed: Option<usize> = None;
 
-    while remaining.iter().any(|entry| entry.3.is_some()) {
+    'repair: while remaining.iter().any(|entry| entry.3.is_some()) {
         if !placements.is_empty() && !cached {
             precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
         }
+        if cached && !control.score() {
+            break;
+        }
         let base = cached.then(|| score_director.calculate_score());
         for remaining_index in 0..remaining.len() {
+            if !control.poll() {
+                break 'repair;
+            }
             let Some(mut element) = remaining[remaining_index].3.take() else {
                 continue;
             };
@@ -86,8 +93,18 @@ where
                 {
                     if let (true, Some(base)) = (shifts, base) {
                         let score;
-                        (element, score) =
-                            score_at(access, score_director, best_entity, best_position, element);
+                        (element, score) = score_at(
+                            access,
+                            score_director,
+                            best_entity,
+                            best_position,
+                            element,
+                            control,
+                        );
+                        let Some(score) = score else {
+                            remaining[remaining_index].3 = Some(element);
+                            break 'repair;
+                        };
                         best_value = score - base;
                         bests[remaining_index] = Some((best_entity, best_position, best_value));
                     }
@@ -103,6 +120,7 @@ where
                             changed,
                             destination_len,
                             element,
+                            control,
                         );
                         if let (Some((position, score)), Some(base)) = (trial, base) {
                             let value = score - base;
@@ -126,6 +144,9 @@ where
                         None => Candidates::All(restriction.candidates(entity_count)),
                     };
                     for destination in candidates {
+                        if !control.poll() {
+                            break;
+                        }
                         if crate::pinning::entity_is_pinned(
                             score_director,
                             descriptor_index,
@@ -148,6 +169,7 @@ where
                             destination,
                             destination_len,
                             element,
+                            control,
                         );
                         if let Some((position, score)) = trial {
                             tried_empty |= coalesce;
@@ -178,6 +200,9 @@ where
             restore_remaining_elements(access, &placements, remaining, score_director);
             return RuinUndo::new();
         };
+        if !control.edit() {
+            break;
+        }
         let (removed_index, _, _, element) = &mut remaining[winner_index];
         let Some(transferred) = element.take() else {
             unreachable!("the winning element must remain in its Option slot");
@@ -195,6 +220,10 @@ where
         placements.push((entity, position, removed_index));
         changed = cached.then_some(entity);
     }
+    if !control.poll() {
+        restore_remaining_elements(access, &placements, remaining, score_director);
+        return RuinUndo::new();
+    }
     placements
 }
 
@@ -205,6 +234,7 @@ fn nearby_owners<S, A, D>(
     destinations: &RecreateDestinations,
     entity_count: usize,
     score_director: &D,
+    control: &mut impl super::Control,
 ) -> Option<SmallVec<[usize; RECREATE_NEARBY_OWNERS + 1]>>
 where
     S: PlanningSolution,
@@ -215,10 +245,13 @@ where
         destinations.owners()?.collect();
     let descriptor_index = access.descriptor_index();
     let solution = score_director.working_solution();
-    if let Some(empty) = (0..entity_count).find(|&owner| {
-        access.list_len(solution, owner) == 0
-            && !crate::pinning::entity_is_pinned(score_director, descriptor_index, owner)
-    }) {
+    if let Some(empty) = (0..entity_count)
+        .take_while(|_| control.poll())
+        .find(|&owner| {
+            access.list_len(solution, owner) == 0
+                && !crate::pinning::entity_is_pinned(score_director, descriptor_index, owner)
+        })
+    {
         if let Err(position) = owners.binary_search(&empty) {
             owners.insert(position, empty);
         }
@@ -255,13 +288,17 @@ fn score_at<S, A, D>(
     destination: usize,
     position: usize,
     element: A::Element,
-) -> (A::Element, S::Score)
+    control: &mut impl super::Control,
+) -> (A::Element, Option<S::Score>)
 where
     S: PlanningSolution,
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
+    if !control.edit() {
+        return (element, None);
+    }
     score_director.before_variable_changed(descriptor_index, destination);
     access.list_insert(
         score_director.working_solution_mut(),
@@ -270,7 +307,7 @@ where
         element,
     );
     score_director.after_variable_changed(descriptor_index, destination);
-    let score = score_director.calculate_score();
+    let score = control.score().then(|| score_director.calculate_score());
     score_director.before_variable_changed(descriptor_index, destination);
     let element = access.list_remove(score_director.working_solution_mut(), destination, position);
     score_director.after_variable_changed(descriptor_index, destination);
@@ -285,6 +322,7 @@ where
 /// director sees only the trial list leaving and the next one arriving, so
 /// each position costs one retraction and one insertion of the list rather
 /// than two of each.
+#[allow(clippy::too_many_arguments)]
 fn best_on_entity<S, A, D>(
     access: &A,
     score_director: &mut D,
@@ -293,6 +331,7 @@ fn best_on_entity<S, A, D>(
     destination: usize,
     destination_len: usize,
     mut element: A::Element,
+    control: &mut impl super::Control,
 ) -> (A::Element, Option<(usize, S::Score)>)
 where
     S: PlanningSolution,
@@ -306,6 +345,9 @@ where
     let mut best: Option<(usize, S::Score)> = None;
     let mut retracted = false;
     for position in 0..=destination_len {
+        if !control.poll() {
+            break;
+        }
         if precedence_rejects(
             access,
             score_director,
@@ -316,6 +358,9 @@ where
             &element,
         ) {
             continue;
+        }
+        if !control.edit() {
+            break;
         }
         if !retracted {
             score_director.before_variable_changed(descriptor_index, destination);
@@ -328,9 +373,12 @@ where
             element,
         );
         score_director.after_variable_changed(descriptor_index, destination);
-        let score = score_director.calculate_score();
+        let score = control.score().then(|| score_director.calculate_score());
         score_director.before_variable_changed(descriptor_index, destination);
         element = access.list_remove(score_director.working_solution_mut(), destination, position);
+        let Some(score) = score else {
+            break;
+        };
         if best.is_none_or(|(_, best_score)| score > best_score) {
             best = Some((position, score));
         }

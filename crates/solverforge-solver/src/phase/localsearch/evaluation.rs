@@ -1,4 +1,4 @@
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::RepairBudget;
 use std::time::{Duration, Instant};
 
 use solverforge_core::domain::PlanningSolution;
@@ -88,21 +88,27 @@ pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     reference: S::Score,
     stop: &impl Fn() -> bool,
 ) -> TrialOutcome<S::Score> {
-    recorded_trial(mov, director, reference, stop, |_, _| None, &mut None)
+    recorded_trial(
+        mov,
+        director,
+        reference,
+        |m, d, _| m.do_move(d),
+        &mut RepairBudget::new(stop, None),
+    )
 }
 
 #[inline]
-pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
+pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> bool>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
     reference: S::Score,
-    stop: &impl Fn() -> bool,
-    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo>,
-    record: &mut Option<RuinUndo>,
+    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
+    budget: &mut RepairBudget<'_, F>,
 ) -> TrialOutcome<S::Score> {
     let MoveCandidateRef::Sequential(pair) = mov else {
-        return single_trial(mov, director, reference, extract, record);
+        return single_trial(mov, director, reference, apply, budget);
     };
+    let stop = budget.stop;
     if move_changes_pinned(mov, director) || !pair.first().is_doable_with_working_preview(director)
     {
         return TrialOutcome::NotDoable(Discard::BeforeApply);
@@ -175,16 +181,22 @@ pub(crate) fn run_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     director: &mut D,
     reference: S::Score,
 ) -> TrialOutcome<S::Score> {
-    single_trial(mov, director, reference, |_, _| None, &mut None)
+    single_trial(
+        mov,
+        director,
+        reference,
+        |m, d, _| m.do_move(d),
+        &mut RepairBudget::new(&|| false, None),
+    )
 }
 
 #[inline]
-fn single_trial<S, D, M>(
+fn single_trial<S, D, M, F: Fn() -> bool>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
     reference_score: S::Score,
-    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo>,
-    record: &mut Option<RuinUndo>,
+    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
+    budget: &mut RepairBudget<'_, F>,
 ) -> TrialOutcome<S::Score>
 where
     S: PlanningSolution,
@@ -196,15 +208,28 @@ where
     }
 
     let score_state = director.snapshot_score_state();
-    let move_score = with_preview(director, score_state, mov, |director, undo| {
-        let result = trial_score(mov, undo, director, reference_score);
-        if let (Ok(_), MoveCandidateRef::Borrowed(candidate), MoveCandidateUndo::Borrowed(data)) =
-            (&result, mov, undo)
-        {
-            *record = extract(candidate, data).map(|steps| RuinUndo::from_slice(steps));
-        }
-        result
-    });
+    let undo = match mov {
+        MoveCandidateRef::Borrowed(m) => MoveCandidateUndo::Borrowed(apply(m, director, budget)),
+        MoveCandidateRef::Sequential(_) => mov.do_move(director),
+    };
+    let repair = budget.record.placements.is_some();
+    if repair && !mov.left_solution_unchanged(&undo) && budget.limit == Some(budget.record.scores) {
+        budget.interrupted = true;
+    }
+    let move_score = if budget.interrupted || (repair && (budget.stop)()) {
+        budget.interrupted = true;
+        Err(Discard::Unchanged)
+    } else {
+        trial_score(mov, &undo, director, reference_score)
+    };
+    mov.undo_move(director, undo);
+    director.restore_score_state(score_state);
+    if budget.interrupted || (repair && (budget.stop)()) {
+        return TrialOutcome::Interrupted {
+            applied: true,
+            scored: matches!(move_score, Ok(_) | Err(Discard::Reversal)),
+        };
+    }
     move_score.map_or_else(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }
 

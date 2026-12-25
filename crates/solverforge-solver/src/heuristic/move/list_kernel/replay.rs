@@ -1,5 +1,6 @@
 //! Replay the exact insertions of a retained trial on its original revision.
-use super::{group_ruin::remove_members, ListRuinAccess, RuinUndo};
+use super::{ListRuinAccess, RuinUndo};
+use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -30,4 +31,39 @@ pub(crate) fn replay_placements<S: PlanningSolution, A: ListRuinAccess<S>, D: Di
         director.after_variable_changed(descriptor, owner);
         start = end;
     }
+}
+pub(super) fn remove_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
+    access: &A,
+    removed: &[(usize, usize)],
+    score_director: &mut D,
+) -> SmallVec<[Option<A::Element>; 8]> {
+    let descriptor_index = access.descriptor_index();
+    // Remove every member, later positions of an entity first.
+    let mut order: SmallVec<[usize; 8]> = (0..removed.len()).collect();
+    order.sort_unstable_by(|&left, &right| {
+        let (left_entity, left_position) = removed[left];
+        let (right_entity, right_position) = removed[right];
+        left_entity
+            .cmp(&right_entity)
+            .then(right_position.cmp(&left_position))
+    });
+    let mut values: SmallVec<[Option<A::Element>; 8]> = (0..removed.len()).map(|_| None).collect();
+    let mut current_entity = None;
+    for index in order {
+        let (entity, position) = removed[index];
+        if current_entity != Some(entity) {
+            if let Some(previous) = current_entity {
+                score_director.after_variable_changed(descriptor_index, previous);
+            }
+            score_director.before_variable_changed(descriptor_index, entity);
+            current_entity = Some(entity);
+        }
+        values[index] =
+            Some(access.list_remove(score_director.working_solution_mut(), entity, position));
+    }
+    if let Some(entity) = current_entity {
+        score_director.after_variable_changed(descriptor_index, entity);
+    }
+
+    values
 }

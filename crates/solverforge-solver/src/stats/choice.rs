@@ -184,6 +184,19 @@ impl Ledger {
             .add_since(std::mem::take(&mut self.carried[node]), Cost::default());
     }
 
+    pub(crate) fn repair(&mut self, index: usize, edits: u64, scores: u64) {
+        if edits == 0 && scores == 0 {
+            return;
+        }
+        for &(node, child) in &self.touched[index] {
+            let entry = &mut self.pending[index * self.width + self.offsets[node] + child];
+            if entry.yielded {
+                entry.cost.probes += u128::from(edits);
+                entry.cost.scores += u128::from(scores);
+            }
+        }
+    }
+
     pub(crate) fn trial(&mut self, index: usize, endpoints: u128, scored: bool) {
         for &(node, child) in &self.touched[index] {
             let entry = &mut self.pending[index * self.width + self.offsets[node] + child];

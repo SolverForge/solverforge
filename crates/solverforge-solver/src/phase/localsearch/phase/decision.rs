@@ -105,7 +105,7 @@ pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
         &mut StepScope<'_, '_, '_, S, D, BestCb>,
     ) -> (
         CandidateEvaluation<S::Score>,
-        Option<crate::heuristic::r#move::list_kernel::RuinUndo>,
+        crate::heuristic::r#move::list_kernel::RepairRecord,
     ),
     elapsed: impl FnOnce() -> Duration,
     trial_accounted: bool,
@@ -132,6 +132,10 @@ where
     state.evaluated_moves += 1;
 
     let (evaluation, record) = evaluate(&mov, step_scope);
+    step_scope
+        .phase_scope_mut()
+        .solver_scope_mut()
+        .record_inner_scores(record.scores);
     if let (false, Some(w)) = (trial_accounted, work.ledger()) {
         let reason = match &evaluation {
             CandidateEvaluation::NotDoable(reason) => Some(*reason),
@@ -140,6 +144,7 @@ where
             }
             _ => None,
         };
+        w.repair(index, record.edits, record.scores);
         account_work(w, index, &mov, reason);
     }
     let move_score = match evaluation {
@@ -262,7 +267,7 @@ where
     if accepted {
         match forager.add_move_index(candidate_id, move_score) {
             ForagerDecision::Keep => {
-                state.repair = record.map(|steps| (candidate_id, steps));
+                state.repair = record.placements.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }
@@ -286,7 +291,7 @@ where
                 Some(candidate_id)
             }
             ForagerDecision::Replace(replaced_id) => {
-                state.repair = record.map(|steps| (candidate_id, steps));
+                state.repair = record.placements.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }
@@ -319,7 +324,7 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     window: &[WindowSlot],
     index: usize,
-    evaluated: bool,
+    evaluated: usize,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -336,7 +341,7 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
                 CandidateTraceDisposition::InterruptedBeforeEvaluation,
             );
     }
-    if evaluated {
+    if index < evaluated {
         step_scope.phase_scope_mut().record_move_speculative();
     }
     discard_window_from(cursor, step_scope, window, index + 1, evaluated);
@@ -350,7 +355,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     window: &[WindowSlot],
     from: usize,
-    evaluated: bool,
+    evaluated: usize,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -358,7 +363,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
-    for slot in window.iter().skip(from) {
+    for (index, slot) in window.iter().enumerate().skip(from) {
         if let Some(token) = slot.trace_token {
             step_scope
                 .phase_scope_mut()
@@ -367,7 +372,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
                     CandidateTraceDisposition::DiscardedSpeculative,
                 );
         }
-        if evaluated {
+        if index < evaluated {
             step_scope.phase_scope_mut().record_move_speculative();
         }
         assert!(cursor.release_candidate(slot.id));

@@ -1,4 +1,4 @@
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::RepairRecord;
 use std::marker::PhantomData;
 use std::time::Duration;
 
@@ -19,10 +19,10 @@ use crate::scope::{ProgressCallback, SolverScope};
 /// evaluations.
 pub(crate) const MAX_PARALLEL_EVALUATION_WINDOW: usize = 32;
 
-pub(super) type TrialOutputs<Sc> = Vec<(usize, TrialOutcome<Sc>, Duration, Option<RuinUndo>)>;
+pub(super) type TrialOutputs<Sc> = Vec<(usize, TrialOutcome<Sc>, Duration, RepairRecord)>;
 
 /// Trial results of one window, indexed by window slot.
-pub(crate) type WindowResults<Sc> = Vec<Option<(TrialOutcome<Sc>, Duration, Option<RuinUndo>)>>;
+pub(crate) type WindowResults<Sc> = Vec<Option<(TrialOutcome<Sc>, Duration, RepairRecord)>>;
 
 /// Evaluators for one local-search phase: the main director plus
 /// `evaluators - 1` persistent replicas, kept at the committed working solution.

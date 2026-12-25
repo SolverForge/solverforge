@@ -1,4 +1,4 @@
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::RepairBudget;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -18,14 +18,14 @@ use super::pool::{EvaluatorPool, TrialOutputs};
 /// stack, so dispatch allocates nothing. Slots are handed out through one atomic
 /// counter, and results land at their slot index, so which evaluator ran a slot
 /// never affects the outcome.
-pub(crate) fn evaluate_window<S, D, M>(
-    stop: &(impl Fn() -> bool + Sync),
+pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
+    stop: &F,
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
     evaluators: &mut EvaluatorPool<S, D, M>,
     results: &mut super::pool::WindowResults<S::Score>,
-    extract: impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo> + Sync,
+    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo + Sync,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -40,7 +40,7 @@ pub(crate) fn evaluate_window<S, D, M>(
                 stop,
                 reference_score,
                 candidates,
-                &extract,
+                &apply,
                 &next,
                 main_director,
                 main_outputs,
@@ -53,7 +53,7 @@ pub(crate) fn evaluate_window<S, D, M>(
                     stop,
                     reference_score,
                     candidates,
-                    &extract,
+                    &apply,
                     &next,
                     &mut replica.director,
                     &mut replica.outputs,
@@ -74,11 +74,11 @@ pub(crate) fn evaluate_window<S, D, M>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drain_window<S, D, M>(
-    stop: &(impl Fn() -> bool + Sync),
+fn drain_window<S, D, M, F: Fn() -> bool + Sync>(
+    stop: &F,
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
-    extract: &(impl for<'u> Fn(&M, &'u M::Undo) -> Option<&'u RuinUndo> + Sync),
+    apply: &(impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo + Sync),
     next: &AtomicUsize,
     director: &mut D,
     outputs: &mut TrialOutputs<S::Score>,
@@ -93,15 +93,8 @@ fn drain_window<S, D, M>(
             break;
         };
         let started = Instant::now();
-        let mut record = None;
-        let outcome = recorded_trial(
-            candidate,
-            director,
-            reference_score,
-            stop,
-            extract,
-            &mut record,
-        );
-        outputs.push((index, outcome, started.elapsed(), record));
+        let mut budget = RepairBudget::new(stop, None);
+        let outcome = recorded_trial(candidate, director, reference_score, apply, &mut budget);
+        outputs.push((index, outcome, started.elapsed(), budget.record));
     }
 }

@@ -96,6 +96,12 @@ where
         ));
         window.clear();
         let mut exhausted = false;
+        let limited = step_scope
+            .phase_scope()
+            .solver_scope()
+            .remaining_trial_scores()
+            .is_some();
+        let mut on_demand = false;
         while window.len() < capacity {
             control_polls += 1;
             if !control_latched && control_polls.is_multiple_of(CONTROL_POLL_INTERVAL) {
@@ -120,16 +126,20 @@ where
                 exhausted = !work.ledger().is_some_and(|w| w.deferred);
                 break;
             };
-            window.push(
-                record_generated_candidate(
-                    &*cursor,
-                    candidate_id,
-                    generation_started,
-                    step_scope,
-                    &mut state,
-                )
-                .0,
+            let (slot, candidate) = record_generated_candidate(
+                &*cursor,
+                candidate_id,
+                generation_started,
+                step_scope,
+                &mut state,
             );
+            window.push(slot);
+            if limited
+                && matches!(candidate, crate::heuristic::selector::move_selector::MoveCandidateRef::Borrowed(m) if C::is_repair(m))
+            {
+                on_demand = true;
+                break;
+            }
         }
         if window.is_empty() {
             if let Some(w) = work.ledger() {
@@ -150,7 +160,7 @@ where
                 w.consume(0, crate::stats::choice::Trial::Unscored);
                 w.close_window(false);
             }
-            interrupt_window_at(cursor, step_scope, &window, 0, false);
+            interrupt_window_at(cursor, step_scope, &window, 0, 0);
             state.interrupted = true;
             break;
         }
@@ -158,7 +168,10 @@ where
         // Evaluation. A window never exceeds the pool's ceiling, so the
         // borrowed candidates stay in inline storage.
         debug_assert!(window.len() <= MAX_PARALLEL_EVALUATION_WINDOW);
-        let candidates: SmallVec<[_; MAX_PARALLEL_EVALUATION_WINDOW]> = window
+        // A repair may spend the entire remaining score allowance. Dispatch
+        // only its fixed-cost prefix and wait for the in-order decision.
+        let prefix = window.len() - usize::from(on_demand);
+        let candidates: SmallVec<[_; MAX_PARALLEL_EVALUATION_WINDOW]> = window[..prefix]
             .iter()
             .map(|slot| {
                 cursor
@@ -166,7 +179,9 @@ where
                     .expect("window candidate must remain borrowable")
             })
             .collect();
-        {
+        if candidates.is_empty() {
+            results.clear();
+        } else {
             let (director, stop) = step_scope
                 .phase_scope_mut()
                 .solver_scope_mut()
@@ -178,13 +193,15 @@ where
                 director,
                 evaluators,
                 &mut results,
-                C::placements,
+                C::trial,
             );
         }
         if let Some(w) = work.ledger() {
             use crate::phase::localsearch::evaluation::TrialOutcome;
             for (index, (candidate, result)) in candidates.iter().zip(&results).enumerate() {
-                let reason = match &result.as_ref().expect("every slot has a result").0 {
+                let (outcome, _, record) = result.as_ref().expect("every slot has a result");
+                w.repair(index, record.edits, record.scores);
+                let reason = match outcome {
                     TrialOutcome::NotDoable(reason) => Some(*reason),
                     TrialOutcome::Scored(_) => None,
                     TrialOutcome::Interrupted { scored, applied } => {
@@ -201,7 +218,7 @@ where
         for index in 0..window.len() {
             if index > 0 {
                 if forager.is_quit_early() {
-                    discard_window_from(cursor, step_scope, &window, index, true);
+                    discard_window_from(cursor, step_scope, &window, index, prefix);
                     break;
                 }
                 if should_interrupt_before_evaluation(step_scope)
@@ -210,17 +227,26 @@ where
                         .solver_scope_mut()
                         .should_terminate()
                 {
-                    interrupt_window_at(cursor, step_scope, &window, index, true);
+                    interrupt_window_at(cursor, step_scope, &window, index, prefix);
                     state.interrupted = true;
                     break;
                 }
             }
-            let (outcome, elapsed, record) = results[index]
-                .take()
-                .expect("every window slot has a trial result");
             let mov = cursor
                 .candidate(window[index].id)
                 .expect("window candidate must remain borrowable");
+            let (outcome, elapsed, record) = if index == prefix {
+                let start = std::time::Instant::now();
+                let (outcome, record) =
+                    super::sequential::trial_on_demand::<_, _, _, _, C, Resources>(
+                        &mov,
+                        step_scope,
+                        last_step_score,
+                    );
+                (outcome, start.elapsed(), record)
+            } else {
+                results[index].take().expect("dispatched slot has a result")
+            };
             if let Some(id) = consume_candidate(
                 mov,
                 step_scope,
@@ -239,7 +265,7 @@ where
                     )
                 },
                 || elapsed,
-                true,
+                index < prefix,
                 last_step_score,
                 acceptor,
                 forager,
@@ -251,14 +277,18 @@ where
                 assert!(cursor.release_candidate(id));
             }
             if state.interrupted {
-                discard_window_from(cursor, step_scope, &window, index + 1, true);
+                discard_window_from(cursor, step_scope, &window, index + 1, prefix);
                 break;
             }
         }
         // Consumed slots were taken and charged by account_trial. Settle the
         // unused suffix only after the decision, so speculation never cuts
         // the reserved prefix short or feeds the acceptor.
-        for (outcome, _, _) in results.iter().flatten() {
+        for (outcome, _, record) in results.iter().flatten() {
+            step_scope
+                .phase_scope_mut()
+                .solver_scope_mut()
+                .record_inner_scores(record.scores);
             if outcome.calculated_score() {
                 step_scope.phase_scope_mut().record_score_calculation();
             }

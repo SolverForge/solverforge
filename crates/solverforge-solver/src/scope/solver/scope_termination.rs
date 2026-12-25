@@ -5,6 +5,10 @@ statistics accessors and the committed-mutation bookkeeping. Included by
 impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     SolverScope<'t, S, D, ProgressCb>
 {
+    pub(crate) fn remaining_trial_scores(&self) -> Option<u64> {
+        self.inphase_score_calc_count_limit.map(|limit| limit.saturating_sub(self.stats.score_calculations()))
+    }
+
     // The coordinator checks count limits before reserving this window.
     // Only the clock, shared partition budget and external control can
     // change while its directors are borrowed. Never drain control here.

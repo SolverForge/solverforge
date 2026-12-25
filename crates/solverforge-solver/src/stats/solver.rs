@@ -204,6 +204,10 @@ impl SolverStats {
         self.current_phase.as_mut().map(|phase| &mut phase.stats)
     }
 
+    pub(crate) fn record_inner_scores(&mut self, count: u64) {
+        self.active().score_calculations += count;
+    }
+
     fn active(&mut self) -> &mut PhaseStats {
         match self.current_phase.as_mut() {
             Some(phase) => &mut phase.stats,

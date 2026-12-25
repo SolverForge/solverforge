@@ -181,6 +181,22 @@ fn grouped_ruin_takes_whole_groups_and_recreates_them_together() {
         assert!(candidate.is_doable(&score_director));
         let undo = candidate.do_move(&mut score_director);
         assert_pairs_together(&score_director.working_solution().routes, 1);
+        let mut replica = director(initial_plan());
+        candidate.replay(candidate.placements(&undo).unwrap(), &mut replica);
+        assert_eq!(
+            replica.working_solution().routes,
+            score_director.working_solution().routes
+        );
+        for limit in [0, 1, 2] {
+            let mut worker = director(initial_plan());
+            let mut budget =
+                crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+            let discarded = candidate.trial(&mut worker, &mut budget);
+            assert!(budget.interrupted);
+            assert_eq!(budget.record.scores, limit);
+            assert!(candidate.left_solution_unchanged(&discarded));
+            assert_eq!(worker.working_solution().routes, initial);
+        }
         candidate.undo_move(&mut score_director, undo);
         assert_eq!(score_director.working_solution().routes, initial);
     }

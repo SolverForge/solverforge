@@ -15,6 +15,45 @@ where
             _ => None,
         }
     }
+    pub(crate) fn is_repair(&self) -> bool {
+        matches!(
+            &self.recipe,
+            RuntimeListRecipe::Ruin { .. } | RuntimeListRecipe::GroupRuin { .. }
+        )
+    }
+    pub(crate) fn trial<D: Director<S>, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        budget: &mut crate::heuristic::r#move::list_kernel::RepairBudget<'_, F>,
+    ) -> RuntimeListMoveUndo {
+        use crate::heuristic::r#move::list_kernel::{group_ruin_trial, ruin_trial};
+        let undo =
+            match &self.recipe {
+                RuntimeListRecipe::Ruin {
+                    access,
+                    sources,
+                    skip_empty_destinations,
+                    destinations,
+                } => RuntimeListMoveUndo::Ruin(ruin_move!(
+                    *access,
+                    ruin_trial,
+                    sources,
+                    *skip_empty_destinations,
+                    destinations,
+                    director,
+                    budget
+                )),
+                RuntimeListRecipe::GroupRuin { access, plan } => RuntimeListMoveUndo::Ruin(
+                    ruin_move!(*access, group_ruin_trial, plan, director, budget),
+                ),
+                _ => self.do_move(director),
+            };
+        budget.record.placements = self
+            .placements(&undo)
+            .filter(|s| !s.is_empty())
+            .map(|steps| RuinUndo::from_slice(steps));
+        undo
+    }
     pub(crate) fn replay<D: Director<S>>(&self, placements: &RuinUndo, director: &mut D) {
         match &self.recipe {
             RuntimeListRecipe::Ruin {

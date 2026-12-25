@@ -3,7 +3,7 @@
 //! The compiled runner supplies frozen leaves. Structural edges are stable
 //! coordinates; declaration and stream arenas are owned independently.
 
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
@@ -32,8 +32,15 @@ pub(crate) trait SequentialMoveCarrier<S>: Move<S> + Sized
 where
     S: PlanningSolution,
 {
-    fn placements<'u>(&self, _undo: &'u Self::Undo) -> Option<&'u RuinUndo> {
-        None
+    fn is_repair(&self) -> bool {
+        false
+    }
+    fn trial<D: Director<S>, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        _budget: &mut RepairBudget<'_, F>,
+    ) -> Self::Undo {
+        self.do_move(director)
     }
     fn replay<D: Director<S>>(&self, _steps: &RuinUndo, _director: &mut D) {
         unreachable!("carrier has no retained repair")

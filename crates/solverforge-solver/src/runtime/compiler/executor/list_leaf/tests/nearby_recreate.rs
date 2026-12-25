@@ -185,3 +185,41 @@ fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
     }
     SEARCH.set(true);
 }
+#[test]
+fn cancel_mid_repair_is_atomic() {
+    use crate::heuristic::r#move::list_kernel::RepairBudget;
+    use std::cell::Cell;
+    let selector = ruin_selector(2, 2, Slot::from_static(native_slot(), 0));
+    let mut state = selector.new_stream_state();
+    let mut d = director(fleet());
+    let baseline = d.calculate_score();
+    let mut cursor =
+        selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
+    let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let run = |limit, interrupt_at, d: &mut solverforge_scoring::ScoreDirector<ListPlan, ()>| {
+        let polls = Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() == interrupt_at
+        };
+        let mut budget = RepairBudget::new(&stop, limit);
+        let undo = candidate.trial(d, &mut budget);
+        if budget.interrupted {
+            assert!(candidate.left_solution_unchanged(&undo));
+        }
+        candidate.undo_move(d, undo);
+        assert_eq!(d.working_solution().routes, fleet().routes);
+        assert_eq!(d.calculate_score(), baseline);
+        (budget.interrupted, budget.record.scores, polls.get())
+    };
+    let (interrupted, scores, polls) = run(None, 0, &mut d);
+    assert!(!interrupted && scores > 1);
+    for limit in [0, 1, scores - 1, scores] {
+        let (stopped, used, _) = run(Some(limit), 0, &mut d);
+        assert_eq!(used, limit);
+        assert_eq!(stopped, limit < scores);
+    }
+    for at in 1..=polls {
+        assert!(run(None, at, &mut d).0, "missed poll {at}");
+    }
+}

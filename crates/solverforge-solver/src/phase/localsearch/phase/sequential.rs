@@ -105,11 +105,8 @@ where
             step_scope,
             &slot,
             |mov, scope| {
-                let mut record = None;
-                let result = {
-                    let (d, stop) = scope.phase_scope_mut().solver_scope_mut().trial_parts();
-                    recorded_trial(mov, d, last_step_score, &stop, C::placements, &mut record)
-                };
+                let (result, record) =
+                    trial_on_demand::<_, _, _, _, C, Resources>(mov, scope, last_step_score);
                 (
                     account_trial(
                         mov,
@@ -136,4 +133,26 @@ where
         }
     }
     state
+}
+pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
+    mov: &crate::heuristic::selector::move_selector::MoveCandidateRef<'_, S, M>,
+    scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
+    reference: S::Score,
+) -> (
+    crate::phase::localsearch::evaluation::TrialOutcome<S::Score>,
+    crate::heuristic::r#move::list_kernel::RepairRecord,
+)
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    BestCb: ProgressCallback<S>,
+    M: Move<S>,
+    C: ResourceMoveCursor<S, M, Resources>,
+{
+    let solver = scope.phase_scope_mut().solver_scope_mut();
+    let limit = solver.remaining_trial_scores();
+    let (d, stop) = solver.trial_parts();
+    let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&stop, limit);
+    let result = recorded_trial(mov, d, reference, C::trial, &mut budget);
+    (result, budget.record)
 }

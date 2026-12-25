@@ -1,6 +1,6 @@
 //! Retained indexed composition state and resource-lending cursor sources.
 
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
@@ -278,8 +278,15 @@ where
             .next_candidate_with_resources(director, resources)
     }
 
-    fn placements<'u>(mov: &M, undo: &'u M::Undo) -> Option<&'u RuinUndo> {
-        mov.placements(undo)
+    fn is_repair(mov: &M) -> bool {
+        mov.is_repair()
+    }
+    fn trial<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> M::Undo {
+        mov.trial(director, budget)
     }
     fn replay<D: Director<S>>(mov: &M, steps: &RuinUndo, director: &mut D) {
         mov.replay(steps, director);

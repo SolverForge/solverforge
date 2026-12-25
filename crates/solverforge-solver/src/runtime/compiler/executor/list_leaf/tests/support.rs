@@ -166,11 +166,17 @@ pub(super) fn distance(
 }
 
 pub(super) fn native_slot() -> ListVariableSlot<ListPlan, usize, PositionMetric, PositionMetric> {
+    slot_with_lengths(list_len)
+}
+
+pub(super) fn slot_with_lengths(
+    length: fn(&ListPlan, usize) -> usize,
+) -> ListVariableSlot<ListPlan, usize, PositionMetric, PositionMetric> {
     ListVariableSlot::new(
         "Vehicle",
         element_count,
         assigned_elements,
-        list_len,
+        length,
         list_remove,
         list_insert,
         list_get,

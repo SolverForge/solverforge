@@ -13,12 +13,22 @@ pub(crate) fn replay_placements<S: PlanningSolution, A: ListRuinAccess<S>, D: Di
 ) {
     assert_eq!(removed.len(), placements.len());
     let mut values = remove_members(access, removed, director);
+    insert_members(access, units, placements, director, &mut values);
+}
+
+pub(super) fn insert_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
+    access: &A,
+    units: &[u16],
+    placements: &RuinUndo,
+    director: &mut D,
+    values: &mut [Option<A::Element>],
+) {
     let descriptor = access.descriptor_index();
     let mut start = 0;
-    let mut ends = units.iter();
+
     while start < placements.len() {
         // A joint placement emits one notification pair for its entire unit.
-        let end = ends.next().map_or(start + 1, |&end| usize::from(end));
+        let end = start + unit_len(units, placements[start].2);
         let owner = placements[start].0;
         director.before_variable_changed(descriptor, owner);
         for &(destination, position, index) in &placements[start..end] {
@@ -66,4 +76,12 @@ pub(super) fn remove_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
     }
 
     values
+}
+/// Regret can place the units in a different order than they were removed.
+pub(super) fn unit_len(ends: &[u16], first: usize) -> usize {
+    if ends.is_empty() {
+        return 1;
+    }
+    let unit = ends.partition_point(|&end| usize::from(end) <= first);
+    usize::from(ends[unit]) - first
 }

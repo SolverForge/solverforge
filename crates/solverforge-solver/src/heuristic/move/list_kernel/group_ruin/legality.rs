@@ -70,6 +70,9 @@ where
     }
     plan.units().all(|unit| {
         let restriction = unit_restriction(access, solution, entity_count, &plan.removed[unit]);
+        if plan.eliminate && restriction != OwnerRestriction::Unrestricted {
+            return false;
+        }
         (0..entity_count).any(|destination| {
             restriction.allows(destination)
                 && plan.permits(access, solution, destination)

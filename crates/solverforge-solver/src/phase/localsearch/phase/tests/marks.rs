@@ -62,7 +62,11 @@ fn change(start: usize, value: usize) -> CompoundScalarMove<Allocation> {
 fn uninitialized_score_restores() {
     let mut d = director();
     for _ in 0..2 {
-        let outcome = run_trial(&MoveCandidateRef::Borrowed(&change(0, 2)), &mut d);
+        let outcome = run_trial(
+            &MoveCandidateRef::Borrowed(&change(0, 2)),
+            &mut d,
+            SoftScore::of(-3),
+        );
         assert!(matches!(outcome,TrialOutcome::Scored(s) if s==SoftScore::of(-5)));
         assert_eq!(d.working_solution().rows, [Some(1); 3]);
         assert!(!d.snapshot_score_state().initialized);
@@ -94,6 +98,6 @@ fn nested_failure_restores_parent_not_root() {
     assert_eq!(d.working_solution().rows, [Some(1); 3]);
     assert_eq!(d.calculate_score(), SoftScore::of(-3));
     assert!(
-        matches!(run_trial(&MoveCandidateRef::Borrowed(&change(1,3)),&mut d),TrialOutcome::Scored(s) if s==SoftScore::of(-7))
+        matches!(run_trial(&MoveCandidateRef::Borrowed(&change(1,3)),&mut d,SoftScore::of(-3)),TrialOutcome::Scored(s) if s==SoftScore::of(-7))
     );
 }

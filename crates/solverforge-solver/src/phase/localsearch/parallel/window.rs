@@ -18,6 +18,7 @@ use super::pool::{EvaluatorPool, TrialOutputs};
 /// counter, and results land at their slot index, so which evaluator ran a slot
 /// never affects the outcome.
 pub(crate) fn evaluate_window<S, D, M>(
+    reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
     evaluators: &mut EvaluatorPool<S, D, M>,
@@ -31,11 +32,20 @@ pub(crate) fn evaluate_window<S, D, M>(
     let (main_outputs, replicas) = evaluators.parts_mut();
     main_outputs.clear();
     rayon::join(
-        || drain_window(candidates, &next, main_director, main_outputs),
+        || {
+            drain_window(
+                reference_score,
+                candidates,
+                &next,
+                main_director,
+                main_outputs,
+            )
+        },
         || {
             replicas.par_iter_mut().for_each(|replica| {
                 replica.outputs.clear();
                 drain_window(
+                    reference_score,
                     candidates,
                     &next,
                     &mut replica.director,
@@ -57,6 +67,7 @@ pub(crate) fn evaluate_window<S, D, M>(
 }
 
 fn drain_window<S, D, M>(
+    reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     next: &AtomicUsize,
     director: &mut D,
@@ -72,7 +83,7 @@ fn drain_window<S, D, M>(
             break;
         };
         let started = Instant::now();
-        let outcome = run_trial(candidate, director);
+        let outcome = run_trial(candidate, director, reference_score);
         outputs.push((index, outcome, started.elapsed()));
     }
 }

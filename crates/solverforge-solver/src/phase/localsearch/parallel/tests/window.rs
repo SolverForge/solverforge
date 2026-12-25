@@ -30,7 +30,7 @@ fn window_dispatch_makes_no_heap_allocations() {
         let mut solver_scope =
             SolverScope::new(forkable_director!(starting_solution(), &descriptor));
         solver_scope.start_solving();
-        solver_scope.calculate_score();
+        let reference_score = solver_scope.calculate_score();
         let mut evaluators = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(4);
         evaluators.sync(&solver_scope);
 
@@ -40,6 +40,7 @@ fn window_dispatch_makes_no_heap_allocations() {
 
         // The first window sizes the reused buffers.
         evaluate_window(
+            reference_score,
             &candidates,
             solver_scope.score_director_mut(),
             &mut evaluators,
@@ -47,6 +48,7 @@ fn window_dispatch_makes_no_heap_allocations() {
         );
         let before = thread_allocations();
         evaluate_window(
+            reference_score,
             &candidates,
             solver_scope.score_director_mut(),
             &mut evaluators,

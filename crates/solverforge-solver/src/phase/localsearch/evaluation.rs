@@ -48,112 +48,21 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
-    if move_changes_pinned(mov, step_scope.score_director())
-        || !mov.is_doable_with_working_preview(step_scope.score_director_mut())
-    {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated_unscored(move_label);
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_not_doable(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_not_doable();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_not_doable(move_label);
-        return CandidateEvaluation::NotDoable(Discard::BeforeApply);
-    }
-
-    let score_state = step_scope.score_director().snapshot_score_state();
-    let move_score = with_preview(
-        step_scope.score_director_mut(),
-        score_state,
+    let outcome = run_trial(mov, step_scope.score_director_mut(), reference_score);
+    account_trial(
         mov,
-        |director, undo| trial_score(mov, undo, director, reference_score),
-    );
-    let move_score = match move_score {
-        Ok(score) => score,
-        Err(reason) => {
-            let move_label = mov.telemetry_label();
-            record_evaluated_move(step_scope, selector_index, evaluation_started);
-            step_scope
-                .phase_scope_mut()
-                .record_move_kind_evaluated_unscored(move_label);
-            if let Some(selector_index) = selector_index {
-                step_scope
-                    .phase_scope_mut()
-                    .record_selector_move_not_doable(selector_index);
-            } else {
-                step_scope.phase_scope_mut().record_move_not_doable();
-            }
-            step_scope
-                .phase_scope_mut()
-                .record_move_kind_not_doable(move_label);
-            return CandidateEvaluation::NotDoable(reason);
-        }
-    };
+        step_scope,
+        reference_score,
+        selector_index,
+        evaluation_started.elapsed(),
+        outcome,
+    )
+}
 
-    step_scope.phase_scope_mut().record_score_calculation();
-
-    let hard_delta = hard_score_delta(reference_score, move_score);
-    match hard_delta {
-        Some(HardScoreDelta::Improving) => {
-            step_scope.phase_scope_mut().record_move_hard_improving();
-            record_conflict_repair_hard_improving(mov, step_scope);
-        }
-        Some(HardScoreDelta::Neutral) => {
-            step_scope.phase_scope_mut().record_move_hard_neutral();
-        }
-        Some(HardScoreDelta::Worse) => {
-            step_scope.phase_scope_mut().record_move_hard_worse();
-        }
-        None => {}
+impl<Sc> TrialOutcome<Sc> {
+    pub(crate) fn calculated_score(&self) -> bool {
+        matches!(self, Self::Scored(_) | Self::NotDoable(Discard::Reversal))
     }
-
-    if mov.requires_hard_improvement() && hard_delta != Some(HardScoreDelta::Improving) {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated(move_label, move_score.compare(&reference_score));
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_acceptor_rejected(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_acceptor_rejected();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_acceptor_rejected(move_label, move_score.compare(&reference_score));
-        return CandidateEvaluation::RejectedByHardImprovement(move_score);
-    }
-
-    if mov.requires_score_improvement() && move_score <= reference_score {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated(move_label, move_score.compare(&reference_score));
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_acceptor_rejected(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_acceptor_rejected();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_acceptor_rejected(move_label, move_score.compare(&reference_score));
-        return CandidateEvaluation::RejectedByScoreImprovement(move_score);
-    }
-
-    CandidateEvaluation::Scored(move_score)
 }
 
 /// Runs the trial transaction on `director`: the pinned/doable check, then
@@ -164,6 +73,7 @@ where
 pub(crate) fn run_trial<S, D, M>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
+    reference_score: S::Score,
 ) -> TrialOutcome<S::Score>
 where
     S: PlanningSolution,
@@ -175,7 +85,6 @@ where
     }
 
     let score_state = director.snapshot_score_state();
-    let reference_score = director.calculate_score();
     let move_score = with_preview(director, score_state, mov, |director, undo| {
         trial_score(mov, undo, director, reference_score)
     });
@@ -223,6 +132,9 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
+    if outcome.calculated_score() {
+        step_scope.phase_scope_mut().record_score_calculation();
+    }
     let move_score = match outcome {
         TrialOutcome::NotDoable(reason) => {
             let move_label = mov.telemetry_label();
@@ -244,8 +156,6 @@ where
         }
         TrialOutcome::Scored(move_score) => move_score,
     };
-
-    step_scope.phase_scope_mut().record_score_calculation();
 
     let hard_delta = hard_score_delta(reference_score, move_score);
     match hard_delta {

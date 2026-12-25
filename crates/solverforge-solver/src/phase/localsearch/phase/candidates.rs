@@ -164,6 +164,7 @@ where
             })
             .collect();
         evaluate_window(
+            last_step_score,
             &candidates,
             step_scope.score_director_mut(),
             evaluators,
@@ -231,6 +232,14 @@ where
                 index,
             ) {
                 assert!(cursor.release_candidate(id));
+            }
+        }
+        // Consumed slots were taken and charged by account_trial. Settle the
+        // unused suffix only after the decision, so speculation never cuts
+        // the reserved prefix short or feeds the acceptor.
+        for (outcome, _) in results.iter().flatten() {
+            if outcome.calculated_score() {
+                step_scope.phase_scope_mut().record_score_calculation();
             }
         }
         if let Some(w) = work.ledger() {

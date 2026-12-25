@@ -96,6 +96,29 @@ fn only_committed_guided_opens_read_penalties() {
         }
     }
 
+    // A speculative repair must never repopulate the committed index.
+    director.before_variable_changed(0, 2);
+    director.working_solution_mut().values[2] = Some(0);
+    director.after_variable_changed(0, 2);
+    assert_eq!(director.calculate_score(), SoftScore::of(0));
+    let mut trial =
+        selector.open_cursor_with_retained_state(&mut None, &director, committed.preview());
+    trial
+        .pull_group(
+            director.working_solution(),
+            &mut || false,
+            &mut work,
+            |_, _, _| panic!("query during trial"),
+            |_, _| panic!("sequence query during trial"),
+        )
+        .unwrap();
+    assert!(work.penalties.active(0).unwrap().contains(&2));
+    director.before_variable_changed(0, 2);
+    director.working_solution_mut().values[2] = Some(2);
+    director.after_variable_changed(0, 2);
+    assert_eq!(director.calculate_score(), SoftScore::of(-1));
+    assert!(work.penalties.active(0).unwrap().contains(&2));
+
     // Two commits between guided steps, with repeated notifications on one row.
     let mut revision = committed.at_generation(2).committed_generation.unwrap();
     for (row, value) in [(2, 0), (1, 2)] {
@@ -134,6 +157,23 @@ fn only_committed_guided_opens_read_penalties() {
         ),
         3
     );
+    // A director without attributable penalties still exposes ordinary moves.
+    let unsupported = ScoreDirector::new(director.working_solution().clone(), ());
+    let mut ordinary = selector.open_cursor_with_retained_state(&mut None, &unsupported, committed);
+    let mut fresh = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    fresh.protect_effects = true;
+    fresh.learn_family = true;
+    let id = ordinary
+        .pull_group(
+            unsupported.working_solution(),
+            &mut || false,
+            &mut fresh,
+            |d, s, r| unsupported.penalized_rows(d, s, r),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+    assert!(ordinary.candidate(id).is_some());
+    assert!(fresh.penalties.active(0).is_none());
 }
 #[test]
 fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {

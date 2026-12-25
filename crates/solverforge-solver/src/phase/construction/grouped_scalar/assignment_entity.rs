@@ -344,8 +344,9 @@ impl OptionalAdjustmentCursor {
         solution: &S,
         state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Self {
-        let mut targets = state.assigned_by_pressure(group, solution, true);
+        let mut targets = state.assigned_by_pressure(group, solution, true, work);
         order_candidates(&mut targets, options);
         Self {
             kind: OptionalAdjustmentKind::Release,
@@ -361,11 +362,12 @@ impl OptionalAdjustmentCursor {
         solution: &S,
         state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Self {
         let mut targets = ordered_entities(group, solution, |entity_index| {
             !state.is_required(entity_index) && state.current_value(entity_index).is_none()
         });
-        let mut sources = state.assigned_by_pressure(group, solution, true);
+        let mut sources = state.assigned_by_pressure(group, solution, true, work);
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);
         Self {

@@ -20,14 +20,18 @@ impl SelectorCompositionUnionCursor {
             discovered: Vec::new(),
         }
     }
-    pub(super) fn next(
+    pub(super) fn next<W: crate::stats::choice::Observe>(
         &mut self,
         children: &[CompositionNodeId],
-        mut pull: impl FnMut(usize, CompositionNodeId) -> Option<CandidateId>,
+        node: usize,
+        work: &mut W,
+        mut pull: impl FnMut(CompositionNodeId, &mut W) -> Option<CandidateId>,
     ) -> Option<CandidateId> {
-        let (index, id) = self
-            .scheduler
-            .next_child(children.len(), |index| pull(index, children[index]))?;
+        let (index, id) =
+            self.scheduler
+                .next_observed(children.len(), node, work, |index, work| {
+                    pull(children[index], work)
+                })?;
         let global = CandidateId::new(self.discovered.len());
         self.discovered.push((index, children[index], id));
         Some(global)

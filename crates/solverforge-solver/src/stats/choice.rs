@@ -1,6 +1,8 @@
 //! Logical work at one compiled decision, independent of move labels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
+    pub(crate) work: Cost,
+    pub(crate) speculative_work: Cost,
     pub(crate) attempts: u64,
     pub(crate) failed: u64,
     pub(crate) duplicate: u64,
@@ -10,12 +12,19 @@ pub(crate) struct Counts {
     pub(crate) not_doable: u64,
     pub(crate) accepted: u64,
     pub(crate) committed: u64,
+    pub(crate) restorations: u64,
+    pub(crate) direct_gain: u128,
+    pub(crate) incumbent_gains: u64,
+    pub(crate) soft_gain: u128,
+    pub(crate) comparison_gain: u128,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WorkReport {
     pub(crate) nodes: Vec<Vec<Counts>>,
     pub(crate) commits: u64,
+    #[cfg(test)]
+    pub(crate) consumed: Vec<(usize, usize, u64, bool, Trial)>,
 }
 /// The unobserved specialization has neither storage nor runtime switches.
 pub trait Observe {
@@ -31,8 +40,35 @@ impl Observe for Ledger {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Cost {
+    pub(crate) opens: u128,
+    pub(crate) pressure_keys: u128,
+    pub(crate) comparisons: u128,
+    pub(crate) index_rows: u128,
+    pub(crate) probes: u128,
+    pub(crate) endpoints: u128,
+    pub(crate) scores: u128,
+    pub(crate) undos: u128,
+}
+
+impl Cost {
+    // Every subtotal is a subset of the phase's monotone operation counters.
+    fn add_since(&mut self, now: Self, start: Self) {
+        self.opens += now.opens - start.opens;
+        self.pressure_keys += now.pressure_keys - start.pressure_keys;
+        self.comparisons += now.comparisons - start.comparisons;
+        self.index_rows += now.index_rows - start.index_rows;
+        self.probes += now.probes - start.probes;
+        self.endpoints += now.endpoints - start.endpoints;
+        self.scores += now.scores - start.scores;
+        self.undos += now.undos - start.undos;
+    }
+}
+
 #[derive(Default)]
 struct Pending {
+    cost: Cost,
     attempts: u64,
     duplicate: u64,
     yielded: bool,
@@ -42,6 +78,7 @@ struct Pending {
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
     pub(crate) report: WorkReport,
+    pub(crate) meter: Cost,
     offsets: Vec<usize>,
     groups: Vec<Vec<usize>>,
     width: usize,
@@ -50,6 +87,9 @@ pub struct Ledger {
     slot: usize,
     winner: Vec<(usize, usize)>,
     selected: Option<usize>,
+    pub(crate) protect_effects: bool,
+    pub(crate) deferred: bool,
+    pub(crate) resume: Vec<Option<usize>>,
     pub(crate) node: usize,
     pub(crate) leaf: usize,
 }
@@ -77,6 +117,10 @@ impl Ledger {
             width += size;
         }
         Self {
+            meter: Cost::default(),
+            protect_effects: false,
+            deferred: false,
+            resume: vec![None; report.nodes.len()],
             report,
             offsets,
             groups,
@@ -103,9 +147,26 @@ impl Ledger {
         entry.yielded |= yielded;
     }
 
-    pub(crate) fn family(&mut self, family: usize, yielded: bool, duplicate: bool) {
+    pub(crate) fn charge(&mut self, node: usize, child: usize, start: Cost) {
+        let entry = &mut self.pending[self.slot * self.width + self.offsets[node] + child];
+        entry.cost.add_since(self.meter, start);
+    }
+
+    pub(crate) fn trial(&mut self, index: usize, endpoints: u128, scored: bool) {
+        for &(node, child) in &self.touched[index] {
+            let entry = &mut self.pending[index * self.width + self.offsets[node] + child];
+            if entry.yielded {
+                entry.cost.endpoints += endpoints;
+                entry.cost.scores += u128::from(scored);
+                entry.cost.undos += 1;
+            }
+        }
+    }
+
+    pub(crate) fn family(&mut self, family: usize, yielded: bool, duplicate: bool, start: Cost) {
         let base = self.groups[self.node][self.leaf];
         self.attempt(self.node, base + family, yielded, duplicate);
+        self.charge(self.node, base + family, start);
     }
 
     pub(crate) fn slot(&mut self, index: usize) {
@@ -122,9 +183,17 @@ impl Ledger {
                 std::mem::take(&mut self.pending[index * self.width + self.offsets[node] + child]);
             let counts = &mut self.report.nodes[node][child];
             if matches!(trial, Trial::Speculative) {
+                counts
+                    .speculative_work
+                    .add_since(pending.cost, Cost::default());
                 counts.speculative = counts.speculative.checked_add(pending.attempts).unwrap();
                 continue;
             }
+            #[cfg(test)]
+            self.report
+                .consumed
+                .push((node, child, pending.attempts, pending.yielded, trial));
+            counts.work.add_since(pending.cost, Cost::default());
             counts.attempts = counts.attempts.checked_add(pending.attempts).unwrap();
             counts.failed += pending.attempts - u64::from(pending.yielded) - pending.duplicate;
             counts.duplicate += pending.duplicate;
@@ -147,6 +216,13 @@ impl Ledger {
         }
     }
 
+    /// A callback or a preview-relative open cannot be rolled back. Stop
+    /// *before* it; slot zero is always a request from the decider.
+    pub(crate) fn defer_effect(&mut self) -> bool {
+        self.deferred = self.protect_effects && self.slot != 0;
+        self.deferred
+    }
+
     pub(crate) fn close_window(&mut self, drained: bool) {
         for i in 0..=self.slot {
             self.consume(
@@ -159,23 +235,27 @@ impl Ledger {
             );
         }
         self.slot = 0;
+        self.deferred = false;
     }
 
     pub(crate) fn start_step(&mut self) {
+        self.resume.fill(None);
         self.winner.clear();
         self.selected = None;
     }
 
-    pub(crate) fn commit(&mut self, id: usize) {
+    pub(crate) fn commit(&mut self, id: usize, mut visit: impl FnMut(usize, usize, &mut Counts)) {
         assert_eq!(self.selected.take(), Some(id));
         for (node, child) in self.winner.drain(..) {
-            self.report.nodes[node][child].committed += 1;
+            let counts = &mut self.report.nodes[node][child];
+            counts.committed += 1;
+            visit(node, child, counts);
         }
         self.report.commits = self.report.commits.checked_add(1).unwrap();
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Trial {
     Unscored,
     NotDoable,

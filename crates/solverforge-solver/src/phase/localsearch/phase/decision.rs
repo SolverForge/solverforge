@@ -105,6 +105,7 @@ pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
         &mut StepScope<'_, '_, '_, S, D, BestCb>,
     ) -> CandidateEvaluation<S::Score>,
     elapsed: impl FnOnce() -> Duration,
+    trial_accounted: bool,
     last_step_score: S::Score,
     acceptor: &mut A,
     forager: &mut Fo,
@@ -127,7 +128,15 @@ where
     let trace_token = slot.trace_token;
     state.evaluated_moves += 1;
 
-    let move_score = match evaluate(&mov, step_scope) {
+    let evaluation = evaluate(&mov, step_scope);
+    if let (false, Some(w)) = (trial_accounted, work.ledger()) {
+        let reason = match &evaluation {
+            CandidateEvaluation::NotDoable(reason) => Some(*reason),
+            _ => None,
+        };
+        account_work(w, index, &mov, reason);
+    }
+    let move_score = match evaluation {
         CandidateEvaluation::Scored(score) => {
             if let Some(token) = trace_token {
                 step_scope
@@ -142,7 +151,7 @@ where
                 .record_move_kind_evaluated(move_label, score.compare(&last_step_score));
             score
         }
-        CandidateEvaluation::NotDoable => {
+        CandidateEvaluation::NotDoable(_) => {
             if let Some(w) = work.ledger() {
                 w.consume(index, Trial::NotDoable);
             }
@@ -356,4 +365,21 @@ fn record_rejected_trace<S, D, BestCb>(
         phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
         phase_scope.record_candidate_trace_disposition(token, disposition);
     }
+}
+pub(super) fn account_work<S: PlanningSolution, M: Move<S>>(
+    ledger: &mut crate::stats::choice::Ledger,
+    index: usize,
+    mov: &MoveCandidateRef<'_, S, M>,
+    reason: Option<crate::phase::localsearch::evaluation::Discard>,
+) {
+    use crate::phase::localsearch::evaluation::Discard;
+    if matches!(reason, Some(Discard::BeforeApply)) {
+        return;
+    }
+    let mut endpoints = 0;
+    let scored = !matches!(reason, Some(Discard::Unchanged));
+    if scored {
+        mov.for_each_affected_entity(&mut |_| endpoints += 1);
+    }
+    ledger.trial(index, endpoints, scored);
 }

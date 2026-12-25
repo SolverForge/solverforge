@@ -104,10 +104,16 @@ fn context() -> SearchContext<Shifts, usize, Meter, Meter> {
 fn with_repairs(
     providers: Vec<ConflictRepair<Shifts>>,
 ) -> SearchContext<Shifts, usize, Meter, Meter> {
-    let slot = shift_slot();
-    let model =
-        RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_conflict_repairs(providers);
-    SearchContext::new(descriptor(), model, Some(7)).expect("the test model binds")
+    seeded_repairs(Some(7), providers)
+}
+
+fn seeded_repairs(
+    seed: Option<u64>,
+    providers: Vec<ConflictRepair<Shifts>>,
+) -> SearchContext<Shifts, usize, Meter, Meter> {
+    let model = RuntimeModel::new(vec![VariableSlot::Scalar(shift_slot())])
+        .with_conflict_repairs(providers);
+    SearchContext::new(descriptor(), model, seed).expect("the test model binds")
 }
 
 fn shift_slot() -> ScalarVariableSlot<Shifts> {
@@ -273,61 +279,8 @@ fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
     );
 }
 
-#[test]
-fn same_label_different_children_and_accepted_loser_gets_no_commit() {
-    use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionSelectionOrder};
-    for threads in [
-        MoveThreadCount::None,
-        MoveThreadCount::Count(2.try_into().unwrap()),
-    ] {
-        let union = |selectors| {
-            MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-                selection_order: UnionSelectionOrder::Sequential,
-                selectors,
-                ..Default::default()
-            })
-        };
-        let mut cfg = config();
-        cfg.move_thread_count = threads;
-        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-            unreachable!()
-        };
-        phase.move_selector = Some(union(vec![
-            branch("empty"),
-            union(vec![branch("left"), branch("right")]),
-        ]));
-        let mut runner = CompiledRuntimeRunner::compile(
-            &cfg,
-            with_repairs(vec![
-                ConflictRepair::new("empty", |_, _| Vec::new()),
-                ConflictRepair::new("left", |_, _| repairs_for(0)),
-                ConflictRepair::new("right", |_, _| repairs_for(1)),
-            ]),
-        )
-        .unwrap();
-        let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
-        enable_work_trace(&mut scope);
-        scope.start_solving();
-        runner.solve(&mut scope);
-        let stats = scope.stats().snapshot();
-        assert_eq!(stats.moves_accepted, 2);
-        let trace = stats.candidate_trace.unwrap();
-        let report = &trace.choices[0];
-        let root = report.nodes.last().unwrap();
-        assert_eq!(
-            (root[0].attempts, root[0].failed, root[0].evaluated),
-            (1, 1, 0)
-        );
-        assert_eq!((root[1].evaluated, root[1].committed), (2, 1));
-        let nested = &report.nodes[3];
-        let winner = usize::from(scope.working_solution().workers[1] == Some(2));
-        assert_eq!((nested[0].accepted, nested[1].accepted), (1, 1));
-        assert_eq!(nested[winner].committed, 1);
-        assert_eq!(nested[1 - winner].committed, 0);
-        assert_eq!(report.commits, stats.moves_applied);
-        assert_eq!(report.commits, 1);
-    }
-}
+#[path = "provider_telemetry_tests/feedback.rs"]
+mod feedback;
 
 fn branch(name: &str) -> MoveSelectorConfig {
     MoveSelectorConfig::ConflictRepairMoveSelector(ConflictRepairMoveSelectorConfig {
@@ -423,6 +376,7 @@ fn disabled_provider_is_never_opened() {
 
 #[derive(Clone, Debug)]
 struct ShiftDirector {
+    observe_score: Option<fn(&Shifts)>,
     working_solution: Shifts,
     descriptor: SolutionDescriptor,
 }
@@ -430,6 +384,7 @@ struct ShiftDirector {
 impl ShiftDirector {
     fn new(workers: Vec<Option<usize>>) -> Self {
         Self {
+            observe_score: None,
             working_solution: Shifts {
                 score: None,
                 workers,
@@ -450,6 +405,9 @@ impl Director<Shifts> for ShiftDirector {
     }
 
     fn calculate_score(&mut self) -> HardSoftScore {
+        if let Some(observe) = self.observe_score {
+            observe(&self.working_solution);
+        }
         let score = hard_score(&self.working_solution);
         self.working_solution.set_score(Some(score));
         score
@@ -461,6 +419,7 @@ impl Director<Shifts> for ShiftDirector {
 
     fn fork_replica(&self) -> Option<Self> {
         Some(Self {
+            observe_score: self.observe_score,
             working_solution: self.working_solution.clone(),
             descriptor: descriptor(),
         })

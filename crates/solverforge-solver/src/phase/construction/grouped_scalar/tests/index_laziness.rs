@@ -274,6 +274,7 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
         let mut expected = [0, 1, 5, 3, 4];
         expected.rotate_left(offset % 5);
         KEYS.store(0, Ordering::Relaxed);
+        let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
         let mut family = cursor
             .open_family_cursor(
                 &binding,
@@ -284,6 +285,7 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
                     ..options
                 },
                 &mut || false,
+                &mut work,
             )
             .unwrap();
         let mut edits = Vec::new();
@@ -300,6 +302,8 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
         }
         assert_eq!(edits, expected.map(|row| vec![(row, Some(1))]));
         assert_eq!(KEYS.load(Ordering::Relaxed), 5);
+        assert_eq!(work.meter.pressure_keys, 5);
+        assert!(work.meter.comparisons > 0);
         let current = cursor.state.pressure_storage();
         assert!(current.1 >= 5);
         assert_eq!(*storage.get_or_insert(current), current);

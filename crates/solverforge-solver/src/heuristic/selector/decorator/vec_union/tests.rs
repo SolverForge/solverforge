@@ -387,3 +387,48 @@ fn resource_union_preserves_round_robin_order_and_shared_reason_interning() {
     assert!(first_pulls.get() >= 2);
     assert!(second_pulls.get() >= 2);
 }
+#[test]
+fn deferred_pulls_do_not_redraw_or_retire_a_live_branch() {
+    use crate::stats::choice::{Ledger, Trial};
+    for order in [
+        UnionSelectionOrder::RoundRobin,
+        UnionSelectionOrder::RotatingRoundRobin,
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::Random,
+        UnionSelectionOrder::StratifiedRandom,
+    ] {
+        let build =
+            || UnionScheduler::new(3, order, MoveStreamContext::new(1, 21, None), vec![1; 3]);
+        let mut serial = build();
+        let mut batched = build();
+        let mut ledger = Ledger::new(vec![vec![0; 3]], 2);
+        ledger.protect_effects = true;
+        let mut remaining = [2, 0, 4];
+        let mut observed = remaining;
+        let take = |count: &mut usize| {
+            *count = count.checked_sub(1)?;
+            Some(CandidateId::new(*count))
+        };
+        loop {
+            let expected = serial.next_child(3, |i| take(&mut remaining[i]));
+            ledger.slot(1);
+            let deferred = batched.next_observed(3, 0, &mut ledger, |_, w| {
+                assert!(w.defer_effect());
+                None
+            });
+            assert!(deferred.is_none());
+            ledger.close_window(false);
+            let actual = batched.next_observed(3, 0, &mut ledger, |i, _| take(&mut observed[i]));
+            assert_eq!(actual, expected);
+            ledger.consume(0, Trial::Unscored);
+            if expected.is_none() {
+                break;
+            }
+        }
+        assert_eq!(observed, [0; 3]);
+        assert_eq!(
+            ledger.report.nodes[0].iter().map(|c| c.failed).sum::<u64>(),
+            3
+        );
+    }
+}

@@ -10,9 +10,18 @@ use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 use crate::pinning::move_changes_pinned;
 use crate::scope::{ProgressCallback, StepScope};
 
+/// Last operation reached by a discarded trial. This separates outright
+/// refusal from an applied-and-undone no-op or a scored list reversal.
+#[derive(Clone, Copy)]
+pub(crate) enum Discard {
+    BeforeApply,
+    Unchanged,
+    Reversal,
+}
+
 pub(crate) enum CandidateEvaluation<Sc> {
     Scored(Sc),
-    NotDoable,
+    NotDoable(Discard),
     RejectedByHardImprovement(Sc),
     RejectedByScoreImprovement(Sc),
 }
@@ -20,7 +29,7 @@ pub(crate) enum CandidateEvaluation<Sc> {
 /// Director-only result of one trial transaction. Statistics are recorded by
 /// `account_trial` on the thread that owns the step scope.
 pub(crate) enum TrialOutcome<Sc> {
-    NotDoable,
+    NotDoable(Discard),
     Scored(Sc),
 }
 
@@ -56,7 +65,7 @@ where
         step_scope
             .phase_scope_mut()
             .record_move_kind_not_doable(move_label);
-        return CandidateEvaluation::NotDoable;
+        return CandidateEvaluation::NotDoable(Discard::BeforeApply);
     }
 
     let score_state = step_scope.score_director().snapshot_score_state();
@@ -66,23 +75,26 @@ where
     step_scope
         .score_director_mut()
         .restore_score_state(score_state);
-    let Some(move_score) = move_score else {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated_unscored(move_label);
-        if let Some(selector_index) = selector_index {
+    let move_score = match move_score {
+        Ok(score) => score,
+        Err(reason) => {
+            let move_label = mov.telemetry_label();
+            record_evaluated_move(step_scope, selector_index, evaluation_started);
             step_scope
                 .phase_scope_mut()
-                .record_selector_move_not_doable(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_not_doable();
+                .record_move_kind_evaluated_unscored(move_label);
+            if let Some(selector_index) = selector_index {
+                step_scope
+                    .phase_scope_mut()
+                    .record_selector_move_not_doable(selector_index);
+            } else {
+                step_scope.phase_scope_mut().record_move_not_doable();
+            }
+            step_scope
+                .phase_scope_mut()
+                .record_move_kind_not_doable(move_label);
+            return CandidateEvaluation::NotDoable(reason);
         }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_not_doable(move_label);
-        return CandidateEvaluation::NotDoable;
     };
 
     step_scope.phase_scope_mut().record_score_calculation();
@@ -158,7 +170,7 @@ where
     M: Move<S>,
 {
     if move_changes_pinned(mov, director) || !mov.is_doable_with_working_preview(director) {
-        return TrialOutcome::NotDoable;
+        return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
 
     let reference_score = director.calculate_score();
@@ -167,10 +179,10 @@ where
     let move_score = trial_score(mov, &undo, director, reference_score);
     mov.undo_move(director, undo);
     director.restore_score_state(score_state);
-    move_score.map_or(TrialOutcome::NotDoable, TrialOutcome::Scored)
+    move_score.map_or_else(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }
 
-/// The score of an applied trial, or `None` when the trial is not a
+/// The score of an applied trial, or the discard stage when it is not a
 /// candidate: it left the solution unchanged, or it only reversed whole
 /// lists and left the score at `reference_score`, the score before the move.
 #[inline]
@@ -179,17 +191,19 @@ fn trial_score<S, D, M>(
     undo: &<MoveCandidateRef<'_, S, M> as Move<S>>::Undo,
     director: &mut D,
     reference_score: S::Score,
-) -> Option<S::Score>
+) -> Result<S::Score, Discard>
 where
     S: PlanningSolution,
     D: Director<S>,
     M: Move<S>,
 {
     if mov.left_solution_unchanged(undo) {
-        return None;
+        return Err(Discard::Unchanged);
     }
     let score = director.calculate_score();
-    (score != reference_score || !mov.left_lists_reversed(undo, director)).then_some(score)
+    (score != reference_score || !mov.left_lists_reversed(undo, director))
+        .then_some(score)
+        .ok_or(Discard::Reversal)
 }
 
 /// Records the statistics and improvement-gate decisions for one trial
@@ -210,7 +224,7 @@ where
     M: Move<S>,
 {
     let move_score = match outcome {
-        TrialOutcome::NotDoable => {
+        TrialOutcome::NotDoable(reason) => {
             let move_label = mov.telemetry_label();
             record_evaluated_elapsed(step_scope, selector_index, elapsed);
             step_scope
@@ -226,7 +240,7 @@ where
             step_scope
                 .phase_scope_mut()
                 .record_move_kind_not_doable(move_label);
-            return CandidateEvaluation::NotDoable;
+            return CandidateEvaluation::NotDoable(reason);
         }
         TrialOutcome::Scored(move_score) => move_score,
     };

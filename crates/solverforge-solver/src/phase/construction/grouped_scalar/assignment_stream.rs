@@ -263,10 +263,12 @@ where
                 continue;
             }
             let family = self.family_slots[slot_index].family as usize;
-            let Some(candidate) = self.next_slot_move(group, solution, slot_index, should_stop)
+            let start = work.ledger().map(|w| w.meter);
+            let Some(candidate) =
+                self.next_slot_move(group, solution, slot_index, should_stop, work)
             else {
                 if let Some(w) = work.ledger() {
-                    w.family(family, false, false);
+                    w.family(family, false, false, start.unwrap());
                 }
                 if should_stop() {
                     return None;
@@ -277,7 +279,7 @@ where
             exhausted_turns = 0;
             let unique = self.seen.insert(normalized_move_key(&candidate));
             if let Some(w) = work.ledger() {
-                w.family(family, unique, !unique);
+                w.family(family, unique, !unique, start.unwrap());
             }
             if !unique {
                 continue;
@@ -294,6 +296,7 @@ where
         solution: &S,
         slot_index: usize,
         should_stop: &mut ShouldStop,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CompoundScalarMove<S>>
     where
         ShouldStop: FnMut() -> bool,
@@ -303,8 +306,11 @@ where
             AssignmentFamilyCursor::Empty
         ) {
             let family = self.family_slots[slot_index].family;
+            if let Some(w) = work.ledger() {
+                w.meter.opens += 1;
+            }
             let cursor =
-                self.open_family_cursor(group, solution, family, self.options, should_stop)?;
+                self.open_family_cursor(group, solution, family, self.options, should_stop, work)?;
             self.family_slots[slot_index].cursor = cursor;
             if matches!(
                 self.family_slots[slot_index].cursor,
@@ -339,8 +345,16 @@ where
     /// are pure reads of the committed solution/state (every candidate
     /// build rolls back), so the content is identical across opens within
     /// a step.
-    fn build_index_if_needed(&mut self, group: &ScalarAssignmentBinding<S>, solution: &S) {
+    fn build_index_if_needed(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) {
         if self.index_cache.is_none() {
+            if let Some(w) = work.ledger() {
+                w.meter.index_rows += self.state.row_count() as u128;
+            }
             self.index_cache = Some(assigned_value_sequence_index(
                 group,
                 solution,
@@ -357,6 +371,7 @@ where
         family: AssignmentMoveFamily,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut ShouldStop,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<AssignmentFamilyCursor>
     where
         ShouldStop: FnMut() -> bool,
@@ -395,7 +410,7 @@ where
                 PairWindowCursor::paired(group, solution, &self.state, options),
             ),
             AssignmentMoveFamily::ValueWindowSwap => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueWindow(
                     super::assignment_block::ValueWindowCursor::new(
                         options,
@@ -404,7 +419,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueLongWindowSwap => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueLongWindow(
                     super::assignment_block::ValueLongWindowCursor::new(
                         options,
@@ -413,7 +428,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueRunGapSwap => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueRunGapSwap(
                     super::assignment_value_run::ValueRunGapSwapCursor::new(
                         options,
@@ -422,7 +437,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueRunRelease => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueRunRelease(
                     super::assignment_value_release::ValueRunReleaseCursor::new(
                         options,
@@ -431,7 +446,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueWindowCycle => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueWindowCycle(
                     super::assignment_value_cycle::ValueWindowCycleCursor::new(
                         options,
@@ -440,7 +455,7 @@ where
                 )
             }
             AssignmentMoveFamily::ValueBlockReassignment => {
-                self.build_index_if_needed(group, solution);
+                self.build_index_if_needed(group, solution, work);
                 AssignmentFamilyCursor::ValueBlockReassignment(
                     super::assignment_block::ValueBlockReassignmentCursor::new(
                         options,
@@ -449,15 +464,16 @@ where
                 )
             }
             AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::entity_values(
-                self.state.assigned_by_pressure(group, solution, false),
+                self.state
+                    .assigned_by_pressure(group, solution, false, work),
                 options,
                 AssignmentMoveKind::Reassignment,
             ),
             AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options),
+                OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options, work),
             ),
             AssignmentMoveFamily::OptionalRelease => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::release(group, solution, &mut self.state, options),
+                OptionalAdjustmentCursor::release(group, solution, &mut self.state, options, work),
             ),
             AssignmentMoveFamily::EjectionReinsert => AssignmentFamilyCursor::CycleWindow(
                 CycleWindowCursor::ejection(group, solution, &self.state, options),

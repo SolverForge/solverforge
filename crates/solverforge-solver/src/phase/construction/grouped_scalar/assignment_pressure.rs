@@ -10,6 +10,7 @@ impl ScalarAssignmentState {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         optional_only: bool,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Vec<usize> {
         // Recompute against the live solution on every open. Only storage survives.
         self.pressure_keys.clear();
@@ -18,15 +19,23 @@ impl ScalarAssignmentState {
             if optional_only && self.is_required(row) {
                 continue;
             }
+            if let Some(w) = work.ledger() {
+                w.meter.pressure_keys += 1;
+            }
             self.pressure_keys.push((
-                Reverse(self.sequence_run_len(group, solution, row, value)),
+                Reverse(self.sequence_run_len(group, solution, row, value, work)),
                 Reverse(self.assigned_count(value)),
                 group.entity_order_key(solution, row),
                 row,
             ));
         }
         // The row index breaks every tie, so no stable-sort buffer is needed.
-        self.pressure_keys.sort_unstable();
+        self.pressure_keys.sort_unstable_by(|a, b| {
+            if let Some(w) = work.ledger() {
+                w.meter.comparisons += 1;
+            }
+            a.cmp(b)
+        });
         self.pressure_keys.drain(..).map(|key| key.3).collect()
     }
 
@@ -53,6 +62,7 @@ impl ScalarAssignmentState {
         solution: &S,
         entity_index: usize,
         value: usize,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> usize {
         let Some(sequence_key) = group.sequence_key(solution, entity_index, value) else {
             return 0;
@@ -60,6 +70,9 @@ impl ScalarAssignmentState {
         let mut len = 1;
         let mut previous = sequence_key;
         while let Some(next) = previous.checked_sub(1) {
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
             if !self.sequence_has_value(value, next) {
                 break;
             }
@@ -68,6 +81,9 @@ impl ScalarAssignmentState {
         }
         let mut next = sequence_key;
         while let Some(sequence) = next.checked_add(1) {
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
             if !self.sequence_has_value(value, sequence) {
                 break;
             }

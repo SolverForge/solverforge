@@ -22,6 +22,7 @@ mod adaptive;
 mod candidates;
 mod decision;
 mod evaluator;
+mod feedback;
 mod sequential;
 mod step;
 
@@ -316,11 +317,13 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     Fo: LocalSearchForager<S, M>,
     E: StepEvaluator<S, D, M>,
 {
-    if solver_scope.stats().tracing_choices() {
-        let mut work = crate::stats::choice::Ledger::new(
+    let adaptive = move_source.adaptive_search();
+    if adaptive || solver_scope.stats().tracing_choices() {
+        let mut work = feedback::History::new(
             move_source.choice_layout(),
             super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
         );
+        work.ledger.protect_effects = adaptive;
         run_observed(
             move_source,
             resources,
@@ -331,7 +334,7 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             solver_scope,
             &mut work,
         );
-        solver_scope.stats_mut().record_choices(work.report);
+        solver_scope.stats_mut().record_choices(work.ledger.report);
     } else {
         run_observed(
             move_source,
@@ -355,7 +358,7 @@ fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
     step_limit: Option<u64>,
     evaluator: &mut E,
     solver_scope: &mut SolverScope<S, D, BestCb>,
-    work: &mut impl crate::stats::choice::Observe,
+    work: &mut impl feedback::Feedback<S::Score>,
 ) where
     S: PlanningSolution,
     D: Director<S>,

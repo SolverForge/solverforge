@@ -247,6 +247,14 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
         if should_stop() {
             return None;
         }
+        if self.activation.is_some() {
+            if let Some(w) = work.ledger() {
+                if matches!(self.group.kind, crate::builder::ScalarGroupBindingKind::Candidates { .. }) && w.defer_effect() {
+                    return None;
+                }
+                w.meter.opens += 1;
+            }
+        }
         self.activate(solution);
         if self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);

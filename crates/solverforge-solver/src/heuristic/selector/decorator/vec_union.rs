@@ -265,16 +265,15 @@ where
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let cursor_count = self.cursors.len();
-        let (cursor_index, child_index) = self.scheduler.next_child(cursor_count, |index| {
-            if let Some(w) = work.ledger() {
-                w.leaf = index;
-            }
-            let result = self.cursors[index].pull_observed(director, resources, work);
-            if let Some(w) = work.ledger() {
-                w.attempt(w.node, index, result.is_some(), false);
-            }
-            result
-        })?;
+        let node = work.ledger().map_or(0, |w| w.node);
+        let (cursor_index, child_index) =
+            self.scheduler
+                .next_observed(cursor_count, node, work, |index, work| {
+                    if let Some(w) = work.ledger() {
+                        w.leaf = index;
+                    }
+                    self.cursors[index].pull_observed(director, resources, work)
+                })?;
         let global_id = CandidateId::new(self.discovered.len());
         self.discovered.push((cursor_index, child_index));
         self.cursors[cursor_index]

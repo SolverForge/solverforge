@@ -285,7 +285,7 @@ where
                 }
                 score
             }
-            CandidateEvaluation::NotDoable => {
+            CandidateEvaluation::NotDoable(_) => {
                 if let Some(token) = trace_token {
                     let phase_scope = step_scope.phase_scope_mut();
                     phase_scope.record_candidate_trace_disposition(

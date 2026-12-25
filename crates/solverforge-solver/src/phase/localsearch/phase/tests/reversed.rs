@@ -98,7 +98,7 @@ fn parallel_reversal_that_keeps_the_score_is_not_doable() {
     );
     assert!(matches!(
         outcome,
-        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable
+        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable(crate::phase::localsearch::evaluation::Discard::Reversal)
     ));
     let outcome = crate::phase::localsearch::evaluation::run_trial(
         &MoveCandidateRef::Borrowed(&ReversingMove(-2)),

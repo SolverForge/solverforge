@@ -36,7 +36,7 @@ pub(super) fn execute_step<S, M, Source, A, Fo, D, BestCb, E>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     last_step_score: &mut S::Score,
     evaluator: &mut E,
-    work: &mut impl crate::stats::choice::Observe,
+    work: &mut impl super::feedback::Feedback<S::Score>,
 ) -> StepOutcome
 where
     S: PlanningSolution,
@@ -157,9 +157,6 @@ where
         step_scope.apply_committed_change(|score_director| {
             cursor.apply_owned_candidate(selected_index, score_director);
         });
-        if let Some(w) = work.ledger() {
-            w.commit(selected_index.index());
-        }
         evaluator.step_committed(
             step_scope
                 .phase_scope()
@@ -210,6 +207,17 @@ where
 
         *last_step_score = selected_score;
         step_scope.phase_scope_mut().update_best_solution();
+        work.committed(
+            selected_index.index(),
+            previous_score,
+            best_score,
+            selected_score,
+            step_scope
+                .phase_scope()
+                .solver_scope()
+                .best_score()
+                .copied(),
+        );
         if accepted_moves > 1 {
             step_scope
                 .phase_scope_mut()

@@ -108,6 +108,7 @@ where
                 evaluate_candidate(mov, scope, last_step_score, slot.selector_index, started)
             },
             || started.elapsed(),
+            false,
             last_step_score,
             acceptor,
             forager,

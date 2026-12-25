@@ -327,14 +327,11 @@ where
                 else {
                     unreachable!()
                 };
-                cursor.next(children, |index, child| {
-                    let result = self.pull_at(child, director, resources, work);
-                    if let Some(w) = work.ledger() {
-                        w.attempt(node_id.index(), index, result.is_some(), false);
-                    }
-                    result
+                cursor.next(children, node_id.index(), work, |child, work| {
+                    self.pull_at(child, director, resources, work)
                 })
             }
+            CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
             CursorNode::Cartesian(cursor) => {
                 let result = cursor.next(self, director, resources);
                 if let Some(w) = work.ledger() {

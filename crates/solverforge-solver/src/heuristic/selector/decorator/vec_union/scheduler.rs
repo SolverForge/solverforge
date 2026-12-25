@@ -94,37 +94,66 @@ impl UnionScheduler {
         cursor_count: usize,
         mut next_child: impl FnMut(usize) -> Option<CandidateId>,
     ) -> Option<(usize, CandidateId)> {
+        self.next_observed(cursor_count, 0, &mut (), |index, _| next_child(index))
+    }
+
+    /// Reserve a turn once. A deferred descent must neither mark the child
+    /// exhausted nor draw a second time when the next window begins.
+    pub(crate) fn next_observed<W: crate::stats::choice::Observe>(
+        &mut self,
+        count: usize,
+        node: usize,
+        work: &mut W,
+        mut pull: impl FnMut(usize, &mut W) -> Option<CandidateId>,
+    ) -> Option<(usize, CandidateId)> {
+        let pending = work.ledger().and_then(|w| w.resume[node].take());
+        let mut next = pending.or_else(|| self.reserve(count));
+        while let Some(index) = next {
+            let start = work.ledger().map(|w| w.meter);
+            let result = pull(index, work);
+            if let Some(w) = work.ledger() {
+                if w.deferred {
+                    w.resume[node] = Some(index);
+                    return None;
+                }
+                w.attempt(node, index, result.is_some(), false);
+                w.charge(node, index, start.unwrap());
+            }
+            if let Some(id) = result {
+                return Some((index, id));
+            }
+            if self.selection_order == UnionSelectionOrder::Sequential {
+                self.current_cursor += 1;
+            } else {
+                self.exhausted[index] = true;
+                self.live_cursor_count -= 1;
+                self.total_live_weight -= self.weights[index];
+            }
+            next = self.reserve(count);
+        }
+        None
+    }
+
+    fn reserve(&mut self, cursor_count: usize) -> Option<usize> {
         match self.selection_order {
             UnionSelectionOrder::Sequential => {
-                while self.current_cursor < cursor_count {
-                    let cursor_index = self.current_cursor;
-                    if let Some(candidate) = next_child(cursor_index) {
-                        return Some((cursor_index, candidate));
-                    }
-                    self.current_cursor += 1;
-                }
-                None
+                (self.current_cursor < cursor_count).then_some(self.current_cursor)
             }
             UnionSelectionOrder::RoundRobin | UnionSelectionOrder::RotatingRoundRobin => {
                 if self.live_cursor_count == 0 {
                     return None;
                 }
-                while self.live_cursor_count > 0 {
+                loop {
                     let cursor_index = self.current_cursor % cursor_count;
                     self.current_cursor = (self.current_cursor + 1) % cursor_count;
                     if self.exhausted[cursor_index] {
                         continue;
                     }
-                    if let Some(candidate) = next_child(cursor_index) {
-                        return Some((cursor_index, candidate));
-                    }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
+                    return Some(cursor_index);
                 }
-                None
             }
             UnionSelectionOrder::Random => {
-                while self.live_cursor_count > 0 {
+                if self.live_cursor_count > 0 {
                     let draw = self
                         .context
                         .random_seed(0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw))
@@ -143,17 +172,12 @@ impl UnionScheduler {
                             (draw < cumulative).then_some(index)
                         })
                         .expect("random union live weights must select one child");
-                    if let Some(candidate) = next_child(cursor_index) {
-                        return Some((cursor_index, candidate));
-                    }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
-                    self.total_live_weight -= self.weights[cursor_index];
+                    return Some(cursor_index);
                 }
                 None
             }
             UnionSelectionOrder::StratifiedRandom => {
-                while self.live_cursor_count > 0 {
+                if self.live_cursor_count > 0 {
                     let mut selected = None;
                     let mut selected_weight = i128::MIN;
                     for position in 0..cursor_count {
@@ -172,12 +196,7 @@ impl UnionScheduler {
                     let cursor_index = selected
                         .expect("stratified union live-child count must match exhaustion state");
                     self.weighted_current[cursor_index] -= i128::from(self.total_live_weight);
-                    if let Some(candidate) = next_child(cursor_index) {
-                        return Some((cursor_index, candidate));
-                    }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
-                    self.total_live_weight -= self.weights[cursor_index];
+                    return Some(cursor_index);
                 }
                 None
             }

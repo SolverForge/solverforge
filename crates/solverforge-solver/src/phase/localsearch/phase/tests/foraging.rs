@@ -169,7 +169,7 @@ fn parallel_trial_that_leaves_the_solution_unchanged_is_not_doable() {
     );
     assert!(matches!(
         outcome,
-        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable
+        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable(crate::phase::localsearch::evaluation::Discard::Unchanged)
     ));
     let outcome = crate::phase::localsearch::evaluation::run_trial(
         &MoveCandidateRef::Borrowed(&changed),

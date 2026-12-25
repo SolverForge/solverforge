@@ -114,7 +114,7 @@ where
             let Some(candidate_id) =
                 cursor.pull_observed(step_scope.score_director_mut(), resources, work)
             else {
-                exhausted = true;
+                exhausted = !work.ledger().is_some_and(|w| w.deferred);
                 break;
             };
             window.push(
@@ -144,6 +144,7 @@ where
                 .should_terminate()
         {
             if let Some(w) = work.ledger() {
+                w.consume(0, crate::stats::choice::Trial::Unscored);
                 w.close_window(false);
             }
             interrupt_window_at(cursor, step_scope, &window, 0, false);
@@ -168,6 +169,16 @@ where
             evaluators,
             &mut results,
         );
+        if let Some(w) = work.ledger() {
+            use crate::phase::localsearch::evaluation::TrialOutcome;
+            for (index, (candidate, result)) in candidates.iter().zip(&results).enumerate() {
+                let reason = match &result.as_ref().expect("every slot has a result").0 {
+                    TrialOutcome::NotDoable(reason) => Some(*reason),
+                    TrialOutcome::Scored(_) => None,
+                };
+                super::decision::account_work(w, index, candidate, reason);
+            }
+        }
         // The borrowed candidates end here; consumption releases them.
         drop(candidates);
 
@@ -210,6 +221,7 @@ where
                     )
                 },
                 || elapsed,
+                true,
                 last_step_score,
                 acceptor,
                 forager,
@@ -222,7 +234,11 @@ where
             }
         }
         if let Some(w) = work.ledger() {
-            w.close_window(exhausted && !forager.is_quit_early() && !state.interrupted);
+            // Failed attempts preceding a deferred pull become visible iff
+            // consumption reached the point where it asks for that pull.
+            w.close_window(
+                (exhausted || w.deferred) && !forager.is_quit_early() && !state.interrupted,
+            );
         }
         if state.interrupted || exhausted {
             break;

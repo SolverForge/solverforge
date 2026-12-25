@@ -126,6 +126,9 @@ where
                 Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                if work.ledger().is_some_and(|w| w.defer_effect()) {
+                    return None;
+                }
                 let candidate = cursor.next_candidate(solution, resources)?;
                 let mov = cursor.cursor_mut().take_candidate(candidate);
                 Some(store.push(RuntimeNeighborhoodMove::Provider(mov)))
@@ -367,6 +370,10 @@ where
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         if self.candidate_order.requires_complete_stream() {
+            if self.ordered_candidates.is_none() && work.ledger().is_some_and(|w| w.defer_effect())
+            {
+                return None;
+            }
             self.prepare_order(director, resources);
             let candidate = self
                 .ordered_candidates

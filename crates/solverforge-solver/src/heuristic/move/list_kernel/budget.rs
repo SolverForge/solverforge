@@ -28,6 +28,7 @@ pub struct RepairBudget<'a, F> {
     pub(crate) limit: Option<u64>,
     pub(crate) record: RepairRecord,
     pub(crate) interrupted: bool,
+    pub(crate) incomplete: bool,
 }
 impl<'a, F> RepairBudget<'a, F> {
     pub(crate) fn new(stop: &'a F, limit: Option<u64>) -> Self {
@@ -36,6 +37,7 @@ impl<'a, F> RepairBudget<'a, F> {
             limit,
             record: RepairRecord::default(),
             interrupted: false,
+            incomplete: false,
         }
     }
 }

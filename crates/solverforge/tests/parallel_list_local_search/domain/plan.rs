@@ -24,6 +24,7 @@ pub struct RoutePlan {
 
     pub move_threads: usize,
     pub repair_only: bool,
+    pub repair_depth: usize,
 }
 
 // The visit terms read only list shadows, so a director whose element rows
@@ -89,7 +90,34 @@ fn parallel_config(solution: &RoutePlan, _base: SolverConfig) -> SolverConfig {
     if solution.routes.iter().any(|r| r.occupancy_cost != 0) {
         text.insert_str(0, "search_policy = \"adaptive\"\n");
     }
-    if solution.repair_only {
+    if solution.repair_depth > 0 {
+        text.insert_str(0, "search_policy = \"adaptive\"\nenvironment_mode = \"full_assert\"\n");
+        text.push_str(r#"
+[phases.forager]
+type = "first_accepted"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors]]
+"#);
+        let mut path = String::from("phases.move_selector.selectors");
+        for _ in 0..solution.repair_depth {
+            path.push_str(".selectors");
+            text.push_str(&format!(r#"type = "cartesian_product_move_selector"
+[[{path}]]
+type = "list_swap_move_selector"
+[[{path}]]
+"#));
+        }
+        text.push_str(r#"type = "list_ruin_move_selector"
+min_ruin_count = 2
+max_ruin_count = 4
+moves_per_step = 8
+entity_class = "Route"
+variable_name = "visits"
+"#);
+    } else if solution.repair_only {
         text.push_str(r#"
 [phases.move_selector]
 type = "list_ruin_move_selector"

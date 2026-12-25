@@ -5,7 +5,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::heuristic::r#move::composite::with_preview;
+use crate::heuristic::r#move::composite::{with_applied_preview, with_preview};
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
 use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCandidateUndo};
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
@@ -131,17 +131,26 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
             return TrialOutcome::NotDoable(Discard::Unchanged);
         }
         let parent = d.snapshot_score_state();
-        with_preview(d, parent, pair.second(), |d, right| {
-            if stop() {
+        let undo = apply(pair.second(), d, budget);
+        with_applied_preview(d, parent, pair.second(), undo, |d, right| {
+            if budget.interrupted || stop() {
                 return TrialOutcome::Interrupted {
                     scored: false,
                     applied: true,
                 };
             }
-            if pair.first().left_solution_unchanged(left)
-                && pair.second().left_solution_unchanged(right)
+            if budget.incomplete
+                || (pair.first().left_solution_unchanged(left)
+                    && pair.second().left_solution_unchanged(right))
             {
                 return TrialOutcome::NotDoable(Discard::Unchanged);
+            }
+            if budget.limit == Some(budget.record.scores) {
+                budget.interrupted = true;
+                return TrialOutcome::Interrupted {
+                    scored: false,
+                    applied: true,
+                };
             }
             let score = d.calculate_score();
             if stop() {
@@ -210,7 +219,7 @@ where
     let score_state = director.snapshot_score_state();
     let undo = match mov {
         MoveCandidateRef::Borrowed(m) => MoveCandidateUndo::Borrowed(apply(m, director, budget)),
-        MoveCandidateRef::Sequential(_) => mov.do_move(director),
+        MoveCandidateRef::Sequential(_) => unreachable!("pairs have their own preview transaction"),
     };
     let repair = budget.record.placements.is_some();
     if repair && !mov.left_solution_unchanged(&undo) && budget.limit == Some(budget.record.scores) {

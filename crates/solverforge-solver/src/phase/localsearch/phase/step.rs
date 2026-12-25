@@ -187,8 +187,12 @@ where
         evaluator.step_selected(
             |director| {
                 if let Some((_, steps)) = &repair {
-                    let MoveCandidateRef::Borrowed(mov) = &selected_move else {
-                        unreachable!()
+                    let mov = match &selected_move {
+                        MoveCandidateRef::Borrowed(mov) => *mov,
+                        MoveCandidateRef::Sequential(pair) => {
+                            pair.first().do_move(director);
+                            pair.second()
+                        }
                     };
                     Source::Cursor::replay(mov, steps, director);
                 } else {

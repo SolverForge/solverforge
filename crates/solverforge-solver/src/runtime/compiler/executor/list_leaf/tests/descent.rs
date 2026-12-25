@@ -168,6 +168,7 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
     assert!(m.left_solution_unchanged(&undo));
     assert!(!budget.interrupted);
     assert_eq!(budget.record.scores, 512);
+    assert!(budget.incomplete);
     assert!(budget.record.placements.is_none());
     assert_eq!(d.working_solution().routes, initial.routes);
     assert_eq!(

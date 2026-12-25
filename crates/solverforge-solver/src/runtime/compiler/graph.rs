@@ -193,16 +193,35 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
     }
 
     pub(super) fn requires_score_during_move_root(&self) -> bool {
-        matches!(
-            self.node(self.root),
-            CompiledSelectorNode::Scalar {
+        self.requires_score_during_move(self.root)
+    }
+
+    fn requires_score_during_move(&self, id: CompiledSelectorNodeId) -> bool {
+        use CompiledSelectorNode as Node;
+        match self.node(id) {
+            Node::Scalar {
                 kind: ScalarLeafKind::RuinRecreate,
                 ..
-            } | CompiledSelectorNode::List {
+            }
+            | Node::List {
                 kind: ListLeafKind::Ruin,
                 ..
+            } => true,
+            Node::Limited { selector, .. } => self.requires_score_during_move(*selector),
+            Node::Cartesian { left, right, .. } => {
+                self.requires_score_during_move(*left) || self.requires_score_during_move(*right)
             }
-        )
+            Node::Union {
+                children,
+                weighting,
+                weights,
+                ..
+            } => children.iter().enumerate().any(|(i, child)| {
+                (*weighting != UnionWeighting::Fixed || weights[i] != 0)
+                    && self.requires_score_during_move(*child)
+            }),
+            _ => false,
+        }
     }
 
     pub(super) fn contains_provider_root(&self) -> bool {

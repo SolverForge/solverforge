@@ -6,7 +6,9 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, ResourceMoveCursor,
+};
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
@@ -135,7 +137,10 @@ where
             );
             window.push(slot);
             if limited
-                && matches!(candidate, crate::heuristic::selector::move_selector::MoveCandidateRef::Borrowed(m) if C::is_repair(m))
+                && match candidate {
+                    MoveCandidateRef::Borrowed(m) => C::is_repair(m),
+                    MoveCandidateRef::Sequential(pair) => C::is_repair(pair.second()),
+                }
             {
                 on_demand = true;
                 break;

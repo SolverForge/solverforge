@@ -140,3 +140,45 @@ fn cancel_at_each_edit_restores_exactly() {
         assert!(matches!(next,TrialOutcome::Scored(s) if s==SoftScore::of(-9)));
     }
 }
+#[test]
+fn last_score_spent_inside_right_child_rolls_back_both_edits() {
+    use crate::heuristic::r#move::{
+        list_kernel::{Control, RepairBudget},
+        Move, SequentialCompositeMoveRef,
+    };
+    use crate::phase::localsearch::evaluation::recorded_trial;
+    let left = change(0, 2);
+    let right = change(1, 4);
+    let pair = MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
+        &left,
+        &right,
+        0,
+        &[0, 1, 2],
+        "pair",
+        None,
+        false,
+    ));
+    let mut d = director();
+    let baseline = d.calculate_score();
+    for limit in [1, 2] {
+        let mut budget = RepairBudget::new(&|| false, Some(limit));
+        let outcome = recorded_trial(
+            &pair,
+            &mut d,
+            baseline,
+            |m, d, b| {
+                let undo = m.do_move(d);
+                assert!(b.score());
+                assert_eq!(d.calculate_score(), SoftScore::of(-10));
+                undo
+            },
+            &mut budget,
+        );
+        assert_eq!(budget.record.scores, 1);
+        assert_eq!(budget.interrupted, limit == 1);
+        assert_eq!(outcome.calculated_score(), limit == 2);
+        assert_eq!(d.working_solution().rows, [Some(1); 3]);
+        assert_eq!(d.snapshot_score_state().committed_score, Some(baseline));
+        assert_eq!(d.calculate_score(), baseline);
+    }
+}

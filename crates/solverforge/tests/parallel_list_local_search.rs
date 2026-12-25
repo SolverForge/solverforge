@@ -35,13 +35,26 @@ fn seeded_plan(move_threads: usize) -> RoutePlan {
         score: None,
         move_threads,
         repair_only: false,
+        repair_depth: 0,
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ConsumedChoice {
+    node: usize,
+    lane: usize,
+    attempts: u64,
+    commits: u64,
+    work: solverforge::SearchChoiceWork,
+    share: (u64, u64),
 }
 
 struct Run {
     plan: RoutePlan,
     telemetry: SolverTelemetry,
     consumed_pulls: Vec<String>,
+    repairs: Vec<(u64, solverforge::CandidateTraceIdentity)>,
+    shares: Vec<ConsumedChoice>,
 }
 
 fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run {
@@ -95,11 +108,48 @@ fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run 
             )
         })
         .collect();
+    let repairs = trace
+        .pulls
+        .iter()
+        .filter_map(|pull| {
+            use solverforge::CandidateTraceIdentity::{Composite, Operation};
+            let Composite(pair) = pull.identity.as_ref()? else {
+                return None;
+            };
+            let mut last = pair.children.last()?;
+            while let Composite(child) = last {
+                last = child.children.last()?;
+            }
+            let right @ Operation(op) = last else {
+                return None;
+            };
+            (op.operation == "list_ruin"
+                && pull
+                    .dispositions
+                    .contains(&CandidateTraceDisposition::Applied))
+            .then(|| (pull.step_index, right.clone()))
+        })
+        .collect();
+    let shares = trace
+        .search_choices()
+        .filter_map(|row| {
+            Some(ConsumedChoice {
+                node: row.node,
+                lane: row.lane,
+                attempts: row.attempts,
+                commits: row.commits,
+                work: row.work,
+                share: row.final_share?,
+            })
+        })
+        .collect();
     manager.delete(job_id).expect("delete completed job");
     Run {
         plan,
         telemetry,
         consumed_pulls,
+        repairs,
+        shares,
     }
 }
 
@@ -259,4 +309,49 @@ fn more_owners_can_score_better() {
     let run = run_plan(&MANAGER, paired_routes(2, -1));
     assert!(run.plan.routes.iter().all(|route| route.visits.len() == 2));
     assert_eq!(run.plan.score.unwrap().hard(), 0);
+}
+#[test]
+fn adaptive_cartesian_right_ruin_preserves_the_next_recipe_and_commit() {
+    for depth in [1, 2, 3] {
+        assert_repair_trajectory(depth);
+    }
+}
+
+fn assert_repair_trajectory(depth: usize) {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let runs = [1, 2, 4].map(|threads| {
+        let mut plan = seeded_plan(threads);
+        plan.repair_depth = depth;
+        let run = run_plan(&MANAGER, plan);
+        assert_shadows_follow_routes(&run.plan);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert_eq!(run.shares.len(), 2);
+        let pair = &run.shares[1];
+        assert!(
+            pair.work.probes > 0 && pair.work.scores > pair.work.undos,
+            "{pair:?}"
+        );
+        assert!(
+            run.repairs
+                .windows(2)
+                .any(|p| p[0].0 < p[1].0 && p[0].1 != p[1].1),
+            "{:?}",
+            run.repairs
+        );
+        run
+    });
+    for run in &runs[1..] {
+        assert_eq!(run.repairs, runs[0].repairs);
+        assert_eq!(run.shares, runs[0].shares);
+        assert_eq!(run.consumed_pulls, runs[0].consumed_pulls);
+        assert_eq!(
+            selected_moves(&run.telemetry.applied_move_trace),
+            selected_moves(&runs[0].telemetry.applied_move_trace)
+        );
+        assert!(run.plan.routes.iter().map(|r| &r.visits).eq(runs[0]
+            .plan
+            .routes
+            .iter()
+            .map(|r| &r.visits)));
+    }
 }

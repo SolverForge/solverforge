@@ -291,6 +291,24 @@ where
         }
     }
 
+    fn trial_to_trail<D: Director<S>, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        trail: &mut Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>,
+        budget: &mut RepairBudget<'_, F>,
+    ) {
+        match self {
+            Self::Sequential(pair) => {
+                pair.children()[0].apply_to_trail(director, trail);
+                pair.children()[1].trial_to_trail(director, trail, budget);
+            }
+            Self::List(mov) => trail.push(RuntimeNeighborhoodLeafUndo::List(
+                mov.trial(director, budget),
+            )),
+            _ => unreachable!("only a terminal list repair records placements"),
+        }
+    }
+
     fn apply_to_trail<D: Director<S>>(
         &self,
         director: &mut D,
@@ -367,7 +385,11 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
     fn is_repair(&self) -> bool {
-        matches!(self, Self::List(mov) if mov.is_repair())
+        match self {
+            Self::List(mov) => mov.is_repair(),
+            Self::Sequential(pair) => pair.children()[1].is_repair(),
+            _ => false,
+        }
     }
     fn trial<D: Director<S>, F: Fn() -> bool>(
         &self,
@@ -379,13 +401,22 @@ where
                 mov.trial(director, budget),
             ));
         }
+        if self.is_repair() {
+            let mut trail = Vec::with_capacity(self.leaf_count());
+            self.trial_to_trail(director, &mut trail, budget);
+            return RuntimeNeighborhoodMoveUndo::Sequential(trail);
+        }
         self.do_move(director)
     }
     fn replay<D: Director<S>>(&self, steps: &RuinUndo, director: &mut D) {
-        let Self::List(mov) = self else {
-            unreachable!("repair belongs to a list candidate")
-        };
-        mov.replay(steps, director);
+        match self {
+            Self::List(mov) => mov.replay(steps, director),
+            Self::Sequential(pair) => {
+                pair.children()[0].do_move(director);
+                pair.children()[1].replay(steps, director);
+            }
+            _ => unreachable!("repair belongs to a list candidate"),
+        }
     }
 
     fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self {

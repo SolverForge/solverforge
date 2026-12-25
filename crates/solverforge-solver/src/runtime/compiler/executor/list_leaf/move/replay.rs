@@ -48,10 +48,12 @@ where
                 ),
                 _ => self.do_move(director),
             };
-        budget.record.placements = self
-            .placements(&undo)
-            .filter(|s| !s.is_empty())
-            .map(|steps| RuinUndo::from_slice(steps));
+        if let Some(steps) = self.placements(&undo) {
+            budget.incomplete = steps.is_empty();
+            if !budget.incomplete {
+                budget.record.placements = Some(RuinUndo::from_slice(steps));
+            }
+        }
         undo
     }
     pub(crate) fn replay<D: Director<S>>(&self, placements: &RuinUndo, director: &mut D) {

@@ -29,6 +29,7 @@ enum Context {
 }
 
 struct Inactive<Sc> {
+    promoted: bool,
     policies:
         Vec<Option<crate::heuristic::selector::decorator::vec_union::productivity::Productivity>>,
     maxima: Vec<Vec<Option<Sc>>>,
@@ -190,6 +191,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                     self.inactive[next as usize]
                         .take()
                         .unwrap_or_else(|| Inactive {
+                            promoted: false,
                             policies: (0..self.ledger.policies.len()).map(|_| None).collect(),
                             maxima: self
                                 .maxima
@@ -197,6 +199,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                                 .map(|row| vec![None; row.len()])
                                 .collect(),
                         });
+                std::mem::swap(&mut self.promoted, &mut incoming.promoted);
                 std::mem::swap(&mut self.maxima, &mut incoming.maxima);
                 std::mem::swap(&mut self.ledger.policies, &mut incoming.policies);
                 self.inactive[self.context as usize] = Some(incoming);

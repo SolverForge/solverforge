@@ -273,6 +273,33 @@ fn delayed_credit_is_conserved() {
     assert_eq!(run(true, 2, 0, "a", 1), [0, 4]);
 }
 #[test]
+fn a_plateau_win_does_not_credit_a_dry_progress_window() {
+    use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+    let mut h = History::new(vec![vec![0, 0]], 1);
+    h.ledger.protect_effects = true;
+    let mut score = SoftScore::of(0);
+    let mut windows = Vec::new();
+    // Two dry windows, one escape win, two dry windows, then the remaining
+    // fifteen turns of the original escape window.
+    for id in 0..80 {
+        h.begin_step(score);
+        let policy = h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], 0, 1));
+        let lane = policy.reserve().unwrap();
+        h.ledger.attempt(0, lane, true, false);
+        h.ledger.consume(0, Trial::Retain(id));
+        let selected = if id == 32 { SoftScore::of(1) } else { score };
+        h.committed(id, score, score, selected, Some(selected));
+        score = selected;
+        if let Some(progress) = h.finish_step() {
+            windows.push((h.context, progress));
+        }
+    }
+    let mut expected = vec![(Context::Progress, false); 4];
+    expected.push((Context::Plateau, true));
+    assert_eq!(windows, expected);
+}
+
+#[test]
 fn a_disfavoured_lane_recovers_after_two_dry_windows() {
     use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
     for first in 0..2 {

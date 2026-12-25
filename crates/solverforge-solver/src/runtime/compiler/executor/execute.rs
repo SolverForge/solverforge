@@ -263,6 +263,7 @@ where
                     group.clone(),
                     scalar_bindings.clone(),
                     required_only,
+                    required_only && execution.adaptive_construction,
                 );
                 phase.solve(solver_scope);
                 record_scalar_assignment_remaining(group, solver_scope);

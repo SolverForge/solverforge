@@ -98,6 +98,8 @@ where
             .map(|_| None)
             .collect();
         Ok(PreparedRuntimeExecution {
+            adaptive_construction: self.graph.config().search_policy
+                == Some(solverforge_config::SearchPolicy::Adaptive),
             phases,
             list_source_catalog,
             list_source_indices,

@@ -4,6 +4,8 @@
 
 mod index;
 mod joint;
+mod regret;
+pub(crate) use regret::RegretValue;
 
 #[cfg(test)]
 mod tests;

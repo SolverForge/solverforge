@@ -203,9 +203,7 @@ where
             best: Some(choice),
             second,
         } => {
-            let regret = second.map_or(RegretValue::Forced, |second| {
-                RegretValue::Finite(choice.score - second)
-            });
+            let regret = RegretValue::new(choice.score, second);
             Some(Some((regret, choice, token)))
         }
     }

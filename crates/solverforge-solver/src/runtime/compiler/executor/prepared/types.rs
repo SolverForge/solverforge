@@ -120,6 +120,7 @@ pub(crate) struct PreparedLocalSearchMarker;
 /// One per-solve graph instantiation. It intentionally has no `PhaseSequence`:
 /// the future unified runner consumes these prepared nodes directly.
 pub(crate) struct PreparedRuntimeExecution<S, V, DM, IDM, Extension> {
+    pub(crate) adaptive_construction: bool,
     pub(crate) phases: Vec<PreparedRuntimePhase<S, V, DM, IDM, Extension>>,
     pub(super) list_source_catalog: PreparedListSourceCatalog<S, V, DM, IDM>,
     /// Per-solve binding cache. A source is bound only once, at the first

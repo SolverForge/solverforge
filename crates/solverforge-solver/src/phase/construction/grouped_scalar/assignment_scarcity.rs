@@ -8,8 +8,8 @@ use crate::phase::control::GENERATION_POLL_INTERVAL;
 pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
-    state: &ScalarAssignmentState,
-    value_candidate_limit: Option<usize>,
+    state: &mut ScalarAssignmentState,
+    options: super::assignment_candidate::ScalarAssignmentMoveOptions,
     should_stop: &mut ShouldStop,
 ) -> Option<Vec<usize>>
 where
@@ -25,8 +25,37 @@ where
         if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
             continue;
         }
-        group.candidate_values_into(solution, entity_index, value_candidate_limit, &mut values);
-        let candidate_count = values.len();
+        group.candidate_values_into(
+            solution,
+            entity_index,
+            options.value_candidate_limit,
+            &mut values,
+        );
+        let candidate_count = if options.rank_support {
+            // Count distinct direct placements at this construction boundary.
+            // No direct support does not rule out a later augmenting path.
+            values.dedup();
+            let mut count = 0;
+            for (i, &value) in values.iter().enumerate() {
+                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                    return None;
+                }
+                if state.assignment_feasible_after_edits(
+                    group,
+                    solution,
+                    &[(entity_index, Some(value))],
+                ) {
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                usize::MAX
+            } else {
+                count
+            }
+        } else {
+            values.len()
+        };
         if should_stop() {
             return None;
         }

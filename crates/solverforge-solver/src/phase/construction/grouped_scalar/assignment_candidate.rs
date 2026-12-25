@@ -24,6 +24,7 @@ pub(crate) struct ScalarAssignmentMoveOptions {
     pub(crate) max_rematch_size: usize,
     pub(crate) entity_offset: usize,
     pub(crate) required_scarcity_ordering: bool,
+    pub(crate) rank_support: bool,
 }
 
 impl ScalarAssignmentMoveOptions {
@@ -35,6 +36,7 @@ impl ScalarAssignmentMoveOptions {
             max_rematch_size: limits.max_rematch_size.unwrap_or(4).max(2),
             entity_offset: 0,
             required_scarcity_ordering: true,
+            rank_support: false,
         }
     }
 
@@ -51,6 +53,7 @@ impl ScalarAssignmentMoveOptions {
             max_rematch_size: limits.max_rematch_size.unwrap_or(4).max(2),
             entity_offset,
             required_scarcity_ordering: true,
+            rank_support: false,
         }
     }
 

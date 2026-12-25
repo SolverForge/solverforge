@@ -13,6 +13,8 @@ use crate::manager::SolverTerminalReason;
 use crate::phase::Phase;
 use crate::scope::SolverScope;
 
+#[path = "tests/obligations.rs"]
+mod obligations;
 #[path = "tests/parity.rs"]
 mod parity;
 

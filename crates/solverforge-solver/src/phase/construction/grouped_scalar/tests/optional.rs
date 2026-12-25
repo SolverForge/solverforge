@@ -122,7 +122,8 @@ fn assert_later_optional_row_reached(group_candidate_limit: Option<usize>) {
         group_candidate_limit,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, false);
+    let mut phase =
+        build_scalar_group_construction(Some(&config), 0, group, bindings, false, false);
 
     phase.solve(&mut scope);
 

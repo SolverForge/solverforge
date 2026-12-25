@@ -385,7 +385,7 @@ where
             return AssignmentFamilyCursor::required_entity_values(
                 group,
                 solution,
-                &self.state,
+                &mut self.state,
                 options,
                 should_stop,
             );

@@ -62,7 +62,7 @@ impl AssignmentFamilyCursor {
     pub(super) fn required_entity_values<S, ShouldStop>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut ShouldStop,
     ) -> Option<Self>
@@ -71,13 +71,7 @@ impl AssignmentFamilyCursor {
         ShouldStop: FnMut() -> bool,
     {
         let mut entities = if options.required_scarcity_ordering {
-            required_entities_by_scarcity(
-                group,
-                solution,
-                state,
-                options.value_candidate_limit,
-                should_stop,
-            )?
+            required_entities_by_scarcity(group, solution, state, options, should_stop)?
         } else {
             super::assignment_candidate::ordered_entities(group, solution, |entity_index| {
                 state.is_required(entity_index) && state.current_value(entity_index).is_none()

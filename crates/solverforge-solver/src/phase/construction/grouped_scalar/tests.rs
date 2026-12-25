@@ -244,7 +244,7 @@ fn required_construction_rematches_rows_it_assigned() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
 
     phase.solve(&mut scope);
 
@@ -301,7 +301,7 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
     phase.solve(&mut scope);
 
     assert_eq!(
@@ -337,7 +337,7 @@ fn required_construction_does_not_displace_a_pinned_assignment() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
 
     phase.solve(&mut scope);
 

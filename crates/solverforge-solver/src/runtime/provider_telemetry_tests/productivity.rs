@@ -392,3 +392,46 @@ fn candidate_count_rejects_providers_hidden_inside_a_union() {
         "{error}"
     );
 }
+#[test]
+fn fixed_outer_order_does_not_freeze_an_omitted_inner_order() {
+    for order in [
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::RoundRobin,
+        UnionSelectionOrder::RotatingRoundRobin,
+    ] {
+        let mut cfg = union_config(order);
+        cfg.search_policy = Some(SearchPolicy::Adaptive);
+        cfg.move_thread_count = MoveThreadCount::None;
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        let Some(MoveSelectorConfig::UnionMoveSelector(parent)) = &mut phase.move_selector else {
+            unreachable!()
+        };
+        parent.selectors[0] = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+            selectors: vec![
+                MoveSelectorConfig::ChangeMoveSelector(Default::default()),
+                branch("empty"),
+            ],
+            ..Default::default()
+        });
+        let text = cfg.canonical_toml();
+        let mut parsed = SolverConfig::from_toml_str(&text).unwrap();
+        assert_eq!(parsed.canonical_toml(), text);
+        let serial = solve(parsed.clone());
+        assert_eq!(serial.commits, 48);
+        assert!(serial.shares.last().unwrap().iter().all(Option::is_none));
+        assert!(!serial.updates.is_empty());
+        assert!(serial.updates.iter().all(|(node, _)| *node == 2));
+        assert!(serial.shares[2].iter().all(Option::is_some));
+        parsed.move_thread_count = MoveThreadCount::Count(4.try_into().unwrap());
+        let parallel = solve(parsed.clone());
+        assert_eq!(serial.consumed, parallel.consumed);
+        assert_eq!(serial.updates, parallel.updates);
+        parsed.search_policy = Some(SearchPolicy::Static);
+        let frozen = solve(parsed);
+        assert!(frozen.updates.is_empty());
+        assert!(frozen.shares.iter().flatten().all(Option::is_none));
+        assert_ne!(serial.consumed, frozen.consumed);
+    }
+}

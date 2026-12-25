@@ -154,3 +154,45 @@ fn earlier_repair_level_excludes_lower_gains() {
     assert!(p.finish());
     assert_eq!(p.weights(), [1, 3]);
 }
+#[test]
+fn precision_witness_drives_the_seeded_scheduler() {
+    use super::{CandidateId, MoveStreamContext, UnionScheduler, UnionSelectionOrder};
+    use crate::stats::choice::{Ledger, Trial};
+    for side in 0..2 {
+        for seed in 0..256 {
+            let context = MoveStreamContext::new(0, seed, None);
+            let scheduler = |weights| {
+                UnionScheduler::new(2, UnionSelectionOrder::StratifiedRandom, context, weights)
+            };
+            let mut work = Ledger::new(vec![vec![0, 0]], 1);
+            work.protect_effects = true;
+            let mut active = scheduler(vec![1, 1]);
+            active.activate(0, &mut work);
+            let policy = work.policies[0].as_mut().unwrap();
+            for (winner, gain) in [(side, 1), (side ^ 1, 4)] {
+                for lane in 0..2 {
+                    policy.observe(lane, 8, 24);
+                }
+                policy.reward(winner, gain);
+                assert!(policy.finish());
+            }
+            let mut floor = vec![98304; 2];
+            floor[side] = 32768;
+            let mut floored = scheduler(floor);
+            let mut counts = [0; 2];
+            work.start_step();
+            for i in 0..16 {
+                let (a, _) = active
+                    .next_observed(2, 0, &mut work, |_, _| Some(CandidateId::new(i)))
+                    .unwrap();
+                work.consume(0, Trial::Reject);
+                let (b, _) = floored
+                    .next_child(2, |_| Some(CandidateId::new(i)))
+                    .unwrap();
+                counts[0] += usize::from(a == side);
+                counts[1] += usize::from(b == side);
+            }
+            assert_eq!(counts, [5, 4], "seed {seed}, orientation {side}");
+        }
+    }
+}

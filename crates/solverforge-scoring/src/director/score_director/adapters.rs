@@ -58,6 +58,22 @@ where
         rows.dedup();
         visited
     }
+    fn penalized_sequences(
+        &self,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        members.clear();
+        if !self.initialized {
+            return 0;
+        }
+        self.constraints.append_penalized_sequences_all(
+            descriptor,
+            self.weight_mode.bound_weights(),
+            members,
+        )
+    }
+
     fn working_solution(&self) -> &S {
         self.working_solution()
     }

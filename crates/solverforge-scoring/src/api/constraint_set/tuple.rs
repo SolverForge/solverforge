@@ -146,6 +146,21 @@ macro_rules! impl_constraint_set_for_tuple {
                 count
             }
 
+            fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<crate::SequenceMember>) -> usize {
+                let mut slots = weights;
+                let mut visited = 0;
+                $(
+                    let part = slots.map(|rest| {
+                        let (head, tail) = rest.split_at(self.$idx.constraint_count());
+                        slots = Some(tail);
+                        head
+                    });
+                    visited += self.$idx.append_penalized_sequences_all(descriptor, part, members);
+                )+
+                debug_assert!(slots.is_none_or(|rest| rest.is_empty()));
+                visited
+            }
+
             fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize {
                 let mut slots = weights;
                 let mut visited = 0;

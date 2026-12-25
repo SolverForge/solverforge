@@ -81,6 +81,7 @@ struct Pending {
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
     pub(crate) penalties: penalties::Penalties,
+    pub(crate) sequences: Vec<solverforge_scoring::SequenceMember>,
     pub(crate) families: Vec<(usize, usize)>,
     family_edge: Vec<Option<(usize, usize)>>,
     pub(crate) learn_family: bool,
@@ -143,6 +144,7 @@ impl Ledger {
             family_edge,
             learn_family: false,
             penalties: penalties::Penalties::default(),
+            sequences: Vec::new(),
             meter: Cost::default(),
             protect_effects: false,
             deferred: false,

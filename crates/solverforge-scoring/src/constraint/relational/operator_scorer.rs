@@ -211,6 +211,15 @@ where
         delta.into_parts_with(self.impact)
     }
 
+    fn penalizes_row(&self, handle: RowHandle, weights: Option<&[u32]>) -> bool {
+        matches!(self.impact, ImpactType::Penalty)
+            && weights.is_none_or(|slots| slots[0] != 0)
+            && self
+                .scores
+                .get(handle)
+                .is_some_and(|score| *score > Sc::zero())
+    }
+
     fn constraint_count(&self) -> usize {
         1
     }
@@ -346,6 +355,12 @@ where
         );
         delta.into_parts()
     }
+    fn penalizes_row(&self, handle: RowHandle, weights: Option<&[u32]>) -> bool {
+        let parts = weights.map(|slots| slots.split_at(self.0 .0.constraint_count()));
+        self.0 .0.penalizes_row(handle, parts.map(|p| p.0))
+            || self.0 .1.penalizes_row(handle, parts.map(|p| p.1))
+    }
+
     fn constraint_count(&self) -> usize {
         self.0 .0.constraint_count() + self.0 .1.constraint_count()
     }

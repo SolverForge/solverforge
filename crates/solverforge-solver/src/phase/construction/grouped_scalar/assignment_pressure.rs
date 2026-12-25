@@ -153,3 +153,29 @@ impl ScalarAssignmentState {
             .is_some_and(|entities| !entities.is_empty())
     }
 }
+impl ScalarAssignmentState {
+    // The scorer's grouping key is opaque. Only an exact match of the entire
+    // source membership AND every declared coordinate identifies a value.
+    pub(crate) fn target_sequence(&mut self, members: &mut [solverforge_scoring::SequenceMember]) {
+        self.sequence_target = members
+            .chunk_by_mut(|a, b| a.group_start == b.group_start)
+            .filter_map(|group| {
+                let value = self.current_value(group[0].row)?;
+                let assigned = self.assigned_by_value.get(&value)?;
+                if assigned.len() != group.len() {
+                    return None;
+                }
+                group.sort_unstable_by_key(|m| m.row);
+                assigned
+                    .iter()
+                    .zip(group)
+                    .all(|(&row, m)| {
+                        row == m.row
+                            && self.sequence_keys[row]
+                                .is_some_and(|key| usize::try_from(m.point) == Ok(key))
+                    })
+                    .then_some(value)
+            })
+            .min();
+    }
+}

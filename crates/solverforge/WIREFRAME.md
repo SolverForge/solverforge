@@ -127,6 +127,7 @@ Each module groups re-exports from one layer crate, so every type a facade signa
 
 - `Director` (trait)
 - `ScoreDirector`
+- `SequenceMember` — one source row and point in a penalized sequence group.
 
 ### Constraint Identity (from `solverforge-core`)
 

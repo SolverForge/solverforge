@@ -24,6 +24,17 @@ where
         1
     }
 
+    fn append_penalized_sequences_all(
+        &self,
+        descriptor: usize,
+        weights: Option<&[u32]>,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        if weights.is_some_and(|slots| slots[0] == 0) {
+            return 0;
+        }
+        self.append_penalized_sequences(descriptor, members)
+    }
     fn append_penalized_rows_all(
         &self,
         solution: &S,

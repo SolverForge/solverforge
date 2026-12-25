@@ -66,6 +66,16 @@ pub trait IncrementalConstraint<S, Sc: Score>: SingleConstraint + Send + Sync {
         0
     }
 
+    /// Append complete groups from retained sequence penalties, returning rows inspected.
+    fn append_penalized_sequences(
+        &self,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        let _ = (descriptor, members);
+        0
+    }
+
     /// Computes this constraint's whole score from scratch, without reading
     /// or changing retained state.
     fn evaluate(&self, solution: &S) -> Sc;
@@ -278,6 +288,17 @@ pub trait ConstraintSet<S, Sc: Score>: Send + Sync {
         rows: &mut Vec<usize>,
     ) -> usize {
         let _ = (solution, descriptor, subset, weights, rows);
+        0
+    }
+
+    /// Append retained sequence groups, omitting disabled slots. Returns rows inspected.
+    fn append_penalized_sequences_all(
+        &self,
+        descriptor: usize,
+        weights: Option<&[u32]>,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        let _ = (descriptor, weights, members);
         0
     }
 

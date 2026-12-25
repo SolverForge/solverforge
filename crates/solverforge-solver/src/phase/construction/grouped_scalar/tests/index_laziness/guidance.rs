@@ -82,6 +82,7 @@ fn only_committed_guided_opens_read_penalties() {
                     inspected = director.penalized_rows(descriptor, subset, rows);
                     inspected
                 },
+                |_, _| panic!("no sequence metadata"),
             )
             .expect("ordinary discovery remains reachable");
         assert!(cursor.candidate(id).is_some());
@@ -133,4 +134,108 @@ fn only_committed_guided_opens_read_penalties() {
         ),
         3
     );
+}
+#[test]
+fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_state::ScalarAssignmentState,
+        assignment_value_index::assigned_value_sequence_index,
+        assignment_value_run::ValueRunGapSwapCursor,
+    };
+    use solverforge_scoring::stream::{
+        collector::{consecutive_runs, Runs},
+        ConstraintFactory,
+    };
+    #[derive(Clone, Debug)]
+    struct Schedule {
+        slots: Vec<(Option<usize>, usize)>,
+        score: Option<SoftScore>,
+    }
+    impl solverforge_core::domain::PlanningSolution for Schedule {
+        type Score = SoftScore;
+        fn score(&self) -> Option<SoftScore> {
+            self.score
+        }
+        fn set_score(&mut self, score: Option<SoftScore>) {
+            self.score = score;
+        }
+    }
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Slot",
+        |s: &Schedule| s.slots.len(),
+        "line",
+        |s, i, _| s.slots[i].0,
+        |s, i, _, v| s.slots[i].0 = v,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0, 1],
+        },
+        true,
+    );
+    let group = bind_scalar_groups(
+        vec![
+            ScalarGroup::assignment("line", ScalarTarget::from_descriptor_index(0, "line"))
+                .with_sequence_key(|s: &Schedule, i, _| Some(s.slots[i].1)),
+        ],
+        &[slot],
+    )
+    .remove(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!()
+    };
+    let penalty = ConstraintFactory::<Schedule, SoftScore>::new()
+        .for_each(source(
+            (|s: &Schedule| s.slots.as_slice()) as fn(&Schedule) -> &[(Option<usize>, usize)],
+            ChangeSource::Descriptor(0),
+        ))
+        .group_by(
+            |slot: &(Option<usize>, usize)| slot.0,
+            consecutive_runs(|slot: &(Option<usize>, usize)| slot.1 as i64),
+        )
+        .penalize(|line: &Option<usize>, runs: &Runs| {
+            SoftScore::of(i64::from(*line == Some(1) && runs.len() > 1))
+        })
+        .named("Line one fragmentation");
+    let mut director = ScoreDirector::new(
+        Schedule {
+            slots: vec![(Some(0), 0), (Some(1), 1), (Some(0), 2), (Some(1), 3)],
+            score: None,
+        },
+        (penalty,),
+    );
+    assert_eq!(director.calculate_score(), SoftScore::of(-1));
+    let mut members = vec![];
+    director.penalized_sequences(0, &mut members);
+    assert_eq!(members.len(), 2);
+    let solution = director.working_solution();
+    let mut state = ScalarAssignmentState::new(&binding, solution);
+    let opts = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
+    let walk = |state: &mut ScalarAssignmentState| {
+        let index = assigned_value_sequence_index(state, opts);
+        let mut cursor = ValueRunGapSwapCursor::new(opts, &index);
+        let mut all = vec![];
+        while let Some(mov) = cursor.next(&index, &binding, solution, state) {
+            all.push(
+                mov.edits()
+                    .iter()
+                    .map(|edit| (edit.entity_index, edit.to_value))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        all
+    };
+    let mut ordinary = walk(&mut state);
+    assert_eq!(ordinary[0][0], (1, Some(0)));
+    state.target_sequence(&mut members);
+    let mut guided = walk(&mut state);
+    assert_eq!(guided[0][0], (2, Some(1)));
+    guided.sort();
+    ordinary.sort();
+    assert_eq!(ordinary, guided);
+    state.target_sequence(&mut members[..1]);
+    assert!(state.sequence_target.is_none());
+    members[0].point = -1;
+    state.target_sequence(&mut members);
+    assert!(state.sequence_target.is_none());
 }

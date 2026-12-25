@@ -117,7 +117,7 @@ Set `search_policy = "adaptive"` at the top level or on a local-search phase to 
 
 A random or shuffled assignment group can learn which move families to try even when it is the only selector. A union needs at least two enabled children with equal or fixed weights. Zero weights stay disabled. Candidate-count, ordered, and Cartesian-internal decisions stay static. An explicit adaptive request with no eligible decision fails compilation. Search learns from committed improvements and the work of consumed candidates; it does not change score comparison or guarantee a better solution.
 
-On alternate committed generations, adaptive assignment reassignment tries one eligible row with a direct penalty first, then continues the ordinary order. The first guided opening indexes matching single-entity penalties. Subsequent openings revisit changed scalar rows. List edits or a replaced solution invalidate the index. Aggregate penalties do not identify individual rows.
+On alternate committed generations, adaptive assignment reassignment tries one eligible row with a direct penalty first, then continues the ordinary order. The first guided opening indexes matching single-entity penalties. Subsequent openings revisit changed scalar rows. List edits or a replaced solution invalidate the index. Aggregate penalties do not identify individual rows. For consecutive runs and indexed presence, the gap-swap cursor can start with a penalized value when its entire assignment and all sequence points match the scoring group. Other values remain reachable.
 
 ### [Omitted and explicit components](https://solverforge.org/docs/solverforge/solver/phases/#resolved-phase-plan)
 

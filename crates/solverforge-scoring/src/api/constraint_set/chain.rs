@@ -99,6 +99,19 @@ impl<Left, Right> OrderedConstraintSetChain<Left, Right> {
 `left.constraint_count()` weight slots and the right child the rest. */
 macro_rules! chain_weighted_deltas {
     () => {
+        fn append_penalized_sequences_all(
+            &self,
+            descriptor: usize,
+            weights: Option<&[u32]>,
+            members: &mut Vec<crate::SequenceMember>,
+        ) -> usize {
+            let parts = weights.map(|slots| slots.split_at(self.left.constraint_count()));
+            self.left
+                .append_penalized_sequences_all(descriptor, parts.map(|p| p.0), members)
+                + self
+                    .right
+                    .append_penalized_sequences_all(descriptor, parts.map(|p| p.1), members)
+        }
         fn append_penalized_rows_all(
             &self,
             solution: &S,

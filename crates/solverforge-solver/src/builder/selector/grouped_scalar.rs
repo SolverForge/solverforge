@@ -127,7 +127,7 @@ where
         }
     }
 
-    fn activate(&mut self, solution: &S, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize) {
+    fn activate(&mut self, solution: &S, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
         let Some(activation) = self.activation.take() else {
             return;
         };
@@ -171,12 +171,18 @@ where
                 };
                 state.committed_generation = generation;
                 state.guide_penalties = false;
+                state.sequence_target = None;
                 // Preview and static cursors never consult attribution. Leave alternate
                 // committed steps entirely to the ordinary rotating traversal.
                 if let Some(current) = generation.filter(|g| g.get() % 2 == 1) {
                     if let Some(w) = work.ledger().filter(|w| w.protect_effects && w.learn_family) {
                         w.meter.index_rows += w.penalties.refresh(current, assignment.target.descriptor_index, penalties) as u128;
                         state.guide_penalties = true;
+                        if assignment.has_sequence_metadata() {
+                            w.sequences.clear();
+                            w.meter.index_rows += sequences(assignment.target.descriptor_index, &mut w.sequences) as u128;
+                            state.target_sequence(&mut w.sequences);
+                        }
                     }
                 }
                 self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
@@ -232,7 +238,7 @@ where
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
     pub(crate) fn pull_group(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool,
-        work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize) -> Option<CandidateId> {
+        work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) -> Option<CandidateId> {
         if should_stop() {
             return None;
         }
@@ -244,7 +250,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 w.meter.opens += 1;
             }
         }
-        self.activate(solution, work, penalties);
+        self.activate(solution, work, penalties, sequences);
         if self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);
             self.next_index += 1;
@@ -293,7 +299,7 @@ where
     where
         ShouldStop: FnMut() -> bool,
     {
-        self.pull_group(solution, should_stop, &mut (), |_, _, _| 0)
+        self.pull_group(solution, should_stop, &mut (), |_, _, _| 0, |_, _| 0)
     }
 
     fn candidate(

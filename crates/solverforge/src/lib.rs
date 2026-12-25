@@ -166,7 +166,7 @@ Score Director
 ============================================================================
 */
 
-pub use solverforge_scoring::{Director, ScoreDirector};
+pub use solverforge_scoring::{Director, ScoreDirector, SequenceMember};
 
 /* ============================================================================
 Solver

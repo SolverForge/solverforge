@@ -440,10 +440,19 @@ pub use stream::{
 
 ## Public Traits
 
+### Sequence group evidence
+
+`SequenceMember` is exported at the crate root and under `director`.
+`Accumulator::tracks_sequence_points` and `Accumulator::sequence_point` identify
+collectors whose retained tokens carry integer coordinates. `GroupedOperator::append_sequence_groups`
+reports complete source membership. `OperatorScorerSet::penalizes_row` tests the
+retained weights of enabled penalties independently of rewards.
+
 ### `Director<S: PlanningSolution>` — `Send`
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `penalized_sequences` | `fn penalized_sequences(&self, descriptor: usize, members: &mut Vec<SequenceMember>) -> usize` | Query initialized sequence groups; returns inspected rows. Each `SequenceMember` carries `group_start` (buffer offset), `row` (descriptor index within the source collection) and `point` (collector coordinate). |
 | `penalized_rows` | `fn penalized_rows(&self, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Replace the buffer with sorted distinct directly penalized descriptor rows; returns rows inspected. Query at a committed boundary. |
 | `working_solution` | `fn working_solution(&self) -> &S` | Current solution reference |
 | `working_solution_mut` | `fn working_solution_mut(&mut self) -> &mut S` | Mutable solution reference |
@@ -459,6 +468,7 @@ pub use stream::{
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
+| `append_penalized_sequences` | `fn append_penalized_sequences(&self, descriptor: usize, members: &mut Vec<SequenceMember>) -> usize` | Append complete penalized groups from retained state. |
 | `append_penalized_rows` | `fn append_penalized_rows(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Append only directly attributable penalty rows. Unsupported and aggregate matches add none. |
 | `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
 | `snapshot_score_state` | `fn snapshot_score_state(&self) -> DirectorScoreState<S::Score>` | Snapshot committed score state for speculative evaluation |
@@ -504,6 +514,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `append_penalized_sequences_all` | `fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<SequenceMember>) -> usize` | Query grouped penalties in structural multiplier order. |
 | `append_penalized_rows_all` | `fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize` | Forward source attribution in structural weight order, skipping disabled slots. |
 | `evaluate_all` | `fn evaluate_all(&self, solution: &S) -> Sc` | Sum all constraints |
 | `constraint_count` | `fn constraint_count(&self) -> usize` | Number of constraints |

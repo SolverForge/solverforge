@@ -5,6 +5,17 @@ use solverforge_core::ConstraintRef;
 
 use crate::api::constraint_set::{ConstraintMetadata, EditCoupling, ListField};
 
+/// One source point in a penalized group. Membership is not individual blame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SequenceMember {
+    /// Offset of the first member of this group in the current query buffer only.
+    pub group_start: usize,
+    /// Source index local to the queried descriptor.
+    pub row: usize,
+    /// Consecutive point captured by the collector on insertion.
+    pub point: i64,
+}
+
 /// Snapshot of the director's committed score state.
 ///
 /// Construction and local-search trial evaluation use this to restore the
@@ -40,6 +51,18 @@ pub trait Director<S: PlanningSolution>: Send {
     ) -> usize {
         let _ = (descriptor, subset);
         rows.clear();
+        0
+    }
+
+    /// Replace the buffer with complete penalized sequence groups in the initialized
+    /// solution. Returns the number of group and input rows inspected.
+    fn penalized_sequences(
+        &self,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        let _ = descriptor;
+        members.clear();
         0
     }
 

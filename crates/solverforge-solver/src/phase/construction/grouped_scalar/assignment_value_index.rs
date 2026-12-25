@@ -5,6 +5,7 @@ use solverforge_core::fast_hash::FastSet;
 /// Rotated traversal coordinates. Membership lives only in the committed base.
 pub(super) struct AssignedValueSequenceIndex {
     pub(super) values: Vec<usize>,
+    pub(super) target: Option<usize>,
     pub(super) sequence_keys: Vec<usize>,
 }
 
@@ -27,6 +28,7 @@ pub(super) fn assigned_value_sequence_index(
     order_candidates(&mut sequence_keys, options);
 
     AssignedValueSequenceIndex {
+        target: state.sequence_target,
         values,
         sequence_keys,
     }

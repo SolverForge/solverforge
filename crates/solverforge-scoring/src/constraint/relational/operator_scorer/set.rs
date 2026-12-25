@@ -23,6 +23,11 @@ use crate::stream::relational::RowHandle;
 /// The methods mirror [`ConstraintSet`](crate::api::constraint_set::ConstraintSet),
 /// taking the shared operator as an argument.
 pub trait OperatorScorerSet<S: 'static, O: Operator<S>, Sc: Score>: Send + Sync {
+    /// True if an enabled penalty has a strictly positive retained weight for this row.
+    fn penalizes_row(&self, handle: RowHandle, weights: Option<&[u32]>) -> bool {
+        let _ = (handle, weights);
+        false
+    }
     /// Sums every terminal over the operator's current rows, without retained state.
     fn evaluate(&self, operator: &O, solution: &S) -> Sc;
     /// Scores every current row, retains each row's score, and returns the sum.

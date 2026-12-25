@@ -127,6 +127,7 @@ where
                     &mut || false,
                     work,
                     |descriptor, subset, rows| director.penalized_rows(descriptor, subset, rows),
+                    |descriptor, members| director.penalized_sequences(descriptor, members),
                 )?;
                 let mov = cursor.take_candidate(id);
                 Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))

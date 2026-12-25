@@ -4,7 +4,7 @@ use super::assignment_candidate::{
     normalized_move_key, AssignmentMoveKey, ScalarAssignmentMoveOptions,
 };
 use super::assignment_cycle::CycleWindowCursor;
-use super::assignment_entity::{AssignmentMoveKind, CapacityCursor, OptionalAdjustmentCursor};
+use super::assignment_entity::{CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
 use super::assignment_pair::PairWindowCursor;
 use super::assignment_state::ScalarAssignmentState;
@@ -468,15 +468,14 @@ where
                     ),
                 )
             }
-            AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::entity_values(
-                self.state
-                    .assigned_by_pressure(group, solution, false, work),
+            AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::reassignment(
+                group,
+                solution,
+                &mut self.state,
                 options,
-                AssignmentMoveKind::Reassignment,
-                work.ledger()
-                    .filter(|_| self.state.guide_penalties)
-                    .and_then(|w| w.penalties.active(group.target.descriptor_index)),
-            ),
+                work,
+                should_stop,
+            )?,
             AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
                 OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options, work),
             ),

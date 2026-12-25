@@ -199,7 +199,13 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         .named("Line one fragmentation");
     let mut director = ScoreDirector::new(
         Schedule {
-            slots: vec![(Some(0), 0), (Some(1), 1), (Some(0), 2), (Some(1), 3)],
+            slots: vec![
+                (Some(0), 0),
+                (Some(1), 1),
+                (Some(0), 2),
+                (Some(1), 3),
+                (Some(1), 6),
+            ],
             score: None,
         },
         (penalty,),
@@ -207,7 +213,7 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     assert_eq!(director.calculate_score(), SoftScore::of(-1));
     let mut members = vec![];
     director.penalized_sequences(0, &mut members);
-    assert_eq!(members.len(), 2);
+    assert_eq!(members.len(), 3);
     let solution = director.working_solution();
     let mut state = ScalarAssignmentState::new(&binding, solution);
     let opts = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
@@ -229,7 +235,8 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     assert_eq!(ordinary[0][0], (1, Some(0)));
     state.target_sequence(&mut members);
     let mut guided = walk(&mut state);
-    assert_eq!(guided[0][0], (2, Some(1)));
+    assert_eq!(guided[0], [(2, Some(1)), (4, Some(0))]);
+    let winner = guided[0].to_owned();
     guided.sort();
     ordinary.sort();
     assert_eq!(ordinary, guided);
@@ -238,4 +245,82 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     members[0].point = -1;
     state.target_sequence(&mut members);
     assert!(state.sequence_target.is_none());
+    let mut repaired = [0; 2];
+    for (row, to) in winner {
+        director.before_variable_changed(0, row);
+        director.working_solution_mut().slots[row].0 = to;
+        director.after_variable_changed(0, row);
+    }
+    for &(line, _) in &director.working_solution().slots {
+        repaired[line.unwrap()] += 1;
+    }
+    assert_eq!(repaired, [2, 3]);
+    assert_eq!(director.calculate_score(), SoftScore::of(0));
+}
+#[test]
+fn scarce_legal_support_precedes_equally_loaded_values() {
+    use crate::phase::construction::grouped_scalar::assignment_state::ScalarAssignmentState;
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |p: &Plan| p.values.len(),
+        "value",
+        |p, i, _| p.values[i],
+        |p, i, _, v| p.values[i] = v,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, i, _| match i {
+                0 => &[0, 1, 2, 2, 3],
+                1 => &[0, 1, 2],
+                _ => &[3, 1],
+            },
+        },
+        true,
+    );
+    let group = bind_scalar_groups(
+        vec![ScalarGroup::assignment(
+            "allocation",
+            ScalarTarget::from_descriptor_index(0, "value"),
+        )
+        .with_capacity_key(|_: &Plan, i, v| {
+            Some(if v == 3 {
+                99
+            } else if i == 1 && v == 2 {
+                10
+            } else {
+                i + 10
+            })
+        })],
+        &[slot],
+    )
+    .remove(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!()
+    };
+    let plan = Plan {
+        values: vec![Some(0), Some(0), Some(3)],
+        score: None,
+    };
+    let opts = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
+    for (guided, expected) in [(false, 1), (true, 2)] {
+        let mut state = ScalarAssignmentState::new(&binding, &plan);
+        state.guide_penalties = guided;
+        let AssignmentFamilyCursor::EntityValues(mut cursor) =
+            AssignmentFamilyCursor::reassignment(
+                &binding,
+                &plan,
+                &mut state,
+                opts,
+                &mut (),
+                &mut || false,
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mov = cursor
+            .next(&binding, &plan, &mut state, &mut vec![], &mut || false)
+            .unwrap();
+        assert_eq!(mov.edits()[0].to_value, Some(expected));
+    }
 }

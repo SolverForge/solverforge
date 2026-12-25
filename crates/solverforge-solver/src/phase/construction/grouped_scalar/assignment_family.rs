@@ -43,12 +43,20 @@ impl AssignmentFamilyCursor {
     where
         IsCompleted: FnMut(usize) -> bool,
     {
-        let entities = super::assignment_candidate::ordered_entities(group, solution, |entity| {
-            !state.is_required(entity)
-                && state.current_value(entity).is_none()
-                && !is_completed(entity)
-        });
-        Self::entity_values(entities, options, AssignmentMoveKind::Optional, None)
+        let mut entities =
+            super::assignment_candidate::ordered_entities(group, solution, |entity| {
+                !state.is_required(entity)
+                    && state.current_value(entity).is_none()
+                    && !is_completed(entity)
+            });
+        order_candidates(&mut entities, options);
+        Self::entity_values(
+            entities,
+            options,
+            AssignmentMoveKind::Optional,
+            FastMap::default(),
+            None,
+        )
     }
 
     pub(super) fn required_entity_values<S, ShouldStop>(
@@ -112,13 +120,48 @@ impl AssignmentFamilyCursor {
         }
     }
 
-    pub(super) fn entity_values(
+    pub(super) fn reassignment<S: PlanningSolution>(
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        state: &mut ScalarAssignmentState,
+        options: ScalarAssignmentMoveOptions,
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = state.assigned_by_pressure(group, solution, false, work);
+        order_candidates(&mut entities, options);
+        state.guide_endpoints(group, solution, &mut entities, work);
+        let support = if state.guide_penalties {
+            super::assignment_scarcity::available_support(
+                group,
+                solution,
+                state,
+                &entities,
+                options.value_candidate_limit,
+                work,
+                stop,
+            )?
+        } else {
+            FastMap::default()
+        };
+        Some(Self::entity_values(
+            entities,
+            options,
+            AssignmentMoveKind::Reassignment,
+            support,
+            work.ledger()
+                .filter(|_| state.guide_penalties)
+                .and_then(|w| w.penalties.active(group.target.descriptor_index)),
+        ))
+    }
+
+    fn entity_values(
         mut entities: Vec<usize>,
         options: ScalarAssignmentMoveOptions,
         kind: AssignmentMoveKind,
+        value_degrees: FastMap<usize, usize>,
         penalties: Option<&solverforge_core::fast_hash::FastSet<usize>>,
     ) -> Self {
-        order_candidates(&mut entities, options);
         if let Some(penalties) = penalties.filter(|set| !set.is_empty()) {
             if let Some(first) = entities.iter().position(|row| penalties.contains(row)) {
                 entities[..=first].rotate_right(1);
@@ -129,7 +172,7 @@ impl AssignmentFamilyCursor {
             entity_pos: 0,
             values: Vec::new(),
             value_pos: 0,
-            value_degrees: FastMap::default(),
+            value_degrees,
             options,
             kind,
             augmenting: false,

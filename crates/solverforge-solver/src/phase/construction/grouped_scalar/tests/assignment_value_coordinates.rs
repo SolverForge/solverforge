@@ -49,6 +49,10 @@ struct ValuePlan {
 
 impl solverforge_core::domain::PlanningSolution for ValuePlan {
     type Score = solverforge_core::score::SoftScore;
+    const HAS_PINNED_ENTITIES: bool = true;
+    fn is_entity_pinned(&self, descriptor: usize, row: usize) -> bool {
+        descriptor == 0 && self.sequences[row] == usize::MAX
+    }
     fn score(&self) -> Option<Self::Score> {
         self.score
     }
@@ -387,5 +391,41 @@ fn lazy_pairs_match_eager_order_through_rotation_wrap_and_exhaustion() {
                 }
             }
         }
+    }
+}
+#[test]
+fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_entity::OptionalAdjustmentCursor, assignment_state::ScalarAssignmentState,
+    };
+    let binding = binding();
+    let plan = ValuePlan {
+        assignments: vec![Some(1), Some(1), Some(1), Some(0)],
+        sequences: vec![usize::MAX, usize::MAX - 1, usize::MAX - 2, 0],
+        score: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    state.guide_penalties = true;
+    state.sequence_target = Some(1);
+    for rotation in 0..4 {
+        let mut cursor = OptionalAdjustmentCursor::release(
+            &binding,
+            &plan,
+            &mut state,
+            options(rotation),
+            &mut (),
+        );
+        let mut released = vec![];
+        while let Some(candidate) = cursor.next(&binding, &plan, &mut state) {
+            let edit = &candidate.edits()[0];
+            assert_eq!(edit.to_value, None);
+            released.push(edit.entity_index);
+        }
+        assert_eq!(
+            released[0], 2,
+            "the fixed history still counts as a neighbor"
+        );
+        released.sort_unstable();
+        assert_eq!(released, [1, 2, 3]);
     }
 }

@@ -63,6 +63,18 @@ impl ValueRunGapSwapCursor {
         while let Some((target_value, source_value)) = self.pairs.current(&index.values) {
             self.ensure_pair_loaded(index, state);
             while self.fill_pos < self.fill_sequences.len() {
+                // The two flanks stop being islands as soon as the gap is filled.
+                // Prefer a surviving island without dropping either flank.
+                if self.release_pos == 0 && index.target == Some(target_value) {
+                    let fill = self.fill_sequences[self.fill_pos];
+                    if let Some(first) = self
+                        .release_sequences
+                        .iter()
+                        .position(|&key| key.abs_diff(fill) > 1)
+                    {
+                        self.release_sequences[..=first].rotate_right(1);
+                    }
+                }
                 while self.release_pos < self.release_sequences.len() {
                     let fill_sequence = self.fill_sequences[self.fill_pos];
                     let release_sequence = self.release_sequences[self.release_pos];

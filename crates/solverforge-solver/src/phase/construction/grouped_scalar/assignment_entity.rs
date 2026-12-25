@@ -84,6 +84,7 @@ impl EntityValueCursor {
                     );
                 } else {
                     state.sort_values_by_target_pressure(
+                        &self.value_degrees,
                         group,
                         solution,
                         entity_index,
@@ -339,7 +340,7 @@ pub(super) struct OptionalAdjustmentCursor {
 }
 
 impl OptionalAdjustmentCursor {
-    pub(super) fn release<S>(
+    pub(super) fn release<S: PlanningSolution>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
@@ -348,6 +349,7 @@ impl OptionalAdjustmentCursor {
     ) -> Self {
         let mut targets = state.assigned_by_pressure(group, solution, true, work);
         order_candidates(&mut targets, options);
+        state.guide_endpoints(group, solution, &mut targets, work);
         Self {
             kind: OptionalAdjustmentKind::Release,
             targets,
@@ -357,7 +359,7 @@ impl OptionalAdjustmentCursor {
         }
     }
 
-    pub(super) fn transfer<S>(
+    pub(super) fn transfer<S: PlanningSolution>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
@@ -370,6 +372,7 @@ impl OptionalAdjustmentCursor {
         let mut sources = state.assigned_by_pressure(group, solution, true, work);
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);
+        state.guide_endpoints(group, solution, &mut sources, work);
         Self {
             kind: OptionalAdjustmentKind::Transfer,
             targets,

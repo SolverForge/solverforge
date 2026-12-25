@@ -44,6 +44,7 @@ impl ScalarAssignmentState {
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(
         &self,
+        support: &solverforge_core::fast_hash::FastMap<usize, usize>,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         entity_index: usize,
@@ -52,6 +53,7 @@ impl ScalarAssignmentState {
         values.sort_by_key(|value| {
             (
                 self.target_sequence_neighbor_count(group, solution, entity_index, *value),
+                support.get(value).copied().unwrap_or(usize::MAX),
                 self.assigned_count(*value),
                 group.value_order_key(solution, entity_index, *value),
                 *value,
@@ -177,5 +179,41 @@ impl ScalarAssignmentState {
                     .then_some(value)
             })
             .min();
+    }
+}
+impl ScalarAssignmentState {
+    // Rotate one nominee to the front. History remains in membership, even
+    // when it is pinned and cannot itself be nominated.
+    pub(in super::super) fn guide_endpoints<S: solverforge_core::domain::PlanningSolution>(
+        &self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        rows: &mut Vec<usize>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) {
+        if !self.guide_penalties {
+            return;
+        }
+        if S::HAS_PINNED_ENTITIES {
+            rows.retain(|&row| !solution.is_entity_pinned(group.target.descriptor_index, row));
+        }
+        let first = rows.iter().position(|&row| {
+            let (Some(key), Some(value)) = (self.sequence_keys[row], self.values[row]) else {
+                return false;
+            };
+            if self.sequence_target.is_some_and(|target| target != value) {
+                return false;
+            }
+            adjacent_sequences(key).any(|neighbor| {
+                if let Some(w) = work.ledger() {
+                    w.meter.probes += 1;
+                }
+                !self.sequence_has_value(value, neighbor)
+            }) || key == 0
+                || key == usize::MAX
+        });
+        if let Some(first) = first {
+            rows[..=first].rotate_right(1);
+        }
     }
 }

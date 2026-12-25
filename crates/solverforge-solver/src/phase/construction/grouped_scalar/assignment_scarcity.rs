@@ -96,3 +96,45 @@ pub(super) fn sort_values_by_required_scarcity<S>(
         )
     });
 }
+// Count distinct movable rows with direct domain and capacity support.
+// A zero count is not exclusion: a displacement can still free the value.
+pub(super) fn available_support<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    rows: &[usize],
+    limit: Option<usize>,
+    work: &mut impl crate::stats::choice::Observe,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<FastMap<usize, usize>> {
+    let mut support = FastMap::default();
+    let mut values = Vec::new();
+    for &row in rows {
+        if stop() {
+            return None;
+        }
+        group.candidate_values_into(solution, row, limit, &mut values);
+        // Binding orders by (declared priority, value), so duplicates are adjacent.
+        values.dedup();
+        for (i, &value) in values.iter().enumerate() {
+            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && stop() {
+                return None;
+            }
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
+            if state.current_value(row) != Some(value)
+                && group.value_is_legal(solution, row, Some(value))
+                && group.capacity_key(solution, row, value).is_none_or(|key| {
+                    state
+                        .capacity_occupants(key)
+                        .iter()
+                        .all(|&other| other == row)
+                })
+            {
+                *support.entry(value).or_default() += 1;
+            }
+        }
+    }
+    Some(support)
+}

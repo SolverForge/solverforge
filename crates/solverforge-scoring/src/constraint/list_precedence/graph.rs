@@ -130,18 +130,10 @@ impl ListPrecedenceState {
         }
 
         let mut processed = 0usize;
-        let mut makespan = 0i64;
-        let mut max_finish_nodes = 0usize;
         while let Some(node) = ready.pop_front() {
             processed += 1;
             let finish = earliest[node].saturating_add(self.durations[node]);
             finishes[node] = finish;
-            if finish > makespan {
-                makespan = finish;
-                max_finish_nodes = 1;
-            } else if finish == makespan {
-                max_finish_nodes += 1;
-            }
             for &successor in &self.successors[node] {
                 earliest[successor] = earliest[successor].max(finish);
                 indegree[successor] -= 1;
@@ -158,8 +150,10 @@ impl ListPrecedenceState {
             self.finishes = finishes;
             self.cycle_penalty = 0;
             self.cycle_added_edges.clear();
-            self.makespan = makespan;
-            self.max_finish_nodes = max_finish_nodes;
+            for parent in (1..self.node_count).rev() {
+                self.finish_maxima[parent] = self.child_maximum(parent);
+            }
+            self.makespan = self.latest_finish();
         }
     }
 
@@ -168,7 +162,6 @@ impl ListPrecedenceState {
         std::mem::swap(&mut self.cycle_added_edges, &mut change.added_edges);
         self.cycle_penalty = self.node_count;
         self.makespan = 0;
-        self.max_finish_nodes = self.node_count;
     }
 
     fn mark_cyclic_without_cache(&mut self) {
@@ -178,7 +171,6 @@ impl ListPrecedenceState {
         self.cycle_added_edges.clear();
         self.cycle_penalty = self.node_count;
         self.makespan = 0;
-        self.max_finish_nodes = self.node_count;
     }
 
     fn recover_cached_cycle(&mut self, change: &RouteChange) -> bool {
@@ -200,52 +192,52 @@ impl ListPrecedenceState {
         }
         self.cycle_penalty = 0;
         self.cycle_added_edges.clear();
-        self.recount_max_finish();
+        self.makespan = self.latest_finish();
         true
     }
 
     fn replace_earliest(&mut self, node: NodeId, new_earliest: i64) {
-        let old_finish = self.finishes[node];
         self.earliest[node] = new_earliest;
-        let new_finish = new_earliest.saturating_add(self.durations[node]);
-        self.finishes[node] = new_finish;
-        if new_finish > self.makespan {
-            self.makespan = new_finish;
-            self.max_finish_nodes = 1;
-        } else if new_finish == self.makespan {
-            if old_finish != self.makespan {
-                self.max_finish_nodes += 1;
+        self.finishes[node] = new_earliest.saturating_add(self.durations[node]);
+        let mut parent = (self.node_count + node) / 2;
+        while parent > 0 {
+            let maximum = self.child_maximum(parent);
+            if self.finish_maxima[parent] == maximum {
+                break;
             }
-        } else if old_finish == self.makespan {
-            self.max_finish_nodes -= 1;
-            if self.max_finish_nodes == 0 {
-                self.recount_max_finish();
+            self.finish_maxima[parent] = maximum;
+            parent /= 2;
+        }
+        self.makespan = self.latest_finish();
+    }
+
+    // Internal nodes occupy 1..N. Leaves N..2N use the existing finish array.
+    // A cached cycle keeps both arrays intact for exact recovery.
+    fn child_maximum(&mut self, parent: usize) -> i64 {
+        #[cfg(test)]
+        {
+            self.finish_reads += 2;
+        }
+        let value = |index: usize| {
+            if index < self.node_count {
+                self.finish_maxima[index]
+            } else {
+                self.finishes[index - self.node_count]
             }
+        };
+        value(2 * parent).max(value(2 * parent + 1))
+    }
+
+    fn latest_finish(&self) -> i64 {
+        match self.node_count {
+            0 => 0,
+            1 => self.finishes[0],
+            _ => self.finish_maxima[1],
         }
     }
 
-    /// Full O(N) recount; only runs when the last max-finish node drops
-    /// (rare: the makespan must strictly shrink to zero achievers) and
-    /// after bulk graph rebuilds.
-    /// All non-incremental refresh paths rescan the full graph, so the
-    /// deferred-retract seeds carry no information once one of them runs.
     pub(super) fn clear_deferred_seeds(&mut self) {
         self.deferred_seeds.clear();
-    }
-
-    fn recount_max_finish(&mut self) {
-        let mut max = 0i64;
-        let mut count = 0usize;
-        for &finish in &self.finishes {
-            if finish > max {
-                max = finish;
-                count = 1;
-            } else if finish == max {
-                count += 1;
-            }
-        }
-        self.makespan = max;
-        self.max_finish_nodes = count;
     }
 
     fn added_edges_introduce_cycle(&mut self, added_edges: &[Edge]) -> bool {

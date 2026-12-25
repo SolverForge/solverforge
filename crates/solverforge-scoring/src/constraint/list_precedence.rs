@@ -250,11 +250,13 @@ struct ListPrecedenceState {
     score: HardSoftScore,
     hard_penalty: usize,
     makespan: i64,
-    max_finish_nodes: usize,
+    finish_maxima: Vec<i64>,
     scratch_queued: Vec<usize>,
     scratch_queue: Vec<NodeId>,
     scratch_queue_head: usize,
     scratch_visited_stamp: usize,
+    #[cfg(test)]
+    finish_reads: usize,
     #[cfg(test)]
     probe_visits: usize,
     probe_queued: Vec<usize>,
@@ -343,11 +345,13 @@ impl ListPrecedenceState {
             score: HardSoftScore::ZERO,
             hard_penalty: 0,
             makespan: 0,
-            max_finish_nodes: 0,
+            finish_maxima: vec![0; node_count],
             scratch_queued: Vec::new(),
             scratch_queue: Vec::new(),
             scratch_queue_head: 0,
             scratch_visited_stamp: 1,
+            #[cfg(test)]
+            finish_reads: 0,
             #[cfg(test)]
             probe_visits: 0,
             probe_queued: Vec::new(),

@@ -375,3 +375,33 @@ fn unchanged_edges_are_not_retimed() {
     assert_eq!(state.finishes, fresh.finishes);
     assert_eq!(state.makespan, fresh.makespan);
 }
+
+#[test]
+fn dropping_the_only_latest_finish_does_not_scan_unrelated_components() {
+    for size in [63usize, 4096, 4097] {
+        let edge = (0, size - 1);
+        let mut state = graph_state(size, vec![1; size], &[edge]);
+        for remove in [true, false, true] {
+            let mut change = RouteChange::default();
+            if remove {
+                assert!(state.remove_edge(edge));
+                change.removed_edges.push(edge);
+            } else {
+                assert!(state.add_edge(edge));
+                change.added_edges.push(edge);
+            }
+            state.finish_reads = 0;
+            assert_eq!(
+                state.refresh_graph_after_route_change(&mut change),
+                GraphRefreshKind::Incremental { visited: 1 }
+            );
+            assert_eq!(state.makespan, if remove { 1 } else { 2 });
+            assert_eq!(state.makespan, *state.finishes.iter().max().unwrap());
+            assert!(
+                state.finish_reads <= 2 * (1 + size.ilog2() as usize),
+                "{} reads for {size} nodes",
+                state.finish_reads
+            );
+        }
+    }
+}

@@ -9,7 +9,7 @@ use super::assignment_entity::{
     AssignmentMoveKind, CapacityCursor, EntityValueCursor, OptionalAdjustmentCursor,
 };
 use super::assignment_pair::PairWindowCursor;
-use super::assignment_scarcity::{required_entities_by_scarcity, required_value_degrees};
+use super::assignment_scarcity::required_entities_by_scarcity;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_cycle::ValueWindowCycleCursor;
 use super::assignment_value_release::ValueRunReleaseCursor;
@@ -70,8 +70,16 @@ impl AssignmentFamilyCursor {
         S: PlanningSolution,
         ShouldStop: FnMut() -> bool,
     {
+        let mut value_degrees = FastMap::default();
         let mut entities = if options.required_scarcity_ordering {
-            required_entities_by_scarcity(group, solution, state, options, should_stop)?
+            required_entities_by_scarcity(
+                group,
+                solution,
+                state,
+                options,
+                &mut value_degrees,
+                should_stop,
+            )?
         } else {
             super::assignment_candidate::ordered_entities(group, solution, |entity_index| {
                 state.is_required(entity_index) && state.current_value(entity_index).is_none()
@@ -81,17 +89,6 @@ impl AssignmentFamilyCursor {
             return None;
         }
         order_candidates(&mut entities, options);
-        let value_degrees = if options.required_scarcity_ordering {
-            required_value_degrees(
-                group,
-                solution,
-                &entities,
-                options.value_candidate_limit,
-                should_stop,
-            )?
-        } else {
-            FastMap::default()
-        };
         Some(Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,

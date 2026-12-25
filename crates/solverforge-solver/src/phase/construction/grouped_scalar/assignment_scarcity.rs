@@ -8,8 +8,9 @@ use crate::phase::control::GENERATION_POLL_INTERVAL;
 pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
-    state: &mut ScalarAssignmentState,
+    state: &ScalarAssignmentState,
     options: super::assignment_candidate::ScalarAssignmentMoveOptions,
+    degrees: &mut FastMap<usize, usize>,
     should_stop: &mut ShouldStop,
 ) -> Option<Vec<usize>>
 where
@@ -25,26 +26,37 @@ where
         if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
             continue;
         }
-        group.candidate_values_into(
+        values.clear();
+        group.target.extend_candidate_values(
             solution,
             entity_index,
             options.value_candidate_limit,
             &mut values,
         );
+        for (i, &v) in values.iter().enumerate() {
+            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                return None;
+            }
+            *degrees.entry(v).or_default() += 1;
+        }
         let candidate_count = if options.rank_support {
-            // Count distinct direct placements at this construction boundary.
-            // No direct support does not rule out a later augmenting path.
+            // Degrees count the original edges; direct support counts distinct values.
+            values.sort_unstable();
             values.dedup();
+            let legal = group.target.legal_slice(solution, entity_index);
+            let all_legal = legal == Some(values.as_slice());
             let mut count = 0;
             for (i, &value) in values.iter().enumerate() {
                 if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
                     return None;
                 }
-                if state.assignment_feasible_after_edits(
-                    group,
-                    solution,
-                    &[(entity_index, Some(value))],
-                ) {
+                if (all_legal
+                    || legal.map_or_else(
+                        || group.value_is_legal(solution, entity_index, Some(value)),
+                        |domain| domain.contains(&value),
+                    ))
+                    && direct_support(group, solution, state, entity_index, value)
+                {
                     count += 1;
                 }
             }
@@ -75,6 +87,51 @@ where
             .map(|(_, _, entity_index)| entity_index)
             .collect(),
     )
+}
+
+// Only for an unassigned row and a legal value. A single arrival cannot
+// remove capacity or sequence members. Check the same incident edges as
+// the edit overlay, including pre-existing peers sharing the arrival slot.
+pub(super) fn direct_support<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    row: usize,
+    value: usize,
+) -> bool {
+    debug_assert!(state.current_value(row).is_none());
+    if group
+        .capacity_key(solution, row, value)
+        .is_some_and(|key| !state.capacity_occupants(key).is_empty())
+    {
+        return false;
+    }
+    if !group.has_assignment_rule() {
+        return true;
+    }
+    let Some(seq) = group.sequence_key(solution, row, value) else {
+        return true;
+    };
+    super::assignment_state::adjacent_sequences(seq).all(|other| {
+        state
+            .sequence_members(value, other)
+            .iter()
+            .all(|&neighbor| {
+                state
+                    .sequence_members(value, seq)
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(row))
+                    .all(|peer| {
+                        let (left, right) = if other < seq {
+                            (neighbor, peer)
+                        } else {
+                            (peer, neighbor)
+                        };
+                        group.assignment_edge_allowed(solution, left, value, right, value)
+                    })
+            })
+    })
 }
 
 pub(super) fn required_value_degrees<S, ShouldStop>(

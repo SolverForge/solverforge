@@ -173,6 +173,36 @@ fn construction_ends_when_required_rows_outnumber_their_values() {
     assert_eq!(solved.assignments, vec![Some(0), None]);
 }
 #[test]
+fn support_and_degree_read_each_provider_once_per_required_row() {
+    let group = assignment_group_with_candidate_values(
+        &descriptor(),
+        ScalarGroupLimits::new(),
+        counted_candidates,
+    );
+    let binding = group.assignment().unwrap();
+    let input = AssignmentPlan {
+        score: None,
+        assignments: vec![None; 32],
+        candidates: vec![vec![0, 0, 1, 2]; 32],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(binding, &input);
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.rank_support = true;
+    DOMAIN_READS.set(0);
+    super::super::assignment_family::AssignmentFamilyCursor::required_entity_values(
+        binding,
+        &input,
+        &mut state,
+        options,
+        &mut || false,
+    )
+    .unwrap();
+    // The fixture registers the counter for both the candidate and legal slices.
+    assert_eq!(DOMAIN_READS.get(), 2 * input.assignments.len());
+}
+
+#[test]
 fn scarce_entity_not_starved() {
     let b = assignment_binding(&descriptor(), ScalarGroupLimits::new());
     let input = AssignmentPlan {

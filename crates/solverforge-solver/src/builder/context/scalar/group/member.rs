@@ -139,6 +139,19 @@ impl<S> ScalarGroupMemberBinding<S> {
         }
     }
 
+    // Candidate providers can be narrower or wider than the legal domain.
+    // Borrow the latter only for this immutable placement boundary.
+    pub(crate) fn legal_slice<'a>(&self, solution: &'a S, row: usize) -> Option<&'a [usize]> {
+        if let ScalarGroupMemberAccess::Static(slot) = &self.access {
+            if let super::super::value_source::ValueSource::EntitySlice { values_for_entity } =
+                slot.value_source
+            {
+                return Some(values_for_entity(solution, row, slot.variable_index));
+            }
+        }
+        None
+    }
+
     pub(crate) fn value_is_legal(
         &self,
         solution: &S,

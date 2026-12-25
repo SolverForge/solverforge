@@ -128,6 +128,20 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
                 pinned_assignment: None,
             };
             let mut state = ScalarAssignmentState::new(&binding, &plan);
+            for row in 0..3 {
+                if plan.assignments[row].is_some() {
+                    continue;
+                }
+                for value in 0..3 {
+                    assert_eq!(
+                        super::super::assignment_scarcity::direct_support(
+                            &binding, &plan, &state, row, value
+                        ),
+                        reference(&binding, &plan, &[(row, Some(value))]),
+                        "initial={initial}, row={row}, value={value}"
+                    );
+                }
+            }
             for mask in 1..8 {
                 for destination in 0..64 {
                     let final_values = decoded(destination);

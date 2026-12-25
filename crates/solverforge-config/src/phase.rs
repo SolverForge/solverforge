@@ -123,11 +123,12 @@ pub enum ConstructionObligation {
 #[serde(rename_all = "snake_case")]
 pub enum ConstructionHeuristicType {
     /// First fit heuristic. Scalar-only targets take the first doable value.
-    /// On list variables each unassigned element tries every allowed owner in
-    /// order and takes the first owner whose trial score has the best hard
-    /// delta, always inserting at the front; a score without hard levels
-    /// keeps the first owner. Use `ListCheapestInsertion` when route quality
-    /// beyond hard constraints matters.
+    /// On list variables the element goes to the better of the cursor owner
+    /// and its neighbor by hard delta, always at the front; owners that lose
+    /// a probe are not probed again this pass, so placement stays constant
+    /// time. A score without hard levels keeps the first owner. Use
+    /// `ListCheapestInsertion` when route quality beyond hard constraints
+    /// matters.
     #[default]
     FirstFit,
 

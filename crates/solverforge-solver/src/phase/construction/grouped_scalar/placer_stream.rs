@@ -287,9 +287,17 @@ where
     IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
-    let completed_slots =
-        completed_assignment_slots(&mut generator, solution, &mut is_completed, probe);
     if generator.accepted < generator.options.max_moves && !should_stop() {
+        let Some(completed_slots) = completed_assignment_slots(
+            &mut generator,
+            solution,
+            &mut is_completed,
+            probe,
+            &mut should_stop,
+        ) else {
+            *retained = generator.cursor.take_required_rows();
+            return None;
+        };
         generator.cursor.exclude_completed_optional_entities(
             &generator.assignment,
             solution,

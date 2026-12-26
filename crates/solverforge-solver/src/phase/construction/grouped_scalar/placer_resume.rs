@@ -108,28 +108,38 @@ pub(super) fn completed_assignment_slots<S, IsCompleted>(
     solution: &S,
     is_completed: &mut IsCompleted,
     probe: &mut AssignmentProbe<S>,
-) -> FastSet<ConstructionSlotId>
+    should_stop: &mut impl FnMut() -> bool,
+) -> Option<FastSet<ConstructionSlotId>>
 where
     S: PlanningSolution + 'static,
     IsCompleted: FnMut(&AssignmentProbe<S>) -> bool,
 {
-    let rows = generator.completion_rows.take().unwrap_or_else(|| {
-        (0..generator.assignment.entity_count(solution))
-            .filter(|entity_index| {
-                assignment_slot_completed(generator, solution, *entity_index, is_completed, probe)
-            })
-            .collect()
-    });
     let mut completed = std::mem::take(&mut generator.pools.completed);
     completed.clear();
     let binding_index = generator.assignment.target().construction_binding_index();
-    for entity_index in rows.iter().copied() {
-        if assignment_slot_completed(generator, solution, entity_index, is_completed, probe) {
-            completed.insert(ConstructionSlotId::new(binding_index, entity_index));
+    let mut visit = |offset, row| {
+        super::assignment_candidate::check_chunk(offset, should_stop)?;
+        let done = assignment_slot_completed(generator, solution, row, is_completed, probe);
+        if done {
+            completed.insert(ConstructionSlotId::new(binding_index, row));
         }
+        Some(done)
+    };
+    if let Some(rows) = &generator.completion_rows {
+        for (offset, &row) in rows.iter().enumerate() {
+            visit(offset, row)?;
+        }
+    } else {
+        // Record the initial completion set during the probe, not in a second pass.
+        let mut rows = Vec::new();
+        for row in 0..generator.assignment.entity_count(solution) {
+            if visit(row, row)? {
+                rows.push(row);
+            }
+        }
+        generator.completion_rows = Some(rows);
     }
-    generator.completion_rows = Some(rows);
-    completed
+    Some(completed)
 }
 
 fn assignment_slot_completed<S, IsCompleted>(

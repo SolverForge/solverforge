@@ -144,6 +144,75 @@ fn tracked_optional_candidates(plan: &AssignmentPlan, entity: usize, _: usize) -
 }
 
 #[test]
+fn completion_probe_stops_on_fresh_and_recycled_placements() {
+    use crate::phase::construction::{EntityPlacer, EntityPlacerCursor};
+    use std::cell::Cell;
+    let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;
+    let n = 4 * chunk;
+    let descriptor = descriptor();
+    let limits = ScalarGroupLimits::new();
+    let group = optional_group(&descriptor, limits, candidates);
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None; n],
+        candidates: (0..n).map(|row| vec![row]).collect(),
+        pinned_assignment: None,
+    };
+    let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
+    let placer = super::super::placer::ScalarGroupPlacer::new(
+        0,
+        group,
+        Vec::new(),
+        limits,
+        ConstructionHeuristicType::CheapestInsertion,
+        ConstructionObligation::PreserveUnassigned,
+        false,
+    );
+    for recycled in [false, true] {
+        let mut cursor = placer.open_cursor(&director);
+        let probes = Cell::new(0);
+        if recycled {
+            let placement = cursor
+                .next_placement(
+                    &director,
+                    |p| {
+                        probes.set(probes.get() + 1);
+                        p.construction_target()
+                            .scalar_slots()
+                            .iter()
+                            .any(|slot| slot.entity_index() < n - 1)
+                    },
+                    || false,
+                )
+                .unwrap();
+            assert_eq!(
+                probes.get(),
+                n + 1,
+                "one probe per row plus final placement"
+            );
+            cursor.recycle(placement);
+            probes.set(0);
+        }
+        assert!(cursor
+            .next_placement(
+                &director,
+                |_| {
+                    probes.set(probes.get() + 1);
+                    true
+                },
+                || probes.get() > 0
+            )
+            .is_none());
+        assert_eq!(probes.get(), chunk, "recycled={recycled}");
+        assert!(director
+            .working_solution()
+            .assignments
+            .iter()
+            .all(Option::is_none));
+    }
+}
+
+#[test]
 fn completed_optional_prefix_is_not_regenerated() {
     use crate::heuristic::selector::move_selector::MoveCursor;
     use crate::phase::construction::{EntityPlacer, EntityPlacerCursor};

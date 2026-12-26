@@ -482,7 +482,7 @@ where
                 CycleWindowCursor::ejection(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Capacity => AssignmentFamilyCursor::Capacity(
-                CapacityCursor::new(group, solution, &self.state, options),
+                CapacityCursor::new(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Done => AssignmentFamilyCursor::Empty,
         };

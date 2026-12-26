@@ -346,25 +346,33 @@ impl ScalarAssignmentState {
         &self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-    ) -> Vec<CapacityConflict> {
-        let mut conflicts = self
-            .occupancy
-            .iter()
-            .filter_map(|(key, occupants)| {
-                if occupants.len() <= 1 {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Vec<CapacityConflict>> {
+        use crate::phase::control::GENERATION_POLL_INTERVAL;
+        let mut conflicts = Vec::new();
+        for (i, (&key, occupants)) in self.occupancy.iter().enumerate() {
+            super::assignment_candidate::check_chunk(i, stop)?;
+            if occupants.len() <= 1 {
+                continue;
+            }
+            let mut ordered_occupants = Vec::with_capacity(occupants.len());
+            for (part, chunk) in occupants.chunks(GENERATION_POLL_INTERVAL).enumerate() {
+                if part != 0 && stop() {
                     return None;
                 }
-                let mut ordered_occupants = Vec::with_capacity(occupants.len());
-                ordered_occupants.extend(occupants.iter().copied());
-                ordered_occupants.sort_by_key(|entity_index| {
-                    self.occupant_order_key(group, solution, *entity_index)
-                });
-                Some(CapacityConflict {
-                    key: *key,
-                    occupants: ordered_occupants,
-                })
-            })
-            .collect::<Vec<_>>();
+                ordered_occupants.extend_from_slice(chunk);
+            }
+            ordered_occupants.sort_by_key(|entity_index| {
+                self.occupant_order_key(group, solution, *entity_index)
+            });
+            conflicts.push(CapacityConflict {
+                key,
+                occupants: ordered_occupants,
+            });
+        }
+        if stop() {
+            return None;
+        }
         conflicts.sort_by_key(|conflict| {
             let first_occupant = conflict.occupants[0];
             (
@@ -372,7 +380,7 @@ impl ScalarAssignmentState {
                 conflict.key,
             )
         });
-        conflicts
+        Some(conflicts)
     }
 
     fn occupant_order_key<S>(

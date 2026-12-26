@@ -244,15 +244,16 @@ impl CapacityCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        Self {
-            conflicts: state.capacity_conflicts(group, solution),
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        Some(Self {
+            conflicts: state.capacity_conflicts(group, solution, stop)?,
             conflict_pos: 0,
             occupant_pos: 0,
             seen_entities: FastSet::default(),
             repair_cursor: None,
             options,
-        }
+        })
     }
 
     pub(super) fn next<S, ShouldStop>(

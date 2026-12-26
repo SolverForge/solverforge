@@ -29,12 +29,12 @@ impl Clone for Plan {
 }
 
 fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
-    fixture_with_position(name, None)
+    fixture_with(name, |s| s)
 }
 
-fn fixture_with_position(
+fn fixture_with(
     name: &'static str,
-    position: Option<fn(&Plan, usize) -> i64>,
+    configure: impl FnOnce(ScalarGroup<Plan>) -> ScalarGroup<Plan>,
 ) -> (ScalarAssignmentBinding<Plan>, Plan) {
     let slot = ScalarVariableSlot::new(
         0,
@@ -49,12 +49,9 @@ fn fixture_with_position(
         },
         true,
     );
-    let mut spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
+    let spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
         .with_sequence_key(|_: &Plan, row, _| Some(row));
-    if let Some(key) = position {
-        spec = spec.with_position_key(key);
-    }
-    let mut group = bind_scalar_groups(vec![spec], &[slot]).remove(0);
+    let mut group = bind_scalar_groups(vec![configure(spec)], &[slot]).remove(0);
     group
         .assignment_mut()
         .expect("assignment binding")
@@ -69,6 +66,40 @@ fn fixture_with_position(
     };
 
     (binding, plan)
+}
+
+#[test]
+fn capacity_open_stops_on_many_keys_or_one_crowded_key() {
+    let (binding, mut plan) = fixture_with("capacity", |s| {
+        s.with_capacity_key(|_, _, value| Some(value))
+    });
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    let family = AssignmentMoveFamily::Capacity;
+    for width in [1, 2, 1024] {
+        plan.values = (0..1024).map(|i| Some(i / width)).collect();
+        let state = ScalarAssignmentState::new(&binding, &plan);
+        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options, family, family, false, state,
+        );
+        let before = cursor.state.index_snapshot();
+        let mut polls = 0;
+        let mut stop = || {
+            polls += 1;
+            polls >= 3
+        };
+        assert!(
+            cursor
+                .open_family_cursor(&binding, &plan, family, options, &mut stop, &mut ())
+                .is_none(),
+            "width={width}"
+        );
+        assert_eq!(polls, 3);
+        assert_eq!(cursor.state.index_snapshot(), before);
+        assert!(cursor
+            .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut ())
+            .is_some());
+    }
 }
 
 #[test]

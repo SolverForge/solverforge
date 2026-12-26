@@ -47,7 +47,8 @@ fn ordered_root_collection_honors_stop_before_sorting() {
 #[test]
 fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
     use AssignmentMoveFamily::*;
-    let (binding, mut plan) = fixture_with_position("rejected", Some(|_, row| row as i64));
+    let (binding, mut plan) =
+        fixture_with("rejected", |s| s.with_position_key(|_, row| row as i64));
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), Some(1), usize::MAX, 0);
     for family in [

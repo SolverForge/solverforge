@@ -49,6 +49,7 @@ impl ValueWindowCycleCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -56,6 +57,9 @@ impl ValueWindowCycleCursor {
         while let Some((first, second, third)) = self.triples.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
+                    if stop_scan() {
+                        return None;
+                    }
                     if self.start_pos + self.len > index.sequence_keys.len() {
                         break;
                     }

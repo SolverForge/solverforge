@@ -37,6 +37,7 @@ impl ValueRunReleaseCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -44,6 +45,9 @@ impl ValueRunReleaseCursor {
         while self.value_pos < index.values.len() {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
+                    if stop_scan() {
+                        return None;
+                    }
                     if self.start_pos + self.len > index.sequence_keys.len() {
                         break;
                     }

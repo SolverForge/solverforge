@@ -273,7 +273,7 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         let index = assigned_value_sequence_index(state, opts);
         let mut cursor = ValueRunGapSwapCursor::new(opts, &index);
         let mut all = vec![];
-        while let Some(mov) = cursor.next(&index, &binding, solution, state) {
+        while let Some(mov) = cursor.next(&index, &binding, solution, state, &mut || false) {
             all.push(
                 mov.edits()
                     .iter()

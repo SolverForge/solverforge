@@ -56,12 +56,13 @@ impl ValueRunGapSwapCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while let Some((target_value, source_value)) = self.pairs.current(&index.values) {
-            self.ensure_pair_loaded(index, state);
+            self.ensure_pair_loaded(index, state, stop_scan)?;
             while self.fill_pos < self.fill_sequences.len() {
                 // The two flanks stop being islands as soon as the gap is filled.
                 // Prefer a surviving island without dropping either flank.
@@ -76,6 +77,9 @@ impl ValueRunGapSwapCursor {
                     }
                 }
                 while self.release_pos < self.release_sequences.len() {
+                    if stop_scan() {
+                        return None;
+                    }
                     let fill_sequence = self.fill_sequences[self.fill_pos];
                     let release_sequence = self.release_sequences[self.release_pos];
                     self.release_pos += 1;
@@ -120,33 +124,29 @@ impl ValueRunGapSwapCursor {
         &mut self,
         index: &AssignedValueSequenceIndex,
         state: &ScalarAssignmentState,
-    ) {
+        stop_scan: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
         if !self.fill_sequences.is_empty() || !self.release_sequences.is_empty() {
-            return;
+            return Some(());
         }
-        let Some((target_value, source_value)) = self.pairs.current(&index.values) else {
-            return;
-        };
-        self.fill_sequences = index
-            .sequence_keys
-            .iter()
-            .copied()
-            .filter(|sequence| {
-                state.has_value(source_value, *sequence)
-                    && is_single_gap(state, target_value, *sequence)
-            })
-            .collect();
-        self.release_sequences = index
-            .sequence_keys
-            .iter()
-            .copied()
-            .filter(|sequence| {
-                state.has_value(target_value, *sequence)
-                    && !state.has_value(source_value, *sequence)
-            })
-            .collect();
+        let (target, source) = self.pairs.current(&index.values)?;
+        for &key in &index.sequence_keys {
+            if stop_scan() {
+                self.fill_sequences.clear();
+                self.release_sequences.clear();
+                return None;
+            }
+            if state.has_value(source, key) {
+                if is_single_gap(state, target, key) {
+                    self.fill_sequences.push(key);
+                }
+            } else if state.has_value(target, key) {
+                self.release_sequences.push(key);
+            }
+        }
         self.release_sequences
-            .sort_by_key(|sequence| (!is_single_island(state, target_value, *sequence), *sequence));
+            .sort_by_key(|&key| (!is_single_island(state, target, key), key));
+        Some(())
     }
 
     fn advance_pair(&mut self) {

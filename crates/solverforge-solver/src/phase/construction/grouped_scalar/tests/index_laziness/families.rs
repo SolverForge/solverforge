@@ -40,16 +40,49 @@ fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
     (binding, plan)
 }
 
+struct StopAfter(usize);
+impl crate::stats::choice::Observe for StopAfter {
+    fn stopped(&mut self) -> bool {
+        self.0 = self.0.saturating_sub(1);
+        self.0 == 0
+    }
+}
+
+#[test]
+fn sparse_value_scans_observe_cancellation_before_exhaustion() {
+    use AssignmentMoveFamily::*;
+    let (binding, mut plan) = fixture("sparse");
+    plan.values = vec![Some(3); 2048];
+    plan.values.extend([Some(0), Some(1), Some(2)]);
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    for family in [
+        ValueWindowSwap,
+        ValueLongWindowSwap,
+        ValueWindowCycle,
+        ValueRunRelease,
+        ValueRunGapSwap,
+    ] {
+        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options,
+            family,
+            family,
+            false,
+            ScalarAssignmentState::new(&binding, &plan),
+        );
+        let before = cursor.state.index_snapshot();
+        let mut control = StopAfter(6);
+        assert!(cursor
+            .pull_family(&binding, &plan, &mut || false, &mut control)
+            .is_none());
+        assert_eq!(control.0, 0);
+        assert!(!cursor.family_slots[0].exhausted);
+        assert_eq!(cursor.state.index_snapshot(), before);
+    }
+}
+
 #[test]
 fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
-    struct StopAfter(usize);
-    impl crate::stats::choice::Observe for StopAfter {
-        fn stopped(&mut self) -> bool {
-            self.0 = self.0.saturating_sub(1);
-            self.0 == 0
-        }
-    }
-
     let (binding, mut plan) = fixture("sparse");
     plan.values = vec![Some(1); 256];
     plan.values[254..].fill(Some(0));

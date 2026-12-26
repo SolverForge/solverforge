@@ -60,14 +60,21 @@ impl ValueLongWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
+        if self.lengths[0] > index.sequence_keys.len() {
+            return None;
+        }
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.length_pos < self.lengths.len() {
                 let len = self.lengths[self.length_pos];
                 while self.start_pos + len <= index.sequence_keys.len() {
+                    if stop_scan() {
+                        return None;
+                    }
                     let (left_value, right_value) = pair;
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + len];
@@ -138,15 +145,22 @@ impl ValueWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
+        if index.sequence_keys.len() < 2 {
+            return None;
+        }
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
                     if self.start_pos + self.len > index.sequence_keys.len() {
                         break;
+                    }
+                    if stop_scan() {
+                        return None;
                     }
                     let (left_value, right_value) = pair;
                     let sequence_window =

@@ -250,9 +250,6 @@ impl Score for DynamicScore {
         if divisor == 0.0 || !divisor.is_finite() {
             panic!("a score cannot be divided by {divisor}");
         }
-        if divisor.fract() != 0.0 {
-            return self.multiply(1.0 / divisor);
-        }
         let score = HardMediumSoftScore::of(self.hard, self.medium, self.soft).divide(divisor);
         Self::of(score.hard(), score.medium(), score.soft())
     }

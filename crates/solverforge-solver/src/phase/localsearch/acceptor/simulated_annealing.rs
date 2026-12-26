@@ -236,15 +236,19 @@ impl SimulatedAnnealingAcceptor {
         self.current_temperatures = temperatures;
     }
 
-    fn finalize_calibration_if_ready(&mut self) {
-        let Some(state) = self.calibration_state.take() else {
-            return;
+    // Only sampled moves during warm-up need to touch the calibration buffers.
+    #[cold]
+    fn calibrate(&mut self, level: usize, distance: u64) -> bool {
+        let Some(state) = self.calibration_state.as_mut() else {
+            return true;
         };
-        if state.samples_seen >= state.config.sample_size {
-            self.install_temperatures(state.temperatures());
-        } else {
-            self.calibration_state = Some(state);
+        if !state.record(level, distance) {
+            return false;
         }
+        let temperatures = state.temperatures();
+        self.calibration_state = None;
+        self.install_temperatures(temperatures);
+        true
     }
 }
 
@@ -259,14 +263,15 @@ fn first_differing_level<Sc: Score>(last_step_score: &Sc, move_score: &Sc) -> Op
         .find(|&level| last_step_score.level_number(level) != move_score.level_number(level))
 }
 
-fn worsening_delta_at_first_difference<Sc: Score>(
+fn worsening_distance_at_first_difference<Sc: Score>(
     last_step_score: &Sc,
     move_score: &Sc,
-) -> Option<(usize, i128)> {
+) -> Option<(usize, u64)> {
     let level = first_differing_level(last_step_score, move_score)?;
-    let delta = i128::from(move_score.level_number(level))
-        - i128::from(last_step_score.level_number(level));
-    (delta < 0).then_some((level, delta))
+    let last = last_step_score.level_number(level);
+    let next = move_score.level_number(level);
+    // The gap between two i64 levels can span the full u64 range.
+    (next < last).then_some((level, last.abs_diff(next)))
 }
 
 fn assert_temperature(value: f64, field: &str) {
@@ -352,6 +357,7 @@ where
         }
     }
 
+    #[inline(always)]
     fn is_accepted(
         &mut self,
         last_step_score: &S::Score,
@@ -362,7 +368,8 @@ where
             return true;
         }
 
-        let Some((level, delta)) = worsening_delta_at_first_difference(last_step_score, move_score)
+        let Some((level, distance)) =
+            worsening_distance_at_first_difference(last_step_score, move_score)
         else {
             return false;
         };
@@ -373,25 +380,23 @@ where
             return false;
         }
 
-        if let Some(state) = self.calibration_state.as_mut() {
-            // The difference between two i64 operands fits exactly in u64.
-            let loss = (-delta) as u64;
-            if self.adaptive {
-                if let Some(typical) = state.typical(level, loss) {
-                    let old = self.starting_temperatures[level];
-                    let fraction = if old > 0.0 {
-                        (self.current_temperatures[level] / old).min(1.0)
-                    } else {
-                        1.0
-                    };
-                    self.starting_temperatures[level] = typical;
-                    self.current_temperatures[level] = typical * fraction;
-                }
-            } else if state.record(level, loss) {
-                self.finalize_calibration_if_ready();
-            } else {
-                return false;
+        if self.adaptive {
+            if let Some(typical) = self
+                .calibration_state
+                .as_mut()
+                .and_then(|state| state.typical(level, distance))
+            {
+                let old = self.starting_temperatures[level];
+                let fraction = if old > 0.0 {
+                    (self.current_temperatures[level] / old).min(1.0)
+                } else {
+                    1.0
+                };
+                self.starting_temperatures[level] = typical;
+                self.current_temperatures[level] = typical * fraction;
             }
+        } else if self.calibration_state.is_some() && !self.calibrate(level, distance) {
+            return false;
         }
 
         let temperature = self.current_temperatures[level];
@@ -399,7 +404,7 @@ where
             return false;
         }
 
-        let probability = ((delta as f64) / temperature).exp();
+        let probability = (-(distance as f64) / temperature).exp();
         self.rng.random::<f64>() < probability
     }
 

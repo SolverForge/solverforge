@@ -40,6 +40,52 @@ impl ScalarAssignmentState {
                     || self.required[i] != (update.required || (keep_required && self.required[i]))
             })
             .collect();
+        self.apply_updates(updates, keep_required)
+    }
+
+    // Only the placement writes genuine values. Solution-wide hooks can
+    // still rekey other rows, so refresh those against their retained values.
+    pub(in crate::phase::construction::grouped_scalar) fn refresh_placement<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        changed: &[(usize, Option<usize>)],
+    ) -> bool {
+        let mut updates = SmallVec::new();
+        let mut changes = changed.iter().copied().peekable();
+        for (entity, &old) in self.values.iter().enumerate() {
+            let value = changes
+                .next_if(|&(i, _)| i == entity)
+                .map_or(old, |(_, v)| v);
+            let required = self.required[entity] || group.is_required(solution, entity);
+            let capacity_key = value.and_then(|v| group.capacity_key(solution, entity, v));
+            let sequence_key = value.and_then(|v| group.sequence_key(solution, entity, v));
+            if old != value
+                || required != self.required[entity]
+                || capacity_key != self.capacity_keys[entity]
+                || sequence_key != self.sequence_keys[entity]
+            {
+                updates.push(MembershipUpdate {
+                    entity,
+                    value,
+                    required,
+                    capacity_key,
+                    sequence_key,
+                });
+            }
+        }
+        debug_assert!(
+            changes.next().is_none(),
+            "placement rows must be sorted and unique"
+        );
+        self.apply_updates(updates, true)
+    }
+
+    fn apply_updates(
+        &mut self,
+        updates: SmallVec<[MembershipUpdate; 8]>,
+        keep_required: bool,
+    ) -> bool {
         // Retract every old row before inserting any final membership. Keys come
         // from the base, never from callbacks evaluated on the changed solution.
         for update in &updates {

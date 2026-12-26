@@ -212,8 +212,7 @@ where
         }
         let any_changed = !changed.is_empty();
         let new_obligation = if any_changed && group.has_membership_hooks() {
-            let rows = (0..self.state.row_count()).map(|i| (i, group.current_value(solution, i)));
-            self.state.refresh_rows(group, solution, rows, true)
+            self.state.refresh_placement(group, solution, changed)
         } else {
             self.state
                 .refresh_rows(group, solution, changed.iter().copied(), true)

@@ -25,6 +25,10 @@ impl PlanningSolution for Plan {
     fn set_score(&mut self, _: Option<SoftScore>) {}
 }
 
+thread_local! {
+    static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn binding() -> ScalarAssignmentBinding<Plan> {
     binding_with_sequence(|plan, entity, _| {
         plan.sequence_reads.fetch_add(1, Ordering::Relaxed);
@@ -41,7 +45,10 @@ fn binding_with_sequence(
         "Row",
         |plan: &Plan| plan.values.len(),
         "value",
-        |plan, entity, _| plan.values[entity],
+        |plan, entity, _| {
+            VALUE_READS.with(|n| n.set(n.get() + 1));
+            plan.values[entity]
+        },
         |plan, entity, _, value| plan.values[entity] = value,
         ValueSource::EntitySlice {
             values_for_entity: |_, _, _| &[0, 1, 2],
@@ -290,7 +297,9 @@ fn placement_rekeys_untouched_rows_after_shadow_change() {
     let mut cursor = ScalarAssignmentMoveCursor::required(&group, &plan, options, Vec::new());
     plan.values[2] = Some(2);
     plan.key_epoch = 1;
+    VALUE_READS.with(|n| n.set(0));
     assert!(cursor.resume_after_placement(&group, &plan, &[2], 2, &mut ResumeScratch::default()));
+    assert_eq!(VALUE_READS.with(std::cell::Cell::get), 1);
     let state = cursor.into_state();
     let fresh = ScalarAssignmentState::new(&group, &plan);
     assert_eq!(state.index_snapshot(), fresh.index_snapshot());

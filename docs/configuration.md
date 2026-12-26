@@ -117,6 +117,11 @@ For Rust `UnionMoveSelectorConfig` literals, wrap explicit `selection_order` and
 
 Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase takes precedence. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
 
+For custom scores, adaptive search credits improvements using `Score::compare`.
+Only override `Score::has_lexicographic_levels` to return true if the first
+unequal indexed level always decides the comparison, with larger values winning.
+That guarantee lets repair search distinguish improvements by priority.
+
 With candidate tracing enabled, retrieve `get_telemetry_detail(job_id)` before
 deleting the job. Call `search_choices()` on its candidate trace. The completion
 event itself omits this detail.

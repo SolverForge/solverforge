@@ -103,6 +103,10 @@ impl Score for HardSoftScore {
         2
     }
 
+    fn has_lexicographic_levels() -> bool {
+        true
+    }
+
     #[inline]
     fn level_number(&self, index: usize) -> i64 {
         match index {

@@ -103,6 +103,58 @@ fn custom_priority_overrides_the_storage_order() {
     assert_eq!((counts.comparison_gain, counts.soft_gain), (4, 0));
 }
 #[test]
+fn medium_and_decimal_gains_keep_their_indexed_priority() {
+    use solverforge_core::score::{HardMediumSoftScore, HardSoftDecimalScore};
+
+    let before = HardMediumSoftScore::of(-1, -3, 100);
+    let next = HardMediumSoftScore::of(-1, -2, -100);
+    assert_eq!(
+        Progress::classify(before, before, next, Some(next)).level,
+        Some((1, ScoreLevel::Medium, 1))
+    );
+    let before = HardSoftDecimalScore::of_scaled(-1, -7);
+    let next = HardSoftDecimalScore::of_scaled(-1, -4);
+    assert_eq!(
+        Progress::classify(before, before, next, Some(next)).level,
+        Some((1, ScoreLevel::Soft, 3))
+    );
+}
+
+#[test]
+fn custom_repair_credit_does_not_depend_on_the_soft_delta_sign() {
+    use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+    use crate::phase::hard_delta_tests::SplitHardScore;
+
+    for positive in 0..2 {
+        let mut h = History::new(vec![vec![0, 0]], 1);
+        h.ledger.protect_effects = true;
+        let mut score = SplitHardScore::new([0, 0, -17]);
+        for id in 0..16 {
+            h.begin_step(score);
+            let policy =
+                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], 0, 1));
+            let lane = policy.reserve().unwrap();
+            h.ledger.attempt(0, lane, true, false);
+            h.ledger.consume(0, Trial::Retain(id));
+            // The final hard level decides every comparison. The earlier soft
+            // coordinate rises for one lane and falls for the other.
+            let delta = if lane == positive { 1 } else { -1 };
+            let next = SplitHardScore::new([0, score.level_number(1) + delta, id as i64 - 16]);
+            h.committed(id, score, score, next, Some(next));
+            score = next;
+            h.finish_step();
+        }
+        assert_eq!(h.ledger.report.updates, vec![(0, vec![1, 1])]);
+        for counts in &h.ledger.report.nodes[0] {
+            assert_eq!(
+                (counts.committed, counts.comparison_gain, counts.soft_gain),
+                (8, 32, 0)
+            );
+        }
+    }
+}
+
+#[test]
 fn repair_history_does_not_dominate_feasible_search() {
     let mut h = History::new(vec![vec![0, 0]], 1);
     h.ledger.protect_effects = true;

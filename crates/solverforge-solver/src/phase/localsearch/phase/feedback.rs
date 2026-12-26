@@ -116,7 +116,7 @@ impl Progress {
         let restored = !previous.is_feasible() && selected.is_feasible();
         // A custom ordering may disagree with the indexed representation.
         // Never attribute such an event to a synthetic score level.
-        let level = if improved {
+        let level = if improved && Sc::has_lexicographic_levels() {
             (0..Sc::levels_count())
                 .find_map(|index| {
                     let delta = i128::from(selected.level_number(index))

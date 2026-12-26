@@ -110,6 +110,7 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 | `zero` | `fn zero() -> Self` | Additive identity |
 | `levels_count` | `fn levels_count() -> usize` | Number of score levels |
 | `level_number` | `fn level_number(&self, index: usize) -> i64` | Required allocation-free per-level accessor |
+| `has_lexicographic_levels` | `fn has_lexicographic_levels() -> bool` | Defaults to false. Built-in scores guarantee that the first unequal indexed level determines comparison, allowing per-level adaptive credit. |
 | `to_level_numbers` | `fn to_level_numbers(&self) -> Vec<i64>` | Defaulted allocating vector view, high-priority first |
 | `from_level_numbers` | `fn from_level_numbers(levels: &[i64]) -> Self` | Panics on wrong count |
 | `multiply` | `fn multiply(&self, multiplicand: f64) -> Self` | Scalar multiply, rounded; panics for a non-finite factor or a level outside `i64` |

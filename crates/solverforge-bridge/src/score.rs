@@ -166,21 +166,6 @@ impl DynamicScore {
     }
 }
 
-/* Rounds `level * factor`, panicking for a non-finite factor or a result
-outside `i64` instead of letting an `as` cast saturate or map `NaN` to 0. */
-#[track_caller]
-fn float_level(level: i64, factor: f64) -> i64 {
-    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
-    if !factor.is_finite() {
-        panic!("a score cannot be multiplied by {factor}");
-    }
-    let rounded = (level as f64 * factor).round();
-    if !(-LIMIT..LIMIT).contains(&rounded) {
-        panic!("score multiplication overflows i64");
-    }
-    rounded as i64
-}
-
 impl Add for DynamicScore {
     type Output = Self;
 
@@ -241,8 +226,12 @@ impl Score for DynamicScore {
 
     #[track_caller]
     fn multiply(&self, multiplicand: f64) -> Self {
-        let level = |value: i64| float_level(value, multiplicand);
-        Self::of(level(self.hard), level(self.medium), level(self.soft))
+        if !multiplicand.is_finite() {
+            panic!("a score cannot be multiplied by {multiplicand}");
+        }
+        let score =
+            HardMediumSoftScore::of(self.hard, self.medium, self.soft).multiply(multiplicand);
+        Self::of(score.hard(), score.medium(), score.soft())
     }
 
     #[track_caller]

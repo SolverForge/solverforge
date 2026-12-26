@@ -11,11 +11,13 @@ fn soft_scale_is_exact_beyond_f64_precision() {
     assert_eq!(score.scale(0), SoftScore::ZERO);
     assert_eq!(score.scale(3), SoftScore::of(BEYOND_F64 * 3));
     assert_eq!(score.scale(-1), -score);
-    assert_ne!(
-        score.multiply(1.0),
-        score,
-        "multiply(f64) rounds above 2^53"
-    );
+    assert_eq!(score.multiply(1.0), score);
+
+    // The level stays exact, but a large integer factor can lose precision
+    // before multiply receives it. Use scale for such factors.
+    let unit = SoftScore::of(1);
+    assert_eq!(unit.scale(BEYOND_F64), score);
+    assert_eq!(unit.multiply(BEYOND_F64 as f64), SoftScore::of(1 << 53));
 }
 
 #[test]

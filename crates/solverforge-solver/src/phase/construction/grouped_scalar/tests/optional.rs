@@ -203,3 +203,38 @@ fn completed_optional_prefix_is_not_regenerated() {
         "completed roots must be excluded before reading domains or generating moves"
     );
 }
+
+#[test]
+fn optional_path_cannot_evict_an_optional_capacity_owner() {
+    let binding = super::augmenting_overlay::mixed_binding();
+    // Row 0 holds the slot. The rule also conflicts with required row 2,
+    // but rematching it cannot free the capacity held by row 0.
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![Some(0), None, Some(0)],
+        candidates: vec![vec![0], vec![0], vec![0, 1]],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let before = state.index_snapshot();
+    let mut probes = |depth| {
+        let mut polls = 0;
+        let candidate = assignment_move_for_entity_value(
+            &binding,
+            &plan,
+            &mut state,
+            AssignmentRequest::root(1, 0, depth),
+            ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+            AssignmentMoveIntent::optional(),
+            &mut Vec::new(),
+            &mut || {
+                polls += 1;
+                false
+            },
+        );
+        assert!(candidate.is_none());
+        assert_eq!(state.index_snapshot(), before);
+        polls
+    };
+    assert_eq!(probes(3), probes(0), "must stop before probing rematches");
+}

@@ -90,6 +90,19 @@ impl AssignmentPathOverlay {
         value: usize,
         blockers: &mut Vec<usize>,
     ) -> Option<bool> {
+        self.capacity_blockers(state, group, solution, entity, value, blockers);
+        self.complete_blockers(state, group, solution, entity, value, blockers)
+    }
+
+    pub(super) fn capacity_blockers<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        blockers: &mut Vec<usize>,
+    ) {
         blockers.clear();
         if let Some(key) = group.capacity_key(solution, entity, value) {
             for occupant in state.capacity_occupants(key) {
@@ -113,7 +126,17 @@ impl AssignmentPathOverlay {
                 blockers.push(*changed);
             }
         }
+    }
 
+    pub(super) fn complete_blockers<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        blockers: &mut Vec<usize>,
+    ) -> Option<bool> {
         let verdict = self.push_rule_blockers(state, group, solution, entity, value, blockers);
         blockers.sort_unstable();
         blockers.dedup();

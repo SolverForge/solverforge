@@ -16,7 +16,7 @@ fn rejects_every_edge(_: &AssignmentPlan, _: usize, _: usize, _: usize, _: usize
     false
 }
 
-fn mixed_binding() -> ScalarAssignmentBinding<AssignmentPlan> {
+pub(super) fn mixed_binding() -> ScalarAssignmentBinding<AssignmentPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -425,6 +425,14 @@ fn sparse_augmenting_search_matches_small_reference_simulation() {
         (differential_binding(required, true, false), true),
         (differential_binding(optional, true, false), false),
         (differential_binding(alternating_required, true, true), true),
+        (
+            differential_binding(alternating_required, true, true),
+            false,
+        ),
+        (
+            differential_binding(required_except_first, true, true),
+            false,
+        ),
         (differential_binding(optional, false, true), false),
     ];
     let options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());

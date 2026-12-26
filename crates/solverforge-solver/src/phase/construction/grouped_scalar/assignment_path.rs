@@ -158,7 +158,23 @@ impl<S> AugmentingPathSearch<'_, S> {
             return true;
         }
 
-        let mut rule_verdict = work.overlay.blockers(
+        work.overlay.capacity_blockers(
+            state,
+            self.group,
+            self.solution,
+            entity_index,
+            value,
+            work.blockers,
+        );
+        // A non-displacing path can only rematch required rows. Neither
+        // sequence conflicts nor deeper searches can free these slots.
+        if !self.allow_optional_displacement
+            && !work.blockers.is_empty()
+            && (assignment.depth == 0 || work.blockers.iter().any(|&row| !state.is_required(row)))
+        {
+            return false;
+        }
+        let mut rule_verdict = work.overlay.complete_blockers(
             state,
             self.group,
             self.solution,

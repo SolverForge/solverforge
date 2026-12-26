@@ -264,6 +264,23 @@ members on one route, or a member after an element that waits on its peer)
 is a cycle, and its members are unset. A model without peers maps every
 element to its own node and pays nothing for the feature.
 
+### First-fit capacity
+
+For a hard limit on the number of items per owner, declare the owner field
+with `#[planning_list_variable(element_collection = "stop_values", first_fit_capacity = "capacity")]`.
+The field must be a nonnegative integer representable as `usize`. Keep the
+capacity constraint in the score: the field guides construction, not local search.
+First fit reads current lengths during assignment refresh, including after a
+problem change. It inserts at the front of the first unpinned owner with room.
+If all are full it uses the first unpinned owner. Fixed ownership takes priority.
+Without a declared limit, generated lists start on the first unpinned owner.
+If a placement worsens the hard score or leaves an infeasible hard score
+unchanged, first fit can compare one other owner from the shortest lists.
+When a shorter list wins, first fit uses the previous length as a hint for
+subsequent placements in this pass. This does not infer a general constraint:
+for weighted loads or owner-specific rules, `list_cheapest_insertion` compares
+all allowed insertions.
+
 ### Fixed element owners
 
 A list variable can pin elements to owners with

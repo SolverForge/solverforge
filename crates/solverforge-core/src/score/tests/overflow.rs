@@ -154,11 +154,46 @@ fn division_rounds_half_levels_away_from_zero() {
 
 #[test]
 fn division_below_half_does_not_round_up() {
+    // The binary divisor is just above 2/5, though its reciprocal rounds to 2.5.
+    assert_eq!(SoftScore::of(1).divide(0.4), SoftScore::of(2));
     assert_eq!(SoftScore::of(37).divide(14.8), SoftScore::of(2));
     assert_eq!(
         SoftScore::of(9_007_199_254_740_994).divide(3.0),
         SoftScore::of(3_002_399_751_580_331)
     );
+}
+
+#[test]
+fn fractional_division_keeps_integer_precision() {
+    // 2^53 + 1 is a multiple of three, so division by 3/2 is exact.
+    let level = 9_007_199_254_740_993;
+    let quotient = level / 3 * 2;
+    assert_eq!(
+        HardSoftScore::of(level, -level).divide(-1.5),
+        HardSoftScore::of(-quotient, quotient)
+    );
+    assert_eq!(
+        BendableScore::of([i64::MAX], [1]).divide(1.5),
+        BendableScore::of([6_148_914_691_236_517_205], [1])
+    );
+}
+
+#[test]
+fn fractional_division_handles_tiny_divisors() {
+    assert_eq!(
+        SoftScore::of(-1).divide(2.0_f64.powi(-63)),
+        SoftScore::of(i64::MIN)
+    );
+    assert_eq!(
+        SoftScore::zero().divide(f64::from_bits(1)),
+        SoftScore::zero()
+    );
+}
+
+#[test]
+#[should_panic(expected = "score multiplication overflows i64")]
+fn fractional_division_overflow_panics() {
+    let _ = SoftScore::of(1).divide(f64::from_bits(1));
 }
 
 #[test]

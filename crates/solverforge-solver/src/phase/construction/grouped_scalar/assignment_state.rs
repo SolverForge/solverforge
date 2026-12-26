@@ -394,9 +394,3 @@ pub(super) fn adjacent_sequences(sequence: usize) -> impl Iterator<Item = usize>
         .into_iter()
         .flatten()
 }
-
-fn pair_was_checked(checked: &[(usize, usize)], left: usize, right: usize) -> bool {
-    checked
-        .iter()
-        .any(|(checked_left, checked_right)| *checked_left == left && *checked_right == right)
-}

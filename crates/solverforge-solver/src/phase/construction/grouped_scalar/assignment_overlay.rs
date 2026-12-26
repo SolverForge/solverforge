@@ -1,4 +1,4 @@
-use super::{pair_was_checked, ScalarAssignmentBinding, ScalarAssignmentState};
+use super::{ScalarAssignmentBinding, ScalarAssignmentState};
 use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
@@ -71,6 +71,11 @@ impl ScalarAssignmentState {
 }
 
 impl OverlayScratch {
+    #[cfg(test)]
+    pub(super) fn rule_scratch_len(&self) -> usize {
+        self.checked.len()
+    }
+
     fn prepare<S>(
         &mut self,
         state: &ScalarAssignmentState,
@@ -220,17 +225,27 @@ impl OverlayScratch {
                     sequence.checked_add(1).map(|right| (sequence, right)),
                 ];
                 for (left_sequence, right_sequence) in edges.into_iter().flatten() {
+                    // Each final row belongs to one (value, sequence) slot.
+                    // Its ordered pairs can recur only on this same boundary.
+                    let boundary = (value, left_sequence);
+                    if checked.contains(&boundary) {
+                        continue;
+                    }
+                    let mut populated = false;
                     for left in self.members(state, value, left_sequence) {
                         for right in self.members(state, value, right_sequence) {
-                            if left == right || pair_was_checked(&checked, left, right) {
+                            if left == right {
                                 continue;
                             }
-                            checked.push((left, right));
+                            populated = true;
                             if !group.assignment_edge_allowed(solution, left, value, right, value) {
                                 feasible = false;
                                 break 'edits;
                             }
                         }
+                    }
+                    if populated {
+                        checked.push(boundary);
                     }
                 }
             }

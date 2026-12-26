@@ -447,6 +447,19 @@ fn sparse_refresh_is_independent_of_horizon_and_rule_density() {
             EDGES.store(0, Ordering::Relaxed);
             assert!(state.assignment_feasible_after_edits(&group, &plan, &[(0, Some(1))]));
             assert_eq!(EDGES.load(Ordering::Relaxed), density);
+            // Every peer is still checked, but all those pairs share a boundary.
+            assert!(state.overlay.rule_scratch_len() <= 1);
+            EDGES.store(0, Ordering::Relaxed);
+            // A second edit touches the same boundary from the opposite side.
+            if density > 0 {
+                assert!(state.assignment_feasible_after_edits(
+                    &group,
+                    &plan,
+                    &[(1, Some(1)), (0, Some(1))],
+                ));
+                assert_eq!(EDGES.load(Ordering::Relaxed), density);
+                assert_eq!(state.overlay.rule_scratch_len(), 1);
+            }
             plan.values[0] = Some(1);
             KEYS.store(0, Ordering::Relaxed);
             state.refresh_rows(&group, &plan, [(0, Some(1))], false);

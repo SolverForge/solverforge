@@ -346,17 +346,18 @@ impl OptionalAdjustmentCursor {
         state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Self {
-        let mut targets = state.assigned_by_pressure(group, solution, true, work);
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut targets = state.assigned_by_pressure(group, solution, true, work, stop)?;
         order_candidates(&mut targets, options);
         state.guide_endpoints(group, solution, &mut targets, work);
-        Self {
+        Some(Self {
             kind: OptionalAdjustmentKind::Release,
             targets,
             sources: Vec::new(),
             target_pos: 0,
             source_pos: 0,
-        }
+        })
     }
 
     pub(super) fn transfer<S: PlanningSolution>(
@@ -365,21 +366,22 @@ impl OptionalAdjustmentCursor {
         state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Self {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
         let mut targets = ordered_entities(group, solution, |entity_index| {
             !state.is_required(entity_index) && state.current_value(entity_index).is_none()
         });
-        let mut sources = state.assigned_by_pressure(group, solution, true, work);
+        let mut sources = state.assigned_by_pressure(group, solution, true, work, stop)?;
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);
         state.guide_endpoints(group, solution, &mut sources, work);
-        Self {
+        Some(Self {
             kind: OptionalAdjustmentKind::Transfer,
             targets,
             sources,
             target_pos: 0,
             source_pos: 0,
-        }
+        })
     }
 
     pub(super) fn next<S>(

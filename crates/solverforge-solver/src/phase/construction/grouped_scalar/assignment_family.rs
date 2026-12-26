@@ -119,7 +119,7 @@ impl AssignmentFamilyCursor {
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut entities = state.assigned_by_pressure(group, solution, false, work);
+        let mut entities = state.assigned_by_pressure(group, solution, false, work, stop)?;
         order_candidates(&mut entities, options);
         state.guide_endpoints(group, solution, &mut entities, work);
         let support = if state.guide_penalties {

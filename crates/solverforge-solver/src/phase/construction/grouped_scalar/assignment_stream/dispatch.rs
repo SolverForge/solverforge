@@ -62,3 +62,22 @@ where
     }
     candidate
 }
+
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
+    /// Builds the assigned value/sequence index once per step. Family opens
+    /// and pulls borrow it; no family cursor owns a copy any more. Builds
+    /// are pure reads of the committed solution/state (every candidate
+    /// build rolls back), so the content is identical across opens within
+    /// a step.
+    pub(super) fn value_index(
+        &mut self,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<&AssignedValueSequenceIndex> {
+        if self.index_cache.is_none() {
+            self.index_cache =
+                AssignedValueSequenceIndex::build(&self.state, self.options, should_stop, work);
+        }
+        self.index_cache.as_ref()
+    }
+}

@@ -354,23 +354,6 @@ where
         candidate
     }
 
-    /// Builds the assigned value/sequence index once per step. Family opens
-    /// and pulls borrow it; no family cursor owns a copy any more. Builds
-    /// are pure reads of the committed solution/state (every candidate
-    /// build rolls back), so the content is identical across opens within
-    /// a step.
-    fn value_index(
-        &mut self,
-        should_stop: &mut impl FnMut() -> bool,
-        work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<&AssignedValueSequenceIndex> {
-        if self.index_cache.is_none() {
-            self.index_cache =
-                AssignedValueSequenceIndex::build(&self.state, self.options, should_stop, work);
-        }
-        self.index_cache.as_ref()
-    }
-
     fn open_family_cursor<ShouldStop>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -469,12 +452,28 @@ where
                 work,
                 should_stop,
             )?,
-            AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::transfer(group, solution, &mut self.state, options, work),
-            ),
-            AssignmentMoveFamily::OptionalRelease => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::release(group, solution, &mut self.state, options, work),
-            ),
+            AssignmentMoveFamily::OptionalTransfer => {
+                let cursor = OptionalAdjustmentCursor::transfer(
+                    group,
+                    solution,
+                    &mut self.state,
+                    options,
+                    work,
+                    should_stop,
+                )?;
+                AssignmentFamilyCursor::OptionalAdjustment(cursor)
+            }
+            AssignmentMoveFamily::OptionalRelease => {
+                let cursor = OptionalAdjustmentCursor::release(
+                    group,
+                    solution,
+                    &mut self.state,
+                    options,
+                    work,
+                    should_stop,
+                )?;
+                AssignmentFamilyCursor::OptionalAdjustment(cursor)
+            }
             AssignmentMoveFamily::EjectionReinsert => AssignmentFamilyCursor::CycleWindow(
                 CycleWindowCursor::ejection(group, solution, &self.state, options, &mut stop_open)?,
             ),

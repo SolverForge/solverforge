@@ -120,6 +120,46 @@ fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
 }
 
 #[test]
+fn cancelled_pressure_open_does_not_reuse_partial_run_lengths() {
+    use AssignmentMoveFamily::*;
+    let (binding, mut plan) = fixture("pressure");
+    let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;
+    plan.values = vec![Some(0); 4 * chunk];
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    for family in [Reassignment, OptionalRelease, OptionalTransfer] {
+        for cutoff in [2, 6] {
+            let state = ScalarAssignmentState::new(&binding, &plan);
+            let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+                options, family, family, false, state,
+            );
+            let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+            let mut polls = 0;
+            assert!(cursor
+                .open_family_cursor(
+                    &binding,
+                    &plan,
+                    family,
+                    options,
+                    &mut || {
+                        polls += 1;
+                        polls >= cutoff
+                    },
+                    &mut work
+                )
+                .is_none());
+            assert_eq!(work.meter.pressure_keys, 1);
+            assert!(work.meter.probes < 2 * plan.values.len() as u128);
+            work.meter.probes = 0;
+            assert!(cursor
+                .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut work)
+                .is_some());
+            assert_eq!(work.meter.probes, 2 * plan.values.len() as u128);
+        }
+    }
+}
+
+#[test]
 fn cancelled_index_open_charges_only_visited_rows_and_rebuilds() {
     let (binding, mut plan) = fixture("index");
     let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;

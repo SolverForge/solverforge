@@ -11,10 +11,12 @@ impl ScalarAssignmentState {
         solution: &S,
         optional_only: bool,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Vec<usize> {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Vec<usize>> {
         // Recompute against the live solution on every open. Only storage survives.
         self.pressure_keys.clear();
         for row in 0..self.values.len() {
+            super::super::assignment_candidate::check_chunk(row, &mut || stop() || work.stopped())?;
             let Some(value) = self.values[row] else {
                 continue;
             };
@@ -24,13 +26,16 @@ impl ScalarAssignmentState {
             if let Some(w) = work.ledger() {
                 w.meter.pressure_keys += 1;
             }
-            let len = self.sequence_run_len(row, value, work);
+            let len = self.sequence_run_len(row, value, work, stop)?;
             self.pressure_keys.push((
                 Reverse(len),
                 Reverse(self.assigned_count(value)),
                 group.entity_order_key(solution, row),
                 row,
             ));
+        }
+        if stop() || work.stopped() {
+            return None;
         }
         // The row index breaks every tie, so no stable-sort buffer is needed.
         self.pressure_keys.sort_unstable_by(|a, b| {
@@ -39,7 +44,7 @@ impl ScalarAssignmentState {
             }
             a.cmp(b)
         });
-        self.pressure_keys.drain(..).map(|key| key.3).collect()
+        Some(self.pressure_keys.drain(..).map(|key| key.3).collect())
     }
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(
@@ -98,28 +103,34 @@ impl ScalarAssignmentState {
         row: usize,
         value: usize,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> usize {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<usize> {
         let Some(key) = self.sequence_keys[row] else {
-            return 0;
+            return Some(0);
         };
         if self.run_lengths.is_empty() {
             self.run_lengths.resize(self.values.len(), 0);
         }
         if self.run_lengths[row] != 0 {
-            return self.run_lengths[row];
+            return Some(self.run_lengths[row]);
         }
+        let mut scanned = 0usize;
         let mut occupied = |k| {
+            scanned += 1;
+            super::super::assignment_candidate::check_chunk(scanned, &mut || {
+                stop() || work.stopped()
+            })?;
             if let Some(w) = work.ledger() {
                 w.meter.probes += 1;
             }
-            self.sequence_has_value(value, k)
+            Some(self.sequence_has_value(value, k))
         };
         let mut first = key;
-        while first > 0 && occupied(first - 1) {
+        while first > 0 && occupied(first - 1)? {
             first -= 1;
         }
         let mut last = key;
-        while last < usize::MAX && occupied(last + 1) {
+        while last < usize::MAX && occupied(last + 1)? {
             last += 1;
         }
         let len = last - first + 1;
@@ -128,10 +139,18 @@ impl ScalarAssignmentState {
                 w.meter.probes += 1;
             }
             for &member in &self.assigned_by_sequence[&(value, k)] {
+                scanned += 1;
+                if scanned.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+                    && (stop() || work.stopped())
+                {
+                    // Invalidation assumes each cached run covers all its members.
+                    self.run_lengths.clear();
+                    return None;
+                }
                 self.run_lengths[member] = len;
             }
         }
-        len
+        Some(len)
     }
 
     fn target_sequence_neighbor_count<S>(

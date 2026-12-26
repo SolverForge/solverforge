@@ -159,7 +159,9 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
             (std::cmp::Reverse(length), std::cmp::Reverse(count), i)
         });
         assert_eq!(
-            state.assigned_by_pressure(&group, &plan, false, &mut ()),
+            state
+                .assigned_by_pressure(&group, &plan, false, &mut (), &mut || false)
+                .unwrap(),
             expected,
             "step {step}"
         );
@@ -341,21 +343,22 @@ fn run_pressure_only_revisits_split_and_joined_runs() {
         binding_with_sequence(|_, i, _| Some(if i < 128 { i } else { usize::MAX - i + 128 }));
     let mut state = ScalarAssignmentState::new(&group, &plan);
     let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
-    let rows = state.assigned_by_pressure(&group, &plan, false, &mut work);
+    let rank = |s: &mut ScalarAssignmentState, p: &Plan, w: &mut crate::stats::choice::Ledger| {
+        s.assigned_by_pressure(&group, p, false, w, &mut || false)
+            .unwrap()
+    };
+    let rows = rank(&mut state, &plan, &mut work);
     assert_eq!(rows, (0..256).collect::<Vec<_>>());
     assert!(work.meter.probes <= 3 * 256, "{} probes", work.meter.probes);
     for value in [None, Some(0), Some(1), Some(0)] {
         plan.values[30] = value;
         state.refresh_rows(&group, &plan, [(30, value)], false);
         work.meter.probes = 0;
-        let rows = state.assigned_by_pressure(&group, &plan, false, &mut work);
+        let rows = rank(&mut state, &plan, &mut work);
         assert_eq!(rows[0], if value == Some(0) { 0 } else { 128 });
         assert!(work.meter.probes <= 260);
         work.meter.probes = 0;
-        assert_eq!(
-            state.assigned_by_pressure(&group, &plan, false, &mut work),
-            rows
-        );
+        assert_eq!(rank(&mut state, &plan, &mut work), rows);
         assert_eq!(work.meter.probes, 0);
     }
 }

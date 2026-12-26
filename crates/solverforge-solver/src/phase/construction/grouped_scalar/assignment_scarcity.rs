@@ -46,6 +46,7 @@ where
             let legal = group.target.legal_slice(solution, entity_index);
             let all_legal = legal == Some(values.as_slice());
             let mut count = 0;
+            let mut edges = 0usize;
             for (i, &value) in values.iter().enumerate() {
                 if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
                     return None;
@@ -55,7 +56,10 @@ where
                         || group.value_is_legal(solution, entity_index, Some(value)),
                         |domain| domain.contains(&value),
                     ))
-                    && direct_support(group, solution, state, entity_index, value)
+                    && direct_support(group, solution, state, entity_index, value, &mut || {
+                        edges += 1;
+                        edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop()
+                    })?
                 {
                     count += 1;
                 }
@@ -98,40 +102,46 @@ pub(super) fn direct_support<S>(
     state: &ScalarAssignmentState,
     row: usize,
     value: usize,
-) -> bool {
+    stop_edge: &mut impl FnMut() -> bool,
+) -> Option<bool> {
     debug_assert!(state.current_value(row).is_none());
     if group
         .capacity_key(solution, row, value)
         .is_some_and(|key| !state.capacity_occupants(key).is_empty())
     {
-        return false;
+        return Some(false);
     }
     if !group.has_assignment_rule() {
-        return true;
+        return Some(true);
     }
     let Some(seq) = group.sequence_key(solution, row, value) else {
-        return true;
+        return Some(true);
     };
-    super::assignment_state::adjacent_sequences(seq).all(|other| {
-        state
-            .sequence_members(value, other)
-            .iter()
-            .all(|&neighbor| {
-                state
-                    .sequence_members(value, seq)
-                    .iter()
-                    .copied()
-                    .chain(std::iter::once(row))
-                    .all(|peer| {
-                        let (left, right) = if other < seq {
-                            (neighbor, peer)
-                        } else {
-                            (peer, neighbor)
-                        };
-                        group.assignment_edge_allowed(solution, left, value, right, value)
-                    })
-            })
-    })
+    // A single value can connect two arbitrarily large sequence slots.
+    // Propagate cancellation separately from infeasibility to discard the rank.
+    for other in super::assignment_state::adjacent_sequences(seq) {
+        for &neighbor in state.sequence_members(value, other) {
+            for peer in state
+                .sequence_members(value, seq)
+                .iter()
+                .copied()
+                .chain(std::iter::once(row))
+            {
+                if stop_edge() {
+                    return None;
+                }
+                let (left, right) = if other < seq {
+                    (neighbor, peer)
+                } else {
+                    (peer, neighbor)
+                };
+                if !group.assignment_edge_allowed(solution, left, value, right, value) {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    Some(true)
 }
 
 pub(super) fn required_value_degrees<S, ShouldStop>(

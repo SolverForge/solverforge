@@ -11,6 +11,13 @@ fn edge(plan: &AssignmentPlan, left: usize, value: usize, right: usize, _: usize
 }
 
 pub(super) fn rule_binding() -> ScalarAssignmentBinding<AssignmentPlan> {
+    sequence_binding(sequence, edge)
+}
+
+fn sequence_binding(
+    sequence: fn(&AssignmentPlan, usize, usize) -> Option<usize>,
+    edge: fn(&AssignmentPlan, usize, usize, usize, usize) -> bool,
+) -> ScalarAssignmentBinding<AssignmentPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -135,8 +142,14 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
                 for value in 0..3 {
                     assert_eq!(
                         super::super::assignment_scarcity::direct_support(
-                            &binding, &plan, &state, row, value
-                        ),
+                            &binding,
+                            &plan,
+                            &state,
+                            row,
+                            value,
+                            &mut || false
+                        )
+                        .unwrap(),
                         reference(&binding, &plan, &[(row, Some(value))]),
                         "initial={initial}, row={row}, value={value}"
                     );
@@ -172,4 +185,54 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
             }
         }
     }
+}
+
+#[test]
+fn required_support_stops_inside_dense_sequence_edges() {
+    use super::super::assignment_family::AssignmentFamilyCursor;
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    thread_local! {
+        static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let binding = sequence_binding(
+        |_, row, _| Some(row % 2),
+        |_, _, _, _, _| {
+            EDGES.set(EDGES.get() + 1);
+            true
+        },
+    );
+    let mut plan = AssignmentPlan {
+        score: None,
+        assignments: vec![Some(0); 64],
+        candidates: vec![vec![0]; 64],
+        pinned_assignment: None,
+    };
+    plan.assignments[0] = None;
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.rank_support = true;
+    EDGES.set(0);
+    let interrupted = AssignmentFamilyCursor::required_entity_values(
+        &binding,
+        &plan,
+        &mut state,
+        options,
+        &mut || EDGES.get() > 0,
+    );
+    assert!(interrupted.is_none());
+    assert!(
+        (1..=GENERATION_POLL_INTERVAL).contains(&EDGES.get()),
+        "{} edges",
+        EDGES.get()
+    );
+    EDGES.set(0);
+    assert!(AssignmentFamilyCursor::required_entity_values(
+        &binding,
+        &plan,
+        &mut state,
+        options,
+        &mut || false,
+    )
+    .is_some());
+    assert_eq!(EDGES.get(), 32 * 32);
 }

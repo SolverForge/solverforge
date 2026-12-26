@@ -41,11 +41,19 @@ impl UnionScheduler {
             ) || weights.iter().all(|weight| *weight == 1),
             "union weights require random or stratified_random selection order"
         );
-        let exhausted = weights
-            .iter()
-            .map(|weight| *weight == 0)
-            .collect::<Vec<_>>();
-        let live_cursor_count = exhausted.iter().filter(|exhausted| !**exhausted).count();
+        // A singleton has no scheduling choice. Preserve zero-weight exclusion
+        // and the usual deferred-turn accounting without per-child scratch.
+        let selection_order = if cursor_count == 1 {
+            UnionSelectionOrder::Sequential
+        } else {
+            selection_order
+        };
+        let exhausted = if selection_order == UnionSelectionOrder::Sequential {
+            Vec::new()
+        } else {
+            weights.iter().map(|weight| *weight == 0).collect()
+        };
+        let live_cursor_count = weights.iter().filter(|&&weight| weight != 0).count();
         let total_live_weight = weights.iter().sum();
         let cursor_offset = match selection_order {
             UnionSelectionOrder::RotatingRoundRobin | UnionSelectionOrder::StratifiedRandom => {
@@ -77,10 +85,19 @@ impl UnionScheduler {
             cursor_stride,
             seed: context.stream_seed(),
             random_draw: 0,
-            weighted_current: vec![0; cursor_count],
+            weighted_current: if selection_order == UnionSelectionOrder::StratifiedRandom {
+                vec![0; cursor_count]
+            } else {
+                Vec::new()
+            },
             weights,
             total_live_weight,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn scratch_capacity(&self) -> usize {
+        self.exhausted.capacity() + self.weighted_current.capacity()
     }
 
     /// Selects the next child candidate through the union's canonical order.
@@ -164,10 +181,11 @@ impl UnionScheduler {
         }
         self.reserve(count)
     }
+    #[inline]
     fn reserve(&mut self, cursor_count: usize) -> Option<usize> {
         match self.selection_order {
             UnionSelectionOrder::Sequential => {
-                (self.current_cursor < cursor_count).then_some(self.current_cursor)
+                (self.current_cursor < self.live_cursor_count).then_some(self.current_cursor)
             }
             UnionSelectionOrder::RoundRobin | UnionSelectionOrder::RotatingRoundRobin => {
                 if self.live_cursor_count == 0 {

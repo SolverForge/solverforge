@@ -92,6 +92,48 @@ fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
 }
 
 #[test]
+fn cancelled_index_open_charges_only_visited_rows_and_rebuilds() {
+    let (binding, mut plan) = fixture("index");
+    let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;
+    plan.values = vec![Some(0); 4 * chunk + 1];
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    let family = AssignmentMoveFamily::ValueWindowSwap;
+    let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        options,
+        family,
+        family,
+        false,
+        ScalarAssignmentState::new(&binding, &plan),
+    );
+    let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    let mut polls = 0;
+    assert!(cursor
+        .open_family_cursor(
+            &binding,
+            &plan,
+            family,
+            options,
+            &mut || {
+                polls += 1;
+                polls == 2
+            },
+            &mut work
+        )
+        .is_none());
+    assert!(cursor.index_cache.is_none());
+    assert_eq!(work.meter.index_rows, chunk as u128);
+    assert!(cursor
+        .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut work)
+        .is_some());
+    assert_eq!(
+        cursor.index_cache.as_ref().unwrap().sequence_keys.len(),
+        plan.values.len()
+    );
+    assert_eq!(work.meter.index_rows, (chunk + plan.values.len()) as u128);
+}
+
+#[test]
 fn sparse_value_scans_observe_cancellation_before_exhaustion() {
     use AssignmentMoveFamily::*;
     let (binding, mut plan) = fixture("sparse");
@@ -114,6 +156,7 @@ fn sparse_value_scans_observe_cancellation_before_exhaustion() {
             ScalarAssignmentState::new(&binding, &plan),
         );
         let before = cursor.state.index_snapshot();
+        cursor.value_index(&mut || false, &mut ()).unwrap();
         let mut control = StopAfter(6);
         assert!(cursor
             .pull_family(&binding, &plan, &mut || false, &mut control)
@@ -159,6 +202,7 @@ fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
         assert!(!cursor.family_slots[0].exhausted);
     }
     let mut cursor = open();
+    cursor.value_index(&mut || false, &mut ()).unwrap();
     let before = cursor.state.index_snapshot();
     let mut control = StopAfter(16);
     assert!(cursor

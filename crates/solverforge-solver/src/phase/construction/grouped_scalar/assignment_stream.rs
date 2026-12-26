@@ -8,7 +8,7 @@ use super::assignment_entity::{CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
 use super::assignment_pair::PairWindowCursor;
 use super::assignment_state::ScalarAssignmentState;
-use super::assignment_value_index::{assigned_value_sequence_index, AssignedValueSequenceIndex};
+use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::phase::construction::ConstructionSlotId;
@@ -359,13 +359,16 @@ where
     /// are pure reads of the committed solution/state (every candidate
     /// build rolls back), so the content is identical across opens within
     /// a step.
-    fn build_index_if_needed(&mut self, work: &mut impl crate::stats::choice::Observe) {
+    fn value_index(
+        &mut self,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<&AssignedValueSequenceIndex> {
         if self.index_cache.is_none() {
-            if let Some(w) = work.ledger() {
-                w.meter.index_rows += self.state.sequence_entries().len() as u128;
-            }
-            self.index_cache = Some(assigned_value_sequence_index(&self.state, self.options));
+            self.index_cache =
+                AssignedValueSequenceIndex::build(&self.state, self.options, should_stop, work);
         }
+        self.index_cache.as_ref()
     }
 
     fn open_family_cursor<ShouldStop>(
@@ -413,57 +416,41 @@ where
             AssignmentMoveFamily::PairedReassignment => AssignmentFamilyCursor::PairWindow(
                 PairWindowCursor::paired(group, solution, &self.state, options),
             ),
-            AssignmentMoveFamily::ValueWindowSwap => {
-                self.build_index_if_needed(work);
-                AssignmentFamilyCursor::ValueWindow(
-                    super::assignment_block::ValueWindowCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueLongWindowSwap => {
-                self.build_index_if_needed(work);
-                AssignmentFamilyCursor::ValueLongWindow(
-                    super::assignment_block::ValueLongWindowCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueRunGapSwap => {
-                self.build_index_if_needed(work);
-                AssignmentFamilyCursor::ValueRunGapSwap(
-                    super::assignment_value_run::ValueRunGapSwapCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueRunRelease => {
-                self.build_index_if_needed(work);
-                AssignmentFamilyCursor::ValueRunRelease(
-                    super::assignment_value_release::ValueRunReleaseCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueWindowCycle => {
-                self.build_index_if_needed(work);
-                AssignmentFamilyCursor::ValueWindowCycle(
-                    super::assignment_value_cycle::ValueWindowCycleCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
+            AssignmentMoveFamily::ValueWindowSwap => AssignmentFamilyCursor::ValueWindow(
+                super::assignment_block::ValueWindowCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueLongWindowSwap => AssignmentFamilyCursor::ValueLongWindow(
+                super::assignment_block::ValueLongWindowCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueRunGapSwap => AssignmentFamilyCursor::ValueRunGapSwap(
+                super::assignment_value_run::ValueRunGapSwapCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueRunRelease => AssignmentFamilyCursor::ValueRunRelease(
+                super::assignment_value_release::ValueRunReleaseCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueWindowCycle => AssignmentFamilyCursor::ValueWindowCycle(
+                super::assignment_value_cycle::ValueWindowCycleCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
             AssignmentMoveFamily::ValueBlockReassignment => {
-                self.build_index_if_needed(work);
                 AssignmentFamilyCursor::ValueBlockReassignment(
                     super::assignment_block::ValueBlockReassignmentCursor::new(
                         options,
-                        self.index_cache.as_ref().expect("just built"),
+                        self.value_index(should_stop, work)?,
                     ),
                 )
             }

@@ -28,6 +28,49 @@ impl Clone for Plan {
     }
 }
 
+fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    fixture_with_position(name, None)
+}
+
+fn fixture_with_position(
+    name: &'static str,
+    position: Option<fn(&Plan, usize) -> i64>,
+) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |plan: &Plan| plan.values.len(),
+        "value",
+        |plan, entity, _| plan.values[entity],
+        |plan, entity, _, value| plan.values[entity] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0, 1, 2, 3],
+        },
+        true,
+    );
+    let mut spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
+        .with_sequence_key(|_: &Plan, row, _| Some(row));
+    if let Some(key) = position {
+        spec = spec.with_position_key(key);
+    }
+    let mut group = bind_scalar_groups(vec![spec], &[slot]).remove(0);
+    group
+        .assignment_mut()
+        .expect("assignment binding")
+        .target_mut()
+        .set_construction_binding_index(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!("expected assignment");
+    };
+    let plan = Plan {
+        values: vec![Some(0), Some(0), None, Some(2), Some(3), Some(2)],
+        score: None,
+    };
+
+    (binding, plan)
+}
+
 #[test]
 fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
     let slot = ScalarVariableSlot::new(

@@ -107,20 +107,28 @@ pub(super) fn ordered_entities<S, F>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     mut predicate: F,
-) -> Vec<usize>
+    stop: &mut impl FnMut() -> bool,
+) -> Option<Vec<usize>>
 where
     F: FnMut(usize) -> bool,
 {
-    let mut entities = (0..group.entity_count(solution))
-        .filter(|entity_index| predicate(*entity_index))
-        .collect::<Vec<_>>();
+    let mut entities = Vec::new();
+    for row in 0..group.entity_count(solution) {
+        check_chunk(row, stop)?;
+        if predicate(row) {
+            entities.push(row);
+        }
+    }
+    if stop() {
+        return None;
+    }
     entities.sort_by_key(|entity_index| {
         (
             group.entity_order_key(solution, *entity_index),
             *entity_index,
         )
     });
-    entities
+    Some(entities)
 }
 
 pub(super) fn order_candidates<T>(candidates: &mut [T], options: ScalarAssignmentMoveOptions) {

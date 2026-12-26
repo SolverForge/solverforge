@@ -39,24 +39,29 @@ impl AssignmentFamilyCursor {
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         mut is_completed: IsCompleted,
-    ) -> Self
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self>
     where
         IsCompleted: FnMut(usize) -> bool,
     {
-        let mut entities =
-            super::assignment_candidate::ordered_entities(group, solution, |entity| {
+        let mut entities = super::assignment_candidate::ordered_entities(
+            group,
+            solution,
+            |entity| {
                 !state.is_required(entity)
                     && state.current_value(entity).is_none()
                     && !is_completed(entity)
-            });
+            },
+            stop,
+        )?;
         order_candidates(&mut entities, options);
-        Self::entity_values(
+        Some(Self::entity_values(
             entities,
             options,
             AssignmentMoveKind::Optional,
             FastMap::default(),
             None,
-        )
+        ))
     }
 
     pub(super) fn required_entity_values<S, ShouldStop>(
@@ -81,9 +86,14 @@ impl AssignmentFamilyCursor {
                 should_stop,
             )?
         } else {
-            super::assignment_candidate::ordered_entities(group, solution, |entity_index| {
-                state.is_required(entity_index) && state.current_value(entity_index).is_none()
-            })
+            super::assignment_candidate::ordered_entities(
+                group,
+                solution,
+                |entity_index| {
+                    state.is_required(entity_index) && state.current_value(entity_index).is_none()
+                },
+                should_stop,
+            )?
         };
         if should_stop() {
             return None;

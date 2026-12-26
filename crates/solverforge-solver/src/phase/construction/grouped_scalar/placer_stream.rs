@@ -298,11 +298,19 @@ where
             *retained = generator.cursor.take_required_rows();
             return None;
         };
-        generator.cursor.exclude_completed_optional_entities(
-            &generator.assignment,
-            solution,
-            &completed_slots,
-        );
+        if generator
+            .cursor
+            .exclude_completed_optional_entities(
+                &generator.assignment,
+                solution,
+                &completed_slots,
+                &mut should_stop,
+            )
+            .is_none()
+        {
+            *retained = generator.cursor.take_required_rows();
+            return None;
+        }
         let Some((entity_index, mov, target)) =
             next_assignment_candidate(&mut generator, solution, &completed_slots, &mut should_stop)
         else {

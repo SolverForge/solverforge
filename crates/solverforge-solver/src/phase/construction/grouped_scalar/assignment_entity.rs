@@ -368,9 +368,14 @@ impl OptionalAdjustmentCursor {
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut targets = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_none()
-        });
+        let mut targets = ordered_entities(
+            group,
+            solution,
+            |entity_index| {
+                !state.is_required(entity_index) && state.current_value(entity_index).is_none()
+            },
+            &mut || stop() || work.stopped(),
+        )?;
         let mut sources = state.assigned_by_pressure(group, solution, true, work, stop)?;
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);

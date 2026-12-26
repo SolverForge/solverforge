@@ -2,54 +2,45 @@ use super::*;
 use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
 use crate::stats::choice::{Ledger, Trial};
 
-fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
-    fixture_with_position(name, None)
-}
-
-fn fixture_with_position(
-    name: &'static str,
-    position: Option<fn(&Plan, usize) -> i64>,
-) -> (ScalarAssignmentBinding<Plan>, Plan) {
-    let slot = ScalarVariableSlot::new(
-        0,
-        0,
-        "Row",
-        |plan: &Plan| plan.values.len(),
-        "value",
-        |plan, entity, _| plan.values[entity],
-        |plan, entity, _, value| plan.values[entity] = value,
-        ValueSource::EntitySlice {
-            values_for_entity: |_, _, _| &[0, 1, 2, 3],
-        },
-        true,
-    );
-    let mut spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
-        .with_sequence_key(|_: &Plan, row, _| Some(row));
-    if let Some(key) = position {
-        spec = spec.with_position_key(key);
-    }
-    let mut group = bind_scalar_groups(vec![spec], &[slot]).remove(0);
-    group
-        .assignment_mut()
-        .expect("assignment binding")
-        .target_mut()
-        .set_construction_binding_index(0);
-    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
-        panic!("expected assignment");
-    };
-    let plan = Plan {
-        values: vec![Some(0), Some(0), None, Some(2), Some(3), Some(2)],
-        score: None,
-    };
-
-    (binding, plan)
-}
-
 struct StopAfter(usize);
 impl crate::stats::choice::Observe for StopAfter {
     fn stopped(&mut self) -> bool {
         self.0 = self.0.saturating_sub(1);
         self.0 == 0
+    }
+}
+
+#[test]
+fn ordered_root_collection_honors_stop_before_sorting() {
+    use AssignmentMoveFamily::*;
+    let (binding, mut plan) = fixture("ordered");
+    plan.values = vec![None; 1024];
+    let mut options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    options.required_scarcity_ordering = false;
+    for family in [OptionalAssign, Required] {
+        let state = ScalarAssignmentState::new(&binding, &plan);
+        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options, family, family, false, state,
+        );
+        let mut control = StopAfter(2);
+        assert!(
+            cursor
+                .open_family_cursor(
+                    &binding,
+                    &plan,
+                    family,
+                    options,
+                    &mut || false,
+                    &mut control
+                )
+                .is_none(),
+            "{family:?}"
+        );
+        assert_eq!(control.0, 0);
+        assert!(cursor
+            .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut ())
+            .is_some());
     }
 }
 
@@ -87,7 +78,7 @@ fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
             ScalarAssignmentState::new(&binding, &plan),
         );
         let before = cursor.state.index_snapshot();
-        if family != OptionalTransfer {
+        {
             let mut opening = StopAfter(2);
             assert!(
                 cursor
@@ -128,7 +119,13 @@ fn cancelled_pressure_open_does_not_reuse_partial_run_lengths() {
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
     for family in [Reassignment, OptionalRelease, OptionalTransfer] {
-        for cutoff in [2, 6] {
+        // Transfer scans unassigned targets before pricing sources.
+        let prior = if family == OptionalTransfer {
+            plan.values.len().div_ceil(chunk) + 1
+        } else {
+            0
+        };
+        for cutoff in [prior + 2, prior + 6] {
             let state = ScalarAssignmentState::new(&binding, &plan);
             let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
                 options, family, family, false, state,

@@ -93,11 +93,12 @@ where
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         completed: &FastSet<ConstructionSlotId>,
-    ) {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
         if self.family_slots.len() != 1
             || self.family_slots[0].family != AssignmentMoveFamily::OptionalAssign
         {
-            return;
+            return Some(());
         }
         // Keep occupancy intact: completed rows can still block an assignment.
         // Exclude roots before generation so they cannot consume the move budget.
@@ -108,7 +109,9 @@ where
             &self.state,
             self.options,
             |entity| completed.contains(&ConstructionSlotId::new(binding_index, entity)),
-        );
+            stop,
+        )?;
+        Some(())
     }
     /* `retained` is the required-flag buffer of the construction's previous
     generator; a row that read as required there stays required here. */
@@ -384,7 +387,8 @@ where
                 &self.state,
                 options,
                 |_| false,
-            ),
+                &mut stop_open,
+            )?,
             AssignmentMoveFamily::SequenceWindow => AssignmentFamilyCursor::PairWindow(
                 PairWindowCursor::sequence_window(group, solution, options, &mut stop_open)?,
             ),

@@ -30,11 +30,18 @@ type Meter = DefaultCrossEntityDistanceMeter;
 #[derive(Clone, Debug)]
 struct Routes {
     routes: Vec<Vec<usize>>,
+    pinned: Option<usize>,
+    stops: usize,
     score: Option<SoftScore>,
 }
 
 impl PlanningSolution for Routes {
     type Score = SoftScore;
+    const HAS_PINNED_ENTITIES: bool = true;
+
+    fn is_entity_pinned(&self, _: usize, owner: usize) -> bool {
+        self.pinned == Some(owner)
+    }
 
     fn score(&self) -> Option<Self::Score> {
         self.score
@@ -62,6 +69,8 @@ fn director() -> ScoreDirector<Routes, ()> {
     let plan = Routes {
         routes: vec![vec![0, 1, 2], vec![3, 4], vec![5, 6, 7]],
         score: None,
+        stops: 8,
+        pinned: None,
     };
     ScoreDirector::simple(plan, descriptor(), |plan, _| plan.routes.len())
 }
@@ -71,7 +80,7 @@ fn route_count(plan: &Routes) -> usize {
 }
 
 fn element_count(plan: &Routes) -> usize {
-    plan.routes.iter().map(Vec::len).sum()
+    plan.stops
 }
 
 fn assigned(plan: &Routes) -> Vec<usize> {
@@ -122,8 +131,8 @@ fn key(_: &Routes, element: &usize) -> usize {
     *element
 }
 
-fn context() -> SearchContext<Routes, usize, Meter, Meter> {
-    let slot = ListVariableSlot::new(
+fn route_slot() -> ListVariableSlot<Routes, usize, Meter, Meter> {
+    ListVariableSlot::new(
         "Route",
         element_count,
         assigned,
@@ -153,13 +162,58 @@ fn context() -> SearchContext<Routes, usize, Meter, Meter> {
         None,
         None,
         None,
-    );
+    )
+}
+
+fn context() -> SearchContext<Routes, usize, Meter, Meter> {
+    let slot = route_slot();
     SearchContext::new(
         descriptor(),
         RuntimeModel::new(vec![VariableSlot::List(slot)]),
         Some(7),
     )
     .expect("the test model binds to its descriptor")
+}
+
+#[test]
+fn first_fit_counts_rejected_fixed_owners_against_the_move_limit() {
+    use crate::{Phase, SolverScope};
+    use solverforge_config::{ConstructionHeuristicConfig, ConstructionHeuristicType};
+
+    let config = SolverConfig {
+        random_seed: Some(7),
+        phases: vec![PhaseConfig::ConstructionHeuristic(
+            ConstructionHeuristicConfig {
+                construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+                ..ConstructionHeuristicConfig::default()
+            },
+        )],
+        ..SolverConfig::default()
+    };
+    for limit in 1..=4 {
+        // Only the fourth stop can be inserted: the first three require a pinned route.
+        let slot =
+            route_slot().with_element_owner_fn(Some(|_, stop| Some(usize::from(*stop == 3))));
+        let model = RuntimeModel::new(vec![VariableSlot::List(slot)]);
+        let context = SearchContext::new(descriptor(), model, Some(7)).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
+        let plan = Routes {
+            routes: vec![vec![], vec![]],
+            pinned: Some(0),
+            stops: 4,
+            score: None,
+        };
+        let mut scope = SolverScope::new(ScoreDirector::simple(plan, descriptor(), |p, _| {
+            p.routes.len()
+        }));
+        scope.start_solving();
+        scope.inphase_move_count_limit = Some(limit);
+        runner.solve(&mut scope);
+        assert_eq!(scope.stats().moves_evaluated(), limit);
+        assert_eq!(scope.stats().moves_applied(), u64::from(limit == 4));
+        assert!(scope.working_solution().routes[0].is_empty());
+        assert_eq!(scope.working_solution().routes[1].contains(&3), limit == 4);
+    }
 }
 
 fn list_change_config() -> SolverConfig {

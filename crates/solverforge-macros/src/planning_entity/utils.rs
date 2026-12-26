@@ -26,3 +26,19 @@ pub(super) fn field_option_inner_type(ty: &syn::Type) -> Option<&syn::Type> {
     };
     Some(inner)
 }
+
+/// Generate the typed first-fit limit only for owners that declare one.
+pub(super) fn capacity_method(attr: &syn::Attribute) -> syn::Result<proc_macro2::TokenStream> {
+    let Some(name) = crate::attr_parse::parse_attribute_string(attr, "first_fit_capacity") else {
+        return Ok(proc_macro2::TokenStream::new());
+    };
+    let field = syn::parse_str::<syn::Ident>(&name).map_err(|_| {
+        syn::Error::new_spanned(attr, "first_fit_capacity must name an owner field")
+    })?;
+    Ok(quote::quote! {
+        #[inline]
+        fn first_fit_capacity(&self) -> ::core::option::Option<usize> {
+            Some(usize::try_from(self.#field).expect("first_fit_capacity must fit usize"))
+        }
+    })
+}

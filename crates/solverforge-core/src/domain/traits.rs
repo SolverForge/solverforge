@@ -62,6 +62,12 @@ pub trait PlanningSolution: Clone + Send + Sync + 'static {
         0
     }
 
+    /// Optional per-owner element limit for generated first-fit construction.
+    #[doc(hidden)]
+    fn generated_first_fit_capacity(&self, _descriptor: usize, _owner: usize) -> Option<usize> {
+        None
+    }
+
     /// Borrows a generated planning list by descriptor and owner index.
     #[doc(hidden)]
     fn generated_list(&self, _descriptor: usize, _owner: usize) -> Option<&[usize]> {

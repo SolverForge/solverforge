@@ -138,19 +138,10 @@ fn generate_list_shadow_update(
         .solution
         .collections
         .iter()
-        .find(|collection| collection.field_name == element_collection_name)
-        .ok_or_else(|| {
-            Error::new(
-                proc_macro2::Span::call_site(),
-                format!(
-                    "planning solution with list owner `{list_owner}` requires a collection field named `{element_collection_name}`",
-                ),
-            )
-        })?;
-    let element_accessor =
-        format_ident!("__solverforge_collection_{}", element_collection.field_ident);
-    let element_mut_accessor =
-        format_ident!("__solverforge_collection_{}_mut", element_collection.field_ident);
+        .find(|collection| collection.field_name == element_collection_name);
+    let element_ident = syn::parse_str::<Ident>(element_collection_name)?;
+    let element_accessor = format_ident!("__solverforge_collection_{}", element_ident);
+    let element_mut_accessor = format_ident!("__solverforge_collection_{}_mut", element_ident);
 
     let inverse_update = config.inverse_field.as_ref().map(|field| {
         let field_ident = Ident::new(field, proc_macro2::Span::call_site());
@@ -264,7 +255,18 @@ fn generate_list_shadow_update(
         || config.next_field.is_some()
         || config.cascading_listener.is_some()
         || config.cascading_field.is_some();
-    let element_source = element_collection.descriptor_index.unwrap_or_else(|| {
+    // A `#[planning_list_element_collection]` is not among the collections: its
+    // elements are plain `usize` values without fields to read or write.
+    if element_collection.is_none() && (writes_elements || !config.entity_aggregates.is_empty()) {
+        return Err(Error::new(
+            proc_macro2::Span::call_site(),
+            format!(
+                "#[shadow_variable_updates(list_owner = \"{list_owner}\")] reads or writes element fields, so `{element_collection_name}` must be a #[planning_entity_collection] or #[problem_fact_collection] field",
+            ),
+        ));
+    }
+    let element_descriptor = element_collection.and_then(|collection| collection.descriptor_index);
+    let element_source = element_descriptor.unwrap_or_else(|| {
         model
             .solution
             .collections
@@ -272,7 +274,6 @@ fn generate_list_shadow_update(
             .filter(|collection| collection.descriptor_index.is_some())
             .count()
     });
-    let element_field = &element_collection.field_name;
     let elements = if writes_elements {
         quote! {
             fn list_shadow_elements(
@@ -297,7 +298,7 @@ fn generate_list_shadow_update(
             }
 
             fn list_shadow_source(collection: &str) -> ::core::option::Option<usize> {
-                (collection == #element_field).then_some(#element_source)
+                (collection == #element_collection_name).then_some(#element_source)
             }
         }
     } else {

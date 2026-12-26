@@ -303,6 +303,17 @@ fn generate_list_access(
     };
     let read = arms(false);
     let write = arms(true);
+    let capacities = fields.iter()
+        .filter(|field| has_attribute(&field.attrs, "planning_entity_collection"))
+        .enumerate()
+        .filter_map(|(descriptor, field)| {
+            let name = field.ident.as_ref()?;
+            let element = extract_collection_inner_type(&field.ty)?;
+            Some(quote! {
+                #descriptor => self.#name.get(owner).and_then(
+                    <#element as ::solverforge::__internal::ListVariableEntity<Self>>::first_fit_capacity),
+            })
+        });
     let counts = fields.iter()
         .filter(|field| has_attribute(&field.attrs, "planning_entity_collection"))
         .enumerate()
@@ -314,6 +325,11 @@ fn generate_list_access(
             })
         });
     quote! {
+        #[inline]
+        fn generated_first_fit_capacity(&self, descriptor: usize, owner: usize) -> Option<usize> {
+            match descriptor { #(#capacities)* _ => None }
+        }
+
         #[inline]
         fn generated_list_owner_count(&self, descriptor: usize) -> usize {
             match descriptor { #(#counts)* _ => 0 }

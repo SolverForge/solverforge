@@ -1,0 +1,13 @@
+error: #[shadow_variable_updates(list_owner = "routes")] reads or writes element fields, so `all_visits` must be a #[planning_entity_collection] or #[problem_fact_collection] field
+ --> tests/ui/fail/element_shadows_on_list_element_collection/domain/mod.rs
+  |
+  | / solverforge::planning_model! {
+  | |     root = "crates/solverforge-macros/tests/ui/fail/element_shadows_on_list_element_collection/domain";
+  | |
+  | |     mod route;
+... |
+  | |     pub use plan::Plan;
+  | | }
+  | |_^
+  |
+  = note: this error originates in the macro `solverforge::planning_model` (in Nightly builds, run with -Z macro-backtrace for more info)

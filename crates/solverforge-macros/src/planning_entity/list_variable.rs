@@ -241,6 +241,7 @@ pub(super) fn generate_list_trait_impl(
     let distance_meter = parse_profiled_attribute(attr, "distance_meter", field)?;
     let intra_distance_meter = parse_profiled_attribute(attr, "intra_distance_meter", field)?;
     let solution_trait = parse_profiled_attribute(attr, "solution_trait", field)?;
+    let positional = distance_meter.is_none();
     let cross_dm_ty = parse_type_or_default(
         distance_meter,
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
@@ -255,6 +256,7 @@ pub(super) fn generate_list_trait_impl(
     )?;
     let solution_trait_bound = parse_solution_trait_bound(solution_trait, field)?;
     let has_element_owner = parse_attribute_string(attr, "element_owner_fn").is_some();
+    let capacity = super::utils::capacity_method(attr)?;
     let element_source = parse_attribute_string(attr, "element_collection").ok_or_else(|| {
         Error::new_spanned(
             field,
@@ -278,6 +280,8 @@ pub(super) fn generate_list_trait_impl(
             type CrossDistanceMeter = #cross_dm_ty;
             type IntraDistanceMeter = #intra_dm_ty;
 
+            #capacity
+            const POSITIONAL_NEARBY: bool = #positional;
             const HAS_LIST_VARIABLE: bool = true;
             const LIST_VARIABLE_NAME: &'static str = Self::__SOLVERFORGE_LIST_VARIABLE_NAME;
             const LIST_ELEMENT_SOURCE: ::core::option::Option<&'static str> =
@@ -306,24 +310,17 @@ pub(super) fn generate_list_trait_impl(
 }
 
 fn ensure_vec_usize(ty: &Type, field: &syn::Field) -> Result<(), Error> {
-    let Some(inner) = field_vec_inner_type(ty) else {
-        return Err(Error::new_spanned(
-            field,
-            "#[planning_list_variable] requires a field of type Vec<usize>",
-        ));
-    };
-    let Type::Path(type_path) = inner else {
-        return Err(Error::new_spanned(
-            field,
-            "#[planning_list_variable] requires a field of type Vec<usize>",
-        ));
-    };
-    let Some(segment) = type_path.path.segments.last() else {
-        return Err(Error::new_spanned(
-            field,
-            "#[planning_list_variable] requires a field of type Vec<usize>",
-        ));
-    };
+    let segment = field_vec_inner_type(ty)
+        .and_then(|inner| match inner {
+            Type::Path(path) => path.path.segments.last(),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            Error::new_spanned(
+                field,
+                "#[planning_list_variable] requires a field of type Vec<usize>",
+            )
+        })?;
     if segment.ident != "usize" {
         return Err(Error::new_spanned(
             field,

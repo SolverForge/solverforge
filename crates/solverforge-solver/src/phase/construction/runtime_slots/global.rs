@@ -11,7 +11,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::builder::context::{
-    unassigned_from_current_assignment, RuntimeListElement, RuntimeListSlot, SourceElement,
+    unassigned_from_current_assignment, RuntimeListElement, SourceElement,
 };
 use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::r#move::Move;
@@ -31,6 +31,7 @@ mod cheapest;
 use cheapest::cheapest_iteration;
 
 mod first_fit;
+mod owners;
 use first_fit::first_fit_iteration;
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
@@ -67,6 +68,7 @@ where
     run_construction_phase(solver_scope, 0, "Construction Heuristic", |phase_scope| {
         let previous_best_score = phase_scope.solver_scope().best_score().copied();
         let mut ran_step = false;
+        let mut list_pass = None;
         loop {
             if phase_scope
                 .solver_scope_mut()
@@ -76,6 +78,7 @@ where
             }
             let progress = match config.construction_heuristic_type {
                 ConstructionHeuristicType::FirstFit => first_fit_iteration(
+                    &mut list_pass,
                     &scalar_slots,
                     &list_slots,
                     &slot_order,
@@ -195,36 +198,6 @@ fn candidate_values<S>(
     values
 }
 
-/// The first admissible owner is read directly from the element-owner
-/// restriction; no full owner vector is materialized to take its head.
-fn first_owner<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    element: &RuntimeListElement<V>,
-    solution: &S,
-) -> Option<usize>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
-    DM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-    IDM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-{
-    slot.element_owner(solution, element)
-        .ok()
-        .and_then(|owner| match owner {
-            Some(owner) if owner < slot.entity_count(solution) => Some(owner),
-            Some(_) => None,
-            None => Some(0),
-        })
-}
-
 fn current_list_sources<S, V, DM, IDM>(
     list: &FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>,
     solution: &S,
@@ -264,6 +237,28 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
+    let (trace, started) = begin_candidate(move_, candidate_index, target, phase_scope)?;
+    let score = evaluate_trial_move(phase_scope.score_director_mut(), move_);
+    phase_scope.record_score_calculation();
+    record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
+    if let Some(token) = trace {
+        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
+    }
+    Some((score, trace))
+}
+
+fn begin_candidate<S, D, ProgressCb, M>(
+    move_: &M,
+    candidate_index: usize,
+    target: CandidateTraceConstructionTarget,
+    phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
+) -> Option<(Option<CandidateTracePullToken>, Instant)>
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    ProgressCb: ProgressCallback<S>,
+    M: Move<S>,
+{
     let trace = phase_scope.record_candidate_pull(
         CandidateTraceSource::Construction,
         None,
@@ -284,13 +279,7 @@ where
         record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
         return None;
     }
-    let score = evaluate_trial_move(phase_scope.score_director_mut(), move_);
-    phase_scope.record_score_calculation();
-    record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
-    if let Some(token) = trace {
-        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
-    }
-    Some((score, trace))
+    Some((trace, started))
 }
 
 fn ignore<S, D, ProgressCb>(

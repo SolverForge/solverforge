@@ -37,6 +37,21 @@ impl PlanningSolution for FleetPlan {
     fn set_score(&mut self, score: Option<Self::Score>) {
         self.score = score;
     }
+
+    #[cfg(feature = "candidate")]
+    fn generated_list_owner_count(&self, _: usize) -> usize {
+        self.routes.len()
+    }
+
+    #[cfg(feature = "candidate")]
+    fn generated_list(&self, _: usize, owner: usize) -> Option<&[usize]> {
+        self.routes.get(owner).map(|r| r.visits.as_slice())
+    }
+
+    #[cfg(feature = "candidate")]
+    fn generated_list_mut(&mut self, _: usize, owner: usize) -> Option<&mut Vec<usize>> {
+        self.routes.get_mut(owner).map(|r| &mut r.visits)
+    }
 }
 
 impl CrossEntityDistanceMeter<FleetPlan> for PositionDistanceMeter {

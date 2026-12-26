@@ -197,6 +197,9 @@ where
 {
     cursors: Vec<C>,
     scheduler: UnionScheduler,
+    // Child zero initially emits the global IDs themselves. Only store
+    // mappings from the first divergence onward, even if IDs later realign.
+    identity_prefix: usize,
     discovered: Vec<(usize, CandidateId)>,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }
@@ -215,6 +218,7 @@ where
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),
             cursors,
+            identity_prefix: 0,
             discovered: Vec::new(),
             _phantom: PhantomData,
         }
@@ -228,6 +232,16 @@ where
 {
     pub(crate) fn child_cursors_mut(&mut self) -> &mut [C] {
         &mut self.cursors
+    }
+
+    fn resolve(&self, id: CandidateId) -> Option<(usize, CandidateId)> {
+        if id.index() < self.identity_prefix {
+            Some((0, id))
+        } else {
+            self.discovered
+                .get(id.index() - self.identity_prefix)
+                .copied()
+        }
     }
 
     /// Reuses `pool`'s capacity for the discovered-candidate table.
@@ -275,8 +289,12 @@ where
                     }
                     self.cursors[index].pull_observed(director, resources, work)
                 })?;
-        let global_id = CandidateId::new(self.discovered.len());
-        self.discovered.push((cursor_index, child_index));
+        let global_id = CandidateId::new(self.identity_prefix + self.discovered.len());
+        if cursor_index == 0 && self.discovered.is_empty() && child_index == global_id {
+            self.identity_prefix += 1;
+        } else {
+            self.discovered.push((cursor_index, child_index));
+        }
         self.cursors[cursor_index]
             .candidate(child_index)
             .expect("resource union candidate must remain valid");
@@ -284,12 +302,12 @@ where
     }
 
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let (cursor_index, child_index) = *self.discovered.get(index.index())?;
+        let (cursor_index, child_index) = self.resolve(index)?;
         self.cursors[cursor_index].candidate(child_index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> M {
-        let (cursor_index, child_index) = self.discovered[index.index()];
+        let (cursor_index, child_index) = self.resolve(index).expect("unknown union candidate");
         self.cursors[cursor_index].take_candidate(child_index)
     }
 
@@ -298,21 +316,19 @@ where
         index: CandidateId,
         score_director: &mut D,
     ) {
-        let (cursor_index, child_index) = self.discovered[index.index()];
+        let (cursor_index, child_index) = self.resolve(index).expect("unknown union candidate");
         self.cursors[cursor_index].apply_owned_candidate(child_index, score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        let Some(&(cursor_index, child_index)) = self.discovered.get(index.index()) else {
+        let Some((cursor_index, child_index)) = self.resolve(index) else {
             return false;
         };
         self.cursors[cursor_index].release_candidate(child_index)
     }
 
     fn selector_index(&self, index: CandidateId) -> Option<usize> {
-        self.discovered
-            .get(index.index())
-            .map(|(cursor_index, _)| *cursor_index)
+        self.resolve(index).map(|(cursor_index, _)| cursor_index)
     }
 }
 

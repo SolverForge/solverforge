@@ -279,9 +279,11 @@ where
             }
             let family = self.family_slots[slot_index].family as usize;
             let start = work.ledger().map(|w| w.meter);
-            let Some(candidate) =
-                self.next_slot_move(group, solution, slot_index, should_stop, work)
-            else {
+            let candidate = self.next_slot_move(group, solution, slot_index, should_stop, work);
+            if work.stopped() {
+                return None;
+            }
+            let Some(candidate) = candidate else {
                 if let Some(w) = work.ledger() {
                     w.family(family, false, false, start.unwrap());
                 }
@@ -305,17 +307,14 @@ where
         None
     }
 
-    fn next_slot_move<ShouldStop>(
+    fn next_slot_move(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         slot_index: usize,
-        should_stop: &mut ShouldStop,
+        should_stop: &mut impl FnMut() -> bool,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CompoundScalarMove<S>>
-    where
-        ShouldStop: FnMut() -> bool,
-    {
+    ) -> Option<CompoundScalarMove<S>> {
         if matches!(
             self.family_slots[slot_index].cursor,
             AssignmentFamilyCursor::Empty
@@ -346,10 +345,10 @@ where
                 solution,
                 &mut self.state,
                 &mut self.edit_scratch,
-                should_stop,
+                &mut || should_stop() || work.stopped(),
             )
         };
-        if candidate.is_none() && !should_stop() {
+        if candidate.is_none() && !should_stop() && !work.stopped() {
             self.family_slots[slot_index].exhausted = true;
         }
         candidate
@@ -387,7 +386,7 @@ where
                 solution,
                 &mut self.state,
                 options,
-                should_stop,
+                &mut || should_stop() || work.stopped(),
             );
         }
         let cursor = match family {

@@ -41,6 +41,66 @@ fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
 }
 
 #[test]
+fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
+    struct StopAfter(usize);
+    impl crate::stats::choice::Observe for StopAfter {
+        fn stopped(&mut self) -> bool {
+            self.0 = self.0.saturating_sub(1);
+            self.0 == 0
+        }
+    }
+
+    let (binding, mut plan) = fixture("sparse");
+    plan.values = vec![Some(1); 256];
+    plan.values[254..].fill(Some(0));
+    let mut options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    options.max_depth = 2;
+    let family = AssignmentMoveFamily::ValueBlockReassignment;
+    let open = || {
+        ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options,
+            family,
+            family,
+            false,
+            ScalarAssignmentState::new(&binding, &plan),
+        )
+    };
+    for family in [
+        AssignmentMoveFamily::Required,
+        AssignmentMoveFamily::Reassignment,
+    ] {
+        let mut state = ScalarAssignmentState::new(&binding, &plan);
+        state.guide_penalties = true;
+        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options, family, family, false, state,
+        );
+        let mut control = StopAfter(16);
+        assert!(cursor
+            .pull_family(&binding, &plan, &mut || false, &mut control)
+            .is_none());
+        assert_eq!(control.0, 0);
+        assert!(!cursor.family_slots[0].exhausted);
+    }
+    let mut cursor = open();
+    let before = cursor.state.index_snapshot();
+    let mut control = StopAfter(16);
+    assert!(cursor
+        .pull_family(&binding, &plan, &mut || false, &mut control)
+        .is_none());
+    assert_eq!(control.0, 0);
+    assert!(!cursor.family_slots[0].exhausted);
+    assert_eq!(cursor.yielded, 0);
+    assert_eq!(cursor.state.index_snapshot(), before);
+    let candidate = open()
+        .pull_family(&binding, &plan, &mut || false, &mut ())
+        .expect("a fresh step can still reach the last window");
+    assert_eq!(candidate.edits().len(), 2);
+    assert_eq!(candidate.edits()[0].entity_index, 254);
+    assert_eq!(candidate.edits()[1].entity_index, 255);
+}
+
+#[test]
 fn adaptive_family_order_preserves_unique_finite_edits() {
     let (binding, plan) = fixture("assignment");
     let mut expected = FastSet::default();

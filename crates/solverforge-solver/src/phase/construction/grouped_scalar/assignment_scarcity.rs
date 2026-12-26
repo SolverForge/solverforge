@@ -206,14 +206,14 @@ pub(super) fn available_support<S>(
     let mut support = FastMap::default();
     let mut values = Vec::new();
     for &row in rows {
-        if stop() {
+        if stop() || work.stopped() {
             return None;
         }
         group.candidate_values_into(solution, row, limit, &mut values);
         // Binding orders by (declared priority, value), so duplicates are adjacent.
         values.dedup();
         for (i, &value) in values.iter().enumerate() {
-            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && stop() {
+            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
                 return None;
             }
             if let Some(w) = work.ledger() {

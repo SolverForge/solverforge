@@ -198,7 +198,8 @@ where
                         .filter(|&o| restriction.allows(o));
                     let free = restriction == list_placement::OwnerRestriction::Unrestricted;
                     let baseline = phase_scope.solver_scope().current_score().copied();
-                    let mut rejected: Option<Candidate<S, V, DM, IDM>> = None;
+                    let mut rejected = None;
+                    let mut applied = None;
                     for (index, owner) in std::iter::once(entity_index).chain(alternate).enumerate()
                     {
                         let move_ = RuntimeListInsertionMove::new(
@@ -232,17 +233,17 @@ where
                                 CandidateTraceDisposition::Evaluated,
                             );
                         }
-                        if let Some(original) = rejected.take() {
-                            if hard_score_delta(original.score(), score)
+                        if let Some((original, original_score, original_trace)) = rejected.take() {
+                            if hard_score_delta(original_score, score)
                                 != Some(HardScoreDelta::Improving)
                             {
                                 move_.undo_move(phase_scope.score_director_mut(), undo);
                                 phase_scope.score_director_mut().restore_score_state(state);
                                 ignore(trace, phase_scope);
-                                rejected = Some(original);
+                                rejected = Some((original, original_score, original_trace));
                                 break;
                             }
-                            original.ignore(phase_scope);
+                            ignore(original_trace, phase_scope);
                             let length = phase_scope
                                 .score_director()
                                 .working_solution()
@@ -262,15 +263,11 @@ where
                                     _ => false,
                                 }
                             })
+                            && !phase_scope.solver_scope().work_should_stop()
                         {
                             move_.undo_move(phase_scope.score_director_mut(), undo);
                             phase_scope.score_director_mut().restore_score_state(state);
-                            rejected = Some(Candidate::List {
-                                move_,
-                                score,
-                                trace,
-                                order: [construction_slot_index, source.source_index, owner, 0],
-                            });
+                            rejected = Some((move_, score, trace));
                             if phase_scope
                                 .solver_scope_mut()
                                 .should_terminate_construction()
@@ -279,8 +276,17 @@ where
                             }
                             continue;
                         }
-                        // The winning insertion is already applied and scored. Do not
-                        // retract and replay it merely to cross the step boundary.
+                        applied = Some((owner, score, trace));
+                        break;
+                    }
+                    // A losing alternate leaves the director at the original baseline.
+                    // Replay the first insertion, not its score calculation: the last
+                    // allowed calculation may have been spent on the alternate.
+                    if let Some((original, score, trace)) = rejected {
+                        original.do_move(phase_scope.score_director_mut());
+                        applied = Some((entity_index, score, trace));
+                    }
+                    if let Some((owner, score, trace)) = applied {
                         if let Some(o) = owners.as_mut() {
                             o.placed(
                                 phase_scope.score_director().working_solution(),
@@ -308,18 +314,6 @@ where
                         let mut step = StepScope::new(phase_scope);
                         step.set_step_score(score);
                         step.complete();
-                        return Iteration::CompletedOnly;
-                    }
-                    if let Some(original) = rejected {
-                        commit(original, phase_scope);
-                        if let Some(o) = owners.as_mut() {
-                            o.placed(
-                                phase_scope.score_director().working_solution(),
-                                descriptor,
-                                entity_index,
-                                free,
-                            );
-                        }
                         return Iteration::CompletedOnly;
                     }
                     phase_scope

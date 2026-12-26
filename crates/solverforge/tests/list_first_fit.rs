@@ -91,7 +91,14 @@ fn first_fit_places_unavoidable_excess() {
         .expect("solve starts");
     let solution = loop {
         match receiver.blocking_recv().expect("event stream stays open") {
-            SolverEvent::Completed { solution, .. } => break solution,
+            SolverEvent::Completed { solution, metadata } => {
+                // Once both routes are full the alternate ties and we must
+                // replay the first insertion without spending another score.
+                let t = metadata.telemetry;
+                assert!(t.moves_evaluated > t.moves_applied + 1);
+                assert_eq!(t.score_calculations, t.moves_evaluated + 2);
+                break solution;
+            }
             SolverEvent::Failed { error, .. } => panic!("excess failed: {error}"),
             SolverEvent::Cancelled { .. } => panic!("excess was cancelled"),
             _ => {}

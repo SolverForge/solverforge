@@ -9,6 +9,9 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "placement_prefix.rs"]
+mod placement_prefix;
+
 #[derive(Clone)]
 struct Plan {
     values: Vec<Option<usize>>,
@@ -306,29 +309,6 @@ fn rollback_does_not_grow_touch_history() {
     overlay.rollback(root);
     assert_eq!(overlay.touch_count(), 0);
     assert_eq!(overlay.current_value(&state, 0), Some(0));
-}
-#[test]
-fn placement_rekeys_untouched_rows_after_shadow_change() {
-    use super::super::assignment_stream::{ResumeScratch, ScalarAssignmentMoveCursor};
-    static READS: AtomicUsize = AtomicUsize::new(0);
-    let mut plan = Plan {
-        values: vec![Some(0), Some(1), None, None],
-        key_epoch: 0,
-        sequence_reads: &READS,
-        capacity_reads: &READS,
-    };
-    let group = binding();
-    let options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
-    let mut cursor = ScalarAssignmentMoveCursor::required(&group, &plan, options, Vec::new());
-    plan.values[2] = Some(2);
-    plan.key_epoch = 1;
-    VALUE_READS.with(|n| n.set(0));
-    assert!(cursor.resume_after_placement(&group, &plan, &[2], 2, &mut ResumeScratch::default()));
-    assert_eq!(VALUE_READS.with(std::cell::Cell::get), 1);
-    let state = cursor.into_state();
-    let fresh = ScalarAssignmentState::new(&group, &plan);
-    assert_eq!(state.index_snapshot(), fresh.index_snapshot());
-    assert_eq!(state.required, fresh.required);
 }
 #[test]
 fn run_pressure_only_revisits_split_and_joined_runs() {

@@ -56,7 +56,7 @@ impl ScalarAssignmentState {
         // intervals without merging an edit iterator into every row probe.
         let mut start = 0;
         for &(end, value) in changed.iter().chain(&[(self.values.len(), None)]) {
-            for entity in start..end {
+            for entity in start..end.min(self.placement_prefix) {
                 let value = self.values[entity];
                 let was_required = self.required[entity];
                 if value.is_none() && was_required {
@@ -122,6 +122,9 @@ impl ScalarAssignmentState {
             let entity = update.entity;
             self.values[entity] = update.value;
             self.required[entity] = update.required || (keep_required && self.required[entity]);
+            if update.value.is_some() || !self.required[entity] {
+                self.placement_prefix = self.placement_prefix.max(entity + 1);
+            }
             self.capacity_keys[entity] = update.capacity_key;
             self.sequence_keys[entity] = update.sequence_key;
             if let Some(value) = update.value {

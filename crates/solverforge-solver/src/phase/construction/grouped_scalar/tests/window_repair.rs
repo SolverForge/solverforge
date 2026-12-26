@@ -153,3 +153,82 @@ fn rollback_restores_sparse_membership() {
         );
     }
 }
+
+#[test]
+fn repaired_windows_preserve_the_entire_roster_across_sizes() {
+    use crate::builder::{ScalarGroupBindingKind, ScalarVariableSlot, ValueSource};
+    use crate::planning::ScalarGroup;
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "ValueRow",
+        |s: &ValuePlan| s.assignments.len(),
+        "value",
+        |s, e, _| s.assignments[e],
+        |s, e, _, v| s.assignments[e] = v,
+        ValueSource::EntitySlice {
+            values_for_entity: |s: &ValuePlan, e, _| match s.assignments[e] {
+                Some(0) => &[0, 1],
+                Some(1) => &[1, 2],
+                _ => std::slice::from_ref(s.assignments[e].as_ref().unwrap()),
+            },
+        },
+        true,
+    );
+    let declaration =
+        ScalarGroup::assignment("values", ScalarTarget::from_descriptor_index(0, "value"))
+            .with_required_entity(|_: &ValuePlan, _| true)
+            .with_capacity_key(|s: &ValuePlan, e, v| Some(s.sequences[e] * 128 + v))
+            .with_sequence_key(|s: &ValuePlan, e, _| Some(s.sequences[e]));
+    let ScalarGroupBindingKind::Assignment(group) = bind_scalar_groups(vec![declaration], &[slot])
+        .remove(0)
+        .kind
+    else {
+        unreachable!()
+    };
+    let mut opts = options(0);
+    opts.max_depth = 2;
+    opts.max_rematch_size = 4;
+    opts.value_candidate_limit = None;
+    for workers in [5, 12, 21, 30, 40, 50, 60, 80, 100, 120] {
+        for days in [28, 56] {
+            // Worker 2 can cover either displaced shift. All other workers
+            // outside the interacting pair have a single legal assignment.
+            let width = workers - 1;
+            let plan = ValuePlan {
+                assignments: (0..days)
+                    .flat_map(|_| (0..workers).filter(|&v| v != 2).map(Some))
+                    .collect(),
+                sequences: (0..days)
+                    .flat_map(|d| std::iter::repeat_n(d, width))
+                    .collect(),
+                score: None,
+            };
+            let mut state = ScalarAssignmentState::new(&group, &plan);
+            state.guide_penalties = true;
+            let before = state.index_snapshot();
+            let index = assigned_value_sequence_index(&state, opts);
+            let mut cursor = ValueBlockReassignmentCursor::new(opts, &index);
+            for day in 0..days - 1 {
+                let m = cursor
+                    .next(&index, &group, &plan, &mut state, &mut || false)
+                    .unwrap();
+                let mut expected = plan.assignments.clone();
+                for d in [day, day + 1] {
+                    expected[d * width] = Some(1);
+                    expected[d * width + 1] = Some(2);
+                }
+                let mut actual = plan.assignments.clone();
+                assert_eq!(m.edits().len(), 4);
+                for edit in m.edits() {
+                    actual[edit.entity_index] = edit.to_value;
+                }
+                assert_eq!(
+                    actual, expected,
+                    "{workers} workers, {days} days, day {day}"
+                );
+            }
+            assert_eq!(state.index_snapshot(), before);
+        }
+    }
+}

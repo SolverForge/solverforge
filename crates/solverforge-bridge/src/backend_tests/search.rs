@@ -216,6 +216,54 @@ fn automatic_native_and_dynamic_agree() {
     assert_eq!(typed.0, dynamic.0);
 }
 #[test]
+fn explicit_order_wins_inside_an_adaptive_union() {
+    use solverforge_config::SearchPolicy;
+    use solverforge_solver::{
+        CandidateTraceCoordinate::Unsigned, CandidateTraceDisposition::Applied,
+        CandidateTraceIdentity::Operation,
+    };
+
+    let run = |native| {
+        let (trace, values) = run_search(native, true, Some(SearchPolicy::Adaptive));
+        assert!(!trace.truncated);
+        assert_eq!(trace.unencoded_identity_count, 0);
+        assert_eq!(
+            trace
+                .search_choices()
+                .filter(|r| r.final_share.is_some())
+                .count(),
+            2
+        );
+        let mut applied = 0;
+        let mut workers = [0; 2];
+        let mut reached = [false; 2];
+        for pull in &trace.pulls {
+            let Some(Operation(op)) = &pull.identity else {
+                panic!("expected a scalar operation");
+            };
+            assert_eq!(op.operation, "scalar_change");
+            assert_eq!(pull.step_index, applied);
+            let lane = pull.selector_index.unwrap();
+            reached[lane] = true;
+            assert_eq!(op.components, [Unsigned(0), Unsigned(workers[lane])]);
+            workers[lane] += 1;
+            if pull.dispositions.contains(&Applied) {
+                // The first doable change toggles row zero between 0 and 1.
+                assert_eq!(op.components[1], Unsigned(1 - applied % 2));
+                applied += 1;
+                workers = [0; 2];
+            }
+        }
+        assert_eq!(reached, [true; 2]);
+        assert_eq!(applied, 48);
+        // All moves tie, so the published incumbent is the initial plan.
+        assert_eq!(values, vec![Some(0); 8]);
+        (trace.pulls, values)
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
 fn bridge_and_native_expose_the_same_adaptive_choices() {
     let run = |native| {
         let (trace, _) = run_search(

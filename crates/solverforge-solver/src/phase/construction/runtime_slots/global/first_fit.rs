@@ -216,6 +216,15 @@ where
                         let Some((trace, started)) =
                             begin_candidate(&move_, index, target, phase_scope)
                         else {
+                            // A pinned or otherwise rejected move spent an evaluation.
+                            // A rejected alternate still owes the first insertion its commit.
+                            if rejected.is_none()
+                                && phase_scope
+                                    .solver_scope_mut()
+                                    .should_terminate_construction()
+                            {
+                                return Iteration::None;
+                            }
                             continue;
                         };
                         let state = phase_scope.score_director().snapshot_score_state();

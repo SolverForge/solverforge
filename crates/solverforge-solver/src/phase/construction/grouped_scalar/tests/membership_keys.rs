@@ -86,6 +86,7 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
         capacity_reads: &CAPACITY_READS,
     };
     let mut state = ScalarAssignmentState::new(&group, &plan);
+    let mut placed = ScalarAssignmentState::new(&group, &plan);
     let mut seed = 7_u64;
     for step in 0..400 {
         if step % 29 == 0 {
@@ -116,6 +117,28 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
         assert_eq!(state.required, rebuilt.required);
         assert_eq!(state.capacity_keys, rebuilt.capacity_keys);
         assert_eq!(state.sequence_keys, rebuilt.sequence_keys);
+        // Construction sees only genuine edits, even when every key changed.
+        let edits = plan
+            .values
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|&(i, v)| placed.values[i] != v)
+            .collect::<Vec<_>>();
+        let new_obligation = rebuilt
+            .required
+            .iter()
+            .enumerate()
+            .any(|(i, &required)| required && !placed.required[i] && plan.values[i].is_none());
+        let expected =
+            ScalarAssignmentState::retaining_required(&group, &plan, placed.required.clone());
+        assert_eq!(
+            placed.refresh_placement(&group, &plan, &edits),
+            new_obligation
+        );
+        assert_eq!(placed.required, expected.required);
+        assert_eq!(placed.index_snapshot(), expected.index_snapshot());
+        assert_eq!(placed.values, expected.values);
         // Independent scan: count occupied positions, not rows. Duplicate
         // occupants, holes and batches that split and join runs are intentional.
         let mut expected = (0..plan.values.len())

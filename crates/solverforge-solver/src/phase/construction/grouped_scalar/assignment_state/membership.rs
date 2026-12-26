@@ -52,32 +52,46 @@ impl ScalarAssignmentState {
         changed: &[(usize, Option<usize>)],
     ) -> bool {
         let mut updates = SmallVec::new();
-        let mut changes = changed.iter().copied().peekable();
-        for (entity, &old) in self.values.iter().enumerate() {
-            let value = changes
-                .next_if(|&(i, _)| i == entity)
-                .map_or(old, |(_, v)| v);
-            let required = self.required[entity] || group.is_required(solution, entity);
-            let capacity_key = value.and_then(|v| group.capacity_key(solution, entity, v));
-            let sequence_key = value.and_then(|v| group.sequence_key(solution, entity, v));
-            if old != value
-                || required != self.required[entity]
-                || capacity_key != self.capacity_keys[entity]
-                || sequence_key != self.sequence_keys[entity]
-            {
-                updates.push(MembershipUpdate {
-                    entity,
-                    value,
-                    required,
-                    capacity_key,
-                    sequence_key,
-                });
+        // A placement supplies sorted, distinct edits. Scan the untouched
+        // intervals without merging an edit iterator into every row probe.
+        let mut start = 0;
+        for &(end, value) in changed.iter().chain(&[(self.values.len(), None)]) {
+            for entity in start..end {
+                let value = self.values[entity];
+                let was_required = self.required[entity];
+                if value.is_none() && was_required {
+                    // Sticky obligations have no keys until placed.
+                    continue;
+                }
+                let required = was_required || group.is_required(solution, entity);
+                let capacity_key = value.and_then(|v| group.capacity_key(solution, entity, v));
+                let sequence_key = value.and_then(|v| group.sequence_key(solution, entity, v));
+                if required != was_required
+                    || capacity_key != self.capacity_keys[entity]
+                    || sequence_key != self.sequence_keys[entity]
+                {
+                    updates.push(MembershipUpdate {
+                        entity,
+                        value,
+                        required,
+                        capacity_key,
+                        sequence_key,
+                    });
+                }
             }
+            if end == self.values.len() {
+                break;
+            }
+            debug_assert!(start <= end && self.values[end] != value);
+            updates.push(MembershipUpdate {
+                entity: end,
+                value,
+                required: self.required[end] || group.is_required(solution, end),
+                capacity_key: value.and_then(|v| group.capacity_key(solution, end, v)),
+                sequence_key: value.and_then(|v| group.sequence_key(solution, end, v)),
+            });
+            start = end + 1;
         }
-        debug_assert!(
-            changes.next().is_none(),
-            "placement rows must be sorted and unique"
-        );
         self.apply_updates(updates, true)
     }
 

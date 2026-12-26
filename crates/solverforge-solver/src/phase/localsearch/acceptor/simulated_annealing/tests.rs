@@ -288,3 +288,39 @@ fn seeded_auto_calibration_starts_with_same_temperatures() {
         second.current_temperature_for_level(1)
     );
 }
+
+#[test]
+fn calibration_uses_the_full_worsening_distance() {
+    let mut acceptor = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        DEFAULT_HILL_CLIMBING_TEMPERATURE,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 1,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 1.0,
+        },
+        42,
+    );
+    let last = SoftScore::of(i64::MAX);
+    Acceptor::<SimpleSol>::phase_started(&mut acceptor, &last);
+    let _ =
+        Acceptor::<SimpleSol>::is_accepted(&mut acceptor, &last, &SoftScore::of(i64::MIN), None);
+
+    let expected = u64::MAX as f64 / 0.5_f64.ln().abs();
+    assert!((acceptor.current_temperature_for_level(0) / expected - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn full_range_drop_uses_the_configured_temperature() {
+    let last = SoftScore::of(i64::MAX);
+    let next = SoftScore::of(i64::MIN);
+    for (temperature, expected) in [(1.0, false), (f64::MAX, true)] {
+        let mut acceptor = single_level(temperature, 1.0);
+        Acceptor::<SimpleSol>::phase_started(&mut acceptor, &last);
+        assert_eq!(
+            Acceptor::<SimpleSol>::is_accepted(&mut acceptor, &last, &next, None),
+            expected
+        );
+    }
+}

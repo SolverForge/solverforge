@@ -66,6 +66,34 @@ pub(crate) mod productivity;
 mod scheduler;
 pub(crate) use scheduler::UnionScheduler;
 
+#[derive(Default)]
+struct UnionDiscovery {
+    // Child zero initially emits the global IDs themselves. Only store
+    // mappings from the first divergence onward, even if IDs later realign.
+    identity_prefix: usize,
+    suffix: Vec<(usize, CandidateId)>,
+}
+
+impl UnionDiscovery {
+    fn push(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
+        let global_id = CandidateId::new(self.identity_prefix + self.suffix.len());
+        if cursor_index == 0 && self.suffix.is_empty() && child_index == global_id {
+            self.identity_prefix += 1;
+        } else {
+            self.suffix.push((cursor_index, child_index));
+        }
+        global_id
+    }
+
+    fn resolve(&self, id: CandidateId) -> Option<(usize, CandidateId)> {
+        if id.index() < self.identity_prefix {
+            Some((0, id))
+        } else {
+            self.suffix.get(id.index() - self.identity_prefix).copied()
+        }
+    }
+}
+
 pub(crate) struct VecUnionMoveCursor<S, M, C>
 where
     S: PlanningSolution,
@@ -74,7 +102,7 @@ where
 {
     cursors: Vec<C>,
     scheduler: UnionScheduler,
-    discovered: Vec<(usize, CandidateId)>,
+    discovered: UnionDiscovery,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }
 
@@ -93,7 +121,7 @@ where
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),
             cursors,
-            discovered: Vec::new(),
+            discovered: UnionDiscovery::default(),
             _phantom: PhantomData,
         }
     }
@@ -105,20 +133,19 @@ where
     /// Reuses `pool`'s capacity for the discovered-candidate table.
     pub(crate) fn with_discovered_pool(mut self, mut pool: Vec<(usize, CandidateId)>) -> Self {
         pool.clear();
-        self.discovered = pool;
+        self.discovered.suffix = pool;
         self
     }
 
     /// Hands the discovered-candidate table back, emptied, for the next open.
     pub(crate) fn take_discovered_pool(&mut self) -> Vec<(usize, CandidateId)> {
-        let mut pool = std::mem::take(&mut self.discovered);
+        let mut pool = std::mem::take(&mut self.discovered.suffix);
         pool.clear();
         pool
     }
 
     fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
-        let global_id = CandidateId::new(self.discovered.len());
-        self.discovered.push((cursor_index, child_index));
+        let global_id = self.discovered.push(cursor_index, child_index);
         self.cursors[cursor_index]
             .candidate(child_index)
             .expect("vec union candidate must remain valid");
@@ -152,12 +179,15 @@ where
     }
 
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let (cursor_index, child_index) = *self.discovered.get(index.index())?;
+        let (cursor_index, child_index) = self.discovered.resolve(index)?;
         self.cursors[cursor_index].candidate(child_index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> M {
-        let (cursor_index, child_index) = self.discovered[index.index()];
+        let (cursor_index, child_index) = self
+            .discovered
+            .resolve(index)
+            .expect("unknown union candidate");
         self.cursors[cursor_index].take_candidate(child_index)
     }
 
@@ -166,12 +196,15 @@ where
         index: CandidateId,
         score_director: &mut D,
     ) {
-        let (cursor_index, child_index) = self.discovered[index.index()];
+        let (cursor_index, child_index) = self
+            .discovered
+            .resolve(index)
+            .expect("unknown union candidate");
         self.cursors[cursor_index].apply_owned_candidate(child_index, score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        let Some(&(cursor_index, child_index)) = self.discovered.get(index.index()) else {
+        let Some((cursor_index, child_index)) = self.discovered.resolve(index) else {
             return false;
         };
         self.cursors[cursor_index].release_candidate(child_index)
@@ -179,8 +212,8 @@ where
 
     fn selector_index(&self, index: CandidateId) -> Option<usize> {
         self.discovered
-            .get(index.index())
-            .map(|(cursor_index, _)| *cursor_index)
+            .resolve(index)
+            .map(|(cursor_index, _)| cursor_index)
     }
 }
 
@@ -197,10 +230,7 @@ where
 {
     cursors: Vec<C>,
     scheduler: UnionScheduler,
-    // Child zero initially emits the global IDs themselves. Only store
-    // mappings from the first divergence onward, even if IDs later realign.
-    identity_prefix: usize,
-    discovered: Vec<(usize, CandidateId)>,
+    discovered: UnionDiscovery,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }
 
@@ -218,8 +248,7 @@ where
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),
             cursors,
-            identity_prefix: 0,
-            discovered: Vec::new(),
+            discovered: UnionDiscovery::default(),
             _phantom: PhantomData,
         }
     }
@@ -234,26 +263,16 @@ where
         &mut self.cursors
     }
 
-    fn resolve(&self, id: CandidateId) -> Option<(usize, CandidateId)> {
-        if id.index() < self.identity_prefix {
-            Some((0, id))
-        } else {
-            self.discovered
-                .get(id.index() - self.identity_prefix)
-                .copied()
-        }
-    }
-
     /// Reuses `pool`'s capacity for the discovered-candidate table.
     pub(crate) fn with_discovered_pool(mut self, mut pool: Vec<(usize, CandidateId)>) -> Self {
         pool.clear();
-        self.discovered = pool;
+        self.discovered.suffix = pool;
         self
     }
 
     /// Hands the discovered-candidate table back, emptied, for the next open.
     pub(crate) fn take_discovered_pool(&mut self) -> Vec<(usize, CandidateId)> {
-        let mut pool = std::mem::take(&mut self.discovered);
+        let mut pool = std::mem::take(&mut self.discovered.suffix);
         pool.clear();
         pool
     }
@@ -289,12 +308,7 @@ where
                     }
                     self.cursors[index].pull_observed(director, resources, work)
                 })?;
-        let global_id = CandidateId::new(self.identity_prefix + self.discovered.len());
-        if cursor_index == 0 && self.discovered.is_empty() && child_index == global_id {
-            self.identity_prefix += 1;
-        } else {
-            self.discovered.push((cursor_index, child_index));
-        }
+        let global_id = self.discovered.push(cursor_index, child_index);
         self.cursors[cursor_index]
             .candidate(child_index)
             .expect("resource union candidate must remain valid");
@@ -302,12 +316,15 @@ where
     }
 
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let (cursor_index, child_index) = self.resolve(index)?;
+        let (cursor_index, child_index) = self.discovered.resolve(index)?;
         self.cursors[cursor_index].candidate(child_index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> M {
-        let (cursor_index, child_index) = self.resolve(index).expect("unknown union candidate");
+        let (cursor_index, child_index) = self
+            .discovered
+            .resolve(index)
+            .expect("unknown union candidate");
         self.cursors[cursor_index].take_candidate(child_index)
     }
 
@@ -316,19 +333,24 @@ where
         index: CandidateId,
         score_director: &mut D,
     ) {
-        let (cursor_index, child_index) = self.resolve(index).expect("unknown union candidate");
+        let (cursor_index, child_index) = self
+            .discovered
+            .resolve(index)
+            .expect("unknown union candidate");
         self.cursors[cursor_index].apply_owned_candidate(child_index, score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        let Some((cursor_index, child_index)) = self.resolve(index) else {
+        let Some((cursor_index, child_index)) = self.discovered.resolve(index) else {
             return false;
         };
         self.cursors[cursor_index].release_candidate(child_index)
     }
 
     fn selector_index(&self, index: CandidateId) -> Option<usize> {
-        self.resolve(index).map(|(cursor_index, _)| cursor_index)
+        self.discovered
+            .resolve(index)
+            .map(|(cursor_index, _)| cursor_index)
     }
 }
 

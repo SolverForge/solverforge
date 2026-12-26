@@ -56,6 +56,27 @@ fn sparse_child_ids_and_later_children_keep_their_own_ids() {
     assert_eq!(cursor.take_candidate(CandidateId::new(1)), TestMove(12));
     assert_eq!(cursor.take_candidate(first), TestMove(10));
     assert!(cursor.release_candidate(CandidateId::new(2)));
-    assert_eq!(cursor.discovered.len(), 3);
+    assert_eq!(cursor.discovered.suffix.len(), 3);
     assert!(cursor.take_discovered_pool().is_empty());
+}
+
+#[test]
+fn ordinary_union_only_maps_the_suffix_after_switching_children() {
+    let mut cursor = VecUnionMoveCursor::new(
+        vec![TestCursor::new([1, 2]), TestCursor::new([3])],
+        UnionSelectionOrder::Sequential,
+        MoveStreamContext::default(),
+        vec![1, 1],
+    );
+    let solution = TestSolution { score: None };
+    let first = cursor.next_candidate(&solution).unwrap();
+    let second = cursor.next_candidate(&solution).unwrap();
+    assert_eq!(cursor.discovered.suffix.capacity(), 0);
+    let third = cursor.next_candidate(&solution).unwrap();
+    assert_eq!(cursor.discovered.suffix.len(), 1);
+    assert_eq!(cursor.selector_index(third), Some(1));
+    assert_eq!(cursor.selector_index(second), Some(0));
+    assert_eq!(cursor.take_candidate(third), TestMove(3));
+    assert!(cursor.release_candidate(second));
+    assert_eq!(cursor.take_candidate(first), TestMove(1));
 }

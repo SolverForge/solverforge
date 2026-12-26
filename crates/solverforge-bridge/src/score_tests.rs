@@ -217,3 +217,13 @@ fn dynamic_score_division_rounds_half_levels_away_from_zero() {
         DynamicScore::of(-1, 1, 2)
     );
 }
+
+#[test]
+fn dynamic_score_multiplication_preserves_low_bits() {
+    let score = DynamicScore::of(i64::MAX, i64::MIN, 3);
+    assert_eq!(score.multiply(1.0), score);
+    assert_eq!(
+        score.multiply(0.5),
+        DynamicScore::of(1 << 62, -(1 << 62), 2)
+    );
+}

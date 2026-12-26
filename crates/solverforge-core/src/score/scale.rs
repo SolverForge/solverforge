@@ -60,21 +60,54 @@ pub(crate) fn arithmetic_overflow(operation: &'static str) -> ! {
     panic!("score {operation} overflows i64")
 }
 
-/// Rounds `level * factor` to a level for `multiply`, recording
-/// in `overflow` when the rounded result is outside `i64` (an `as` cast would
-/// silently saturate). Every level converts unconditionally and the caller checks
-/// once with `float_overflow`.
+/// Rounds the exact product once, with halves away from zero. The caller
+/// already flags non-finite factors.
 #[inline(always)]
 pub(crate) fn float_level(level: i64, factor: f64, overflow: &mut bool) -> i64 {
-    // 2^63 is exactly representable; every f64 in [-2^63, 2^63) fits i64.
-    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
-    let rounded = (level as f64 * factor).round();
-    // A NaN product (from a non-finite factor) also fails this test.
-    // Non-short-circuit `&` keeps the test a flag instead of a branch.
-    #[allow(clippy::manual_range_contains)]
-    let in_range = (rounded >= -LIMIT) & (rounded < LIMIT);
-    *overflow |= !in_range;
-    rounded as i64
+    if level == 0 {
+        return 0;
+    }
+    // Below 2^52 every half-integer is exactly representable. If the level
+    // converts exactly, rounding the product to f64 can only change which
+    // integer wins when it lands on a half-integer.
+    let product = level as f64 * factor;
+    let twice = product + product;
+    let halves = twice as i64;
+    if level.unsigned_abs() <= 1 << 53
+        && twice.abs() < (1_u64 << 53) as f64
+        && (halves & 1 == 0 || halves as f64 != twice)
+    {
+        return halves / 2 + halves % 2;
+    }
+    exact_product(level, factor, overflow)
+}
+
+#[inline(never)]
+fn exact_product(level: i64, factor: f64, overflow: &mut bool) -> i64 {
+    let bits = factor.abs().to_bits();
+    let exponent = bits >> 52;
+    let rounded = if exponent >= 1023 + 52 {
+        // Such factors are integral. Saturating outside i128 still leaves
+        // the product outside i64 for any nonzero level.
+        i128::from(level).saturating_mul(factor as i128)
+    } else if exponent < 1023 - 64 {
+        return 0;
+    } else {
+        // Count half-levels exactly, then round odd counts away from zero.
+        let significand = (bits & ((1 << 52) - 1)) | (1 << 52);
+        let product = u128::from(level.unsigned_abs()) * u128::from(significand);
+        let halves = product >> (1023 + 51 - exponent);
+        let magnitude = halves.div_ceil(2) as i128;
+        if (level < 0) != factor.is_sign_negative() {
+            -magnitude
+        } else {
+            magnitude
+        }
+    };
+    i64::try_from(rounded).unwrap_or_else(|_| {
+        *overflow = true;
+        0
+    })
 }
 
 /// Divides `level` by `divisor` and rounds to the nearest level, with exact

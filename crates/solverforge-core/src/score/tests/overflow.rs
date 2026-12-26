@@ -217,3 +217,45 @@ fn division_by_one_keeps_every_level() {
 fn division_overflow_panics() {
     let _ = SoftScore::of(i64::MIN).divide(-1.0);
 }
+
+#[test]
+fn multiplication_by_one_preserves_extreme_levels() {
+    let score = HardSoftScore::of(i64::MIN + 1, i64::MAX);
+    assert_eq!(score.overflowing_multiply(1.0), (score, false));
+    assert_eq!(score.multiply(1.0), score);
+    assert_eq!(score.multiply(-1.0), -score);
+}
+
+#[test]
+fn multiplication_rounds_the_exact_product_once() {
+    let level = (1_i64 << 53) + 1;
+    let half = (level + 1) / 2;
+    assert_eq!(
+        BendableScore::of([level], [-level]).multiply(-0.5),
+        BendableScore::of([-half], [half])
+    );
+    // The binary value of 0.3 is just below 3/10.
+    assert_eq!(
+        HardSoftScore::of(5, -5).multiply(0.3),
+        HardSoftScore::of(1, -1)
+    );
+}
+
+#[test]
+fn multiplication_handles_extreme_exponents() {
+    let tiny = 2.0_f64.powi(-64);
+    assert_eq!(
+        HardSoftScore::of(i64::MIN, i64::MAX).multiply(tiny),
+        HardSoftScore::of(-1, 0)
+    );
+    assert_eq!(
+        SoftScore::of(i64::MIN).multiply(f64::from_bits(1)),
+        SoftScore::zero()
+    );
+    assert_eq!(
+        SoftScore::of(-1).multiply(2.0_f64.powi(63)),
+        SoftScore::of(i64::MIN)
+    );
+    assert!(SoftScore::of(i64::MIN).overflowing_multiply(-1.0).1);
+    assert!(SoftScore::of(1).overflowing_multiply(f64::MAX).1);
+}

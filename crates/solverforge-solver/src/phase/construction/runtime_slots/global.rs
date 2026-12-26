@@ -31,7 +31,8 @@ mod cheapest;
 use cheapest::cheapest_iteration;
 
 mod first_fit;
-use first_fit::{first_fit_iteration, OwnerCursor};
+mod owners;
+use first_fit::first_fit_iteration;
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
     config: ConstructionHeuristicConfig,
@@ -67,9 +68,7 @@ where
     run_construction_phase(solver_scope, 0, "Construction Heuristic", |phase_scope| {
         let previous_best_score = phase_scope.solver_scope().best_score().copied();
         let mut ran_step = false;
-        let mut owner_cursors: Vec<OwnerCursor> = (0..list_slots.len())
-            .map(|_| OwnerCursor { next: 0 })
-            .collect();
+        let mut list_pass = None;
         loop {
             if phase_scope
                 .solver_scope_mut()
@@ -79,10 +78,10 @@ where
             }
             let progress = match config.construction_heuristic_type {
                 ConstructionHeuristicType::FirstFit => first_fit_iteration(
+                    &mut list_pass,
                     &scalar_slots,
                     &list_slots,
                     &slot_order,
-                    &mut owner_cursors,
                     config.value_candidate_limit,
                     config.construction_obligation,
                     phase_scope,
@@ -238,6 +237,28 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
+    let (trace, started) = begin_candidate(move_, candidate_index, target, phase_scope)?;
+    let score = evaluate_trial_move(phase_scope.score_director_mut(), move_);
+    phase_scope.record_score_calculation();
+    record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
+    if let Some(token) = trace {
+        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
+    }
+    Some((score, trace))
+}
+
+fn begin_candidate<S, D, ProgressCb, M>(
+    move_: &M,
+    candidate_index: usize,
+    target: CandidateTraceConstructionTarget,
+    phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
+) -> Option<(Option<CandidateTracePullToken>, Instant)>
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    ProgressCb: ProgressCallback<S>,
+    M: Move<S>,
+{
     let trace = phase_scope.record_candidate_pull(
         CandidateTraceSource::Construction,
         None,
@@ -258,13 +279,7 @@ where
         record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
         return None;
     }
-    let score = evaluate_trial_move(phase_scope.score_director_mut(), move_);
-    phase_scope.record_score_calculation();
-    record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
-    if let Some(token) = trace {
-        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
-    }
-    Some((score, trace))
+    Some((trace, started))
 }
 
 fn ignore<S, D, ProgressCb>(

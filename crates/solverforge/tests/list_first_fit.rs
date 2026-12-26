@@ -1,11 +1,4 @@
-//! `first_fit` on list variables compares allowed owners instead of taking
-//! the first one.
-//!
-//! A route holds at most `capacity` stops; every stop past the limit costs
-//! one hard point, and in [`CapacityPlan`] every unrouted stop costs one
-//! hard point too. The fixtures assert the completed construction score and
-//! the route distribution so an owner choice is visible in both.
-
+//! List construction with score-only limits, declared capacities and fixed owners.
 use solverforge::prelude::*;
 use solverforge::{SolverEvent, SolverManager};
 
@@ -65,9 +58,6 @@ fn first_fit_spreads_stops_across_routes_at_capacity() {
 
 #[test]
 fn first_fit_spreads_stops_even_without_an_unrouted_stop_cost() {
-    // Without the unrouted-stop cost, inserting into a full route makes the
-    // score worse while the empty state looks best, so only a comparison
-    // between owners finds the free capacity.
     let (job_id, mut receiver) = BARE_MANAGER
         .solve(BarePlan::new(500, 50, 12))
         .expect("solve starts");
@@ -93,7 +83,7 @@ fn first_fit_spreads_stops_even_without_an_unrouted_stop_cost() {
 }
 
 #[test]
-fn first_fit_distributes_the_unavoidable_excess_evenly() {
+fn first_fit_places_unavoidable_excess() {
     // 30 stops, two routes of 12: six stops must sit past a limit. The old
     // first-owner choice put all 30 on route 0 and scored -18 hard.
     let (job_id, mut receiver) = MANAGER
@@ -115,8 +105,7 @@ fn first_fit_distributes_the_unavoidable_excess_evenly() {
 
 #[test]
 fn first_fit_without_a_limit_stays_on_the_first_route() {
-    // No capacity cost at all: the first owner ties with every other one,
-    // and the earliest owner wins.
+    // The first owner has room for every stop.
     let (job_id, mut receiver) = MANAGER
         .solve(CapacityPlan::new(100, 10, i64::MAX / 2, false, false))
         .expect("solve starts");
@@ -178,4 +167,52 @@ fn first_fit_keeps_a_full_prefilled_route_at_its_limit() {
     assert_eq!(score, HardSoftScore::ZERO);
     assert_eq!(lengths[0], 12);
     assert_eq!(lengths.iter().sum::<usize>(), 500);
+}
+
+#[test]
+fn first_fit_skips_multiple_full_owners_in_one_trial() {
+    let mut plan = BarePlan::new(25, 4, 12);
+    plan.bare_routes[0].visits = (0..12).collect();
+    plan.bare_routes[1].visits = (12..24).collect();
+    plan.bare_routes[2].capacity = 0;
+    let (id, mut rx) = BARE_MANAGER.solve(plan).unwrap();
+    loop {
+        match rx.blocking_recv().unwrap() {
+            SolverEvent::Completed { metadata, solution } => {
+                assert_eq!(solution.score, Some(HardSoftScore::ZERO));
+                assert_eq!(solution.bare_routes[3].visits, [24]);
+                assert_eq!(metadata.telemetry.moves_evaluated, 1);
+                break;
+            }
+            SolverEvent::Failed { error, .. } => panic!("{error}"),
+            _ => {}
+        }
+    }
+    BARE_MANAGER.delete(id).unwrap();
+}
+
+#[test]
+fn score_only_first_fit_does_not_retry_full_routes_for_each_stop() {
+    for (n, routes, full) in [(25, 3, 2), (500, 49, 41), (1000, 100, 0)] {
+        let mut plan = CapacityPlan::new(n, routes, 12, false, false);
+        for (i, route) in plan.routes.iter_mut().take(full).enumerate() {
+            route.visits = (12 * i..12 * (i + 1)).collect();
+        }
+        let (id, mut rx) = MANAGER.solve(plan).unwrap();
+        loop {
+            match rx.blocking_recv().unwrap() {
+                SolverEvent::Completed { metadata, solution } => {
+                    assert_eq!(solution.score, Some(HardSoftScore::ZERO));
+                    let placements = (n - full * 12) as u64;
+                    assert_eq!(metadata.telemetry.moves_applied, placements);
+                    assert_eq!(metadata.telemetry.moves_evaluated, placements + 1);
+                    assert!(metadata.telemetry.score_calculations <= placements + 3);
+                    break;
+                }
+                SolverEvent::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        MANAGER.delete(id).unwrap();
+    }
 }

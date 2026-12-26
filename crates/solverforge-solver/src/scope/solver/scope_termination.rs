@@ -319,8 +319,12 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     {
         self.current_score = None;
         let output = mutate(&mut self.score_director);
+        self.finish_committed_mutation();
+        output
+    }
+
+    pub(crate) fn finish_committed_mutation(&mut self) {
         self.advance_solution_revision();
         self.working_solution_generation += 1;
-        output
     }
 }

@@ -12,6 +12,6 @@ pub struct SimpleRoute {
     pub capacity: i64,
 
     /// The stops the route covers, in order.
-    #[planning_list_variable(element_collection = "stop_values")]
+    #[planning_list_variable(element_collection = "stop_values", first_fit_capacity = "capacity")]
     pub visits: Vec<usize>,
 }

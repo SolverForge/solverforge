@@ -1,19 +1,16 @@
 use super::*;
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 
-/// Per pass and list slot: the next owner first fit probes. Owners the
-/// cursor leaves behind are full or not doable, and construction only ever
-/// adds elements, so they stay that way for the rest of the pass.
-pub(super) struct OwnerCursor {
-    /// The next owner to probe.
-    pub(super) next: usize,
+pub(super) struct ListPass<V> {
+    owners: owners::Owners,
+    remaining: std::vec::IntoIter<SourceElement<RuntimeListElement<V>>>,
 }
 
 pub(super) fn first_fit_iteration<S, V, DM, IDM, D, ProgressCb>(
+    pass: &mut Option<ListPass<V>>,
     scalar_slots: &[RuntimeScalarSlot<S>],
     list_slots: &[FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
-    owner_cursors: &mut [OwnerCursor],
     value_limit: Option<usize>,
     obligation: ConstructionObligation,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
@@ -36,8 +33,7 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let mut completed = false;
-    let mut progressed = false;
-    for entry in slot_order {
+    for (order_index, entry) in slot_order.iter().enumerate() {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
                 scalar_index,
@@ -119,9 +115,49 @@ where
                 let list = list_slots
                     .get(list_index)
                     .expect("frozen global order must reference a prepared list slot");
-                let sources =
-                    current_list_sources(list, phase_scope.score_director().working_solution());
-                for source in &sources {
+                let solution = phase_scope.score_director().working_solution();
+                let descriptor = list.slot.descriptor_index();
+                let count = list.slot.entity_count(solution);
+                let mut ordinary;
+                let (mut owners, sources) = if matches!(&list.slot, crate::builder::context::RuntimeListSlot::Static {slot,..} if slot.generated.is_some())
+                    && count > 1
+                {
+                    if pass.as_ref().is_some_and(|p| p.owners.slot > order_index) {
+                        continue;
+                    }
+                    if pass.as_ref().is_none_or(|p| p.owners.slot != order_index) {
+                        let keys = (0..count).flat_map(|owner| {
+                            solution
+                                .generated_list(descriptor, owner)
+                                .expect("generated list")
+                                .iter()
+                                .copied()
+                        });
+                        let (sources, scratch) = list
+                            .source_index
+                            .unassigned_from_keys(keys)
+                            .expect("validated generated lists");
+                        if sources.is_empty() {
+                            continue;
+                        }
+                        *pass = Some(ListPass {
+                            owners: owners::Owners::bind(
+                                solution,
+                                order_index,
+                                descriptor,
+                                count,
+                                scratch,
+                            ),
+                            remaining: sources.into_iter(),
+                        });
+                    }
+                    let p = pass.as_mut().expect("bound list pass");
+                    (Some(&mut p.owners), &mut p.remaining)
+                } else {
+                    ordinary = current_list_sources(list, solution).into_iter();
+                    (None, &mut ordinary)
+                };
+                for source in sources {
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
                         construction_slot_index,
                         source.source_index,
@@ -132,35 +168,39 @@ where
                     {
                         continue;
                     }
-                    let restriction = match list.slot.element_owner(
-                        phase_scope.score_director().working_solution(),
-                        &source.element,
-                    ) {
-                        Ok(None) => list_placement::OwnerRestriction::Unrestricted,
-                        Ok(Some(owner))
-                            if owner
-                                < list.slot.entity_count(
-                                    phase_scope.score_director().working_solution(),
-                                ) =>
-                        {
-                            list_placement::OwnerRestriction::Fixed(owner)
-                        }
-                        _ => list_placement::OwnerRestriction::Invalid,
-                    };
-                    let entity_count = list
+                    let restriction = list
                         .slot
-                        .entity_count(phase_scope.score_director().working_solution());
-                    let list_placement::OwnerRestriction::Unrestricted = restriction else {
-                        // An invalid owner is never widened to unrestricted,
-                        // and a fixed owner stays the only candidate, full or
-                        // not, without touching the cursor.
-                        let list_placement::OwnerRestriction::Fixed(owner) = restriction else {
-                            phase_scope
-                                .solver_scope_mut()
-                                .mark_list_element_completed(element_id);
-                            completed = true;
-                            continue;
-                        };
+                        .element_owner(
+                            phase_scope.score_director().working_solution(),
+                            &source.element,
+                        )
+                        .map(|owner| {
+                            list_placement::OwnerRestriction::from_hook_owner(owner, count)
+                        })
+                        .unwrap_or(list_placement::OwnerRestriction::Invalid);
+                    let owner = match restriction {
+                        list_placement::OwnerRestriction::Fixed(owner) => Some(owner),
+                        list_placement::OwnerRestriction::Unrestricted => owners
+                            .as_ref()
+                            .map_or_else(|| (count != 0).then_some(0), |o| o.preferred()),
+                        list_placement::OwnerRestriction::Invalid => None,
+                    };
+                    let Some(entity_index) = owner else {
+                        phase_scope
+                            .solver_scope_mut()
+                            .mark_list_element_completed(element_id);
+                        completed = true;
+                        continue;
+                    };
+                    let alternate = owners
+                        .as_ref()
+                        .and_then(|o| o.alternate(entity_index))
+                        .filter(|&o| restriction.allows(o));
+                    let free = restriction == list_placement::OwnerRestriction::Unrestricted;
+                    let baseline = phase_scope.solver_scope().current_score().copied();
+                    let mut rejected: Option<Candidate<S, V, DM, IDM>> = None;
+                    for (index, owner) in std::iter::once(entity_index).chain(alternate).enumerate()
+                    {
                         let move_ = RuntimeListInsertionMove::new(
                             list.slot.clone(),
                             source.element.clone(),
@@ -168,204 +208,129 @@ where
                             owner,
                             0,
                         );
-                        let Some((score, trace)) = evaluate(
-                            &move_,
-                            owner,
-                            CandidateTraceConstructionTarget {
-                                descriptor_index: move_.descriptor_index(),
-                                entity_index: owner,
-                            },
-                            phase_scope,
-                        ) else {
-                            phase_scope
-                                .solver_scope_mut()
-                                .mark_list_element_completed(element_id);
-                            completed = true;
+                        let target = CandidateTraceConstructionTarget {
+                            descriptor_index: descriptor,
+                            entity_index: owner,
+                        };
+                        let Some((trace, started)) =
+                            begin_candidate(&move_, index, target, phase_scope)
+                        else {
                             continue;
                         };
-                        return Iteration::Candidate(Candidate::List {
-                            move_,
-                            score,
-                            order: [construction_slot_index, source.source_index, owner, 0],
-                            trace,
-                        });
-                    };
-                    // First fit probes the cursor owner, and when that
-                    // insertion does not improve the hard score outright, its
-                    // next owner as well, and places the element at the
-                    // better of the two (earliest on a tie). The unassigned
-                    // baseline is the same for every trial, so the deltas
-                    // compare directly. A probed owner that loses to its
-                    // neighbor is full or not doable, and because
-                    // construction only ever adds elements that never
-                    // changes: the cursor never moves back past a placement,
-                    // an element costs at most two trials, and a placement
-                    // costs one or two.
-                    let baseline = phase_scope.calculate_score();
-                    let cursor = owner_cursors[list_index].next;
-                    if cursor >= entity_count {
-                        // Every owner was given up, so no placement reaches
-                        // the best hard delta any more and first fit falls
-                        // back to its original first owner.
-                        let move_ = RuntimeListInsertionMove::new(
-                            list.slot.clone(),
-                            source.element.clone(),
-                            source.source_index,
-                            0,
-                            0,
-                        );
-                        let Some((score, trace)) = evaluate(
-                            &move_,
-                            0,
-                            CandidateTraceConstructionTarget {
-                                descriptor_index: move_.descriptor_index(),
-                                entity_index: 0,
-                            },
+                        let state = phase_scope.score_director().snapshot_score_state();
+                        let undo = move_.do_move(phase_scope.score_director_mut());
+                        let score = phase_scope.score_director_mut().calculate_score();
+                        phase_scope.record_score_calculation();
+                        record_construction_candidate(
                             phase_scope,
-                        ) else {
-                            phase_scope
-                                .solver_scope_mut()
-                                .mark_list_element_completed(element_id);
-                            completed = true;
-                            continue;
-                        };
-                        return Iteration::Candidate(Candidate::List {
-                            move_,
-                            score,
-                            order: [construction_slot_index, source.source_index, 0, 0],
-                            trace,
-                        });
-                    }
-                    let neighbor = if cursor + 1 < entity_count {
-                        cursor + 1
-                    } else {
-                        0
-                    };
-                    let mut cursor_probe = {
-                        let move_ = RuntimeListInsertionMove::new(
-                            list.slot.clone(),
-                            source.element.clone(),
-                            source.source_index,
-                            cursor,
-                            0,
+                            std::time::Duration::ZERO,
+                            started.elapsed(),
                         );
-                        let candidate_target = CandidateTraceConstructionTarget {
-                            descriptor_index: move_.descriptor_index(),
-                            entity_index: cursor,
-                        };
-                        evaluate(&move_, cursor, candidate_target, phase_scope).map(
-                            |(score, trace)| {
-                                (
-                                    Candidate::List {
-                                        move_,
-                                        score,
-                                        order: [
-                                            construction_slot_index,
-                                            source.source_index,
-                                            cursor,
-                                            0,
-                                        ],
-                                        trace,
-                                    },
-                                    hard_score_delta(baseline, score),
-                                )
-                            },
-                        )
-                    };
-                    if matches!(cursor_probe, Some((_, Some(HardScoreDelta::Improving)))) {
-                        let (candidate, _) = cursor_probe.expect("improving probe was matched");
-                        return Iteration::Candidate(candidate);
-                    }
-                    let neighbor_probe = {
-                        let move_ = RuntimeListInsertionMove::new(
-                            list.slot.clone(),
-                            source.element.clone(),
-                            source.source_index,
-                            neighbor,
-                            0,
-                        );
-                        let candidate_target = CandidateTraceConstructionTarget {
-                            descriptor_index: move_.descriptor_index(),
-                            entity_index: neighbor,
-                        };
-                        evaluate(&move_, neighbor, candidate_target, phase_scope).map(
-                            |(score, trace)| {
-                                (
-                                    Candidate::List {
-                                        move_,
-                                        score,
-                                        order: [
-                                            construction_slot_index,
-                                            source.source_index,
-                                            neighbor,
-                                            0,
-                                        ],
-                                        trace,
-                                    },
-                                    hard_score_delta(baseline, score),
-                                )
-                            },
-                        )
-                    };
-                    match (cursor_probe.take(), neighbor_probe) {
-                        (Some((cursor_candidate, Some(cursor_delta))), neighbor_probe) => {
-                            let cursor_wins = match neighbor_probe {
-                                // The neighbor is full or not doable.
-                                None => true,
-                                Some((_, Some(neighbor_delta))) => cursor_delta >= neighbor_delta,
-                                // Without hard levels the cursor already won
-                                // above.
-                                Some((_, None)) => true,
-                            };
-                            if cursor_wins {
-                                if let Some((neighbor_candidate, _)) = neighbor_probe {
-                                    neighbor_candidate.ignore(phase_scope);
-                                }
-                                return Iteration::Candidate(cursor_candidate);
+                        if let Some(token) = trace {
+                            phase_scope.record_candidate_trace_disposition(
+                                token,
+                                CandidateTraceDisposition::Evaluated,
+                            );
+                        }
+                        if let Some(original) = rejected.take() {
+                            if hard_score_delta(original.score(), score)
+                                != Some(HardScoreDelta::Improving)
+                            {
+                                move_.undo_move(phase_scope.score_director_mut(), undo);
+                                phase_scope.score_director_mut().restore_score_state(state);
+                                ignore(trace, phase_scope);
+                                rejected = Some(original);
+                                break;
                             }
-                            // The neighbor keeps the element: the cursor moves
-                            // to it so the route fills before it is given up.
-                            let (neighbor_candidate, _) =
-                                neighbor_probe.expect("the neighbor won, so its probe must exist");
-                            cursor_candidate.ignore(phase_scope);
-                            owner_cursors[list_index].next = neighbor;
-                            return Iteration::Candidate(neighbor_candidate);
-                        }
-                        (Some((cursor_candidate, None)), _) => {
-                            // Without hard levels the first owner that works
-                            // wins, as first fit always has; this probe was
-                            // already handled above.
-                            return Iteration::Candidate(cursor_candidate);
-                        }
-                        (None, Some((neighbor_candidate, _))) => {
-                            // The cursor is full or not doable; later elements
-                            // must not consider it again this pass.
-                            owner_cursors[list_index].next = if neighbor > cursor {
-                                neighbor
-                            } else {
-                                // The neighbor wrapped to owner 0; the cursor
-                                // gave up every owner, including it.
-                                entity_count
-                            };
-                            return Iteration::Candidate(neighbor_candidate);
-                        }
-                        (None, None) => {
-                            // Neither owner can take the element. Both are
-                            // given up so later elements retry later owners.
-                            owner_cursors[list_index].next = if neighbor > cursor {
-                                neighbor + 1
-                            } else {
-                                entity_count
-                            };
-                            progressed = true;
+                            original.ignore(phase_scope);
+                            let length = phase_scope
+                                .score_director()
+                                .working_solution()
+                                .generated_list(descriptor, entity_index)
+                                .expect("generated owner")
+                                .len();
+                            if length > 0 {
+                                owners.as_mut().expect("alternate owner").limit = Some(length);
+                            }
+                        } else if index == 0
+                            && alternate.is_some()
+                            && baseline.is_some_and(|before| {
+                                match hard_score_delta(before, score) {
+                                    Some(HardScoreDelta::Worse) => true,
+                                    // Removing an unrouted penalty can cancel a new overload.
+                                    Some(HardScoreDelta::Neutral) => !score.is_feasible(),
+                                    _ => false,
+                                }
+                            })
+                        {
+                            move_.undo_move(phase_scope.score_director_mut(), undo);
+                            phase_scope.score_director_mut().restore_score_state(state);
+                            rejected = Some(Candidate::List {
+                                move_,
+                                score,
+                                trace,
+                                order: [construction_slot_index, source.source_index, owner, 0],
+                            });
+                            if phase_scope
+                                .solver_scope_mut()
+                                .should_terminate_construction()
+                            {
+                                break;
+                            }
                             continue;
                         }
+                        // The winning insertion is already applied and scored. Do not
+                        // retract and replay it merely to cross the step boundary.
+                        if let Some(o) = owners.as_mut() {
+                            o.placed(
+                                phase_scope.score_director().working_solution(),
+                                descriptor,
+                                owner,
+                                free,
+                            );
+                        }
+                        phase_scope.solver_scope_mut().finish_committed_mutation();
+                        phase_scope
+                            .solver_scope()
+                            .assert_score_consistent("first fit", score);
+                        if let Some(token) = trace {
+                            phase_scope.record_candidate_trace_disposition(
+                                token,
+                                CandidateTraceDisposition::Selected,
+                            );
+                            phase_scope.record_candidate_trace_disposition(
+                                token,
+                                CandidateTraceDisposition::Applied,
+                            );
+                        }
+                        phase_scope.record_move_accepted();
+                        phase_scope.record_move_applied();
+                        let mut step = StepScope::new(phase_scope);
+                        step.set_step_score(score);
+                        step.complete();
+                        return Iteration::CompletedOnly;
                     }
+                    if let Some(original) = rejected {
+                        commit(original, phase_scope);
+                        if let Some(o) = owners.as_mut() {
+                            o.placed(
+                                phase_scope.score_director().working_solution(),
+                                descriptor,
+                                entity_index,
+                                free,
+                            );
+                        }
+                        return Iteration::CompletedOnly;
+                    }
+                    phase_scope
+                        .solver_scope_mut()
+                        .mark_list_element_completed(element_id);
+                    completed = true;
                 }
             }
         }
     }
-    if completed || progressed {
+    if completed {
         Iteration::CompletedOnly
     } else {
         Iteration::None

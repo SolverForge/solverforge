@@ -43,12 +43,12 @@ fn constraints() -> impl ConstraintSet<BarePlan, HardSoftScore> {
     ConstraintFactory::<BarePlan, HardSoftScore>::new()
         .for_each(BarePlan::bare_routes())
         .penalize(|route: &SimpleRoute| {
-            HardSoftScore::of_hard((route.visits.len() as i64 - route.capacity).max(0))
+            let distance = route.visits.windows(2).map(|p|p[0].abs_diff(p[1]) as i64).sum();
+            HardSoftScore::of((route.visits.len() as i64 - route.capacity).max(0), distance)
         })
-        .named("capacity")
+        .named("capacity and route distance")
 }
 
 fn solver_config(_plan: &BarePlan, _base: SolverConfig) -> SolverConfig {
-    SolverConfig::from_toml_str(super::capacity_plan::FIRST_FIT_TOML)
-        .expect("the construction config parses")
+    SolverConfig::from_toml_str(crate::FIRST_FIT_TOML).expect("the construction config parses")
 }

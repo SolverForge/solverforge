@@ -249,6 +249,7 @@ arguments are compile errors.
 **`#[planning_list_variable]` parameters:**
 - `element_collection = "field"` — solution field with all list elements
 - `domain = "cvrp"` — stock CVRP list-variable profile; supplies the CVRP solution trait, distance meters, strict route hooks with safe unreachable-leg rejection, relaxed Clarke-Wright savings hooks, savings metric class, and savings neighbour hook
+- `first_fit_capacity = "field"` — optional owner field giving a nonnegative element count for list first fit; fixed owners take priority.
 - `distance_meter = "path"` — optional cross-entity distance meter type. Without a domain meter the generated runtime projects the source position onto the destination list, including position zero for empty lists.
 - `intra_distance_meter = "path"` — optional intra-entity distance meter type
 - `route_hooks = "path"` — optional route-local hook module with `get`, `set`, `depot`, `distance`, and `feasible`; k-opt uses these hooks and Clarke-Wright uses only `set` for assignment

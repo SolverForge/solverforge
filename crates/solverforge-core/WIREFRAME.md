@@ -142,6 +142,8 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 
 ### `PlanningSolution`
 
+Generated list models expose owner limits through the hidden `generated_first_fit_capacity` bridge.
+
 **Bounds:** `Clone + Send + Sync + 'static`
 
 | Method | Signature | Note |

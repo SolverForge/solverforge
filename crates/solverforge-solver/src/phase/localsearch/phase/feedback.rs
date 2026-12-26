@@ -252,11 +252,11 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         }
         let progress = self.promoted || self.context == Context::Repair;
         if completed && self.context != Context::Repair {
-            self.drought = if self.promoted {
-                0
-            } else {
-                (self.drought + 1).min(2)
-            };
+            // The winning commit already reset drought. A suspended window
+            // can close after newer dry windows; never clear them twice.
+            if !self.promoted {
+                self.drought = (self.drought + 1).min(2);
+            }
             self.promoted = false;
         }
         completed.then_some(progress)

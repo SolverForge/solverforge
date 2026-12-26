@@ -349,6 +349,19 @@ fn a_plateau_win_does_not_credit_a_dry_progress_window() {
     let mut expected = vec![(Context::Progress, false); 4];
     expected.push((Context::Plateau, true));
     assert_eq!(windows, expected);
+    // The escape window earned its credit before both recent dry windows.
+    // Closing it is not another improvement. Stay in escape until a new win.
+    h.begin_step(score);
+    assert_eq!(h.context, Context::Plateau);
+    assert_eq!(h.bias(), SearchBias::Escape);
+    let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
+    h.ledger.attempt(0, lane, true, false);
+    h.ledger.consume(0, Trial::Retain(80));
+    let best = SoftScore::of(2);
+    h.committed(80, score, score, best, Some(best));
+    h.finish_step();
+    h.begin_step(best);
+    assert_eq!(h.context, Context::Progress);
 }
 
 #[test]

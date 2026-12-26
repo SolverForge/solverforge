@@ -122,6 +122,7 @@ impl ScalarAssignmentState {
             let entity = update.entity;
             self.values[entity] = update.value;
             self.required[entity] = update.required || (keep_required && self.required[entity]);
+            self.only_required &= self.required[entity];
             if update.value.is_some() || !self.required[entity] {
                 self.placement_prefix = self.placement_prefix.max(entity + 1);
             }

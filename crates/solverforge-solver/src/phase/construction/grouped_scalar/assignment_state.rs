@@ -30,6 +30,7 @@ pub(crate) struct ScalarAssignmentState {
     required: Vec<bool>,
     // Rows beyond this bound are unassigned with sticky obligations and no keys.
     placement_prefix: usize,
+    pub(super) only_required: bool,
     occupancy: FastMap<usize, Members>,
     assigned_by_value: FastMap<usize, Members>,
     assigned_by_sequence: FastMap<(usize, usize), Members>,
@@ -128,6 +129,7 @@ impl ScalarAssignmentState {
             sequence_keys: vec![None; entity_count],
             required,
             placement_prefix: 0,
+            only_required: true,
             occupancy: FastMap::default(),
             assigned_by_value: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
@@ -148,6 +150,7 @@ impl ScalarAssignmentState {
             );
             // Optional empty rows may not produce an update on first bind.
             if !state.required[entity] {
+                state.only_required = false;
                 state.placement_prefix = entity + 1;
             }
         }

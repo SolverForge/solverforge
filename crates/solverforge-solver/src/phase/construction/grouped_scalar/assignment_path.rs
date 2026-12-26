@@ -32,9 +32,26 @@ where
     if state.current_value(entity_index) == Some(value) {
         return None;
     }
+    edits.clear();
+    // With no optional blockers and no rematch, only the arrival can change.
+    if assignment.depth == 0 && state.only_required && state.current_value(entity_index).is_none() {
+        if !group.value_is_legal(solution, entity_index, Some(value))
+            || !super::assignment_scarcity::direct_support(
+                group,
+                solution,
+                state,
+                entity_index,
+                value,
+                should_stop,
+            )?
+        {
+            return None;
+        }
+        edits.push(group.edit(entity_index, Some(value)));
+        return move_from_edits(group, solution, edits, intent.reason);
+    }
     let mut overlay = state.take_path_overlay();
     overlay.clear();
-    edits.clear();
     let mut scratch = state.take_path_scratch();
     let search = AugmentingPathSearch::new(group, solution, options, intent);
     let mut work = AssignmentPathWork::new(
@@ -49,7 +66,7 @@ where
     overlay.clear();
     state.restore_path_overlay(overlay);
     feasible
-        .then_some(move_from_edits(group, solution, edits, intent.reason))
+        .then(|| move_from_edits(group, solution, edits, intent.reason))
         .flatten()
 }
 

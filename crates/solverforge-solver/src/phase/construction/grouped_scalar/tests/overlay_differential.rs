@@ -238,7 +238,7 @@ fn required_support_stops_inside_dense_sequence_edges() {
 }
 
 #[test]
-fn required_path_rechecks_edges_only_after_displacement_or_for_final_validation() {
+fn direct_arrival_checks_each_edge_once_and_rematches_validate_final_edits() {
     thread_local! {
         static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
@@ -246,7 +246,7 @@ fn required_path_rechecks_edges_only_after_displacement_or_for_final_validation(
         EDGES.set(EDGES.get() + 1);
         value == 1
     });
-    for value in [0, 1] {
+    for (depth, value, reads) in [(0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 2)] {
         let plan = AssignmentPlan {
             score: None,
             assignments: vec![Some(value), None],
@@ -260,7 +260,7 @@ fn required_path_rechecks_edges_only_after_displacement_or_for_final_validation(
             &binding,
             &plan,
             &mut state,
-            AssignmentRequest::root(1, value, 0),
+            AssignmentRequest::root(1, value, depth),
             ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
             AssignmentMoveIntent::required(),
             &mut Vec::new(),
@@ -268,7 +268,6 @@ fn required_path_rechecks_edges_only_after_displacement_or_for_final_validation(
         );
         assert_eq!(candidate.is_some(), value == 1);
         assert_eq!(state.index_snapshot(), before);
-        // Discovery reads the edge once. Only the legal move reaches final validation.
-        assert_eq!(EDGES.get(), if value == 1 { 2 } else { 1 });
+        assert_eq!(EDGES.get(), reads);
     }
 }

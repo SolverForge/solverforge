@@ -226,8 +226,8 @@ pub(super) fn route_delta_has_cycle_into(
                 let live = successors
                     .get(from)
                     .is_some_and(|nodes| nodes.contains(&to))
-                    && !(removed.contains(&(from, to))
-                        && !fixed_successors
+                    && (!removed.contains(&(from, to))
+                        || fixed_successors
                             .get(from)
                             .is_some_and(|fixed| fixed.contains(&to)));
                 if !live {

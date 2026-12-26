@@ -136,7 +136,7 @@ impl OverlayScratch {
         if let Some(key) = group.capacity_key(solution, entity, value) {
             let count = state.occupancy.get(&key).map_or(0, |members| members.len());
             let delta = self.capacity_deltas.get(&key).copied().unwrap_or(0);
-            if !count.checked_add_signed(delta).is_some_and(|n| n <= 1) {
+            if count.checked_add_signed(delta).is_none_or(|n| n > 1) {
                 return false;
             }
         }

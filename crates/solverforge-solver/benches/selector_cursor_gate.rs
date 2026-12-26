@@ -182,6 +182,7 @@ include!("selector_cursor_gate/route_model.rs");
 include!("selector_cursor_gate/route_cases.rs");
 include!("selector_cursor_gate/fleet_model.rs");
 include!("selector_cursor_gate/fleet_cases.rs");
+include!("selector_cursor_gate/list_first_fit.rs");
 
 include!("selector_cursor_gate/case_dispatch.rs");
 
@@ -231,6 +232,7 @@ fn main() {
     run_case!(case, matched, "group_ruin", group_ruin);
     run_case!(case, matched, "list_recreate", list_recreate);
     run_case!(case, matched, "list_scored", list_scored);
+    run_case!(case, matched, "list_first_fit", list_first_fit);
     run_case!(case, matched, "scoring", scoring);
     run_case!(case, matched, "scoring_joins", scoring_joins);
     run_case!(case, matched, "scoring_weights_one", scoring_weights_one);

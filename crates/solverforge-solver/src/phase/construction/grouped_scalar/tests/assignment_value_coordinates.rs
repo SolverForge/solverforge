@@ -428,7 +428,7 @@ fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
             &mut (),
         );
         let mut released = vec![];
-        while let Some(candidate) = cursor.next(&binding, &plan, &mut state) {
+        while let Some(candidate) = cursor.next(&binding, &plan, &mut state, &mut || false) {
             let edit = &candidate.edits()[0];
             assert_eq!(edit.to_value, None);
             released.push(edit.entity_index);

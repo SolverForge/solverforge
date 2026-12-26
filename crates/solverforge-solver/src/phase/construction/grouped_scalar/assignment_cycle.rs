@@ -68,15 +68,18 @@ impl CycleWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         match self.kind {
             CycleWindowKind::AugmentingRematch => {
-                self.next_augmenting_rematch(group, solution, state)
+                self.next_augmenting_rematch(group, solution, state, stop_scan)
             }
-            CycleWindowKind::EjectionReinsert => self.next_ejection(group, solution, state),
+            CycleWindowKind::EjectionReinsert => {
+                self.next_ejection(group, solution, state, stop_scan)
+            }
         }
     }
 
@@ -85,21 +88,34 @@ impl CycleWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
+        if self.max_len < 3 {
+            return None;
+        }
         while self.start < self.entities.len() {
             while self.len <= self.max_len {
+                if stop_scan() {
+                    return None;
+                }
                 if self.start + self.len > self.entities.len() {
                     break;
                 }
                 while self.variant < 2 {
+                    if stop_scan() {
+                        return None;
+                    }
                     let direction = if self.variant == 0 { 1 } else { self.len - 1 };
                     self.variant += 1;
                     let window = &self.entities[self.start..self.start + self.len];
                     let mut edits = Vec::with_capacity(self.len);
                     for (offset, &entity_index) in window.iter().enumerate() {
+                        if stop_scan() {
+                            return None;
+                        }
                         let source_entity = window[(offset + direction) % self.len];
                         let Some(value) = state.current_value(source_entity) else {
                             edits.clear();
@@ -142,6 +158,7 @@ impl CycleWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -149,6 +166,9 @@ impl CycleWindowCursor {
         let attempt_count = self.options.max_depth.max(1);
         while self.start < self.entities.len() {
             while self.len <= self.max_len {
+                if stop_scan() {
+                    return None;
+                }
                 if self.start + self.len > self.entities.len() {
                     break;
                 }
@@ -162,6 +182,9 @@ impl CycleWindowCursor {
                     continue;
                 }
                 while self.variant < attempt_count {
+                    if stop_scan() {
+                        return None;
+                    }
                     let attempt = self.variant;
                     self.variant += 1;
                     let Some(edits) = ejection_reinsert_edits(
@@ -171,6 +194,7 @@ impl CycleWindowCursor {
                         window,
                         attempt,
                         self.options,
+                        stop_scan,
                     ) else {
                         continue;
                     };
@@ -210,6 +234,7 @@ fn ejection_reinsert_edits<S>(
     window: &[usize],
     attempt: usize,
     options: ScalarAssignmentMoveOptions,
+    stop_scan: &mut impl FnMut() -> bool,
 ) -> Option<Vec<(usize, Option<usize>)>>
 where
     S: PlanningSolution,
@@ -219,11 +244,17 @@ where
         .map(|entity| (*entity, None))
         .collect::<Vec<_>>();
     for offset in 0..window.len() {
+        if stop_scan() {
+            return None;
+        }
         let position = (attempt % window.len() + offset) % window.len();
         let entity = window[position];
         let values = group.candidate_values(solution, entity, options.value_candidate_limit);
         let mut found = false;
         for value_offset in 0..values.len() {
+            if stop_scan() {
+                return None;
+            }
             let value = values[(attempt % values.len() + value_offset) % values.len()];
             edits[position].1 = Some(value);
             if state.reinsert_value_allowed(group, solution, &edits, entity, value) {

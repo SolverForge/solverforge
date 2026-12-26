@@ -49,6 +49,49 @@ impl crate::stats::choice::Observe for StopAfter {
 }
 
 #[test]
+fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
+    use AssignmentMoveFamily::*;
+    let (binding, mut plan) = fixture("rejected");
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), Some(1), usize::MAX, 0);
+    for family in [
+        Swap,
+        Rematch,
+        PairedReassignment,
+        AugmentingRematch,
+        EjectionReinsert,
+        OptionalTransfer,
+    ] {
+        // Identical assignments exclude swaps and rotations; the candidate
+        // limit leaves only the current value for paired edits. Empty targets
+        // with no sources must not bypass cancellation either.
+        plan.values = vec![
+            if family == OptionalTransfer {
+                None
+            } else {
+                Some(0)
+            };
+            2048
+        ];
+        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            options,
+            family,
+            family,
+            false,
+            ScalarAssignmentState::new(&binding, &plan),
+        );
+        let before = cursor.state.index_snapshot();
+        let mut control = StopAfter(6);
+        assert!(cursor
+            .pull_family(&binding, &plan, &mut || false, &mut control)
+            .is_none());
+        assert_eq!(control.0, 0, "{family:?}");
+        assert!(!cursor.family_slots[0].exhausted, "{family:?}");
+        assert_eq!(cursor.state.index_snapshot(), before);
+    }
+}
+
+#[test]
 fn sparse_value_scans_observe_cancellation_before_exhaustion() {
     use AssignmentMoveFamily::*;
     let (binding, mut plan) = fixture("sparse");

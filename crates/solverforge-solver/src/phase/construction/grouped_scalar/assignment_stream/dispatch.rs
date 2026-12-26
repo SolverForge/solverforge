@@ -19,9 +19,12 @@ where
     // Dispatch already polled on entry. Amortize further control reads over
     // rejected coordinates, but keep per-edit checks inside repair searches.
     let mut scanned = 0usize;
+    let mut cancelled = false;
     let mut stop_scan = || {
         scanned = scanned.wrapping_add(1);
-        scanned.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) && should_stop()
+        cancelled |= scanned.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+            && should_stop();
+        cancelled
     };
     let index = || index.expect("value-family open must initialize the index");
     let candidate = match cursor {
@@ -29,9 +32,11 @@ where
             c.next(group, solution, state, edits, should_stop)
         }
         AssignmentFamilyCursor::Capacity(c) => c.next(group, solution, state, edits, should_stop),
-        AssignmentFamilyCursor::OptionalAdjustment(c) => c.next(group, solution, state),
-        AssignmentFamilyCursor::PairWindow(c) => c.next(group, solution, state),
-        AssignmentFamilyCursor::CycleWindow(c) => c.next(group, solution, state),
+        AssignmentFamilyCursor::OptionalAdjustment(c) => {
+            c.next(group, solution, state, &mut stop_scan)
+        }
+        AssignmentFamilyCursor::PairWindow(c) => c.next(group, solution, state, &mut stop_scan),
+        AssignmentFamilyCursor::CycleWindow(c) => c.next(group, solution, state, &mut stop_scan),
         AssignmentFamilyCursor::ValueWindow(c) => {
             c.next(index(), group, solution, state, &mut stop_scan)
         }

@@ -387,13 +387,16 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         match self.kind {
-            OptionalAdjustmentKind::Release => self.next_release(group, solution, state),
-            OptionalAdjustmentKind::Transfer => self.next_transfer(group, solution, state),
+            OptionalAdjustmentKind::Release => self.next_release(group, solution, state, stop_scan),
+            OptionalAdjustmentKind::Transfer => {
+                self.next_transfer(group, solution, state, stop_scan)
+            }
         }
     }
 
@@ -402,11 +405,15 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
+            if stop_scan() {
+                return None;
+            }
             let entity_index = self.targets[self.target_pos];
             self.target_pos += 1;
             let edits = [(entity_index, None)];
@@ -431,13 +438,20 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
+            if stop_scan() {
+                return None;
+            }
             let target = self.targets[self.target_pos];
             while self.source_pos < self.sources.len() {
+                if stop_scan() {
+                    return None;
+                }
                 let source = self.sources[self.source_pos];
                 self.source_pos += 1;
                 let Some(value) = state.current_value(source) else {

@@ -185,15 +185,20 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         match self.kind {
-            PairWindowKind::SequenceWindow => self.next_sequence_window(group, solution, state),
-            PairWindowKind::Swap => self.next_swap(group, solution, state),
-            PairWindowKind::Rematch => self.next_rematch(group, solution, state),
-            PairWindowKind::PairedReassignment => self.next_paired(group, solution, state),
+            PairWindowKind::SequenceWindow => {
+                self.next_sequence_window(group, solution, state, stop_scan)
+            }
+            PairWindowKind::Swap => self.next_swap(group, solution, state, stop_scan),
+            PairWindowKind::Rematch => self.next_rematch(group, solution, state, stop_scan),
+            PairWindowKind::PairedReassignment => {
+                self.next_paired(group, solution, state, stop_scan)
+            }
         }
     }
 
@@ -202,6 +207,7 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -210,6 +216,9 @@ impl PairWindowCursor {
             let right_limit =
                 (self.left_pos + self.options.max_rematch_size).min(self.assigned.len());
             while self.right_pos < right_limit {
+                if stop_scan() {
+                    return None;
+                }
                 let (_, _, left_entity, left_value) = self.assigned[self.left_pos];
                 let (_, _, right_entity, right_value) = self.assigned[self.right_pos];
                 self.right_pos += 1;
@@ -250,12 +259,16 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.left_pos < self.entities.len() {
             while self.right_pos < self.entities.len() {
+                if stop_scan() {
+                    return None;
+                }
                 let left = self.entities[self.left_pos];
                 let right = self.entities[self.right_pos];
                 self.right_pos += 1;
@@ -293,16 +306,23 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.group_pos < self.groups.len() {
+            if stop_scan() {
+                return None;
+            }
             let entities = &self.groups[self.group_pos];
             while self.left_pos < entities.len() {
                 let right_limit =
                     (self.left_pos + self.options.max_rematch_size).min(entities.len());
                 while self.right_pos < right_limit {
+                    if stop_scan() {
+                        return None;
+                    }
                     let left = entities[self.left_pos];
                     let right = entities[self.right_pos];
                     self.right_pos += 1;
@@ -347,6 +367,7 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -361,6 +382,9 @@ impl PairWindowCursor {
                 self.left_value_pos = 0;
             }
             while self.right_pos < right_limit {
+                if stop_scan() {
+                    return None;
+                }
                 if self.right_values.is_empty() {
                     let right = self.entities[self.right_pos];
                     self.right_values =
@@ -378,6 +402,9 @@ impl PairWindowCursor {
                     continue;
                 };
                 while self.left_value_pos < self.left_values.len() {
+                    if stop_scan() {
+                        return None;
+                    }
                     let left_value = self.left_values[self.left_value_pos];
                     if left_value == left_current
                         || !group.value_is_legal(solution, left, Some(left_value))
@@ -387,6 +414,9 @@ impl PairWindowCursor {
                         continue;
                     }
                     while self.right_value_pos < self.right_values.len() {
+                        if stop_scan() {
+                            return None;
+                        }
                         let right_value = self.right_values[self.right_value_pos];
                         self.right_value_pos += 1;
                         if right_value == right_current

@@ -100,7 +100,8 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                 }
                 let mut cursor = CycleWindowCursor::ejection(&binding, &plan, &state, options);
                 let mut actual = Vec::new();
-                while let Some(candidate) = cursor.next(&binding, &plan, &mut state) {
+                while let Some(candidate) = cursor.next(&binding, &plan, &mut state, &mut || false)
+                {
                     actual.push(
                         candidate
                             .edits()

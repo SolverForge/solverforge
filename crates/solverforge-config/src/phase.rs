@@ -122,7 +122,10 @@ pub enum ConstructionObligation {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConstructionHeuristicType {
-    /// First fit heuristic (scalar variables).
+    /// First fit takes the first doable required scalar value. List elements
+    /// go at the front of their fixed owner or the first available owner
+    /// under the declared first-fit capacity. Without a limit, generated
+    /// lists may compare one alternate owner on a hard-score conflict.
     #[default]
     FirstFit,
 

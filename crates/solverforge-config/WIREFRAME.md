@@ -860,7 +860,7 @@ Derives: `Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize`.
 
 | Variant | Note |
 |---------|------|
-| `FirstFit` | **Default.** Generic first-fit construction; scalar-only targets use the compiled graph's descriptor-placement schedule, while mixed or list-bearing targets use its global slot scan |
+| `FirstFit` | **Default.** Generic first-fit construction; scalar-only targets use the compiled graph's descriptor-placement schedule, while mixed or list-bearing targets use its global slot scan. List first fit honors fixed owners and prefers the first unpinned owner below its declared `first_fit_capacity`. Without a limit, generated lists may compare one alternate owner on a hard-score conflict |
 | `FirstFitDecreasing` | Specialized scalar-only first fit by entity difficulty; validates `construction_entity_order_key` |
 | `WeakestFit` | Specialized scalar-only weakest-fit heuristic; validates `construction_value_order_key` |
 | `WeakestFitDecreasing` | Specialized scalar-only weakest-fit-by-difficulty heuristic; validates both scalar order-key hooks |

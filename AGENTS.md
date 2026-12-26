@@ -305,7 +305,9 @@ runs:
   swap and ruin/recreate).
 - The descriptor-placement scalar construction placer
   (`RuntimeScalarConstructionPlacer`) and the compiled runtime phase runner
-  that solves first-fit construction.
+  that solves first-fit construction. The compiled list case (`list_first_fit`)
+  places stops under a scored count limit and checks source order, coverage,
+  and the final score independently of the chosen owners.
 - Grouped-scalar required construction (`assignment_required`): the default
   runtime's required cursor over an assignment group with capacity,
   sequence and rule keys, solved through the compiled runtime runner; and the

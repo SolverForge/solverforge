@@ -191,36 +191,52 @@ pub(crate) fn unassigned_from_current_assignment<S, A>(
 where
     A: AssignedListSourceAccess<S>,
 {
-    let mut assigned = vec![false; source_index.source_count()];
-    let mut first_assigned_occurrence = vec![None; source_index.source_count()];
-    for (assigned_occurrence, value) in access.assigned_elements(solution).into_iter().enumerate() {
-        let key = access.element_source_key(solution, &value);
-        let Some(resolved_source_index) = source_index.source_index_for_key(key) else {
-            return Err(ListConstructionKernelError::AssignedElementNotDeclared {
-                assigned_occurrence,
-            });
-        };
-        if let Some(first_assigned_occurrence) = first_assigned_occurrence[resolved_source_index] {
-            return Err(ListConstructionKernelError::DuplicateAssignedElement {
-                source_index: resolved_source_index,
-                first_assigned_occurrence,
-                duplicate_assigned_occurrence: assigned_occurrence,
-            });
-        }
-        first_assigned_occurrence[resolved_source_index] = Some(assigned_occurrence);
-        assigned[resolved_source_index] = true;
-    }
+    source_index
+        .unassigned_from_keys(
+            access
+                .assigned_elements(solution)
+                .into_iter()
+                .map(|value| access.element_source_key(solution, &value)),
+        )
+        .map(|(sources, _)| sources)
+}
 
-    let mut elements = Vec::with_capacity(source_index.source_count());
-    for (declared_source_index, is_assigned) in assigned.into_iter().enumerate() {
-        if !is_assigned {
-            elements.push(SourceElement {
-                source_index: declared_source_index,
-                element: source_index.element(declared_source_index).clone(),
-            });
+impl<E: Clone> RuntimeListSourceIndex<E> {
+    pub(crate) fn unassigned_from_keys(
+        &self,
+        keys: impl IntoIterator<Item = usize>,
+    ) -> Result<(Vec<SourceElement<E>>, Vec<usize>), ListConstructionKernelError> {
+        let mut first_assigned_occurrence = vec![usize::MAX; self.source_count() + 1];
+        for (assigned_occurrence, key) in keys.into_iter().enumerate() {
+            let Some(resolved_source_index) = self.source_index_for_key(key) else {
+                return Err(ListConstructionKernelError::AssignedElementNotDeclared {
+                    assigned_occurrence,
+                });
+            };
+            if first_assigned_occurrence[resolved_source_index] != usize::MAX {
+                return Err(ListConstructionKernelError::DuplicateAssignedElement {
+                    source_index: resolved_source_index,
+                    first_assigned_occurrence: first_assigned_occurrence[resolved_source_index],
+                    duplicate_assigned_occurrence: assigned_occurrence,
+                });
+            }
+            first_assigned_occurrence[resolved_source_index] = assigned_occurrence;
         }
+
+        let mut elements = Vec::with_capacity(self.source_count());
+        for (declared_source_index, &occurrence) in first_assigned_occurrence[..self.source_count()]
+            .iter()
+            .enumerate()
+        {
+            if occurrence == usize::MAX {
+                elements.push(SourceElement {
+                    source_index: declared_source_index,
+                    element: self.element(declared_source_index).clone(),
+                });
+            }
+        }
+        Ok((elements, first_assigned_occurrence))
     }
-    Ok(elements)
 }
 
 /// Binds declared and assigned source state together before phase execution.

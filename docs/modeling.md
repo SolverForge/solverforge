@@ -177,7 +177,25 @@ The hook has the signature `fn(&Solution, usize) -> Option<usize>`:
 When the model is assembled through `planning_model!`, the hook must be visible
 from the manifest root module. Construction, Clarke-Wright construction,
 ruin/recreate and owner-changing list neighborhoods honor the hook. Moves that
-only reorder within one owner stay available.
+only reorder within one owner stay available. Fixed owners also override
+the capacity preference below.
+
+### First-fit capacity
+
+For a hard limit on the number of items per owner, declare the owner field
+with `#[planning_list_variable(element_collection = "stop_values", first_fit_capacity = "capacity")]`.
+The field must be a nonnegative integer representable as `usize`. Keep the
+capacity constraint in the score: the field guides construction, not local search.
+First fit reads current lengths during assignment refresh, including after a
+problem change. It inserts at the front of the first unpinned owner with room.
+If all are full it uses the first unpinned owner. Fixed ownership takes priority.
+Without a declared limit, generated lists start on the first unpinned owner.
+If a placement worsens the hard score or leaves an infeasible hard score
+unchanged, first fit can compare one other owner from the shortest lists.
+When a shorter list wins, first fit uses the previous length as a hint for
+subsequent placements in this pass. This does not infer a general constraint:
+for weighted loads or owner-specific rules, `list_cheapest_insertion` compares
+all allowed insertions.
 
 ### [Element groups](https://solverforge.org/docs/solverforge/modeling/element-groups/)
 

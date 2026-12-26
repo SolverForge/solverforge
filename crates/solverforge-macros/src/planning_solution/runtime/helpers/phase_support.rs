@@ -86,10 +86,20 @@ pub(super) fn generate_runtime_phase_support(
             .collect();
         let cross_match_arms: Vec<_> = list_owners
             .iter()
-            .map(|(idx, _, _, _)| {
+            .map(|(idx, field, ty, _)| {
                 let variant = format_ident!("Entity{idx}");
+                let list = quote!(<#ty as ::solverforge::__internal::ListVariableEntity<#solution_name>>);
                 quote! {
-                    Self::#variant(meter) => meter.distance(solution, src_entity, src_pos, dst_entity, dst_pos),
+                    Self::#variant(meter) => {
+                        if #list::POSITIONAL_NEARBY && src_entity != dst_entity {
+                            // Project the source rank onto the destination's reference positions.
+                            // Empty lists have one insertion point, referenced by position zero.
+                            let last = #list::list_field(&solution.#field[dst_entity]).len().saturating_sub(1);
+                            src_pos.min(last).abs_diff(dst_pos) as f64
+                        } else {
+                            meter.distance(solution, src_entity, src_pos, dst_entity, dst_pos)
+                        }
+                    },
                 }
             })
             .collect();

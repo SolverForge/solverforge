@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn next_family_move<S, ShouldStop>(
+pub(super) fn next_family_move<const PLACEMENT: bool, S, ShouldStop>(
     cursor: &mut AssignmentFamilyCursor,
     index: Option<&AssignedValueSequenceIndex>,
     group: &ScalarAssignmentBinding<S>,
@@ -31,6 +31,7 @@ where
         AssignmentFamilyCursor::EntityValues(c) => {
             c.next(group, solution, state, edits, should_stop)
         }
+        _ if PLACEMENT => unreachable!("placement opened a non-entity cursor"),
         AssignmentFamilyCursor::Capacity(c) => c.next(group, solution, state, edits, should_stop),
         AssignmentFamilyCursor::OptionalAdjustment(c) => {
             c.next(group, solution, state, &mut stop_scan)
@@ -63,7 +64,7 @@ where
     candidate
 }
 
-impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
+impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
     /// Builds the assigned value/sequence index once per step. Family opens
     /// and pulls borrow it; no family cursor owns a copy any more. Builds
     /// are pure reads of the committed solution/state (every candidate

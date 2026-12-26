@@ -20,7 +20,7 @@ fn ordered_root_collection_honors_stop_before_sorting() {
     options.required_scarcity_ordering = false;
     for family in [OptionalAssign, Required] {
         let state = ScalarAssignmentState::new(&binding, &plan);
-        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options, family, family, false, state,
         );
         let mut control = StopAfter(2);
@@ -71,7 +71,7 @@ fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
             };
             2048
         ];
-        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options,
             family,
             family,
@@ -128,7 +128,7 @@ fn cancelled_pressure_open_does_not_reuse_partial_run_lengths() {
         };
         for cutoff in [prior + 2, prior + 6] {
             let state = ScalarAssignmentState::new(&binding, &plan);
-            let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+            let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
                 options, family, family, false, state,
             );
             let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
@@ -165,7 +165,7 @@ fn cancelled_index_open_charges_only_visited_rows_and_rebuilds() {
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
     let family = AssignmentMoveFamily::ValueWindowSwap;
-    let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+    let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
         options,
         family,
         family,
@@ -214,7 +214,7 @@ fn sparse_value_scans_observe_cancellation_before_exhaustion() {
         ValueRunRelease,
         ValueRunGapSwap,
     ] {
-        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options,
             family,
             family,
@@ -243,7 +243,7 @@ fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
     options.max_depth = 2;
     let family = AssignmentMoveFamily::ValueBlockReassignment;
     let open = || {
-        ScalarAssignmentMoveCursor::from_family_range_with_state(
+        ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options,
             family,
             family,
@@ -257,7 +257,7 @@ fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
     ] {
         let mut state = ScalarAssignmentState::new(&binding, &plan);
         state.guide_penalties = true;
-        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options, family, family, false, state,
         );
         let mut control = StopAfter(16);

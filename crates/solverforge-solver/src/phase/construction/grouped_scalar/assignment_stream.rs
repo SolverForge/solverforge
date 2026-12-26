@@ -23,7 +23,7 @@ pub(super) struct ResumeScratch {
     values: Vec<usize>,
 }
 
-pub(crate) struct ScalarAssignmentMoveCursor<S>
+pub(crate) struct ScalarAssignmentMoveCursor<S, const PLACEMENT: bool = false>
 where
     S: PlanningSolution,
 {
@@ -55,10 +55,7 @@ struct AssignmentFamilySlot {
     exhausted: bool,
 }
 
-impl<S> ScalarAssignmentMoveCursor<S>
-where
-    S: PlanningSolution,
-{
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
     #[cfg(test)]
     pub(crate) fn new(
         group: &ScalarAssignmentBinding<S>,
@@ -81,13 +78,11 @@ where
             state,
         )
     }
+}
 
-    /// Moves the maintained assignment base out of the step cursor so the
-    /// solve-owned slot can retain it for the next step.
-    pub(crate) fn into_state(self) -> ScalarAssignmentState {
-        self.state
-    }
-
+// Construction opens a single entity domain. Keep window and repair-family
+// dispatch out of the generated placement loop for each control callback.
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S, true> {
     pub(super) fn exclude_completed_optional_entities(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -149,6 +144,14 @@ where
     generator when this one is done. */
     pub(super) fn take_required_rows(&mut self) -> Vec<bool> {
         self.state.take_required()
+    }
+}
+
+impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
+    /// Moves the maintained assignment base out of the step cursor so the
+    /// solve-owned slot can retain it for the next step.
+    pub(crate) fn into_state(self) -> ScalarAssignmentState {
+        self.state
     }
 
     fn from_family_range_with_state(
@@ -341,7 +344,7 @@ where
         let candidate = {
             let cursor = &mut self.family_slots[slot_index].cursor;
             let index = self.index_cache.as_ref();
-            next_family_move(
+            next_family_move::<PLACEMENT, _, _>(
                 cursor,
                 index,
                 group,
@@ -389,6 +392,7 @@ where
                 |_| false,
                 &mut stop_open,
             )?,
+            _ if PLACEMENT => unreachable!("placement requires an entity domain"),
             AssignmentMoveFamily::SequenceWindow => AssignmentFamilyCursor::PairWindow(
                 PairWindowCursor::sequence_window(group, solution, options, &mut stop_open)?,
             ),

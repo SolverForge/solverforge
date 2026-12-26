@@ -79,7 +79,7 @@ fn capacity_open_stops_on_many_keys_or_one_crowded_key() {
     for width in [1, 2, 1024] {
         plan.values = (0..1024).map(|i| Some(i / width)).collect();
         let state = ScalarAssignmentState::new(&binding, &plan);
-        let mut cursor = ScalarAssignmentMoveCursor::from_family_range_with_state(
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
             options, family, family, false, state,
         );
         let before = cursor.state.index_snapshot();
@@ -381,7 +381,7 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
             )
             .unwrap();
         let mut edits = Vec::new();
-        while let Some(mov) = next_family_move(
+        while let Some(mov) = next_family_move::<false, _, _>(
             &mut family,
             None,
             &binding,

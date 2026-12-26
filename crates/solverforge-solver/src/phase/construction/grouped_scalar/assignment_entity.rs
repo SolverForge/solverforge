@@ -72,16 +72,11 @@ impl EntityValueCursor {
                     self.options.value_candidate_limit,
                     &mut self.values,
                 );
+                // Both stable rankings preserve the binding's (priority, value) tie order.
                 if self.kind == AssignmentMoveKind::Required
                     && self.options.required_scarcity_ordering
                 {
-                    sort_values_by_required_scarcity(
-                        group,
-                        solution,
-                        entity_index,
-                        &self.value_degrees,
-                        &mut self.values,
-                    );
+                    sort_values_by_required_scarcity(&self.value_degrees, &mut self.values);
                 } else {
                     state.sort_values_by_target_pressure(
                         &self.value_degrees,
@@ -193,7 +188,8 @@ impl EntityValueCursor {
         if !self.augmenting || self.value_degrees.is_empty() {
             return;
         }
-        group.candidate_values_into(
+        values.clear();
+        group.target.extend_candidate_values(
             solution,
             entity_index,
             self.options.value_candidate_limit,

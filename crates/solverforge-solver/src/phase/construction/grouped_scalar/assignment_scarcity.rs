@@ -162,7 +162,13 @@ where
         if should_stop() {
             return None;
         }
-        group.candidate_values_into(solution, *entity_index, value_candidate_limit, &mut values);
+        values.clear();
+        group.target.extend_candidate_values(
+            solution,
+            *entity_index,
+            value_candidate_limit,
+            &mut values,
+        );
         for value in values.iter().copied() {
             *degrees.entry(value).or_insert(0) += 1;
             processed_edges += 1;
@@ -177,20 +183,11 @@ where
     Some(degrees)
 }
 
-pub(super) fn sort_values_by_required_scarcity<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    entity_index: usize,
+pub(super) fn sort_values_by_required_scarcity(
     degrees: &FastMap<usize, usize>,
     values: &mut [usize],
 ) {
-    values.sort_by_key(|value| {
-        (
-            degrees.get(value).copied().unwrap_or(usize::MAX),
-            group.value_order_key(solution, entity_index, *value),
-            *value,
-        )
-    });
+    values.sort_by_key(|value| degrees.get(value).copied().unwrap_or(usize::MAX));
 }
 // Count distinct movable rows with direct domain and capacity support.
 // A zero count is not exclusion: a displacement can still free the value.

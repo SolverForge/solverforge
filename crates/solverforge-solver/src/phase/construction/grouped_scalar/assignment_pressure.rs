@@ -60,8 +60,6 @@ impl ScalarAssignmentState {
                 self.target_sequence_neighbor_count(group, solution, entity_index, *value),
                 support.get(value).copied().unwrap_or(usize::MAX),
                 self.assigned_count(*value),
-                group.value_order_key(solution, entity_index, *value),
-                *value,
             )
         });
     }

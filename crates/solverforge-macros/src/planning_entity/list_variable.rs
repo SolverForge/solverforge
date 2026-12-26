@@ -241,6 +241,7 @@ pub(super) fn generate_list_trait_impl(
     let distance_meter = parse_profiled_attribute(attr, "distance_meter", field)?;
     let intra_distance_meter = parse_profiled_attribute(attr, "intra_distance_meter", field)?;
     let solution_trait = parse_profiled_attribute(attr, "solution_trait", field)?;
+    let positional = distance_meter.is_none();
     let cross_dm_ty = parse_type_or_default(
         distance_meter,
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
@@ -278,6 +279,7 @@ pub(super) fn generate_list_trait_impl(
             type CrossDistanceMeter = #cross_dm_ty;
             type IntraDistanceMeter = #intra_dm_ty;
 
+            const POSITIONAL_NEARBY: bool = #positional;
             const HAS_LIST_VARIABLE: bool = true;
             const LIST_VARIABLE_NAME: &'static str = Self::__SOLVERFORGE_LIST_VARIABLE_NAME;
             const LIST_ELEMENT_SOURCE: ::core::option::Option<&'static str> =

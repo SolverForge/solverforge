@@ -72,6 +72,10 @@ pub trait ListVariableEntity<S> {
     /// Name of the solution collection the list elements index, if declared.
     const LIST_ELEMENT_SOURCE: Option<&'static str>;
 
+    /// Generated lists without a domain meter compare positions across owners.
+    #[doc(hidden)]
+    const POSITIONAL_NEARBY: bool = false;
+
     /// The entity's list of element indexes.
     fn list_field(entity: &Self) -> &[usize];
     /// The entity's list, mutably.

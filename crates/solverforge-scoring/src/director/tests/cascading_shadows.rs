@@ -484,3 +484,5 @@ fn asymmetric_reverse_matches_fresh() {
         assert_eq!(d.calculate_score() == original, !reversed);
     }
 }
+
+mod interleaved;

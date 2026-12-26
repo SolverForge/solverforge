@@ -67,10 +67,10 @@ struct CascadeRows {
     open_changes: usize,
     // The change source of element rows.
     source: usize,
-    // Elements a refreshed owner holds after the move, and the list of them.
+    // Membership is final only after the last notification for each owner.
     held: Vec<bool>,
     overlapping: bool,
-    held_elements: Vec<usize>,
+    refreshed: Vec<(usize, usize)>,
     // Elements the notified owners held before the move.
     recorded: Vec<usize>,
     // The elements propagation starts from, reused across moves.
@@ -196,7 +196,7 @@ impl ListShadowRows {
                 source: 0,
                 held: vec![false; count],
                 overlapping: false,
-                held_elements: Vec::new(),
+                refreshed: Vec::new(),
                 recorded: Vec::new(),
                 seeds: Vec::new(),
             })
@@ -207,6 +207,20 @@ impl ListShadowRows {
             return;
         };
         cascade.source = source;
+        if let Some(i) = cascade
+            .refreshed
+            .iter()
+            .position(|&owner| owner == (owner_descriptor, owner_index))
+        {
+            // A second splice supersedes the first while another owner is open.
+            // Pending rows still need their original retraction, but their order
+            // is no longer the final list order.
+            cascade.refreshed.swap_remove(i);
+            cascade.overlapping = true;
+            for &element in elements {
+                cascade.held[element] = false;
+            }
+        }
         cascade.recorded.extend_from_slice(elements);
     }
 
@@ -236,13 +250,10 @@ impl ListShadowRows {
                 .as_mut()
                 .expect("a cascading change was opened");
             cascade.source = source;
+            cascade.refreshed.push((owner_descriptor, owner_index));
             for (index, &element) in elements.iter().enumerate() {
-                if !cascade.held[element] {
-                    cascade.held[element] = true;
-                    cascade.held_elements.push(element);
-                } else {
-                    cascade.overlapping = true;
-                }
+                cascade.overlapping |= cascade.held[element];
+                cascade.held[element] = true;
                 if self.is_pending.get(element).copied().unwrap_or(false)
                     || solution.list_structure_unchanged(
                         element,
@@ -297,13 +308,24 @@ impl ListShadowRows {
             propagation,
             source,
             held,
-            held_elements,
+            refreshed,
             overlapping,
             recorded,
             seeds,
             ..
         } = &mut **cascade;
         let source = *source;
+        if *overlapping {
+            // A transfer can have appeared in two intermediate lists. Restore
+            // membership of the destination even if the source reopened last.
+            for &(descriptor, owner) in refreshed.iter() {
+                if let Some((_, elements)) = solution.list_shadow_elements(descriptor, owner) {
+                    for &element in elements {
+                        held[element] = true;
+                    }
+                }
+            }
+        }
         // Elements that left their owner and joined no refreshed owner are in
         // no list: their rows still hold their old structure.
         for &element in recorded.iter() {
@@ -357,10 +379,13 @@ impl ListShadowRows {
             delta = delta + constraints.insert_row(solution, entry.element, entry.source);
             self.is_pending[entry.element] = false;
         }
-        for &element in held_elements.iter() {
-            held[element] = false;
+        for (descriptor, owner) in refreshed.drain(..) {
+            if let Some((_, elements)) = solution.list_shadow_elements(descriptor, owner) {
+                for &element in elements {
+                    held[element] = false;
+                }
+            }
         }
-        held_elements.clear();
         delta
     }
 }

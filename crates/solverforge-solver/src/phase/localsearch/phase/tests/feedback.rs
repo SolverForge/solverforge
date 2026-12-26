@@ -325,7 +325,7 @@ fn delayed_credit_is_conserved() {
     assert_eq!(run(true, 2, 0, "a", 1), [0, 4]);
 }
 #[test]
-fn a_plateau_win_does_not_credit_a_dry_progress_window() {
+fn a_plateau_win_reaches_the_next_acceptor_sample_without_resetting_later_drought() {
     use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
     let mut h = History::new(vec![vec![0, 0]], 1);
     h.ledger.protect_effects = true;
@@ -346,8 +346,11 @@ fn a_plateau_win_does_not_credit_a_dry_progress_window() {
             windows.push((h.context, progress));
         }
     }
+    // Acceptor samples span consecutive callbacks, not suspended contexts.
+    // Only the third sample contains the improvement at decision 32.
     let mut expected = vec![(Context::Progress, false); 4];
-    expected.push((Context::Plateau, true));
+    expected[2].1 = true;
+    expected.push((Context::Plateau, false));
     assert_eq!(windows, expected);
     // The escape window earned its credit before both recent dry windows.
     // Closing it is not another improvement. Stay in escape until a new win.

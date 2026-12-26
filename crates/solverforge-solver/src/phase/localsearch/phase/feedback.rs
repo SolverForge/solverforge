@@ -60,6 +60,7 @@ pub(super) struct History<Sc> {
     context: Context,
     inactive: [Option<Inactive<Sc>>; 3],
     drought: u8,
+    acceptor_progress: bool,
     promoted: bool,
     region: Option<(usize, usize)>,
     last: Option<(usize, usize)>,
@@ -85,6 +86,7 @@ impl<Sc: Score> History<Sc> {
             context: Context::Progress,
             inactive: [None, None, None],
             drought: 0,
+            acceptor_progress: false,
             promoted: false,
             region: None,
             last: None,
@@ -250,8 +252,14 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 }
             }
         }
-        let progress = self.promoted || self.context == Context::Repair;
-        if completed && self.context != Context::Repair {
+        if !completed {
+            return None;
+        }
+        // Unlike lane histories, the acceptor keeps sampling across context
+        // switches. Deliver each improvement to the sample that contains it.
+        let progress =
+            std::mem::take(&mut self.acceptor_progress) || self.context == Context::Repair;
+        if self.context != Context::Repair {
             // The winning commit already reset drought. A suspended window
             // can close after newer dry windows; never clear them twice.
             if !self.promoted {
@@ -259,7 +267,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
             }
             self.promoted = false;
         }
-        completed.then_some(progress)
+        Some(progress)
     }
     fn committed(
         &mut self,
@@ -289,6 +297,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         self.last = region;
         if progress.incumbent || progress.restored {
             self.drought = 0;
+            self.acceptor_progress = true;
             self.promoted = self.context != Context::Repair;
         }
         let priority = if self.context == Context::Repair {

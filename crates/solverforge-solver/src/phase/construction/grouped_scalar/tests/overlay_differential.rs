@@ -236,3 +236,39 @@ fn required_support_stops_inside_dense_sequence_edges() {
     .is_some());
     assert_eq!(EDGES.get(), 32 * 32);
 }
+
+#[test]
+fn required_path_rechecks_edges_only_after_displacement_or_for_final_validation() {
+    thread_local! {
+        static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let binding = sequence_binding(sequence, |_, _, value, _, _| {
+        EDGES.set(EDGES.get() + 1);
+        value == 1
+    });
+    for value in [0, 1] {
+        let plan = AssignmentPlan {
+            score: None,
+            assignments: vec![Some(value), None],
+            candidates: vec![vec![value]; 2],
+            pinned_assignment: None,
+        };
+        let mut state = ScalarAssignmentState::new(&binding, &plan);
+        let before = state.index_snapshot();
+        EDGES.set(0);
+        let candidate = assignment_move_for_entity_value(
+            &binding,
+            &plan,
+            &mut state,
+            AssignmentRequest::root(1, value, 0),
+            ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+            AssignmentMoveIntent::required(),
+            &mut Vec::new(),
+            &mut || false,
+        );
+        assert_eq!(candidate.is_some(), value == 1);
+        assert_eq!(state.index_snapshot(), before);
+        // Discovery reads the edge once. Only the legal move reaches final validation.
+        assert_eq!(EDGES.get(), if value == 1 { 2 } else { 1 });
+    }
+}

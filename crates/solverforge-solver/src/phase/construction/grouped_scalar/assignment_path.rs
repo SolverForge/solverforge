@@ -183,6 +183,7 @@ impl<S> AugmentingPathSearch<'_, S> {
             work.blockers,
         );
         if self.allow_optional_displacement {
+            let before = work.edits.len();
             for blocker in work.blockers.iter().copied() {
                 if state.is_required(blocker) {
                     continue;
@@ -190,16 +191,17 @@ impl<S> AugmentingPathSearch<'_, S> {
                 work.overlay.set_value(state, blocker, None);
                 work.edits.push(self.group.edit(blocker, None));
             }
-            // State changed after the displacements; re-derive both blockers
-            // and any rule verdict on the new state.
-            rule_verdict = work.overlay.blockers(
-                state,
-                self.group,
-                self.solution,
-                entity_index,
-                value,
-                work.blockers,
-            );
+            // Only a displacement invalidates the first blocker set and verdict.
+            if work.edits.len() != before {
+                rule_verdict = work.overlay.blockers(
+                    state,
+                    self.group,
+                    self.solution,
+                    entity_index,
+                    value,
+                    work.blockers,
+                );
+            }
         }
 
         if work.blockers.is_empty()

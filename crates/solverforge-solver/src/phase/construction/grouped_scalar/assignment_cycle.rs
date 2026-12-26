@@ -1,7 +1,8 @@
 use solverforge_core::domain::PlanningSolution;
 
-use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
-use super::assignment_entity::assigned_entities_by_position;
+use super::assignment_candidate::{
+    assigned_entities_by_position, order_candidates, ScalarAssignmentMoveOptions,
+};
 use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
@@ -28,11 +29,12 @@ impl CycleWindowCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut entities = assigned_entities_by_position(group, solution, state);
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
         order_candidates(&mut entities, options);
         let max_len = options.max_rematch_size.min(entities.len()).max(2);
-        Self {
+        Some(Self {
             kind: CycleWindowKind::AugmentingRematch,
             entities,
             start: 0,
@@ -40,7 +42,7 @@ impl CycleWindowCursor {
             variant: 0,
             max_len,
             options,
-        }
+        })
     }
 
     pub(super) fn ejection<S>(
@@ -48,11 +50,12 @@ impl CycleWindowCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut entities = assigned_entities_by_position(group, solution, state);
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
         order_candidates(&mut entities, options);
         let max_len = options.max_rematch_size.min(entities.len()).max(2);
-        Self {
+        Some(Self {
             kind: CycleWindowKind::EjectionReinsert,
             entities,
             start: 0,
@@ -60,7 +63,7 @@ impl CycleWindowCursor {
             variant: 0,
             max_len,
             options,
-        }
+        })
     }
 
     pub(super) fn next<S>(

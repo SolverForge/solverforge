@@ -3,6 +3,13 @@ use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
 use crate::stats::choice::{Ledger, Trial};
 
 fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    fixture_with_position(name, None)
+}
+
+fn fixture_with_position(
+    name: &'static str,
+    position: Option<fn(&Plan, usize) -> i64>,
+) -> (ScalarAssignmentBinding<Plan>, Plan) {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -16,14 +23,12 @@ fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
         },
         true,
     );
-    let mut group = bind_scalar_groups(
-        vec![
-            ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
-                .with_sequence_key(|_: &Plan, row, _| Some(row)),
-        ],
-        &[slot],
-    )
-    .remove(0);
+    let mut spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
+        .with_sequence_key(|_: &Plan, row, _| Some(row));
+    if let Some(key) = position {
+        spec = spec.with_position_key(key);
+    }
+    let mut group = bind_scalar_groups(vec![spec], &[slot]).remove(0);
     group
         .assignment_mut()
         .expect("assignment binding")
@@ -51,10 +56,11 @@ impl crate::stats::choice::Observe for StopAfter {
 #[test]
 fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
     use AssignmentMoveFamily::*;
-    let (binding, mut plan) = fixture("rejected");
+    let (binding, mut plan) = fixture_with_position("rejected", Some(|_, row| row as i64));
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), Some(1), usize::MAX, 0);
     for family in [
+        SequenceWindow,
         Swap,
         Rematch,
         PairedReassignment,
@@ -81,6 +87,28 @@ fn rejected_pair_cycle_and_transfer_scans_do_not_exhaust_on_stop() {
             ScalarAssignmentState::new(&binding, &plan),
         );
         let before = cursor.state.index_snapshot();
+        if family != OptionalTransfer {
+            let mut opening = StopAfter(2);
+            assert!(
+                cursor
+                    .open_family_cursor(
+                        &binding,
+                        &plan,
+                        family,
+                        options,
+                        &mut || false,
+                        &mut opening
+                    )
+                    .is_none(),
+                "{family:?} ignored stop during open"
+            );
+            assert_eq!(opening.0, 0);
+            assert_eq!(cursor.state.index_snapshot(), before);
+        }
+        // Force the next interruption to occur during discovery, not opening.
+        cursor.family_slots[0].cursor = cursor
+            .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut ())
+            .unwrap();
         let mut control = StopAfter(6);
         assert!(cursor
             .pull_family(&binding, &plan, &mut || false, &mut control)

@@ -477,21 +477,3 @@ impl OptionalAdjustmentCursor {
         None
     }
 }
-
-pub(super) fn assigned_entities_by_position<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &ScalarAssignmentState,
-) -> Vec<usize> {
-    let mut entities = (0..group.entity_count(solution))
-        .filter(|entity_index| state.current_value(*entity_index).is_some())
-        .collect::<Vec<_>>();
-    entities.sort_by_key(|entity_index| {
-        (
-            group.position_key(solution, *entity_index),
-            group.entity_order_key(solution, *entity_index),
-            *entity_index,
-        )
-    });
-    entities
-}

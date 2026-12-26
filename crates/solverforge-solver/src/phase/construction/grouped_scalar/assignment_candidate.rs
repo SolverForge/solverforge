@@ -129,3 +129,36 @@ pub(super) fn order_candidates<T>(candidates: &mut [T], options: ScalarAssignmen
         candidates.rotate_left(options.entity_offset % len);
     }
 }
+
+pub(super) fn check_chunk(row: usize, should_stop: &mut impl FnMut() -> bool) -> Option<()> {
+    if row.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) && should_stop() {
+        return None;
+    }
+    Some(())
+}
+
+pub(super) fn assigned_entities_by_position<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &super::assignment_state::ScalarAssignmentState,
+    should_stop: &mut impl FnMut() -> bool,
+) -> Option<Vec<usize>> {
+    let mut entities = Vec::new();
+    for row in 0..group.entity_count(solution) {
+        check_chunk(row, should_stop)?;
+        if state.current_value(row).is_some() {
+            entities.push(row);
+        }
+    }
+    if should_stop() {
+        return None;
+    }
+    entities.sort_by_key(|entity_index| {
+        (
+            group.position_key(solution, *entity_index),
+            group.entity_order_key(solution, *entity_index),
+            *entity_index,
+        )
+    });
+    Some(entities)
+}

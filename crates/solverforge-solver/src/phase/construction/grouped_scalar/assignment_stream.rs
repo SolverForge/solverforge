@@ -392,6 +392,7 @@ where
                 &mut || should_stop() || work.stopped(),
             );
         }
+        let mut stop_open = || should_stop() || work.stopped();
         let cursor = match family {
             AssignmentMoveFamily::Required => unreachable!("required cursor opened above"),
             AssignmentMoveFamily::OptionalAssign => AssignmentFamilyCursor::optional_entity_values(
@@ -402,19 +403,25 @@ where
                 |_| false,
             ),
             AssignmentMoveFamily::SequenceWindow => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::sequence_window(group, solution, options),
+                PairWindowCursor::sequence_window(group, solution, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Rematch => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::rematch(group, solution, &self.state, options),
+                PairWindowCursor::rematch(group, solution, &self.state, options, &mut stop_open)?,
             ),
-            AssignmentMoveFamily::AugmentingRematch => AssignmentFamilyCursor::CycleWindow(
-                CycleWindowCursor::augmenting(group, solution, &self.state, options),
-            ),
+            AssignmentMoveFamily::AugmentingRematch => {
+                AssignmentFamilyCursor::CycleWindow(CycleWindowCursor::augmenting(
+                    group,
+                    solution,
+                    &self.state,
+                    options,
+                    &mut stop_open,
+                )?)
+            }
             AssignmentMoveFamily::Swap => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::swap(group, solution, &self.state, options),
+                PairWindowCursor::swap(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::PairedReassignment => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::paired(group, solution, &self.state, options),
+                PairWindowCursor::paired(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::ValueWindowSwap => AssignmentFamilyCursor::ValueWindow(
                 super::assignment_block::ValueWindowCursor::new(
@@ -469,7 +476,7 @@ where
                 OptionalAdjustmentCursor::release(group, solution, &mut self.state, options, work),
             ),
             AssignmentMoveFamily::EjectionReinsert => AssignmentFamilyCursor::CycleWindow(
-                CycleWindowCursor::ejection(group, solution, &self.state, options),
+                CycleWindowCursor::ejection(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Capacity => AssignmentFamilyCursor::Capacity(
                 CapacityCursor::new(group, solution, &self.state, options),

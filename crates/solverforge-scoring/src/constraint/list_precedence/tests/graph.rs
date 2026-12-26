@@ -451,3 +451,31 @@ fn dropping_the_only_latest_finish_does_not_scan_unrelated_components() {
         }
     }
 }
+
+#[test]
+fn changed_start_with_unchanged_finish_stops_before_fanout() {
+    let n = 257;
+    let mut times = vec![1; n];
+    times[0] = 3;
+    times[1] = i64::MAX - 2;
+    times[2] = 5;
+    let mut edges = (3..n).map(|child| (1, child)).collect::<Vec<_>>();
+    edges.extend([(0, 1), (2, 1)]);
+    let mut state = graph_state(n, times.clone(), &edges);
+    for (edge, visited) in [((2, 1), 1), ((0, 1), n - 2)] {
+        let mut change = RouteChange::default();
+        assert_eq!(edges.pop(), Some(edge));
+        assert!(state.remove_edge(edge));
+        change.removed_edges.push(edge);
+        state.finish_reads = 0;
+        let refresh = state.refresh_graph_after_route_change(&mut change);
+        let rebuilt = graph_state(n, times.clone(), &edges);
+        assert_eq!(state.earliest, rebuilt.earliest);
+        assert_eq!(state.finishes, rebuilt.finishes);
+        assert_eq!(state.makespan, rebuilt.makespan);
+        assert_eq!(refresh, GraphRefreshKind::Incremental { visited });
+        if visited == 1 {
+            assert_eq!(state.finish_reads, 0);
+        }
+    }
+}

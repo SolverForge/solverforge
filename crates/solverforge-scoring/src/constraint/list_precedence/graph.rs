@@ -89,16 +89,20 @@ impl ListPrecedenceState {
 
             let new_earliest = self.predecessors[node]
                 .iter()
-                .map(|&predecessor| {
-                    self.earliest[predecessor].saturating_add(self.durations[predecessor])
-                })
+                .map(|&predecessor| self.finishes[predecessor])
                 .max()
                 .unwrap_or(0);
             if new_earliest == self.earliest[node] {
                 continue;
             }
 
-            self.replace_earliest(node, new_earliest);
+            self.earliest[node] = new_earliest;
+            let finish = new_earliest.saturating_add(self.durations[node]);
+            // A saturated finish can hide a changed start from every successor.
+            if finish == self.finishes[node] {
+                continue;
+            }
+            self.replace_finish(node, finish);
             for &successor in &self.successors[node] {
                 if successor < node_count
                     && self.scratch_queued[successor] != self.scratch_visited_stamp
@@ -196,9 +200,8 @@ impl ListPrecedenceState {
         true
     }
 
-    fn replace_earliest(&mut self, node: NodeId, new_earliest: i64) {
-        self.earliest[node] = new_earliest;
-        self.finishes[node] = new_earliest.saturating_add(self.durations[node]);
+    fn replace_finish(&mut self, node: NodeId, finish: i64) {
+        self.finishes[node] = finish;
         let mut parent = (self.node_count + node) / 2;
         while parent > 0 {
             let maximum = self.child_maximum(parent);

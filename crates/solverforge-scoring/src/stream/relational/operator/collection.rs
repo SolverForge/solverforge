@@ -61,7 +61,9 @@ where
     fn initialize(&mut self, solution: &S) {
         self.rows.clear();
         self.handles.clear();
-        for (index, entity) in self.extractor.extract(solution).iter().enumerate() {
+        let entities = self.extractor.extract(solution);
+        self.handles.reserve(entities.len());
+        for (index, entity) in entities.iter().enumerate() {
             let handle = self
                 .extractor
                 .contains(solution, entity)

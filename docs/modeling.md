@@ -264,6 +264,23 @@ members on one route, or a member after an element that waits on its peer)
 is a cycle, and its members are unset. A model without peers maps every
 element to its own node and pays nothing for the feature.
 
+### Fixed element owners
+
+A list variable can pin elements to owners with
+`#[planning_list_variable(element_collection = "...", element_owner_fn = "...")]`.
+The hook has the signature `fn(&Solution, usize) -> Option<usize>`:
+
+- `Some(owner)` is the only owner entity index allowed for that element;
+- `None` leaves the element unrestricted;
+- an out-of-range owner index is invalid. It is never widened to
+  unrestricted.
+
+When the model is assembled through `planning_model!`, the hook must be visible
+from the manifest root module. Construction, Clarke-Wright construction,
+ruin/recreate and owner-changing list neighborhoods honor the hook. Moves that
+only reorder within one owner stay available. Fixed owners also override
+the capacity preference below.
+
 ### First-fit capacity
 
 For a hard limit on the number of items per owner, declare the owner field
@@ -280,22 +297,6 @@ When a shorter list wins, first fit uses the previous length as a hint for
 subsequent placements in this pass. This does not infer a general constraint:
 for weighted loads or owner-specific rules, `list_cheapest_insertion` compares
 all allowed insertions.
-
-### Fixed element owners
-
-A list variable can pin elements to owners with
-`#[planning_list_variable(element_collection = "...", element_owner_fn = "...")]`.
-The hook has the signature `fn(&Solution, usize) -> Option<usize>`:
-
-- `Some(owner)` is the only owner entity index allowed for that element;
-- `None` leaves the element unrestricted;
-- an out-of-range owner index is invalid. It is never widened to
-  unrestricted.
-
-When the model is assembled through `planning_model!`, the hook must be visible
-from the manifest root module. Construction, Clarke-Wright construction,
-ruin/recreate and owner-changing list neighborhoods honor the hook. Moves that
-only reorder within one owner stay available.
 
 ### Element groups
 

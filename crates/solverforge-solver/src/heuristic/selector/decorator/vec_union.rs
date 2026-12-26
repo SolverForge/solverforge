@@ -146,9 +146,10 @@ where
 
     fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
         let global_id = self.discovered.push(cursor_index, child_index);
-        self.cursors[cursor_index]
-            .candidate(child_index)
-            .expect("vec union candidate must remain valid");
+        debug_assert!(
+            self.cursors[cursor_index].candidate(child_index).is_some(),
+            "vec union candidate must remain valid"
+        );
         global_id
     }
 }
@@ -309,9 +310,10 @@ where
                     self.cursors[index].pull_observed(director, resources, work)
                 })?;
         let global_id = self.discovered.push(cursor_index, child_index);
-        self.cursors[cursor_index]
-            .candidate(child_index)
-            .expect("resource union candidate must remain valid");
+        debug_assert!(
+            self.cursors[cursor_index].candidate(child_index).is_some(),
+            "resource union candidate must remain valid"
+        );
         Some(global_id)
     }
 

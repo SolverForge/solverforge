@@ -60,7 +60,7 @@ pub(crate) fn arithmetic_overflow(operation: &'static str) -> ! {
     panic!("score {operation} overflows i64")
 }
 
-/// Rounds `level * factor` to a level, for `multiply` and `divide`, recording
+/// Rounds `level * factor` to a level for `multiply`, recording
 /// in `overflow` when the rounded result is outside `i64` (an `as` cast would
 /// silently saturate). Every level converts unconditionally and the caller checks
 /// once with `float_overflow`.
@@ -80,17 +80,32 @@ pub(crate) fn float_level(level: i64, factor: f64, overflow: &mut bool) -> i64 {
 /// Divides `level` by `divisor` and rounds to the nearest level, with exact
 /// halves away from zero. Records in `overflow` when the result is outside
 /// `i64`.
-///
-/// Whole divisors are exact. Other divisors go through [`float_level`]: a
-/// fractional binary divisor never gives an exact half, but its rounded
-/// reciprocal can still put a quotient on the wrong side of one.
 #[inline]
 pub(crate) fn divide_level(level: i64, divisor: f64, overflow: &mut bool) -> i64 {
-    if divisor == 0.0 || divisor.fract() != 0.0 {
-        return float_level(level, 1.0 / divisor, overflow);
+    // The caller already flags zero and non-finite divisors.
+    if level == 0 || divisor == 0.0 || !divisor.is_finite() {
+        return 0;
     }
-    // A divisor beyond i128 saturates and still gives zero for any i64.
-    let halves = 2 * i128::from(level) / divisor as i128;
+    let twice = 2 * i128::from(level);
+    let halves = if divisor.fract() == 0.0 {
+        // A divisor beyond i128 saturates and still gives zero for any i64.
+        twice / divisor as i128
+    } else {
+        // Scale both operands by a power of two so the divisor is its exact
+        // signed 53-bit significand. If the numerator won't fit in i128,
+        // the quotient cannot fit in i64. This also covers subnormal divisors.
+        let exponent = (divisor.abs().to_bits() >> 52) as u32;
+        let shift = 52 + 1023 - exponent;
+        let Some(scale) = 1_i128.checked_shl(shift) else {
+            *overflow = true;
+            return 0;
+        };
+        let Some(numerator) = twice.checked_mul(scale) else {
+            *overflow = true;
+            return 0;
+        };
+        numerator / (divisor * scale as f64) as i128
+    };
     i64::try_from(halves / 2 + halves % 2).unwrap_or_else(|_| {
         *overflow = true;
         0

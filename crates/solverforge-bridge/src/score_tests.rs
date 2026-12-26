@@ -202,6 +202,15 @@ fn dynamic_score_in_range_arithmetic_is_unchanged() {
 }
 
 #[test]
+fn dynamic_score_fractional_division_preserves_large_levels() {
+    let level = 9_007_199_254_740_993;
+    assert_eq!(
+        DynamicScore::of(level, -1, 0).divide(1.5),
+        DynamicScore::of(level / 3 * 2, -1, 0)
+    );
+}
+
+#[test]
 fn dynamic_score_division_rounds_half_levels_away_from_zero() {
     assert_eq!(
         DynamicScore::of(-49, 49, 147).divide(98.0),

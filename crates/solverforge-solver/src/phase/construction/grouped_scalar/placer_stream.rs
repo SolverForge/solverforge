@@ -65,7 +65,7 @@ where
         candidates: std::vec::IntoIter<ScalarCandidate<S>>,
     },
     Assignment {
-        generator: AssignmentPlacementGenerator<S>,
+        generator: Box<AssignmentPlacementGenerator<S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: Option<(CompoundScalarMove<S>, ConstructionTarget)>,
@@ -106,7 +106,7 @@ where
     }
 
     fn assignment(
-        mut generator: AssignmentPlacementGenerator<S>,
+        mut generator: Box<AssignmentPlacementGenerator<S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: (CompoundScalarMove<S>, ConstructionTarget),
@@ -275,7 +275,7 @@ where
 dry hands its required flags to `retained` for the construction's next
 fresh generator. */
 pub(super) fn next_assignment_placement<S, IsCompleted, ShouldStop>(
-    mut generator: AssignmentPlacementGenerator<S>,
+    mut generator: Box<AssignmentPlacementGenerator<S>>,
     solution: &S,
     mut is_completed: IsCompleted,
     mut should_stop: ShouldStop,

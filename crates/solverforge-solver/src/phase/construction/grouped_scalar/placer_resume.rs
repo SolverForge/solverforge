@@ -49,7 +49,7 @@ pub(crate) struct ResumableAssignment<S>
 where
     S: PlanningSolution + 'static,
 {
-    generator: AssignmentPlacementGenerator<S>,
+    generator: Box<AssignmentPlacementGenerator<S>>,
     placed: usize,
     touched: Vec<usize>,
 }
@@ -59,7 +59,7 @@ where
     S: PlanningSolution + 'static,
 {
     pub(super) fn new(
-        generator: AssignmentPlacementGenerator<S>,
+        generator: Box<AssignmentPlacementGenerator<S>>,
         placed: usize,
         touched: Vec<usize>,
     ) -> Self {
@@ -72,7 +72,7 @@ where
 
     /* The generator for the next placement, carried over the committed
     move instead of rebuilt from the whole solution. */
-    pub(super) fn resume(self, solution: &S) -> AssignmentPlacementGenerator<S> {
+    pub(super) fn resume(self, solution: &S) -> Box<AssignmentPlacementGenerator<S>> {
         let Self {
             mut generator,
             placed,

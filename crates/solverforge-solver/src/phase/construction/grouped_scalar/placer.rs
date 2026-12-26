@@ -339,7 +339,7 @@ where
         score_director: &D,
         assignment: &ScalarAssignmentBinding<S>,
         retained_required: Vec<bool>,
-    ) -> Option<AssignmentPlacementGenerator<S>>
+    ) -> Option<Box<AssignmentPlacementGenerator<S>>>
     where
         D: Director<S>,
     {
@@ -375,7 +375,7 @@ where
             )
         };
 
-        Some(AssignmentPlacementGenerator {
+        Some(Box::new(AssignmentPlacementGenerator {
             group_index: self.group_index,
             assignment: assignment.clone(),
             cursor,
@@ -384,6 +384,6 @@ where
             accepted: 0,
             completion_rows: None,
             pools: PlacementPools::default(),
-        })
+        }))
     }
 }

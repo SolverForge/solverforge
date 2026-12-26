@@ -362,3 +362,29 @@ fn random_moves_across_three_machines_match_a_full_refresh() {
         assert_fresh(&shop);
     }
 }
+
+#[test]
+fn ordered_edits_leave_graph_scratch_cold_until_an_unordered_edit() {
+    let mut shop = Shop::new(vec![vec![0, 1, 2]], &[1, 2, 3], &[]);
+    let mut propagation = CascadePropagation::new(&shop);
+    shop.tasks[0].duration += 1;
+    propagation.propagate_in_list_order(&mut shop, &[1], |_, _| {});
+    assert_fresh(&shop);
+    assert_eq!(propagation.graph_capacity(), 0);
+
+    shop.tasks[0].duration += 1;
+    propagation.propagate(&mut shop, [2, 1], |_, _| {});
+    assert_fresh(&shop);
+    assert!(propagation.graph_capacity() >= shop.tasks.len());
+
+    for count in [8, 2, 5] {
+        let mut next = Shop::new(vec![(0..count).collect()], &vec![1; count], &[(0, 1)]);
+        propagation.rebuild_dependencies(&next);
+        next.machines[0].swap(0, 1);
+        next.refresh_structure(0);
+        let changed = &[1, 0, 2][..count.min(3)];
+        propagation.propagate_in_list_order(&mut next, changed, |_, _| {});
+        assert_fresh(&next);
+        assert_eq!(next.starts()[0], Some(1));
+    }
+}

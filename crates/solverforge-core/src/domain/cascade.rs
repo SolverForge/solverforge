@@ -64,7 +64,7 @@ impl CascadePropagation {
     }
 
     /// Rebuilds the reverse dependency index and the joint groups from
-    /// `solution` and sizes the per-node scratch to its element count.
+    /// `solution`. Graph scratch is sized on the first unordered propagation.
     ///
     /// # Panics
     ///
@@ -89,17 +89,34 @@ impl CascadePropagation {
         }
         self.dependents.clear();
         self.dependents.resize(self.offsets[count], 0);
-        let mut fill = self.offsets.clone();
-        for element in 0..count {
-            self.scratch.clear();
-            solution.cascading_dependencies(element, &mut self.scratch);
-            for &dependency in &self.scratch {
-                self.dependents[fill[dependency]] = element;
-                fill[dependency] += 1;
+        if !self.dependents.is_empty() {
+            let mut fill = self.offsets.clone();
+            for element in 0..count {
+                self.scratch.clear();
+                solution.cascading_dependencies(element, &mut self.scratch);
+                for &dependency in &self.scratch {
+                    self.dependents[fill[dependency]] = element;
+                    fill[dependency] += 1;
+                }
             }
         }
         self.scratch.clear();
         self.rebuild_groups(solution, count);
+        self.in_cone.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_capacity(&self) -> usize {
+        self.pending_inputs.capacity()
+    }
+
+    // Ordered disjoint lists need only the dependency index. An overlap,
+    // arbitrary seed order or a graph can still request the full traversal.
+    fn prepare_graph(&mut self) {
+        let count = self.offsets.len().saturating_sub(1);
+        if self.in_cone.len() == count {
+            return;
+        }
         for flags in [
             &mut self.in_cone,
             &mut self.dirty,
@@ -145,7 +162,7 @@ impl CascadePropagation {
             self.propagate(solution, changed.iter().copied(), before_write);
             return;
         }
-        let mut remaining = self.in_cone.len();
+        let mut remaining = self.offsets.len().saturating_sub(1);
         for (index, &seed) in changed.iter().enumerate() {
             let mut element = seed;
             loop {
@@ -191,6 +208,7 @@ impl CascadePropagation {
         I: IntoIterator<Item = usize>,
         W: FnMut(&S, usize),
     {
+        self.prepare_graph();
         // A model without peers runs the element-per-node instance, which
         // compiles the group lookups away.
         if self.node.is_empty() {

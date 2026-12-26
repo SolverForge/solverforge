@@ -291,27 +291,40 @@ fn truncated_trace_still_reports_search_outcomes() {
 }
 #[test]
 fn first_use_override_and_static_replay() {
-    use solverforge::{SearchPolicy, SolverConfig};
-    const LIMIT: &str = "[termination]\nstep_count_limit = 20\n";
+    use solverforge::{CandidateTraceConfig, MoveThreadCount, SearchPolicy, SolverConfig};
+    let mut examples = include_str!("../../../docs/running-solves.md")
+        .split_once("### Choosing and checking a search policy")
+        .unwrap()
+        .1
+        .split("```toml\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let limit = examples.next().unwrap();
+    let replay = examples.next().unwrap();
+    let adaptive: &str =
+        Box::leak(format!("search_policy = \"adaptive\"\n{limit}").into_boxed_str());
     let mut baseline = None;
-    for (prefix, requested, mode, reason) in [
-        ("", None, "static", "not_qualified"),
+    for (text, requested, mode, reason) in [
+        (limit, None, "static", "not_qualified"),
         (
-            "search_policy = \"adaptive\"\n",
+            adaptive,
             Some(SearchPolicy::Adaptive),
             "adaptive",
             "solver_request",
         ),
         (
-            "search_policy = \"static\"\n",
+            replay,
             Some(SearchPolicy::Static),
             "static",
             "solver_request",
         ),
     ] {
-        let text = Box::leak(format!("{prefix}{LIMIT}").into_boxed_str());
-        let config = SolverConfig::from_toml_str(text).unwrap();
+        let mut config = SolverConfig::from_toml_str(text).unwrap();
         assert_eq!(config.search_policy, requested);
+        if requested == Some(SearchPolicy::Static) {
+            assert_eq!(config.random_seed, Some(7));
+            assert_eq!(config.move_thread_count, MoveThreadCount::None);
+        }
         let canonical = config.canonical_toml();
         assert_eq!(
             SolverConfig::from_toml_str(&canonical)
@@ -323,10 +336,10 @@ fn first_use_override_and_static_replay() {
         let search = find(&plan, "solverforge.runtime.default_local_search").unwrap();
         assert_eq!(attribute(search, "search_policy"), mode);
         assert_eq!(attribute(search, "search_policy_reason"), reason);
-        let traced = Box::leak(
-            format!("{prefix}random_seed = 7\nmove_thread_count = \"none\"\n[candidate_trace]\nmax_entries = 4096\n{LIMIT}")
-                .into_boxed_str(),
-        );
+        config.random_seed = Some(7);
+        config.move_thread_count = MoveThreadCount::None;
+        config.candidate_trace = Some(CandidateTraceConfig::new(4096usize.try_into().unwrap()));
+        let traced = Box::leak(config.canonical_toml().into_boxed_str());
         let trace = completed_with_detail(traced).1.unwrap();
         assert!(!trace.truncated);
         assert!(trace.total_pulls > 0);

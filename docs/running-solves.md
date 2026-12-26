@@ -112,7 +112,9 @@ and the result. Static scheduling freezes selection policy, not the input or clo
 An explicit local-search phase overrides the solver policy. A phase requesting
 adaptation needs an eligible stratified random union (2–65,535 positive equal or
 fixed weights) or a random or shuffled assignment-backed group. A sequential
-union alone cannot learn. An incompatible explicit adaptive phase fails during
+union alone cannot learn. Decisions inside a Cartesian product stay static.
+A zero-weight branch cannot qualify the phase through its children. An
+incompatible explicit adaptive phase fails during
 compilation; a solver-wide request can skip incompatible phases if another
 qualifies. This check covers the entire solve, including partition children.
 For example, a partition can use a static local search while the final search

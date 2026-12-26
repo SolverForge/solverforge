@@ -12,6 +12,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "placement_prefix.rs"]
 mod placement_prefix;
 
+#[test]
+fn membership_preserves_full_width_keys_independently() {
+    for capacity in [None, Some(0), Some(usize::MAX)] {
+        for sequence in [None, Some(0), Some(usize::MAX)] {
+            let row = Row::new(Some(usize::MAX), capacity, sequence);
+            assert_eq!(row.value(), Some(usize::MAX));
+            assert_eq!(row.capacity(), capacity);
+            assert_eq!(row.sequence(), sequence);
+        }
+    }
+    assert_eq!(Row::new(None, None, None), Row::Empty);
+}
+
 #[derive(Clone)]
 struct Plan {
     values: Vec<Option<usize>>,
@@ -116,17 +129,15 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
             rebuilt.index_snapshot(),
             "step {step}"
         );
-        assert_eq!(state.values, rebuilt.values);
+        assert_eq!(state.rows, rebuilt.rows);
         assert_eq!(state.required, rebuilt.required);
-        assert_eq!(state.capacity_keys, rebuilt.capacity_keys);
-        assert_eq!(state.sequence_keys, rebuilt.sequence_keys);
         // Construction sees only genuine edits, even when every key changed.
         let edits = plan
             .values
             .iter()
             .copied()
             .enumerate()
-            .filter(|&(i, v)| placed.values[i] != v)
+            .filter(|&(i, v)| placed.current_value(i) != v)
             .collect::<Vec<_>>();
         let new_obligation = rebuilt
             .required
@@ -141,7 +152,7 @@ fn sparse_membership_refresh_matches_rebuild_through_batches_and_global_key_chan
         );
         assert_eq!(placed.required, expected.required);
         assert_eq!(placed.index_snapshot(), expected.index_snapshot());
-        assert_eq!(placed.values, expected.values);
+        assert_eq!(placed.rows, expected.rows);
         // Independent scan: count occupied positions, not rows. Duplicate
         // occupants, holes and batches that split and join runs are intentional.
         let mut expected = (0..plan.values.len())
@@ -279,8 +290,14 @@ fn overlay_retracts_recorded_capacity_membership_and_leaves_base_unchanged() {
         "only arrivals evaluate a new capacity key"
     );
     assert_eq!(state.index_snapshot(), before);
-    assert_eq!(state.capacity_keys, vec![Some(2), None, Some(6)]);
-    assert_eq!(state.sequence_keys, vec![Some(0), None, Some(2)]);
+    assert_eq!(
+        state.rows.iter().map(|r| r.capacity()).collect::<Vec<_>>(),
+        vec![Some(2), None, Some(6)]
+    );
+    assert_eq!(
+        state.rows.iter().map(|r| r.sequence()).collect::<Vec<_>>(),
+        vec![Some(0), None, Some(2)]
+    );
 }
 #[test]
 fn rollback_does_not_grow_touch_history() {

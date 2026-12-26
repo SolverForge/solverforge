@@ -12,6 +12,8 @@ use smallvec::SmallVec;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 mod membership;
+mod row;
+use row::Row;
 
 #[cfg(test)]
 #[path = "tests/membership_keys.rs"]
@@ -24,9 +26,7 @@ type Members = SmallVec<[usize; 2]>;
 
 pub(crate) struct ScalarAssignmentState {
     pub(crate) committed_generation: Option<std::num::NonZeroU64>,
-    values: Vec<Option<usize>>,
-    capacity_keys: Vec<Option<usize>>,
-    sequence_keys: Vec<Option<usize>>,
+    rows: Vec<Row>,
     required: Vec<bool>,
     // Rows beyond this bound are unassigned with sticky obligations and no keys.
     placement_prefix: usize,
@@ -124,9 +124,7 @@ impl ScalarAssignmentState {
         }
         let mut state = Self {
             committed_generation: None,
-            values: vec![None; entity_count],
-            capacity_keys: vec![None; entity_count],
-            sequence_keys: vec![None; entity_count],
+            rows: vec![Row::Empty; entity_count],
             required,
             placement_prefix: 0,
             only_required: true,
@@ -166,7 +164,7 @@ impl ScalarAssignmentState {
     }
 
     pub(crate) fn row_count(&self) -> usize {
-        self.values.len()
+        self.rows.len()
     }
 
     pub(super) fn is_required(&self, entity_index: usize) -> bool {
@@ -180,11 +178,11 @@ impl ScalarAssignmentState {
     }
 
     pub(crate) fn current_value(&self, entity_index: usize) -> Option<usize> {
-        self.values.get(entity_index).copied().flatten()
+        self.rows.get(entity_index).copied().and_then(Row::value)
     }
 
     pub(super) fn recorded_sequence_key(&self, entity: usize) -> Option<usize> {
-        self.sequence_keys.get(entity).copied().flatten()
+        self.rows.get(entity).copied().and_then(Row::sequence)
     }
 
     pub(super) fn sequence_entries(&self) -> impl ExactSizeIterator<Item = &(usize, usize)> {
@@ -255,17 +253,19 @@ impl ScalarAssignmentState {
         entity: usize,
         value: Option<usize>,
     ) {
-        self.values[entity] = value;
+        self.rows[entity] = Row::new(value, None, None);
         self.placement_prefix = self.placement_prefix.max(entity + 1);
         self.run_lengths.clear();
         self.occupancy.clear();
         self.assigned_by_value.clear();
         self.assigned_by_sequence.clear();
-        for (entity, value) in self.values.iter().copied().enumerate() {
-            self.capacity_keys[entity] =
-                value.and_then(|value| group.capacity_key(solution, entity, value));
-            self.sequence_keys[entity] =
-                value.and_then(|value| group.sequence_key(solution, entity, value));
+        for (entity, row) in self.rows.iter_mut().enumerate() {
+            let value = row.value();
+            *row = Row::new(
+                value,
+                value.and_then(|v| group.capacity_key(solution, entity, v)),
+                value.and_then(|v| group.sequence_key(solution, entity, v)),
+            );
             let Some(value) = value else {
                 continue;
             };
@@ -273,13 +273,13 @@ impl ScalarAssignmentState {
                 .entry(value)
                 .or_default()
                 .push(entity);
-            if let Some(sequence) = self.sequence_keys[entity] {
+            if let Some(sequence) = row.sequence() {
                 self.assigned_by_sequence
                     .entry((value, sequence))
                     .or_default()
                     .push(entity);
             }
-            if let Some(key) = self.capacity_keys[entity] {
+            if let Some(key) = row.capacity() {
                 self.occupancy.entry(key).or_default().push(entity);
             }
         }

@@ -94,7 +94,7 @@ impl OverlayScratch {
             self.rows.push(row);
         }
         for (entity, next) in edits {
-            if entity >= state.values.len()
+            if entity >= state.rows.len()
                 || !self.targets.insert(entity)
                 || (final_assignment && next.is_none() && state.is_required(entity))
                 || !group.value_is_legal(solution, entity, next)
@@ -103,7 +103,7 @@ impl OverlayScratch {
             }
             let previous = state.current_value(entity);
             self.edited.push((entity, previous, next));
-            if let Some(key) = state.capacity_keys[entity] {
+            if let Some(key) = state.rows[entity].capacity() {
                 *self.capacity_deltas.entry(key).or_default() -= 1;
             }
             if let Some(key) = next.and_then(|v| group.capacity_key(solution, entity, v)) {

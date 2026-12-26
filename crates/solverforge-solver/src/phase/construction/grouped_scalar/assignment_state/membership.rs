@@ -34,9 +34,9 @@ impl ScalarAssignmentState {
             })
             .filter(|update| {
                 let i = update.entity;
-                self.values[i] != update.value
-                    || self.capacity_keys[i] != update.capacity_key
-                    || self.sequence_keys[i] != update.sequence_key
+                self.rows[i].value() != update.value
+                    || self.rows[i].capacity() != update.capacity_key
+                    || self.rows[i].sequence() != update.sequence_key
                     || self.required[i] != (update.required || (keep_required && self.required[i]))
             })
             .collect();
@@ -55,9 +55,9 @@ impl ScalarAssignmentState {
         // A placement supplies sorted, distinct edits. Scan the untouched
         // intervals without merging an edit iterator into every row probe.
         let mut start = 0;
-        for &(end, value) in changed.iter().chain(&[(self.values.len(), None)]) {
+        for &(end, value) in changed.iter().chain(&[(self.rows.len(), None)]) {
             for entity in start..end.min(self.placement_prefix) {
-                let value = self.values[entity];
+                let value = self.rows[entity].value();
                 let was_required = self.required[entity];
                 if value.is_none() && was_required {
                     // Sticky obligations have no keys until placed.
@@ -67,8 +67,8 @@ impl ScalarAssignmentState {
                 let capacity_key = value.and_then(|v| group.capacity_key(solution, entity, v));
                 let sequence_key = value.and_then(|v| group.sequence_key(solution, entity, v));
                 if required != was_required
-                    || capacity_key != self.capacity_keys[entity]
-                    || sequence_key != self.sequence_keys[entity]
+                    || capacity_key != self.rows[entity].capacity()
+                    || sequence_key != self.rows[entity].sequence()
                 {
                     updates.push(MembershipUpdate {
                         entity,
@@ -79,10 +79,10 @@ impl ScalarAssignmentState {
                     });
                 }
             }
-            if end == self.values.len() {
+            if end == self.rows.len() {
                 break;
             }
-            debug_assert!(start <= end && self.values[end] != value);
+            debug_assert!(start <= end && self.rows[end].value() != value);
             updates.push(MembershipUpdate {
                 entity: end,
                 value,
@@ -104,13 +104,13 @@ impl ScalarAssignmentState {
         // from the base, never from callbacks evaluated on the changed solution.
         for update in &updates {
             let entity = update.entity;
-            if let Some(value) = self.values[entity] {
+            if let Some(value) = self.rows[entity].value() {
                 remove_member(&mut self.assigned_by_value, value, entity);
-                if let Some(sequence) = self.sequence_keys[entity] {
+                if let Some(sequence) = self.rows[entity].sequence() {
                     self.invalidate_run(value, sequence);
                     remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
                 }
-                if let Some(key) = self.capacity_keys[entity] {
+                if let Some(key) = self.rows[entity].capacity() {
                     remove_member(&mut self.occupancy, key, entity);
                 }
             }
@@ -120,14 +120,12 @@ impl ScalarAssignmentState {
             .any(|u| u.value.is_none() && u.required && !self.required[u.entity]);
         for update in updates {
             let entity = update.entity;
-            self.values[entity] = update.value;
+            self.rows[entity] = Row::new(update.value, update.capacity_key, update.sequence_key);
             self.required[entity] = update.required || (keep_required && self.required[entity]);
             self.only_required &= self.required[entity];
             if update.value.is_some() || !self.required[entity] {
                 self.placement_prefix = self.placement_prefix.max(entity + 1);
             }
-            self.capacity_keys[entity] = update.capacity_key;
-            self.sequence_keys[entity] = update.sequence_key;
             if let Some(value) = update.value {
                 insert_member(&mut self.assigned_by_value, value, entity);
                 if let Some(sequence) = update.sequence_key {

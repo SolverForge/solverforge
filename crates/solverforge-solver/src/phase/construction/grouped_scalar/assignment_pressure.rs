@@ -15,9 +15,9 @@ impl ScalarAssignmentState {
     ) -> Option<Vec<usize>> {
         // Recompute against the live solution on every open. Only storage survives.
         self.pressure_keys.clear();
-        for row in 0..self.values.len() {
+        for row in 0..self.rows.len() {
             super::super::assignment_candidate::check_chunk(row, &mut || stop() || work.stopped())?;
-            let Some(value) = self.values[row] else {
+            let Some(value) = self.rows[row].value() else {
                 continue;
             };
             if optional_only && self.is_required(row) {
@@ -103,11 +103,11 @@ impl ScalarAssignmentState {
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<usize> {
-        let Some(key) = self.sequence_keys[row] else {
+        let Some(key) = self.rows[row].sequence() else {
             return Some(0);
         };
         if self.run_lengths.is_empty() {
-            self.run_lengths.resize(self.values.len(), 0);
+            self.run_lengths.resize(self.rows.len(), 0);
         }
         if self.run_lengths[row] != 0 {
             return Some(self.run_lengths[row]);
@@ -190,7 +190,8 @@ impl ScalarAssignmentState {
                     .zip(group)
                     .all(|(&row, m)| {
                         row == m.row
-                            && self.sequence_keys[row]
+                            && self.rows[row]
+                                .sequence()
                                 .is_some_and(|key| usize::try_from(m.point) == Ok(key))
                     })
                     .then_some(value)
@@ -215,7 +216,8 @@ impl ScalarAssignmentState {
             rows.retain(|&row| !solution.is_entity_pinned(group.target.descriptor_index, row));
         }
         let first = rows.iter().position(|&row| {
-            let (Some(key), Some(value)) = (self.sequence_keys[row], self.values[row]) else {
+            let (Some(key), Some(value)) = (self.rows[row].sequence(), self.rows[row].value())
+            else {
                 return false;
             };
             if self.sequence_target.is_some_and(|target| target != value) {

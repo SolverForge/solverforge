@@ -309,7 +309,12 @@ fn extreme_operands_and_hard_veto() {
         &mut a, &hi, &lo, None
     ));
     assert!(Acceptor::<HardSoftSol>::is_accepted(&mut a, &lo, &hi, None));
-    assert_eq!(a.calibration_state.unwrap().samples_seen, 0);
+    assert!(a
+        .calibration_state
+        .unwrap()
+        .samples_by_level
+        .iter()
+        .all(Vec::is_empty));
 }
 
 #[test]
@@ -390,4 +395,59 @@ fn fixed_decay_trace_preserved() {
         Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
         t *= 0.98;
     }
+}
+
+#[test]
+fn sparse_levels_calibrate_independently_across_rejected_steps() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 4,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let mut draws = SmallRng::seed_from_u64(42);
+    let start = HardSoftScore::of(0, 0);
+    let hard = HardSoftScore::of(-7, 100);
+    let soft = HardSoftScore::of(0, -2);
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    for _ in 0..3 {
+        for score in [hard, soft] {
+            assert!(!Acceptor::<HardSoftSol>::is_accepted(
+                &mut a, &start, &score, None
+            ));
+        }
+        Acceptor::<HardSoftSol>::step_ended(&mut a, &start, None);
+        Acceptor::<HardSoftSol>::search_window(&mut a, false);
+        assert_eq!(a.current_temperatures, [0.0, 0.0]);
+    }
+    for _ in 0..9 {
+        assert_eq!(
+            Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &soft, None),
+            draws.random::<f64>() < 0.5
+        );
+        assert_eq!(a.current_temperature_for_level(0), 0.0);
+        assert_eq!(
+            a.current_temperature_for_level(1),
+            2.0 / std::f64::consts::LN_2
+        );
+    }
+    assert_eq!(
+        Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &hard, None),
+        draws.random::<f64>() < 0.5
+    );
+    assert_eq!(
+        a.current_temperature_for_level(0),
+        7.0 / std::f64::consts::LN_2
+    );
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    assert_eq!(a.current_temperatures, [0.0, 0.0]);
+    assert!(!Acceptor::<HardSoftSol>::is_accepted(
+        &mut a, &start, &hard, None
+    ));
 }

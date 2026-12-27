@@ -198,18 +198,24 @@ where
         self.sum_squared += new_count * new_count - old_count * old_count;
     }
 
-    /// Computes standard deviation from cached statistics.
+    /// Computes the population deviation from group counts.
+    #[inline]
+    fn std_dev(groups: i64, total: i64, sum_squared: i64) -> f64 {
+        if groups < 2 {
+            return 0.0;
+        }
+        // Cancel a common offset exactly before converting to f64. Each group
+        // has at least one entity, so groups * sum_squared <= total^3.
+        let numerator = if total < 1 << 21 {
+            (groups * sum_squared - total * total) as f64
+        } else {
+            (i128::from(groups) * i128::from(sum_squared) - i128::from(total).pow(2)) as f64
+        };
+        numerator.sqrt() / groups as f64
+    }
+
     fn compute_std_dev(&self) -> f64 {
-        if self.group_count == 0 {
-            return 0.0;
-        }
-        let n = self.group_count as f64;
-        let mean = self.total_count as f64 / n;
-        let variance = (self.sum_squared as f64 / n) - (mean * mean);
-        if variance <= 0.0 {
-            return 0.0;
-        }
-        variance.sqrt()
+        Self::std_dev(self.group_count, self.total_count, self.sum_squared)
     }
 
     #[inline]
@@ -234,23 +240,6 @@ where
         // Multiplying by the signed deviation applies the impact without a
         // separate negation: rounding is symmetric about zero.
         self.base_score.multiply(self.signed(std_dev))
-    }
-
-    /// Computes std_dev from raw counts (for stateless evaluate).
-    fn compute_std_dev_from_counts(counts: &HashMap<K, i64>) -> f64 {
-        if counts.is_empty() {
-            return 0.0;
-        }
-        let n = counts.len() as f64;
-        let total: i64 = counts.values().sum();
-        let sum_sq: i64 = counts.values().map(|&c| c * c).sum();
-        let mean = total as f64 / n;
-        let variance = (sum_sq as f64 / n) - (mean * mean);
-        if variance > 0.0 {
-            variance.sqrt()
-        } else {
-            0.0
-        }
     }
 }
 
@@ -283,7 +272,9 @@ where
             return Sc::zero();
         }
 
-        let std_dev = Self::compute_std_dev_from_counts(&counts);
+        let total = counts.values().sum();
+        let sum_squared = counts.values().map(|&c| c * c).sum();
+        let std_dev = Self::std_dev(counts.len() as i64, total, sum_squared);
         // Multiplying by the signed deviation applies the impact without a
         // separate negation: rounding is symmetric about zero.
         self.base_score.multiply(self.signed(std_dev))

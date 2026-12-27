@@ -17,7 +17,7 @@ use crate::heuristic::r#move::MoveTabuSignature;
 /// # Algorithm
 ///
 /// 1. Water level starts at initial score
-/// 2. Each step, water level rises by `rain_speed * |initial_score|`
+/// 2. After `n` steps, add `round(n * rain_speed * |initial_score|)` to the initial score
 /// 3. Accept if `move_score >= water_level`
 ///
 pub(crate) struct GreatDelugeAcceptor<S: PlanningSolution> {
@@ -25,8 +25,10 @@ pub(crate) struct GreatDelugeAcceptor<S: PlanningSolution> {
     rain_speed: f64,
     // Current water level.
     water_level: Option<S::Score>,
-    // Absolute value of initial score, used to compute increment.
-    initial_abs_score: Option<S::Score>,
+    initial_score: Option<S::Score>,
+    completed_steps: u64,
+    // Reuse the level buffer for the whole phase.
+    levels: Vec<i64>,
 }
 
 impl<S: PlanningSolution> Debug for GreatDelugeAcceptor<S> {
@@ -42,7 +44,9 @@ impl<S: PlanningSolution> Clone for GreatDelugeAcceptor<S> {
         Self {
             rain_speed: self.rain_speed,
             water_level: self.water_level,
-            initial_abs_score: self.initial_abs_score,
+            initial_score: self.initial_score,
+            completed_steps: self.completed_steps,
+            levels: self.levels.clone(),
         }
     }
 }
@@ -57,7 +61,9 @@ impl<S: PlanningSolution> GreatDelugeAcceptor<S> {
         Self {
             rain_speed,
             water_level: None,
-            initial_abs_score: None,
+            initial_score: None,
+            completed_steps: 0,
+            levels: vec![0; S::Score::levels_count()],
         }
     }
 }
@@ -89,7 +95,8 @@ impl<S: PlanningSolution> Acceptor<S> for GreatDelugeAcceptor<S> {
 
     fn phase_started(&mut self, initial_score: &S::Score) {
         self.water_level = Some(*initial_score);
-        self.initial_abs_score = Some(initial_score.abs());
+        self.initial_score = Some(*initial_score);
+        self.completed_steps = 0;
     }
 
     fn step_ended(
@@ -97,17 +104,61 @@ impl<S: PlanningSolution> Acceptor<S> for GreatDelugeAcceptor<S> {
         _step_score: &S::Score,
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
-        // Raise water level by rain_speed * |initial_score|
-        if let (Some(water), Some(abs_score)) = (&self.water_level, &self.initial_abs_score) {
-            let increment = abs_score.multiply(self.rain_speed);
-            self.water_level = Some(*water + increment);
+        let Some(initial) = self.initial_score else {
+            return;
+        };
+        self.completed_steps += 1;
+        for (index, level) in self.levels.iter_mut().enumerate() {
+            *level = water_level(
+                initial.level_number(index),
+                self.completed_steps,
+                self.rain_speed,
+            );
         }
+        self.water_level = Some(S::Score::from_level_numbers(&self.levels));
     }
 
     fn phase_ended(&mut self) {
         self.water_level = None;
-        self.initial_abs_score = None;
+        self.initial_score = None;
     }
+}
+
+// Count half-points before rounding. Multiplying the rate by the step
+// count in f64 first can move the exact product across a rounding boundary.
+fn water_level(initial: i64, steps: u64, rate: f64) -> i64 {
+    let units = u128::from(initial.unsigned_abs()) * u128::from(steps);
+    let bits = rate.to_bits();
+    let exponent = (bits >> 52) as u32;
+    let rise = if exponent >= 1023 + 52 {
+        // The rate is integral. A product beyond u128 cannot fit the final level.
+        units.saturating_mul(rate as u128)
+    } else {
+        let significand = u128::from((bits & ((1 << 52) - 1)) | (1 << 52));
+        // The binary exponent is biased by 1023, with 52 fraction bits.
+        // Keep one extra bit to round ties up. Subnormals shift out entirely.
+        let shift = 1023 + 51 - exponent;
+        let halves = if shift < 64 {
+            // Overflow here leaves at least 65 bits after rounding.
+            units
+                .checked_mul(significand)
+                .expect("Great Deluge rise overflow")
+                >> shift
+        } else {
+            // Only bits above the low 64 can reach the result. The upper
+            // part, including the carry, fits in 128 bits.
+            let carry = (u128::from(units as u64) * significand) >> 64;
+            let high = (units >> 64) * significand + carry;
+            high.checked_shr(shift - 64).unwrap_or(0)
+        };
+        halves.div_ceil(2)
+    };
+
+    // A rise larger than i64::MAX can still fit when starting below zero.
+    let rise = u64::try_from(rise).expect("Great Deluge rise overflow");
+    initial
+        .checked_add_unsigned(rise)
+        .expect("Great Deluge water level overflow")
 }
 
 #[cfg(test)]

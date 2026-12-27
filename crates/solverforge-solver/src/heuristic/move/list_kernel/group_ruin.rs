@@ -87,17 +87,19 @@ where
     D: Director<S>,
 {
     if plan.eliminate || plan.chain {
-        return reconstruct(
+        return reconstruct::<true, _, _, _>(
             access,
             plan,
             score_director,
             &mut regret::Allowance::new(control),
         );
     }
-    reconstruct(access, plan, score_director, control)
+    reconstruct::<false, _, _, _>(access, plan, score_director, control)
 }
 
-fn reconstruct<S, A, D>(
+// Only elimination and chain repairs use a local allowance. Specialize at
+// that boundary so ordinary repairs do not carry the regret and descent code.
+fn reconstruct<const BOUNDED: bool, S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
     score_director: &mut D,
@@ -122,7 +124,8 @@ where
         })
         .collect();
 
-    if plan.eliminate
+    if BOUNDED
+        && plan.eliminate
         && restrictions
             .iter()
             .any(|r| *r != OwnerRestriction::Unrestricted)
@@ -134,7 +137,7 @@ where
     }
     let mut values = super::replay::remove_members(access, &plan.removed, score_director);
 
-    if plan.chain {
+    if BOUNDED && plan.chain {
         return chain::transfer(
             access,
             plan,
@@ -144,7 +147,7 @@ where
             &restrictions,
         );
     }
-    let destinations: SmallVec<[usize; 16]> = if plan.eliminate {
+    let destinations: SmallVec<[usize; 16]> = if BOUNDED {
         (0..entity_count)
             .take_while(|_| control.poll())
             .filter(|&e| {
@@ -157,7 +160,7 @@ where
     };
     let mut placements = RuinUndo::new();
     for (unit_index, unit) in plan.units().enumerate() {
-        let (unit, choice) = if plan.eliminate {
+        let (unit, choice) = if BOUNDED {
             let Some(chosen) = regret::choose(
                 access,
                 plan,
@@ -230,7 +233,7 @@ where
         }
         score_director.after_variable_changed(descriptor_index, choice.entity);
     }
-    if plan.eliminate {
+    if BOUNDED {
         descent::improve(
             access,
             &destinations,

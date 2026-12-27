@@ -304,3 +304,40 @@ fn test_balance_reward() {
     // std_dev = 1.0, reward = +1000
     assert_eq!(constraint.evaluate(&solution), SoftScore::of(1000));
 }
+
+#[test]
+fn balance_penalty_is_unchanged_by_an_extra_shift_per_employee() {
+    let mut constraint = BalanceConstraint::new(
+        ConstraintRef::new("", "Balance"),
+        ImpactType::Penalty,
+        source(
+            (|s: &Solution| s.shifts.as_slice()) as fn(&Solution) -> &[Shift],
+            ChangeSource::Descriptor(0),
+        ),
+        TrueFilter,
+        |shift: &Shift| shift.employee_id,
+        SoftScore::of(5),
+        false,
+    );
+
+    // One of ten employees has three extra shifts. The population deviation
+    // is 0.9 in both cases, so the penalty rounds from -4.5 to -5.
+    for shifts_per_employee in [1, 2] {
+        let solution = Solution {
+            shifts: (0..10)
+                .cycle()
+                .take(10 * shifts_per_employee)
+                .chain([0; 3])
+                .map(|id| Shift {
+                    employee_id: Some(id),
+                })
+                .collect(),
+        };
+        assert_eq!(constraint.evaluate(&solution), SoftScore::of(-5));
+        assert_eq!(constraint.initialize(&solution), SoftScore::of(-5));
+
+        let last = solution.shifts.len() - 1;
+        assert_eq!(constraint.on_retract(&solution, last, 0), SoftScore::of(2));
+        assert_eq!(constraint.on_insert(&solution, last, 0), SoftScore::of(-2));
+    }
+}

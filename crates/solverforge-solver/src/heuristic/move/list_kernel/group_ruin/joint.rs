@@ -10,12 +10,12 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     owners: &[usize],
     lens: impl Fn(usize) -> usize,
 ) -> JointSearch<S::Score> {
-    let mut trial = JointTrial::new(
-        values[unit.start..unit.end]
-            .iter_mut()
-            .map(|value| value.take().expect("an unplaced member is held"))
-            .collect(),
-    );
+    let mut trial = JointTrial {
+        members: &mut values[unit.clone()],
+        entity: None,
+        positions: SmallVec::new(),
+    };
+    debug_assert!(trial.members.iter().all(Option::is_some));
     let search = search_joint_placement(
         owners,
         unit.len(),
@@ -23,12 +23,8 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         plan.bounds,
         |entity, positions| trial.score(access, entity, positions, score_director, control),
     );
-    for (slot, member) in values[unit.start..unit.end]
-        .iter_mut()
-        .zip(trial.into_members(access, score_director))
-    {
-        *slot = Some(member);
-    }
+    trial.take_out(access, score_director);
+    debug_assert!(trial.members.iter().all(Option::is_some));
     search
 }
 /// The members of one unit while its joint placements are scored.
@@ -38,23 +34,15 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
 /// placements usually share the positions of their first members, and only
 /// the members after the shared prefix are taken out and put back, in one
 /// owner change per trial.
-struct JointTrial<E> {
+struct JointTrial<'a, E> {
     // Each member, or `None` while it sits in `entity`'s list.
-    members: SmallVec<[Option<E>; 4]>,
+    members: &'a mut [Option<E>],
     entity: Option<usize>,
     // Positions of the inserted members, a prefix of the unit.
     positions: SmallVec<[usize; 4]>,
 }
 
-impl<E> JointTrial<E> {
-    fn new(members: SmallVec<[E; 4]>) -> Self {
-        Self {
-            members: members.into_iter().map(Some).collect(),
-            entity: None,
-            positions: SmallVec::new(),
-        }
-    }
-
+impl<E> JointTrial<'_, E> {
     /// Places the members at `positions` of `entity` and scores the result.
     fn score<S, A, D>(
         &mut self,
@@ -132,19 +120,5 @@ impl<E> JointTrial<E> {
         }
         score_director.after_variable_changed(descriptor_index, entity);
         self.positions.clear();
-    }
-
-    /// Takes every member out of the list and hands them back in order.
-    fn into_members<S, A, D>(mut self, access: &A, score_director: &mut D) -> SmallVec<[E; 4]>
-    where
-        S: PlanningSolution,
-        A: ListRuinAccess<S, Element = E>,
-        D: Director<S>,
-    {
-        self.take_out(access, score_director);
-        self.members
-            .into_iter()
-            .map(|member| member.expect("every member is out of the list"))
-            .collect()
     }
 }

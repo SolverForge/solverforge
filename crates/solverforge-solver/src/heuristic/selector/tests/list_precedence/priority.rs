@@ -157,3 +157,36 @@ fn endpoint_waiting_for_a_fixed_predecessor_moves_inside_the_block() {
     promoted.sort();
     assert_eq!(baseline, promoted);
 }
+
+#[test]
+fn shared_prefix_outranks_a_larger_gain_on_only_one_branch() {
+    // Both paths start with 0 -> 1 -> 2. Advancing 4 past 3 shortens
+    // one branch by seven but leaves the path through 6 untouched.
+    let tasks = [2, 1, 1, 7, 1, 10, 18]
+        .into_iter()
+        .enumerate()
+        .map(|(i, duration)| Task {
+            duration,
+            next: match i {
+                1 => Some(2),
+                2 => Some(6),
+                4 => Some(5),
+                _ => None,
+            },
+        })
+        .collect();
+    let mut d = create_director(tasks, vec![vec![0, 1], vec![2, 3, 4], vec![5], vec![6]]);
+    let ordinary = order(&d, false);
+    let guided = order(&d, true);
+    assert_eq!(makespan(d.working_solution()), Some(22));
+    let undo = guided[0].do_move(&mut d);
+    assert_eq!(makespan(d.working_solution()), Some(20));
+    assert_eq!(d.working_solution().machines[0].tasks, [1, 0]);
+    guided[0].undo_move(&mut d, undo);
+    assert_eq!(makespan(d.working_solution()), Some(22));
+    let mut baseline = move_debug_order(ordinary);
+    let mut promoted = move_debug_order(guided);
+    baseline.sort();
+    promoted.sort();
+    assert_eq!(baseline, promoted);
+}

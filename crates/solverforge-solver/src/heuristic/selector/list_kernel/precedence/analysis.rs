@@ -1,5 +1,9 @@
 //! Critical-path analysis for the canonical precedence cursor.
 
+#[cfg(test)]
+#[path = "../../tests/list_precedence/shared_paths.rs"]
+mod tests;
+
 use std::collections::VecDeque;
 #[cfg(test)]
 use std::fmt::Debug;
@@ -72,6 +76,7 @@ pub(crate) fn critical_analysis_from_graph(
         durations,
         route_graph.successors(),
         route_graph.predecessors(),
+        guided,
     ) else {
         return CriticalAnalysis {
             blocks: Vec::new(),
@@ -138,12 +143,14 @@ struct GraphSummary {
     makespan: i64,
     earliest: Vec<i64>,
     latest: Vec<i64>,
+    shared: Vec<usize>,
 }
 
 fn graph_summary(
     durations: &[i64],
     successors: &[Vec<usize>],
     predecessors: &[Vec<usize>],
+    guided: bool,
 ) -> Option<GraphSummary> {
     let node_count = durations.len();
     let mut indegree = predecessors.iter().map(Vec::len).collect::<Vec<_>>();
@@ -188,7 +195,39 @@ fn graph_summary(
                 .unwrap_or_else(|| makespan.saturating_sub(durations[node]))
         };
     }
+    // Reuse the exhausted indegrees as ranks. In topological order, a
+    // critical node is avoidable iff a tight edge crosses over its rank.
+    // Include virtual edges from the start and to the finish, even for
+    // zero-duration tasks. Once visited, no later edge needs this rank.
+    let mut shared = Vec::new();
+    if guided {
+        shared = indegree;
+        let mut reach = 0;
+        for (rank, &node) in topological.iter().enumerate() {
+            shared[node] = rank;
+            if earliest[node] == 0 && latest[node] == 0 {
+                reach = rank;
+            }
+        }
+        for (rank, &node) in topological.iter().enumerate() {
+            if earliest[node] != latest[node] {
+                shared[node] = 0;
+                continue;
+            }
+            shared[node] = usize::from(rank == reach);
+            let end = earliest[node].saturating_add(durations[node]);
+            if end == makespan {
+                reach = node_count;
+            }
+            for &next in &successors[node] {
+                if earliest[next] == end && latest[next] == end {
+                    reach = reach.max(shared[next]);
+                }
+            }
+        }
+    }
     Some(GraphSummary {
+        shared,
         earliest,
         latest,
         makespan,
@@ -226,7 +265,9 @@ fn best_critical_change(
 ) -> Option<(usize, usize)> {
     let finish = |n: usize| timing.earliest[n].saturating_add(durations[n]);
     let tail = |n: usize| timing.makespan.saturating_sub(timing.latest[n]);
-    let mut best = timing.makespan;
+    // A gain confined to one branch cannot shorten a tied sibling.
+    // Keep that trial first only if there is no promising shared change.
+    let mut best = (true, timing.makespan);
     let mut choice = None;
     for (index, block) in blocks.iter().enumerate() {
         let Some(route) = graph.route(block.entity) else {
@@ -263,8 +304,9 @@ fn best_critical_change(
             let estimate = end_b
                 .saturating_add(after_b)
                 .max(end_a.saturating_add(after_a));
-            if estimate < best {
-                best = estimate;
+            let rank = (timing.shared[b] == 0, estimate);
+            if estimate < timing.makespan && rank < best {
+                best = rank;
                 choice = Some((index, pos - block.start));
             }
         }
@@ -306,8 +348,9 @@ fn best_critical_change(
             let estimate = end
                 .saturating_add(last_tail)
                 .max(suffix.saturating_add(delay));
-            if estimate < best {
-                best = estimate;
+            let rank = (timing.shared[last] == 0, estimate);
+            if estimate < timing.makespan && rank < best {
+                best = rank;
                 choice = Some((index, block.endpoint_shift_index(pos)));
             }
             // Earlier insertions cannot advance the endpoint further.

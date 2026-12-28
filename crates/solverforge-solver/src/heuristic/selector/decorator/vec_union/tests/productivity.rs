@@ -359,3 +359,63 @@ fn precision_witness_drives_the_seeded_scheduler() {
         }
     }
 }
+
+#[test]
+fn forced_turns_bound_debt_before_a_reward_reversal() {
+    use crate::stats::choice::{TurnTrace, TURN_TRACE};
+    // The disabled lane must neither age nor dilute the three live shares.
+    for offset in 0..4 {
+        let mut policy = Productivity::new(&[3, 0, 1, 1], offset, 3);
+        let mut age = [0u64; 4];
+        let mut forced = 0;
+        let mut recovered = [0; 4];
+        for window in 0..128 {
+            let winner = if window < 96 { 0 } else { 2 };
+            for i in [0, 2, 3] {
+                policy.observe(i, 8, if i == winner { 8 } else { 800 });
+            }
+            policy.reward(winner, 8);
+            assert!(policy.finish());
+            policy.restart();
+            for _ in 0..24 {
+                let next = policy.reserve().unwrap();
+                assert_ne!(next, 1);
+                let oldest = *age.iter().max().unwrap();
+                if oldest >= 12 {
+                    let expected = (0..4)
+                        .map(|k| (offset + 3 * k) % 4)
+                        .find(|&j| age[j] == oldest)
+                        .unwrap();
+                    assert_eq!(next, expected);
+                    forced += 1;
+                }
+                policy.consume(next, true);
+                if window >= 112 {
+                    recovered[next] += 1;
+                }
+                for j in [0, 2, 3] {
+                    age[j] = if next == j { 0 } else { age[j] + 1 };
+                    assert!(age[j] < 15);
+                }
+                TURN_TRACE.set(Some(TurnTrace::default()));
+                policy.restart();
+                let trace = TURN_TRACE.take().unwrap();
+                let turns = &trace.debts[0];
+                assert_eq!(turns[1], (0, 0, 0));
+                assert_eq!(turns.iter().map(|t| t.0).sum::<i128>(), 0);
+                let cap = i128::from(policy.weights().iter().sum::<u64>()) << 32;
+                for (i, &(debt, observed_age, _)) in turns.iter().enumerate() {
+                    assert_eq!(observed_age, age[i]);
+                    if oldest >= 12 {
+                        assert!(debt.abs() <= cap);
+                    }
+                }
+            }
+        }
+        assert!(forced > 0);
+        assert!(
+            recovered[2] > recovered[0] && recovered[0] > recovered[3],
+            "{recovered:?}"
+        );
+    }
+}

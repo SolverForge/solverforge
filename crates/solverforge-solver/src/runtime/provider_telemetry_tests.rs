@@ -285,6 +285,8 @@ mod feedback;
 mod line;
 #[path = "provider_telemetry_tests/membership.rs"]
 mod membership;
+#[path = "provider_telemetry_tests/metric_control.rs"]
+mod metric_control;
 #[path = "provider_telemetry_tests/productivity.rs"]
 mod productivity;
 

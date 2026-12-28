@@ -32,6 +32,7 @@ where
         include_soft_matches: bool,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
+        work: &mut impl crate::stats::choice::Observe,
     ) {
         if constraints.is_empty()
             || max_matches_per_step == 0
@@ -54,8 +55,12 @@ where
             &mut provider_invocations,
             reason_arena,
             telemetry,
+            work,
         );
-        if self.store.len() < max_moves_per_step && provider_invocations < max_matches_per_step {
+        if !work.stopped()
+            && self.store.len() < max_moves_per_step
+            && provider_invocations < max_matches_per_step
+        {
             let mut normalization = ProviderNormalizationState::default();
             self.prepare_static_repairs(
                 solution,
@@ -70,6 +75,7 @@ where
                 &mut normalization,
                 reason_arena,
                 telemetry,
+                work,
             );
             telemetry.record_normalization(&normalization);
         }
@@ -86,6 +92,7 @@ where
         provider_invocations: &mut usize,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
+        work: &mut impl crate::stats::choice::Observe,
     ) {
         let RepairLimits {
             max_matches_per_step,
@@ -122,7 +129,8 @@ where
         self.context
             .apply_selection_order(&mut indexes, rotation_seed_salt);
         for binding_index in indexes {
-            if self.store.len() >= max_moves_per_step
+            if work.stopped()
+                || self.store.len() >= max_moves_per_step
                 || *provider_invocations >= max_matches_per_step
             {
                 break;
@@ -144,6 +152,9 @@ where
                 },
             );
             telemetry.provider_generated += raw.len() as u64;
+            if work.stopped() {
+                return;
+            }
             let mut normalization = ProviderNormalizationState::default();
             let mut candidates = self.normalize(
                 solution,
@@ -156,7 +167,7 @@ where
             telemetry.record_normalization(&normalization);
             candidates.truncate(max_repairs_per_match);
             for candidate in candidates {
-                if self.store.len() >= max_moves_per_step {
+                if work.stopped() || self.store.len() >= max_moves_per_step {
                     break;
                 }
                 if !self.push_candidate(solution, candidate) {
@@ -177,6 +188,7 @@ where
         normalization: &mut ProviderNormalizationState,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
+        work: &mut impl crate::stats::choice::Observe,
     ) {
         let RepairLimits {
             max_matches_per_step,
@@ -211,6 +223,9 @@ where
             constraint_rotation_seed_salt ^ max_moves_per_step as u64,
         );
         for constraint_index in constraint_indexes {
+            if work.stopped() {
+                return;
+            }
             let constraint = &constraints[constraint_index];
             let mut indexes = static_indexes
                 .iter()
@@ -225,7 +240,8 @@ where
                 provider_rotation_seed_salt ^ constraint_index as u64,
             );
             for binding_index in indexes {
-                if self.store.len() >= max_moves_per_step
+                if work.stopped()
+                    || self.store.len() >= max_moves_per_step
                     || *provider_invocations >= max_matches_per_step
                 {
                     return;
@@ -239,6 +255,9 @@ where
                 };
                 let mut native = registry.pull_static_repair(provider_index, solution, limits);
                 telemetry.provider_generated += native.len() as u64;
+                if work.stopped() {
+                    return;
+                }
                 self.context.apply_selection_order(
                     &mut native,
                     spec_rotation_seed_salt ^ binding.declared_schema_index as u64,
@@ -251,7 +270,7 @@ where
                     normalization,
                     reason_arena,
                 ) {
-                    if self.store.len() >= max_moves_per_step {
+                    if work.stopped() || self.store.len() >= max_moves_per_step {
                         return;
                     }
                     if !self.push_candidate(solution, candidate) {

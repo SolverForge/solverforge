@@ -52,7 +52,6 @@ fn candidate_group() -> ScalarGroupBinding<AssignmentPlan> {
 fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
     use crate::heuristic::selector::move_selector::MoveCursor;
 
-    PROVIDER_CALLS.store(0, Ordering::SeqCst);
     let descriptor = descriptor();
     let group = candidate_group();
     let bindings = collect_bindings(&descriptor)
@@ -75,6 +74,27 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
         ConstructionObligation::AssignWhenCandidateExists,
         false,
     );
+    for (stop_at, calls) in [(1, 0), (2, 1), (4, 1)] {
+        PROVIDER_CALLS.store(0, Ordering::SeqCst);
+        let mut interrupted = placer.open_cursor(&director);
+        let mut polls = 0;
+        assert!(interrupted
+            .next_placement(
+                &director,
+                |_| panic!("partial batch"),
+                || {
+                    polls += 1;
+                    polls >= stop_at
+                }
+            )
+            .is_none());
+        assert_eq!(PROVIDER_CALLS.load(Ordering::SeqCst), calls);
+        assert!(interrupted
+            .next_placement(&director, |_| false, || false)
+            .is_none());
+        assert_eq!(PROVIDER_CALLS.load(Ordering::SeqCst), calls);
+    }
+    PROVIDER_CALLS.store(0, Ordering::SeqCst);
     let mut cursor = placer.open_cursor(&director);
     let mut placements = 0usize;
     while let Some(mut placement) = cursor.next_placement(&director, |_| false, || false) {
@@ -92,5 +112,57 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
         PROVIDER_CALLS.load(Ordering::SeqCst),
         1,
         "the provider must be scanned once, not once per placement pull"
+    );
+}
+
+#[test]
+fn cancelled_group_scan_never_exposes_a_partial_batch() {
+    use crate::builder::selector::GroupedScalarSelector;
+    use crate::heuristic::selector::move_selector::{MoveCursor, MoveSelector};
+
+    struct Control(usize);
+    impl crate::stats::choice::Observe for Control {
+        fn stopped(&mut self) -> bool {
+            self.0 = self.0.saturating_sub(1);
+            self.0 == 0
+        }
+    }
+    let mut group = candidate_group();
+    group.kind = ScalarGroupBindingKind::Candidates {
+        candidate_provider: |_, _| {
+            let target = ScalarTarget::from_descriptor_index(0, "worker");
+            (0..4)
+                .map(|i| {
+                    crate::planning::ScalarCandidate::new("batch", vec![target.set(i, Some(i))])
+                })
+                .collect()
+        },
+    };
+    let selector = GroupedScalarSelector::new(group, None, None, false);
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None; 4],
+        candidates: vec![vec![]; 4],
+        pinned_assignment: None,
+    };
+    let director = ScoreDirector::simple(plan, descriptor(), |plan, _| plan.assignments.len());
+    let solution = director.working_solution();
+    for stop in 2..=5 {
+        let mut cursor = selector.open_cursor(&director);
+        assert!(cursor
+            .pull_group(
+                solution,
+                &mut || false,
+                &mut Control(stop),
+                |_, _, _| 0,
+                |_, _| 0
+            )
+            .is_none());
+        assert!(cursor.next_candidate(solution).is_none());
+    }
+    let mut fresh = selector.open_cursor(&director);
+    assert_eq!(
+        std::iter::from_fn(|| fresh.next_candidate(solution)).count(),
+        4
     );
 }

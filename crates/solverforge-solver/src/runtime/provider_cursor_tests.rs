@@ -77,7 +77,7 @@ fn provider_cursor_lends_the_activation_solution_without_snapshotting() {
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
     let id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("candidate");
     let mov = cursor.take_candidate(id);
     assert_eq!(pulls.load(Ordering::SeqCst), 1);
@@ -303,13 +303,13 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
     assert_eq!(pulls.load(Ordering::SeqCst), 0);
 
     let id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first callback candidate");
     assert_eq!(pulls.load(Ordering::SeqCst), 1);
     let selected = cursor.take_candidate(id);
     let reason_id = selected.reason_id();
     assert!(cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .is_none());
     assert_eq!(pulls.load(Ordering::SeqCst), 1);
     drop(cursor);
@@ -346,16 +346,16 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
     assert_eq!(STATIC_GROUP_PULLS.load(Ordering::SeqCst), 0);
 
     let first_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static candidate");
     let first_reason = cursor.take_candidate(first_id).reason_id();
     let second_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second static candidate");
     let second_reason = cursor.take_candidate(second_id).reason_id();
 
     assert!(cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .is_none());
     assert_eq!(STATIC_GROUP_PULLS.load(Ordering::SeqCst), 1);
     assert_eq!(first_reason, second_reason);
@@ -389,16 +389,16 @@ fn static_repair_stays_on_the_typed_candidate_path() {
     assert_eq!(STATIC_REPAIR_PULLS.load(Ordering::SeqCst), 0);
 
     let first_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static repair");
     let first_reason = cursor.take_candidate(first_id).reason_id();
     let second_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second static repair");
     let second_reason = cursor.take_candidate(second_id).reason_id();
 
     assert!(cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .is_none());
     assert_eq!(STATIC_REPAIR_PULLS.load(Ordering::SeqCst), 1);
     assert_eq!(first_reason, second_reason);
@@ -434,11 +434,11 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
     let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
 
     let first_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first candidate");
     let first = cursor.take_candidate(first_id);
     let second_id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second candidate");
     let second = cursor.take_candidate(second_id);
     let first_reason = first.reason_id();
@@ -484,11 +484,11 @@ fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borro
     assert_eq!(pulls.load(Ordering::SeqCst), 0);
 
     let first_id = first
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first lazy candidate");
     let first = first.take_candidate(first_id).reason_id();
     let second_id = second
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts)
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second lazy candidate");
     let second = second.take_candidate(second_id).reason_id();
 

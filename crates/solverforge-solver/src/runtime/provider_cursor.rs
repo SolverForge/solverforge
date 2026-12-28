@@ -65,6 +65,7 @@ where
         registry: &RuntimeProviderRegistry<S>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
+        work: &mut impl crate::stats::choice::Observe,
     ) {
         if self.prepared {
             return;
@@ -80,6 +81,7 @@ where
                 *value_candidate_limit,
                 *requested_max_moves_per_step,
                 reason_arena,
+                work,
             ),
             ProviderSchedule::Repair {
                 constraints,
@@ -97,6 +99,7 @@ where
                 *include_soft_matches,
                 reason_arena,
                 telemetry,
+                work,
             ),
         }
     }
@@ -108,8 +111,12 @@ where
         value_candidate_limit: Option<usize>,
         requested_max_moves_per_step: Option<usize>,
         reason_arena: &mut ProviderReasonArena,
+        work: &mut impl crate::stats::choice::Observe,
     ) {
         for binding_index in 0..self.plan.bindings.len() {
+            if work.stopped() {
+                return;
+            }
             let binding = &self.plan.bindings[binding_index];
             let max_moves = match binding.policy {
                 ProviderBindingPolicy::CallbackGroup { .. } => {
@@ -139,6 +146,9 @@ where
                         max_moves_per_step: Some(max_moves),
                     };
                     let raw = registry.pull_callback_raw(binding.handle, solution, limits);
+                    if work.stopped() {
+                        return;
+                    }
                     let mut candidates = self.normalize(
                         solution,
                         registry,
@@ -168,6 +178,9 @@ where
                         value_candidate_limit,
                         Some(max_moves),
                     );
+                    if work.stopped() {
+                        return;
+                    }
                     // Native groups historically rotate provider output before
                     // validity/dedup filtering. Keep that source policy while
                     // resolving typed edits through the shared semantic kernel.
@@ -185,7 +198,7 @@ where
                 | ProviderBindingPolicy::StaticRepair { .. } => unreachable!(),
             };
             for candidate in candidates.drain(..) {
-                if self.store.len() >= max_moves {
+                if work.stopped() || self.store.len() >= max_moves {
                     break;
                 }
                 self.push_candidate(solution, candidate);
@@ -241,8 +254,13 @@ where
         registry: &RuntimeProviderRegistry<S>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
-        self.prepare(solution, registry, reason_arena, telemetry);
+        self.prepare(solution, registry, reason_arena, telemetry, work);
+        if work.stopped() {
+            self.next_index = self.store.len();
+            return None;
+        }
         while self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);
             self.next_index += 1;

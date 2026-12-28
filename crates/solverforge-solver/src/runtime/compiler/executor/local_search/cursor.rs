@@ -24,6 +24,16 @@ use super::super::RuntimeListNeighborhoodCursor;
 use super::leaf::{ProviderExecutionResources, RuntimeProviderNeighborhoodCursor};
 use super::r#move::RuntimeNeighborhoodMove;
 
+// Ranking visits candidates before consumption. Forward cancellation without
+// charging the scheduling ledger for every candidate in the sorted stream.
+struct Ranking<'a, W>(&'a mut W);
+
+impl<W: crate::stats::choice::Observe> crate::stats::choice::Observe for Ranking<'_, W> {
+    fn stopped(&mut self) -> bool {
+        self.0.stopped()
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 enum RuntimeNeighborhoodLeafCursorInner<'a, S, V, DM, IDM>
 where
@@ -136,7 +146,7 @@ where
                 if work.ledger().is_some_and(|w| w.defer_effect()) {
                     return None;
                 }
-                let candidate = cursor.next_candidate(solution, resources)?;
+                let candidate = cursor.next_candidate(solution, resources, work)?;
                 let mov = cursor.cursor_mut().take_candidate(candidate);
                 Some(store.push(RuntimeNeighborhoodMove::Provider(mov)))
             }
@@ -286,19 +296,31 @@ where
         &mut self,
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
-    ) {
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<()> {
         if self.ordered_candidates.is_some() {
-            return;
+            return Some(());
         }
         let metric = self
             .candidate_metric
             .as_ref()
             .expect("sorted and probabilistic selectors must retain their compiled metric");
         let mut candidates = Vec::new();
-        while let Some(candidate_id) = self
-            .inner
-            .next_candidate_with_resources(director, resources)
-        {
+        // The metric can signal cancellation itself. Do not start another
+        // pull or publish a partially ranked stream after that callback.
+        loop {
+            if work.stopped() {
+                return None;
+            }
+            let Some(candidate_id) =
+                self.inner
+                    .pull_observed(director, resources, &mut Ranking(work))
+            else {
+                break;
+            };
+            if work.stopped() {
+                return None;
+            }
             let candidate = self
                 .inner
                 .candidate(candidate_id)
@@ -323,6 +345,9 @@ where
                 let mut rng = StdRng::seed_from_u64(self.candidate_seed);
                 let mut weighted = Vec::with_capacity(candidates.len());
                 for (candidate_id, weight) in candidates {
+                    if work.stopped() {
+                        return None;
+                    }
                     assert!(
                         weight >= 0.0,
                         "candidate metric `{}` returned a negative probabilistic weight",
@@ -342,12 +367,16 @@ where
                 unreachable!("only metric-backed candidate orders materialize a stream")
             }
         }
+        if work.stopped() {
+            return None;
+        }
         self.ordered_candidates = Some(
             candidates
                 .into_iter()
                 .map(|(candidate_id, _)| candidate_id)
                 .collect(),
         );
+        Some(())
     }
 }
 
@@ -380,7 +409,7 @@ where
             {
                 return None;
             }
-            self.prepare_order(director, resources);
+            self.prepare_order(director, resources, work)?;
             let candidate = self
                 .ordered_candidates
                 .as_ref()

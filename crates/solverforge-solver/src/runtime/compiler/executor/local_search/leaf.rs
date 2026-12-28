@@ -436,6 +436,7 @@ where
         &mut self,
         solution: &S,
         resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<crate::heuristic::selector::move_selector::CandidateId> {
         let cursor = self.cursor.get_or_insert_with(|| {
             RuntimeProviderCursor::new(self.plan, self.context, self.require_hard_improvement)
@@ -445,6 +446,7 @@ where
             &resources.registry,
             &mut resources.reason_arena,
             &mut resources.conflict_repair,
+            work,
         )
     }
 

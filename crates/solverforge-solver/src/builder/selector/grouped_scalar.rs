@@ -93,7 +93,7 @@ struct GroupedScalarActivation {
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
-    fn activate(&mut self, solution: &S, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
+    fn activate(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
         let Some(activation) = self.activation.take() else {
             return;
         };
@@ -166,7 +166,10 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
             }
             crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {
+                if work.stopped() { return; }
                 let mut candidates = candidate_provider(solution, self.selector.limits(max_moves_per_step));
+                let mut interrupted = || should_stop() || work.stopped();
+                if interrupted() { return; }
                 context.apply_selection_order(
                     &mut candidates,
                     0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64,
@@ -174,6 +177,10 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 let mut seen_candidates = Vec::new();
                 let mut targets = std::collections::HashSet::new();
                 for candidate in candidates {
+                    if interrupted() {
+                        self.next_index = self.store.len();
+                        return;
+                    }
                     if self.store.len() >= max_moves_per_step {
                         break;
                     }
@@ -208,6 +215,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                         seen_candidates.push(candidate);
                     }
                 }
+                if interrupted() { self.next_index = self.store.len(); }
             }
         }
     }
@@ -227,7 +235,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 w.meter.opens += 1;
             }
         }
-        self.activate(solution, work, penalties, sequences);
+        self.activate(solution, should_stop, work, penalties, sequences);
         if self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);
             self.next_index += 1;

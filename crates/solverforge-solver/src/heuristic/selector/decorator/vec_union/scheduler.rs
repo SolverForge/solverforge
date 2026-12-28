@@ -128,6 +128,10 @@ impl UnionScheduler {
         while let Some(index) = next {
             let start = work.ledger().map(|w| w.meter);
             let result = pull(index, work);
+            // A cancelled child has not exhausted its stream.
+            if result.is_none() && work.stopped() {
+                return None;
+            }
             if let Some(w) = work.ledger() {
                 if w.deferred {
                     w.carried[node].add_since(w.meter, start.unwrap());

@@ -251,3 +251,57 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         );
     }
 }
+
+#[test]
+fn cancelled_repair_does_not_invoke_the_next_provider() {
+    use std::sync::atomic::AtomicUsize;
+
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    fn provider(plan: &Shifts, limits: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        STOP.store(CANCEL.load(Ordering::SeqCst), Ordering::SeqCst);
+        repairs(plan, limits)
+    }
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        for cancel in [false, true] {
+            STOP.store(false, Ordering::SeqCst);
+            CALLS.store(0, Ordering::SeqCst);
+            CANCEL.store(cancel, Ordering::SeqCst);
+            let mut cfg = config();
+            cfg.move_thread_count = threads.clone();
+            let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+                unreachable!()
+            };
+            let Some(MoveSelectorConfig::ConflictRepairMoveSelector(selector)) =
+                &mut phase.move_selector
+            else {
+                unreachable!()
+            };
+            selector.constraints = vec!["left".into(), "right".into()];
+            let context = with_repairs(vec![
+                ConflictRepair::new("left", provider),
+                ConflictRepair::new("right", provider),
+            ]);
+            let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+            let initial = [Some(0), Some(0), Some(1)];
+            let mut scope =
+                SolverScope::new(ShiftDirector::new(initial.to_vec())).with_terminate(Some(&STOP));
+            scope.start_solving();
+            runner.solve(&mut scope);
+            if cancel {
+                assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+                assert_eq!(scope.stats().conflict_repair_exposed(), 0);
+                assert_eq!(scope.working_solution().workers, initial);
+                assert_eq!(scope.stats().step_count(), 0);
+            } else {
+                assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+                assert_eq!(scope.stats().step_count(), 1);
+            }
+        }
+    }
+}

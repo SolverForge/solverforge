@@ -149,8 +149,11 @@ where
         match &self.placer.group.kind {
             ScalarGroupBindingKind::Candidates { candidate_provider } => {
                 let seeds = self.candidate_seeds.get_or_insert_with(|| {
-                    self.placer
-                        .candidate_placement_seeds(score_director, *candidate_provider)
+                    self.placer.candidate_placement_seeds(
+                        score_director,
+                        *candidate_provider,
+                        &mut should_stop,
+                    )
                 });
                 next_candidate_placement(
                     &self.placer.group,
@@ -230,20 +233,25 @@ where
         &self,
         score_director: &D,
         candidate_provider: crate::builder::context::ScalarCandidateProvider<S>,
+        should_stop: &mut impl FnMut() -> bool,
     ) -> std::vec::IntoIter<CandidatePlacementSeed<S>>
     where
         D: Director<S>,
     {
         let solution = score_director.working_solution();
-        let raw_candidates = candidate_provider(solution, self.limits);
         let total_limit = self.limits.group_candidate_limit.unwrap_or(usize::MAX);
-        if total_limit == 0 {
+        if total_limit == 0 || should_stop() {
             return Vec::new().into_iter();
         }
 
+        let raw_candidates = candidate_provider(solution, self.limits);
         let mut placements: Vec<CandidatePlacementSeed<S>> = Vec::new();
         let mut accepted = 0usize;
         for (sequence, candidate) in raw_candidates.into_iter().enumerate() {
+            // Never hand out a partially validated or partially ranked batch.
+            if should_stop() {
+                return Vec::new().into_iter();
+            }
             if accepted >= total_limit {
                 break;
             }
@@ -322,6 +330,9 @@ where
                 });
             }
             accepted += 1;
+        }
+        if should_stop() {
+            return Vec::new().into_iter();
         }
         if grouped_heuristic_requires_entity_order(self.heuristic) {
             placements.sort_by(|left, right| {

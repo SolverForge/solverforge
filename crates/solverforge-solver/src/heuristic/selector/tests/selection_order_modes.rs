@@ -238,3 +238,30 @@ fn random_and_shuffled_orders_differ_by_replacement_shape() {
     );
     assert_eq!(shuffled_replay, shuffled);
 }
+
+#[test]
+fn cancelled_union_scan_does_not_activate_a_sibling() {
+    use crate::heuristic::selector::decorator::UnionScheduler;
+    use solverforge_config::UnionSelectionOrder;
+
+    struct Control(bool);
+    impl crate::stats::choice::Observe for Control {
+        fn stopped(&mut self) -> bool {
+            self.0
+        }
+    }
+    for order in [
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::StratifiedRandom,
+    ] {
+        let mut scheduler = UnionScheduler::new(2, order, MoveStreamContext::default(), vec![1, 1]);
+        let mut pulls = 0;
+        let result = scheduler.next_observed(2, 0, &mut Control(false), |_, control| {
+            pulls += 1;
+            control.0 = true;
+            None
+        });
+        assert!(result.is_none());
+        assert_eq!(pulls, 1);
+    }
+}

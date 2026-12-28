@@ -15,8 +15,7 @@ use super::coordinates::{
 };
 use super::emission::PrecedenceEmitter;
 use super::support::{
-    critical_adjacent_swaps, multi_critical_ruin_count, multi_critical_ruin_sources,
-    multi_support_swap_count, multi_support_swaps, support_adjacent_swaps,
+    multi_critical_ruin_count, multi_critical_ruin_sources, support_adjacent_swaps, SupportIndex,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
 
@@ -34,11 +33,9 @@ where
     block_index: usize,
     move_index: usize,
     multi_swap_index: usize,
-    multi_swap_count: usize,
     multi_ruin_index: usize,
     multi_ruin_count: usize,
-    critical_swaps: Vec<super::support::AdjacentSwap>,
-    support_swaps: Vec<super::support::AdjacentSwap>,
+    support: SupportIndex,
     emitter: E,
     descriptor_index: usize,
 }
@@ -59,9 +56,7 @@ where
             route_graph,
             priority,
         } = analysis;
-        let critical_swaps = critical_adjacent_swaps(&blocks);
-        let support_swaps = support_adjacent_swaps(&blocks, &route_graph);
-        let multi_swap_count = multi_support_swap_count(&critical_swaps, &support_swaps);
+        let support = SupportIndex::new(&blocks, support_adjacent_swaps(&blocks, &route_graph));
         let multi_ruin_count = multi_critical_ruin_count(&blocks);
         Self {
             store: CandidateStore::new(),
@@ -73,11 +68,9 @@ where
             block_index: 0,
             move_index: 0,
             multi_swap_index: 0,
-            multi_swap_count,
             multi_ruin_index: 0,
             multi_ruin_count,
-            critical_swaps,
-            support_swaps,
+            support,
             emitter,
             descriptor_index,
         }
@@ -200,16 +193,15 @@ where
             }
         }
         loop {
-            if self.multi_swap_index < self.multi_swap_count {
+            if self.multi_swap_index < self.support.len() {
                 let move_index = crate::heuristic::selector::list_support::ordered_index(
                     self.multi_swap_index,
-                    self.multi_swap_count,
+                    self.support.len(),
                     self.context,
                     0xC917_1EAF_5EED_0004 ^ self.descriptor_index as u64,
                 );
                 self.multi_swap_index += 1;
-                let swaps =
-                    multi_support_swaps(&self.critical_swaps, &self.support_swaps, move_index);
+                let swaps = self.support.swaps(&self.blocks, move_index);
                 if self
                     .route_graph
                     .multi_intra_list_swaps_introduce_cycle(&swaps)

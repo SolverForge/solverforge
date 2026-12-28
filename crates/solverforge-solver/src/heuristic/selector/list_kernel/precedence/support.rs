@@ -6,6 +6,9 @@ use smallvec::{smallvec, SmallVec};
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
 
 use super::coordinates::CriticalBlock;
+#[cfg(test)]
+#[path = "../../tests/list_precedence/support_index.rs"]
+mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AdjacentSwap {
@@ -19,20 +22,102 @@ impl AdjacentSwap {
     }
 }
 
-pub(super) fn critical_adjacent_swaps(blocks: &[CriticalBlock]) -> Vec<AdjacentSwap> {
-    let mut swaps = Vec::new();
-    for block in blocks {
-        for position in block.start..block.end {
-            push_unique(
-                &mut swaps,
-                AdjacentSwap {
-                    entity: block.entity,
-                    position,
-                },
-            );
+/// One row per nontrivial critical block, never one entry per candidate.
+struct Row {
+    block: usize,
+    excluded: usize,
+    end: usize,
+}
+
+pub(super) struct SupportIndex {
+    rows: Vec<Row>,
+    support: Vec<AdjacentSwap>,
+}
+
+impl SupportIndex {
+    pub(super) fn new(blocks: &[CriticalBlock], support: Vec<AdjacentSwap>) -> Self {
+        let mut rows: Vec<Row> = Vec::new();
+        if !support.is_empty() {
+            for (i, block) in blocks.iter().enumerate() {
+                // Critical runs on an owner are disjoint. A repeated owner
+                // selection can only repeat an entire run.
+                if block.start == block.end
+                    || rows.iter().any(|row| {
+                        let seen = blocks[row.block];
+                        seen.entity == block.entity && seen.start == block.start
+                    })
+                {
+                    continue;
+                }
+                rows.push(Row {
+                    block: i,
+                    excluded: support.iter().filter(|s| s.entity == block.entity).count(),
+                    end: 0,
+                });
+            }
         }
+        let mut end = 0;
+        for i in 0..rows.len() {
+            let first = &rows[i];
+            let per_position: usize = rows[i + 1..]
+                .iter()
+                .map(|second| first.width(second, blocks, support.len()))
+                .sum();
+            end += per_position * (blocks[first.block].len() - 1);
+            rows[i].end = end;
+        }
+        Self { rows, support }
     }
-    swaps
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.last().map_or(0, |row| row.end)
+    }
+
+    pub(super) fn swaps(
+        &self,
+        blocks: &[CriticalBlock],
+        offset: usize,
+    ) -> SmallVec<[(usize, usize, usize); 4]> {
+        let i = self.rows.partition_point(|row| row.end <= offset);
+        let first = &self.rows[i];
+        let a = blocks[first.block];
+        let start = if i == 0 { 0 } else { self.rows[i - 1].end };
+        let stride = (first.end - start) / (a.len() - 1);
+        let x = a.start + (offset - start) / stride;
+        let mut rest = (offset - start) % stride;
+        for second in &self.rows[i + 1..] {
+            let width = first.width(second, blocks, self.support.len());
+            if rest >= width {
+                rest -= width;
+                continue;
+            }
+            let b = blocks[second.block];
+            let eligible = width / (b.len() - 1);
+            let y = b.start + rest / eligible;
+            let third = self
+                .support
+                .iter()
+                .filter(|s| {
+                    #[cfg(test)]
+                    tests::VISITS.set(tests::VISITS.get() + 1);
+                    s.entity != a.entity && s.entity != b.entity
+                })
+                .nth(rest % eligible)
+                .expect("support count matches owner exclusions");
+            return smallvec![(a.entity, x, x + 1), (b.entity, y, y + 1), third.as_tuple()];
+        }
+        unreachable!("support offset is within its indexed row")
+    }
+}
+
+impl Row {
+    fn width(&self, second: &Self, blocks: &[CriticalBlock], total: usize) -> usize {
+        let b = blocks[second.block];
+        if blocks[self.block].entity == b.entity {
+            return 0;
+        }
+        (b.len() - 1) * (total - self.excluded - second.excluded)
+    }
 }
 
 pub(super) fn support_adjacent_swaps(
@@ -56,65 +141,15 @@ pub(super) fn support_adjacent_swaps(
     swaps
 }
 
-pub(super) fn multi_support_swap_count(
-    critical_swaps: &[AdjacentSwap],
-    support_swaps: &[AdjacentSwap],
-) -> usize {
-    let mut count = 0;
-    for first_index in 0..critical_swaps.len() {
-        let first = critical_swaps[first_index];
-        for &second in &critical_swaps[first_index + 1..] {
-            if first.entity == second.entity {
-                continue;
-            }
-            count += support_swaps
-                .iter()
-                .filter(|&&support| {
-                    support.entity != first.entity && support.entity != second.entity
-                })
-                .count();
-        }
-    }
-    count
-}
-
-pub(super) fn multi_support_swaps(
-    critical_swaps: &[AdjacentSwap],
-    support_swaps: &[AdjacentSwap],
-    mut offset: usize,
-) -> SmallVec<[(usize, usize, usize); 4]> {
-    for first_index in 0..critical_swaps.len() {
-        let first = critical_swaps[first_index];
-        for &second in &critical_swaps[first_index + 1..] {
-            if first.entity == second.entity {
-                continue;
-            }
-            for &support in support_swaps {
-                if support.entity == first.entity || support.entity == second.entity {
-                    continue;
-                }
-                if offset == 0 {
-                    return smallvec![first.as_tuple(), second.as_tuple(), support.as_tuple()];
-                }
-                offset -= 1;
-            }
-        }
-    }
-    SmallVec::new()
-}
-
 #[cfg(test)]
 pub(crate) fn filtered_multi_support_swap_count(
     blocks: &[CriticalBlock],
     route_graph: &mut PrecedenceRouteGraph,
 ) -> usize {
-    let critical = critical_adjacent_swaps(blocks);
-    let support = support_adjacent_swaps(blocks, route_graph);
-    (0..multi_support_swap_count(&critical, &support))
+    let index = SupportIndex::new(blocks, support_adjacent_swaps(blocks, route_graph));
+    (0..index.len())
         .filter(|&offset| {
-            !route_graph.multi_intra_list_swaps_introduce_cycle(&multi_support_swaps(
-                &critical, &support, offset,
-            ))
+            !route_graph.multi_intra_list_swaps_introduce_cycle(&index.swaps(blocks, offset))
         })
         .count()
 }

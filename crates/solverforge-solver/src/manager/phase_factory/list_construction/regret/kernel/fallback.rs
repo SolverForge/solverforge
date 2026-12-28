@@ -4,7 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::evaluation::{apply_insertion, eval_insertion, record_insertion_trial};
-use super::precedence::{precedence_dispatch_order, solve_precedence_frontier_regret};
+use super::precedence::{solve_precedence_frontier_regret, PrecedenceOutcome};
 use super::{
     RegretAccess, OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET, OWNER_RESTRICTED_REGRET_TRIAL_BUDGET,
 };
@@ -78,7 +78,7 @@ where
     if regret_trials <= OWNER_RESTRICTED_REGRET_TRIAL_BUDGET {
         return false;
     }
-    if solve_precedence_frontier_regret(
+    match solve_precedence_frontier_regret(
         access,
         phase_scope,
         source_index,
@@ -86,17 +86,12 @@ where
         slots,
         control_policy,
     ) {
-        return true;
-    }
-    if let Some(order) = precedence_dispatch_order(
-        access,
-        phase_scope.score_director().working_solution(),
-        source_index,
-        entries,
-        entity_count,
-    ) {
-        apply_owner_ordered_append(access, phase_scope, entries, &order, control_policy);
-        return true;
+        PrecedenceOutcome::Handled => return true,
+        PrecedenceOutcome::Append(order) => {
+            apply_owner_ordered_append(access, phase_scope, entries, &order, control_policy);
+            return true;
+        }
+        PrecedenceOutcome::Unsupported => {}
     }
     let estimated_work = best_trials.saturating_mul(entries.len());
     if estimated_work <= OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET {

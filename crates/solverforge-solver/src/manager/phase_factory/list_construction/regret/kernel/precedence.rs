@@ -12,6 +12,7 @@ use super::{
 };
 use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
 use crate::list_placement::OwnerRestriction;
+use crate::phase::control::GENERATION_POLL_INTERVAL;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken};
 
@@ -202,9 +203,14 @@ fn frontier_fits_budget(
     Some(true)
 }
 
-// False permits dispatch on the original entries, so it is only valid
-// before starting the frontier. Completion is checked by the caller's
-// structural gate, not by whether this strategy handled the work.
+pub(super) enum PrecedenceOutcome {
+    Unsupported,
+    Append(Vec<(usize, usize)>),
+    // Includes cancellation and blocked work. Never replay the original
+    // entries after starting the frontier; completion is checked separately.
+    Handled,
+}
+
 pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -212,7 +218,7 @@ pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     entries: &[SourceElement<A::Element>],
     slots: Vec<usize>,
     control_policy: StepControlPolicy,
-) -> bool
+) -> PrecedenceOutcome
 where
     S: PlanningSolution,
     A: RegretAccess<S>,
@@ -220,18 +226,19 @@ where
     BestCb: ProgressCallback<S>,
 {
     if entries.is_empty() {
-        return true;
+        return PrecedenceOutcome::Handled;
     }
     let solution = phase_scope.score_director().working_solution();
     let Some(owners) = fixed_owners(access, solution, entries, slots.len()) else {
-        return false;
+        return PrecedenceOutcome::Unsupported;
     };
     let Some(graph) = build_precedence_graph(access, solution, source_index, entries) else {
-        return false;
+        return PrecedenceOutcome::Unsupported;
     };
     let Some(topological) = topological_order(&graph.successors, &graph.predecessor_counts) else {
-        return false;
+        return PrecedenceOutcome::Unsupported;
     };
+    let entity_count = slots.len();
     match frontier_fits_budget(
         &graph,
         &topological,
@@ -240,8 +247,30 @@ where
         OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET / entries.len(),
         || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
     ) {
-        None => return true,
-        Some(false) => return false,
+        None => return PrecedenceOutcome::Handled,
+        Some(false) => {
+            let mut keys = Vec::with_capacity(entries.len());
+            for (index, entry) in entries.iter().enumerate() {
+                if index.is_multiple_of(GENERATION_POLL_INTERVAL)
+                    && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+                {
+                    return PrecedenceOutcome::Handled;
+                }
+                keys.push(access.construction_order_key(
+                    phase_scope.score_director().working_solution(),
+                    &entry.element,
+                ));
+            }
+            return precedence_dispatch_order(
+                graph,
+                &topological,
+                &owners,
+                entity_count,
+                &keys,
+                || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
+            )
+            .map_or(PrecedenceOutcome::Handled, PrecedenceOutcome::Append);
+        }
         Some(true) => {}
     }
     let downstream = downstream_durations(&graph.successors, &graph.durations, &topological);
@@ -363,62 +392,56 @@ where
             }
         }
     }
-    true
+    PrecedenceOutcome::Handled
 }
 
-pub(super) fn precedence_dispatch_order<S, A>(
-    access: &A,
-    solution: &S,
-    source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+fn precedence_dispatch_order(
+    graph: PrecedenceGraph,
+    topological: &[usize],
+    owners: &[usize],
     entity_count: usize,
-) -> Option<Vec<(usize, usize)>>
-where
-    S: PlanningSolution,
-    A: RegretAccess<S>,
-{
-    if entries.is_empty() {
-        return Some(Vec::new());
-    }
-    let owners = fixed_owners(access, solution, entries, entity_count)?;
-    let graph = build_precedence_graph(access, solution, source_index, entries)?;
-    let topological = topological_order(&graph.successors, &graph.predecessor_counts)?;
-    let downstream = downstream_durations(&graph.successors, &graph.durations, &topological);
+    keys: &[i64],
+    mut stopped: impl FnMut() -> bool,
+) -> Option<Vec<(usize, usize)>> {
+    let downstream = downstream_durations(&graph.successors, &graph.durations, topological);
     let mut remaining = graph.predecessor_counts;
-    let mut predecessor_ready = vec![0usize; entries.len()];
+    let mut predecessor_ready = vec![0usize; owners.len()];
     let mut owner_ready = vec![0usize; entity_count];
     let mut ready = topological
         .iter()
         .copied()
         .filter(|&index| remaining[index] == 0)
         .collect::<Vec<_>>();
-    let mut order = Vec::with_capacity(entries.len());
+    let mut order = Vec::with_capacity(owners.len());
     while !ready.is_empty() {
-        let ready_position = ready
-            .iter()
-            .enumerate()
-            .min_by_key(|&(_, &entry_position)| {
-                let owner = owners[entry_position];
-                let start = predecessor_ready[entry_position].max(owner_ready[owner]);
-                let finish = start.saturating_add(graph.durations[entry_position]);
-                let order_key =
-                    access.construction_order_key(solution, &entries[entry_position].element);
-                (
-                    start,
-                    Reverse(downstream[entry_position]),
-                    order_key,
-                    finish,
-                    entry_position,
-                )
-            })
-            .map(|(position, _)| position)?;
-        let entry_position = ready.remove(ready_position);
+        let mut best = None;
+        for (position, &entry) in ready.iter().enumerate() {
+            if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+                return None;
+            }
+            let start = predecessor_ready[entry].max(owner_ready[owners[entry]]);
+            let finish = start.saturating_add(graph.durations[entry]);
+            let key = (
+                start,
+                Reverse(downstream[entry]),
+                keys[entry],
+                finish,
+                entry,
+            );
+            if best.is_none_or(|(current, _)| key < current) {
+                best = Some((key, position));
+            }
+        }
+        // The entry index breaks every tie, so ready storage order is irrelevant.
+        let ((_, _, _, finish, _), ready_position) = best?;
+        let entry_position = ready.swap_remove(ready_position);
         let owner = owners[entry_position];
-        let start = predecessor_ready[entry_position].max(owner_ready[owner]);
-        let finish = start.saturating_add(graph.durations[entry_position]);
         owner_ready[owner] = finish;
         order.push((entry_position, owner));
-        for &successor in &graph.successors[entry_position] {
+        for (edge, &successor) in graph.successors[entry_position].iter().enumerate() {
+            if edge != 0 && edge.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+                return None;
+            }
             predecessor_ready[successor] = predecessor_ready[successor].max(finish);
             remaining[successor] -= 1;
             if remaining[successor] == 0 {
@@ -426,5 +449,5 @@ where
             }
         }
     }
-    (order.len() == entries.len()).then_some(order)
+    (order.len() == owners.len()).then_some(order)
 }

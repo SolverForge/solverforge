@@ -73,3 +73,48 @@ fn frontier_cancellation_does_not_select_a_fallback() {
     );
     assert_eq!(polls, 2);
 }
+
+#[test]
+fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
+    const LEN: usize = GENERATION_POLL_INTERVAL + 1;
+    for cut in [2, usize::MAX] {
+        let graph = PrecedenceGraph {
+            successors: vec![vec![]; LEN],
+            predecessor_counts: vec![0; LEN],
+            durations: vec![1; LEN],
+        };
+        let mut polls = 0;
+        let order = precedence_dispatch_order(
+            graph,
+            &(0..LEN).collect::<Vec<_>>(),
+            &[0; LEN],
+            1,
+            &[0; LEN],
+            || {
+                polls += 1;
+                polls == cut
+            },
+        );
+        // Only the first ready scan spans two polling intervals.
+        assert_eq!(polls, cut.min(LEN + 1));
+        assert_eq!(order.is_none(), cut == 2);
+    }
+}
+
+#[test]
+fn dispatch_preserves_priority_and_source_ties_across_ready_removal() {
+    let graph = PrecedenceGraph {
+        successors: vec![vec![], vec![3], vec![], vec![], vec![]],
+        predecessor_counts: vec![0, 0, 0, 1, 0],
+        durations: vec![1; 5],
+    };
+    let order = precedence_dispatch_order(
+        graph,
+        &[4, 2, 1, 0, 3],
+        &[0, 1, 0, 1, 0],
+        2,
+        &[1, 9, 0, 0, 0],
+        || false,
+    );
+    assert_eq!(order.unwrap(), [(1, 1), (2, 0), (3, 1), (4, 0), (0, 0)]);
+}

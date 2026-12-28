@@ -145,34 +145,36 @@ fn blocked_frontier_does_not_append_already_placed_entries() {
 }
 
 #[test]
-fn interrupted_frontier_does_not_rebuild_dispatch_after_a_commit() {
+fn frontier_and_oversized_dispatch_read_each_duration_once() {
     thread_local! {
         static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
-    let plan = Plan {
-        elements: (0..47).collect(),
-        routes: vec![vec![]],
-        pinned_element: None,
-        score: None,
-    };
-    let mut scope = SolverScope::new(director(plan, zero_score));
-    scope.start_solving();
-    scope.inphase_step_count_limit = Some(1);
-    READS.set(0);
-    phase()
-        .with_element_owner_fn(Some(single_owner))
-        .with_precedence_hooks(
-            Some(|_, _| {
-                READS.set(READS.get() + 1);
-                1
-            }),
-            Some(|_, _, _| {}),
-        )
-        .solve(&mut scope);
-    assert_eq!(scope.working_solution().routes[0].len(), 1);
-    assert_eq!(
-        scope.terminal_reason(),
-        SolverTerminalReason::TerminatedByConfig
-    );
-    assert_eq!(READS.get(), 47);
+    for count in [47, 100] {
+        let plan = Plan {
+            elements: (0..count).collect(),
+            routes: vec![vec![]],
+            pinned_element: None,
+            score: None,
+        };
+        let mut scope = SolverScope::new(director(plan, zero_score));
+        scope.start_solving();
+        scope.inphase_step_count_limit = Some(1);
+        READS.set(0);
+        phase()
+            .with_element_owner_fn(Some(single_owner))
+            .with_precedence_hooks(
+                Some(|_, _| {
+                    READS.set(READS.get() + 1);
+                    1
+                }),
+                Some(|_, _, _| {}),
+            )
+            .solve(&mut scope);
+        assert_eq!(scope.working_solution().routes[0].len(), 1);
+        assert_eq!(
+            scope.terminal_reason(),
+            SolverTerminalReason::TerminatedByConfig
+        );
+        assert_eq!(READS.get(), count);
+    }
 }

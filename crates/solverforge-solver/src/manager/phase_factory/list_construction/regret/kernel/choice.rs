@@ -50,20 +50,6 @@ pub(super) fn precedence_frontier_choice_is_better<Sc: Score>(
             && regret_choice_is_better(regret, score, best_regret, best_score))
 }
 
-pub(super) fn source_position_by_index<E>(
-    source_count: usize,
-    entries: &[crate::builder::context::SourceElement<E>],
-) -> Option<Vec<Option<usize>>> {
-    let mut positions = vec![None; source_count];
-    for (position, entry) in entries.iter().enumerate() {
-        let slot = positions.get_mut(entry.source_index)?;
-        if slot.replace(position).is_some() {
-            return None;
-        }
-    }
-    Some(positions)
-}
-
 pub(super) fn candidate_entities(
     restriction: OwnerRestriction,
     entity_count: usize,

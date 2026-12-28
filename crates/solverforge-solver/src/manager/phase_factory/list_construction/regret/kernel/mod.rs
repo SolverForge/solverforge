@@ -21,5 +21,5 @@ use crate::list_groups::RegretValue;
 use budgets::{OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET, OWNER_RESTRICTED_REGRET_TRIAL_BUDGET};
 use choice::{
     candidate_entities, precedence_frontier_choice_is_better,
-    regret_choice_is_better_with_downstream, source_position_by_index, RegretEvaluation,
+    regret_choice_is_better_with_downstream, RegretEvaluation,
 };

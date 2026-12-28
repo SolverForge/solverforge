@@ -91,7 +91,12 @@ where
             apply_owner_ordered_append(access, phase_scope, entries, &order, control_policy);
             return true;
         }
-        PrecedenceOutcome::Unsupported => {}
+        PrecedenceOutcome::Unsupported => {
+            // A read-only graph scan can also stop for cancellation or a limit.
+            if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
+                return true;
+            }
+        }
     }
     let estimated_work = best_trials.saturating_mul(entries.len());
     if estimated_work <= OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET {

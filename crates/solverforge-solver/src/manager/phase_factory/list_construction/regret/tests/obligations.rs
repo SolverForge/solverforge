@@ -178,3 +178,62 @@ fn frontier_and_oversized_dispatch_read_each_duration_once() {
         assert_eq!(READS.get(), count);
     }
 }
+
+#[test]
+fn cancellation_during_precedence_setup_stops_before_scoring_or_dispatch() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    for restricted in [false, true] {
+        for on_duration in [false, true] {
+            let count = GENERATION_POLL_INTERVAL * 3;
+            let plan = Plan {
+                elements: (0..count).collect(),
+                routes: vec![vec![]],
+                pinned_element: None,
+                score: None,
+            };
+            CANCEL.store(false, Ordering::SeqCst);
+            READS.set(0);
+            let mut scope =
+                SolverScope::new(director(plan, zero_score)).with_terminate(Some(&CANCEL));
+            scope.start_solving();
+            let mut construction = phase();
+            if restricted {
+                construction = construction.with_element_owner_fn(Some(single_owner));
+            }
+            fn request_stop() {
+                READS.set(READS.get() + 1);
+                CANCEL.store(true, Ordering::SeqCst);
+            }
+            construction
+                .with_precedence_hooks(
+                    Some(if on_duration {
+                        |_, _| {
+                            request_stop();
+                            1
+                        }
+                    } else {
+                        unit_duration
+                    }),
+                    Some(if on_duration {
+                        |_, _, _| panic!("successors after cancellation")
+                    } else {
+                        |_, _, _| request_stop()
+                    }),
+                )
+                .solve(&mut scope);
+            assert_eq!(scope.terminal_reason(), SolverTerminalReason::Cancelled);
+            assert_eq!(scope.stats().moves_evaluated(), 0);
+            assert!(scope.working_solution().routes[0].is_empty());
+            assert!(
+                (1..=GENERATION_POLL_INTERVAL).contains(&READS.get()),
+                "{} callbacks",
+                READS.get()
+            );
+        }
+    }
+}

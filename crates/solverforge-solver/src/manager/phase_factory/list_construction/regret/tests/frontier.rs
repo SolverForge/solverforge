@@ -15,7 +15,8 @@ fn frontier_budget_matches_explicit_ready_slot_counts() {
                 graph.predecessor_counts[b] += 1;
             }
         }
-        let order = topological_order(&graph.successors, &graph.predecessor_counts).unwrap();
+        let order =
+            topological_order(&graph.successors, &graph.predecessor_counts, || false).unwrap();
         for assignment in 0..16usize {
             let owners = [0, 1, 2, 3].map(|i| (assignment >> i) & 1usize);
             for initial in [[0, 0], [3, 7], [11, 0]] {
@@ -77,7 +78,7 @@ fn frontier_cancellation_does_not_select_a_fallback() {
 #[test]
 fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
     const LEN: usize = GENERATION_POLL_INTERVAL + 1;
-    for cut in [2, usize::MAX] {
+    for cut in [2, 4, usize::MAX] {
         let graph = PrecedenceGraph {
             successors: vec![vec![]; LEN],
             predecessor_counts: vec![0; LEN],
@@ -95,9 +96,9 @@ fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
                 polls == cut
             },
         );
-        // Only the first ready scan spans two polling intervals.
-        assert_eq!(polls, cut.min(LEN + 1));
-        assert_eq!(order.is_none(), cut == 2);
+        // Two downstream polls, then only the first ready scan spans two intervals.
+        assert_eq!(polls, cut.min(LEN + 3));
+        assert_eq!(order.is_none(), cut != usize::MAX);
     }
 }
 
@@ -117,4 +118,29 @@ fn dispatch_preserves_priority_and_source_ties_across_ready_removal() {
         || false,
     );
     assert_eq!(order.unwrap(), [(1, 1), (2, 0), (3, 1), (4, 0), (0, 0)]);
+}
+
+#[test]
+fn dense_precedence_edges_poll_even_with_two_vertices() {
+    let edges = GENERATION_POLL_INTERVAL * 2;
+    let successors = vec![vec![1; edges], vec![]];
+    let counts = [0, edges];
+    let mut polls = 0;
+    assert!(topological_order(&successors, &counts, || {
+        polls += 1;
+        polls == 2
+    })
+    .is_none());
+    let order = topological_order(&successors, &counts, || false).unwrap();
+    assert_eq!(order, [0, 1]);
+    let mut polls = 0;
+    assert!(downstream_durations(&successors, &[3, 5], &order, || {
+        polls += 1;
+        polls == 2
+    })
+    .is_none());
+    assert_eq!(
+        downstream_durations(&successors, &[3, 5], &order, || false).unwrap(),
+        [8, 5]
+    );
 }

@@ -1,0 +1,128 @@
+//! Precedence setup shared by source ranking, frontier regret and dispatch.
+
+use solverforge_core::domain::PlanningSolution;
+
+use super::{RegretAccess, RuntimeListSourceIndex, SourceElement, GENERATION_POLL_INTERVAL};
+
+pub(super) struct PrecedenceGraph {
+    pub(super) successors: Vec<Vec<usize>>,
+    pub(super) predecessor_counts: Vec<usize>,
+    pub(super) durations: Vec<usize>,
+}
+
+// Count edges as well as vertices so a single dense row cannot defer control.
+fn scan_guard(mut stopped: impl FnMut() -> bool) -> impl FnMut() -> Option<()> {
+    let mut work = 0usize;
+    move || {
+        if work.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+            return None;
+        }
+        work = work.wrapping_add(1);
+        Some(())
+    }
+}
+
+pub(super) fn build_precedence_graph<S, A>(
+    access: &A,
+    solution: &S,
+    source_index: &RuntimeListSourceIndex<A::Element>,
+    entries: &[SourceElement<A::Element>],
+    mut stopped: impl FnMut() -> bool,
+) -> Option<PrecedenceGraph>
+where
+    S: PlanningSolution,
+    A: RegretAccess<S>,
+{
+    let mut positions = vec![None; source_index.source_count()];
+    let mut durations = Vec::with_capacity(entries.len());
+    for (position, entry) in entries.iter().enumerate() {
+        if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+            return None;
+        }
+        if positions
+            .get_mut(entry.source_index)?
+            .replace(position)
+            .is_some()
+        {
+            return None;
+        }
+        durations.push(access.precedence_duration(solution, &entry.element)?);
+    }
+    let mut check = scan_guard(stopped);
+    let mut successors = vec![Vec::new(); entries.len()];
+    let mut predecessor_counts = vec![0usize; entries.len()];
+    let mut successor_sources = Vec::new();
+    for (from_position, entry) in entries.iter().enumerate() {
+        check()?;
+        successor_sources.clear();
+        if !access.extend_precedence_successor_source_indices(
+            solution,
+            &entry.element,
+            source_index,
+            &mut successor_sources,
+        ) {
+            return None;
+        }
+        for successor_source in &successor_sources {
+            check()?;
+            if let Some(Some(to_position)) = positions.get(*successor_source) {
+                successors[from_position].push(*to_position);
+                predecessor_counts[*to_position] += 1;
+            }
+        }
+    }
+    Some(PrecedenceGraph {
+        successors,
+        predecessor_counts,
+        durations,
+    })
+}
+
+pub(super) fn topological_order(
+    successors: &[Vec<usize>],
+    predecessor_counts: &[usize],
+    stopped: impl FnMut() -> bool,
+) -> Option<Vec<usize>> {
+    let mut remaining = predecessor_counts.to_vec();
+    let mut check = scan_guard(stopped);
+    let mut ready = Vec::new();
+    for (index, &count) in remaining.iter().enumerate() {
+        check()?;
+        if count == 0 {
+            ready.push(index);
+        }
+    }
+    let mut order = Vec::with_capacity(successors.len());
+    while let Some(index) = ready.pop() {
+        check()?;
+        order.push(index);
+        for &successor in &successors[index] {
+            check()?;
+            remaining[successor] -= 1;
+            if remaining[successor] == 0 {
+                ready.push(successor);
+            }
+        }
+    }
+    (order.len() == successors.len()).then_some(order)
+}
+
+pub(super) fn downstream_durations(
+    successors: &[Vec<usize>],
+    durations: &[usize],
+    topological_order: &[usize],
+    stopped: impl FnMut() -> bool,
+) -> Option<Vec<usize>> {
+    let mut check = scan_guard(stopped);
+    let mut downstream = durations.to_vec();
+    for &index in topological_order.iter().rev() {
+        check()?;
+        let mut tail = 0;
+        for &successor in &successors[index] {
+            check()?;
+            tail = tail.max(downstream[successor]);
+        }
+        downstream[index] = durations[index].saturating_add(tail);
+    }
+    Some(downstream)
+}

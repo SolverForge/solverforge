@@ -98,6 +98,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
         phase_scope.score_director().working_solution(),
         source_index,
         &unassigned,
+        || phase_scope.solver_scope().work_should_stop(),
     );
     while !unassigned.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {

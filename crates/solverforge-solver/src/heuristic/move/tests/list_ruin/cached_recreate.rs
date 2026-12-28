@@ -47,13 +47,10 @@ impl IncrementalConstraint<VrpSolution, SoftScore> for RouteLocalCost {
         self.inner.on_insert(solution, entity, descriptor)
     }
 
-    fn on_retract(
-        &mut self,
-        solution: &VrpSolution,
-        entity: usize,
-        descriptor: usize,
-    ) -> SoftScore {
-        self.inner.on_retract(solution, entity, descriptor)
+    fn on_retract(&mut self, _: &VrpSolution, _: usize, _: usize) -> SoftScore {
+        // Retract the old total separately so moving between opposite score
+        // extremes never requires a single unrepresentable constraint delta.
+        -std::mem::take(&mut self.inner.current_score)
     }
 
     fn reset(&mut self) {
@@ -76,6 +73,13 @@ fn no_index_list(_: &VrpSolution, _: usize) -> &[usize] {
 }
 
 fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteLocalCost> {
+    director_with_cost(routes, route_local_cost)
+}
+
+fn director_with_cost(
+    routes: &[Vec<i32>],
+    cost: fn(&VrpSolution) -> SoftScore,
+) -> ScoreDirector<VrpSolution, RouteLocalCost> {
     let solution = VrpSolution {
         routes: routes
             .iter()
@@ -89,7 +93,7 @@ fn director_for(routes: &[Vec<i32>]) -> ScoreDirector<VrpSolution, RouteLocalCos
     let mut director = ScoreDirector::with_descriptor(
         solution,
         RouteLocalCost {
-            inner: RouteScoreConstraint::new(route_local_cost),
+            inner: RouteScoreConstraint::new(cost),
         },
         solution_descriptor(),
         |s, _| s.routes.len(),
@@ -225,4 +229,26 @@ fn unaffected_recreate_trials_only_the_first_eligible_empty_owner() {
     assert_eq!(director.working_solution().routes[1].stops, [7]);
     mov.undo_move(&mut director, undo);
     assert_eq!(director.working_solution().routes[3].stops, [7]);
+}
+
+#[test]
+fn cached_insertion_may_cross_the_full_score_range() {
+    fn cost(solution: &VrpSolution) -> SoftScore {
+        SoftScore::of(if solution.routes[1].stops.contains(&7) {
+            i64::MAX
+        } else {
+            -i64::MAX
+        })
+    }
+    for cached in [false, true] {
+        let mut d = director_with_cost(&[vec![7, 9], vec![]], cost);
+        let m = ruin(&[(0, vec![0, 1])], cached);
+        let undo = m.do_move(&mut d);
+        assert_eq!(d.working_solution().routes[1].stops, [7]);
+        assert_eq!(d.working_solution().routes[0].stops, [9]);
+        assert_eq!(d.calculate_score(), SoftScore::of(i64::MAX));
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes[0].stops, [7, 9]);
+        assert_eq!(d.calculate_score(), SoftScore::of(-i64::MAX));
+    }
 }

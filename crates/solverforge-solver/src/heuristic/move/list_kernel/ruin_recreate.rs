@@ -16,8 +16,10 @@
 //! only those owners and the first eligible empty owner; with
 //! [`RecreateDestinations::ALL`] it trials every owner.
 
+use crate::list_groups::RegretValue;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
+use solverforge_core::score::Score;
 use solverforge_scoring::{Director, EditCoupling};
 
 use crate::heuristic::selector::precedence_route::{node_index, PrecedenceRouteGraph};
@@ -32,9 +34,9 @@ pub(super) type Remaining<E> = SmallVec<[(usize, usize, usize, Option<E>); 8]>;
 
 type PrecedenceGraph<E> = Option<(Vec<E>, PrecedenceRouteGraph)>;
 
-/// One element's best insertion: owner, position and its score (cached
-/// path: its score change from the round's base score).
-type Best<Sc> = Option<(usize, usize, Sc)>;
+/// Keep each score with the round it came from. Its gain can exceed i64
+/// even when both endpoint scores are representable.
+type Best<Sc> = Option<(usize, usize, RegretValue<Sc>)>;
 
 pub(super) fn recreate<S, A, D>(
     access: &A,
@@ -105,7 +107,7 @@ where
                             remaining[remaining_index].3 = Some(element);
                             break 'repair;
                         };
-                        best_value = score - base;
+                        best_value = RegretValue::new(score, Some(base));
                         bests[remaining_index] = Some((best_entity, best_position, best_value));
                     }
                     if allowed(changed, score_director) {
@@ -123,16 +125,16 @@ where
                             control,
                         );
                         if let (Some((position, score)), Some(base)) = (trial, base) {
-                            let value = score - base;
-                            if value > best_value || (value == best_value && changed < best_entity)
-                            {
+                            let value = RegretValue::new(score, Some(base));
+                            let order = value.compare(best_value);
+                            if order.is_gt() || (order.is_eq() && changed < best_entity) {
                                 bests[remaining_index] = Some((changed, position, value));
                             }
                         }
                     }
                 }
                 _ => {
-                    let mut best: Best<S::Score> = None;
+                    let mut best: Option<(usize, usize, S::Score)> = None;
                     let mut tried_empty = false;
                     let candidates = match &nearby {
                         Some(owners) => Candidates::Nearby(
@@ -173,25 +175,31 @@ where
                         );
                         if let Some((position, score)) = trial {
                             tried_empty |= coalesce;
-                            let value = base.map_or(score, |base| score - base);
-                            if best.is_none_or(|(_, _, best_value)| value > best_value) {
-                                best = Some((destination, position, value));
+                            if best.is_none_or(|(_, _, best_value)| score > best_value) {
+                                best = Some((destination, position, score));
                             }
                         }
                     }
-                    bests[remaining_index] = best;
+                    bests[remaining_index] = best.map(|(owner, position, score)| {
+                        (
+                            owner,
+                            position,
+                            RegretValue::new(score, Some(base.unwrap_or_else(S::Score::zero))),
+                        )
+                    });
                 }
             }
             remaining[remaining_index].3 = Some(element);
         }
 
-        let mut winner: Option<(usize, usize, usize, S::Score)> = None;
+        let mut winner: Option<(usize, usize, usize, RegretValue<S::Score>)> = None;
         for (remaining_index, best) in bests.iter().enumerate() {
             if remaining[remaining_index].3.is_none() {
                 continue;
             }
             if let Some((entity, position, value)) = *best {
-                if winner.is_none_or(|(_, _, _, winner_value)| value > winner_value) {
+                if winner.is_none_or(|(_, _, _, winner_value)| value.compare(winner_value).is_gt())
+                {
                     winner = Some((remaining_index, entity, position, value));
                 }
             }

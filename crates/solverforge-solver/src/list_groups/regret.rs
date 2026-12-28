@@ -18,6 +18,7 @@ impl<Sc: Score> RegretValue<Sc> {
             (None, None) => Ordering::Equal,
             (None, Some(_)) => Ordering::Greater,
             (Some(_), None) => Ordering::Less,
+            (Some(left), Some(right)) if left == right => self.best.cmp(&other.best),
             (Some(left), Some(right)) => {
                 for level in 0..Sc::levels_count() {
                     let gap = |a: Sc, b: Sc| {

@@ -432,3 +432,44 @@ fn a_disfavoured_lane_recovers_after_two_dry_windows() {
         assert_eq!(h.ledger.report.context_changes, 2);
     }
 }
+
+#[test]
+fn overflow_discards_only_the_damaged_window_without_advancing_drought() {
+    use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+    use crate::stats::choice::Cost;
+    for attempts in [1, 16] {
+        let mut h = History::new(vec![vec![0, 0], vec![0, 0]], 1);
+        h.ledger.protect_effects = true;
+        let score = SoftScore::of(1);
+        h.begin_step(score);
+        for p in &mut h.ledger.policies {
+            *p = Some(Productivity::new(&[1, 1], 0, 1));
+        }
+        h.maxima[0][0] = Some(score);
+        h.maxima[1][0] = Some(score);
+        for turn in 0..attempts {
+            let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
+            h.ledger.attempt(0, lane, true, false);
+            if turn == 0 {
+                h.ledger.meter.probes = u128::MAX;
+                h.ledger.charge(0, lane, Cost::default());
+            }
+            h.ledger.consume(0, Trial::Reject);
+        }
+        assert_eq!(h.finish_step(), None);
+        assert_eq!(h.drought, 0);
+        assert_eq!(h.maxima[0], [None, None]);
+        assert_eq!(h.maxima[1], [Some(score), None]);
+        assert_eq!(h.ledger.policies[1].as_ref().unwrap().failures, 0);
+        h.begin_step(score);
+        let p = h.ledger.policies[0].as_mut().unwrap();
+        assert_eq!(p.failures, 1);
+        assert_eq!(p.weights(), [1, 1]);
+        p.observe(0, 8, 24);
+        p.observe(1, 8, 24);
+        p.reward(1, 4);
+        assert_eq!(h.finish_step(), Some(false));
+        assert_eq!(h.drought, 1);
+        assert_eq!(h.ledger.policies[0].as_ref().unwrap().weights(), [1, 3]);
+    }
+}

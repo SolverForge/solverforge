@@ -233,8 +233,18 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                         .or_insert(event);
                 }
             }
+            let failures = policy.failures;
             if policy.finish_observed(self.ledger.trace_turns) {
-                completed = true;
+                // A discarded window clears its own maxima but is not a dry
+                // observation for stagnation or acceptor calibration.
+                if policy.failures != failures {
+                    tracing::error!(
+                        occurrence = i, context = ?self.context,
+                        "adaptive work or reward overflow; discarded history and restored base weights"
+                    );
+                } else {
+                    completed = true;
+                }
                 #[cfg(test)]
                 self.ledger
                     .report

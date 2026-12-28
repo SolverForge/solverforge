@@ -303,7 +303,11 @@ impl Productivity {
         let lane = &mut self.lanes[i];
         if let (Some(a), Some(w)) = (
             self.attempts.checked_add(attempts.into()),
-            lane.cost.checked_add(cost),
+            // Reject unrepresentable Q16 work immediately, even when a sibling
+            // has not yet been reached and the window cannot settle normally.
+            lane.cost
+                .checked_add(cost)
+                .filter(|&w| w <= u128::MAX / ONE),
         ) {
             self.attempts = a;
             lane.cost = w;

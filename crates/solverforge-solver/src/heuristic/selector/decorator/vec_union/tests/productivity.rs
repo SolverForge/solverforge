@@ -419,3 +419,38 @@ fn forced_turns_bound_debt_before_a_reward_reversal() {
         );
     }
 }
+
+#[test]
+fn sparse_turns_visit_only_enabled_lanes_in_original_seed_order() {
+    let mut weights = vec![0; 65536];
+    for i in [3, 900, 65534] {
+        weights[i] = 1;
+    }
+    // Walk backwards starting on a disabled child. Keep original IDs even
+    // when the declaration is wider than the enabled-child limit.
+    let mut policy = Productivity::new(&weights, 901, 65535);
+    assert_eq!(policy.turn_order(), &[900, 3, 65534]);
+    for _ in 0..8 {
+        for lane in [900, 3, 65534] {
+            assert_eq!(policy.reserve(), Some(lane));
+            policy.consume(lane, true);
+            policy.observe(lane, 1, 1);
+        }
+    }
+    policy.reward(3, 4);
+    assert!(policy.finish_observed(true));
+    policy.restart();
+    assert_eq!(policy.reserve(), Some(3));
+    policy.exhausted(3);
+    policy.consume(3, false);
+    let (lane, event) = policy.redirect().unwrap();
+    assert_eq!((lane, event.previous_lane), (3, 900));
+    for lane in [900, 65534] {
+        assert_eq!(policy.reserve(), Some(lane));
+        policy.exhausted(lane);
+        policy.consume(lane, false);
+    }
+    assert_eq!(policy.reserve(), None);
+    policy.restart();
+    assert_eq!(policy.reserve(), Some(3));
+}

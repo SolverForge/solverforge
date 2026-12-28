@@ -96,7 +96,8 @@ impl Traversal {
         }
     }
 
-    fn next(&mut self, order: &[usize], overdue: u64) -> Option<usize> {
+    fn next(&mut self, order: &[usize]) -> Option<usize> {
+        let overdue = 4 * order.len() as u64;
         if self.total == 0 {
             return None;
         }
@@ -163,7 +164,6 @@ pub(crate) struct Productivity {
     lanes: Vec<Lane>,
     active_level: Option<usize>,
     dormant: Vec<(Option<usize>, Vec<u128>)>,
-    enabled: u64,
     attempts: u128,
     committed: Traversal,
     tentative: Traversal,
@@ -174,19 +174,30 @@ pub(crate) struct Productivity {
 
 impl Productivity {
     pub(crate) fn new(base: &[u64], offset: usize, stride: usize) -> Self {
-        let enabled = base.iter().filter(|&&w| w != 0).count() as u64;
+        let enabled = base.iter().filter(|&&w| w != 0).count();
         assert!((2..=65535).contains(&enabled));
+        // Filter after seeding: renumbering children would change tie order.
+        // Exhaustion is temporary, but a zero base weight never becomes live.
+        let mut order = Vec::with_capacity(enabled);
+        let mut lane = offset;
+        for _ in 0..base.len() {
+            if base[lane] != 0 {
+                order.push(lane);
+            }
+            lane += stride;
+            if lane >= base.len() {
+                lane -= base.len();
+            }
+        }
+        debug_assert_eq!(order.len(), enabled);
         Self {
             comparison: None,
             active_level: None,
             dormant: Vec::new(),
             base: base.to_vec(),
             weights: base.to_vec(),
-            order: (0..base.len())
-                .map(|i| (offset + i * stride) % base.len())
-                .collect(),
+            order,
             lanes: base.iter().map(|_| Lane::default()).collect(),
-            enabled,
             attempts: 0,
             committed: Traversal::new(base),
             tentative: Traversal::new(base),
@@ -195,11 +206,15 @@ impl Productivity {
             damaged: false,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn turn_order(&self) -> &[usize] {
+        &self.order
+    }
     pub(crate) fn weights(&self) -> &[u64] {
         &self.weights
     }
     pub(crate) fn reserve(&mut self) -> Option<usize> {
-        self.tentative.next(&self.order, 4 * self.enabled)
+        self.tentative.next(&self.order)
     }
     pub(crate) fn exhausted(&mut self, i: usize) {
         self.tentative.turns[i].weight = 0;
@@ -214,14 +229,14 @@ impl Productivity {
     pub(crate) fn next_consumed(&mut self) -> usize {
         let actual = self
             .committed
-            .next(&self.order, 4 * self.enabled)
+            .next(&self.order)
             .expect("a consumed turn must be live");
         if let Some(c) = &mut self.comparison {
             c.attempts += 1;
             if c.active {
                 let other = c
                     .frozen
-                    .next(&self.order, 4 * self.enabled)
+                    .next(&self.order)
                     .expect("matching prefixes have identical live lanes");
                 if actual != other {
                     c.event = Some((
@@ -343,12 +358,8 @@ impl Productivity {
     }
     pub(crate) fn finish_observed(&mut self, trace: bool) -> bool {
         if !self.damaged
-            && (self.attempts < 8 * u128::from(self.enabled)
-                || self
-                    .lanes
-                    .iter()
-                    .zip(&self.base)
-                    .any(|(l, &w)| w != 0 && l.cost == 0))
+            && (self.attempts < 8 * self.order.len() as u128
+                || self.order.iter().any(|&i| self.lanes[i].cost == 0))
         {
             return false;
         }
@@ -451,7 +462,7 @@ impl Productivity {
             self.weights.copy_from_slice(&self.base);
             return Some(());
         }
-        let n = u128::from(self.enabled);
+        let n = self.order.len() as u128;
         let mut common = 0;
         for (l, &base) in self.lanes.iter_mut().zip(&self.base) {
             // After normalization each product including the Q16 scale is < 2^126.

@@ -72,6 +72,17 @@ where
                     .eligibility::<S>(solver_config),
             ) {
                 (Some(plan), DefaultLocalSearchEligibility::Eligible) => {
+                    let mut declaration = plan.candidate_trace_plan();
+                    let (eligible, report) = mandatory_bindings.default_eligibility_report();
+                    // A sibling phase may have satisfied the solver-wide request.
+                    let resolved = solver_config.search_policy.filter(|policy| {
+                        eligible || *policy != solverforge_config::SearchPolicy::Adaptive
+                    });
+                    super::phase_plan::insert_attribute(
+                        &mut declaration,
+                        "selector_eligibility",
+                        report,
+                    );
                     let selector = lower_default_selector_union(
                         solver_config,
                         plan.selection_order,
@@ -82,7 +93,7 @@ where
                     (
                         Some(RuntimeLocalSearch::AcceptorForager {
                             phase_termination: None,
-                            selector: selector.with_policy(solver_config.search_policy, true),
+                            selector: selector.with_policy(resolved, true),
                             components: plan.components,
                             acceptor: None,
                             forager: None,
@@ -91,10 +102,10 @@ where
                             move_thread_count: solver_config.move_thread_count.clone(),
                         }),
                         Some(policy_plan(
-                            plan.candidate_trace_plan(),
+                            declaration,
                             solver_config,
                             phase_index,
-                            solver_config.search_policy,
+                            resolved,
                         )),
                     )
                 }
@@ -138,6 +149,12 @@ where
             forager,
             selector,
         } => {
+            let eligibility = match &selector {
+                CompiledAcceptorForagerSelector::Explicit(graph) => graph.eligibility_report(),
+                CompiledAcceptorForagerSelector::OmittedDefault => {
+                    mandatory.default_eligibility_report().1
+                }
+            };
             let (selector, omitted_plan) = match selector {
                 CompiledAcceptorForagerSelector::Explicit(selector) => (
                     lower_selector(solver_config, selector)
@@ -166,8 +183,15 @@ where
                     )
                 }
             };
-            let declaration =
+            let mut declaration =
                 local_search_config_plan(&config, mandatory.local_search_components, omitted_plan);
+            if !eligibility.is_empty() {
+                super::phase_plan::insert_attribute(
+                    &mut declaration,
+                    "selector_eligibility",
+                    eligibility,
+                );
+            }
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,

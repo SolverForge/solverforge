@@ -14,6 +14,7 @@ use super::defaults::DefaultRuntimeBindings;
 use super::input::RuntimeSource;
 use super::types::{CompiledListSlot, CompiledScalarSlot};
 
+mod policy;
 mod provider;
 pub(crate) use provider::{
     CompiledProviderPlan, ProviderBindingPlan, ProviderBindingPolicy, ProviderMoveKind,

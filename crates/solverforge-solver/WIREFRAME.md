@@ -993,6 +993,11 @@ initial `weighting` (`equal`, `fixed:[...]` or `candidate_count`) and
 `selector_count` including disabled children. Other explicit roots count as one.
 Variable neighborhood descent reports its own phase kind, the number of ordered
 neighborhoods and a limit of `none`, without an acceptor or forager.
+For acceptor/forager search, `selector_eligibility` lists structural decisions
+as semicolon-separated paths and reasons, when present. Paths start at `root`,
+use zero-based child indexes and cross a limit via `.selector`. A zero-weight
+child or Cartesian product excludes its subtree. Eligibility alone does not
+mean a lane was used; inspect the candidate trace for actual turns.
 
 ### Candidate Trace Diagnostics — `stats`
 

@@ -114,22 +114,7 @@ where
         |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
     );
     if config.search_policy == Some(Adaptive) || phase_opt_in {
-        let assignment = |name: &str| {
-            context
-                .model()
-                .scalar_groups()
-                .iter()
-                .any(|g| g.group_name == name && g.is_assignment())
-        };
-        let eligible_default = default_bindings
-            .local_search_plan
-            .as_ref()
-            .is_some_and(|p| {
-                (2..=65535).contains(&p.selectors.len())
-                    || p.selectors
-                        .iter()
-                        .any(|s| eligible_union(&s.config, &assignment))
-            })
+        let eligible_default = default_bindings.default_eligible()
             && (!config.phases.is_empty()
                 || matches!(
                     default_bindings
@@ -137,7 +122,7 @@ where
                         .eligibility::<S>(config),
                     super::DefaultLocalSearchEligibility::Eligible
                 ));
-        *found |= resolve_policy(config, &mut phases, eligible_default, &assignment)?;
+        *found |= resolve_policy(config, &mut phases, eligible_default)?;
     }
 
     Ok(CompiledRuntimeGraph {
@@ -308,10 +293,10 @@ fn resolve_policy<S, V, DM, IDM>(
     config: &SolverConfig,
     phases: &mut [CompiledRuntimePhase<S, V, DM, IDM>],
     default: bool,
-    assignment: &impl Fn(&str) -> bool,
 ) -> Result<bool, RuntimeCompileError> {
+    use super::graph::{CompiledAcceptorForagerSelector, CompiledLocalSearch};
     use super::local_search::local_search_shape;
-    use solverforge_config::{LocalSearchType, SearchPolicy::Adaptive};
+    use solverforge_config::SearchPolicy::Adaptive;
     let mut found = config.phases.is_empty() && default;
     for (i, phase) in config.phases.iter().enumerate() {
         let PhaseConfig::LocalSearch(ls) = phase else {
@@ -320,11 +305,16 @@ fn resolve_policy<S, V, DM, IDM>(
         if ls.search_policy.or(config.search_policy) != Some(Adaptive) {
             continue;
         }
-        let eligible = ls.local_search_type == LocalSearchType::AcceptorForager
-            && ls
-                .move_selector
-                .as_ref()
-                .map_or(default, |s| eligible_union(s, assignment));
+        let eligible = match &phases[i] {
+            CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
+                selector,
+                ..
+            }) => match selector {
+                CompiledAcceptorForagerSelector::Explicit(graph) => graph.eligible(),
+                CompiledAcceptorForagerSelector::OmittedDefault => default,
+            },
+            _ => false,
+        };
         if ls.search_policy == Some(Adaptive) && !eligible {
             return Err(local_search_shape(
                 &format!("phases[{i}].search_policy"),
@@ -332,11 +322,10 @@ fn resolve_policy<S, V, DM, IDM>(
             ));
         }
         if eligible {
-            if let CompiledRuntimePhase::LocalSearch(
-                super::graph::CompiledLocalSearch::AcceptorForager {
-                    config: resolved, ..
-                },
-            ) = &mut phases[i]
+            if let CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
+                config: resolved,
+                ..
+            }) = &mut phases[i]
             {
                 resolved.search_policy = Some(Adaptive);
             }
@@ -344,40 +333,4 @@ fn resolve_policy<S, V, DM, IDM>(
         }
     }
     Ok(found)
-}
-
-fn eligible_union(
-    selector: &solverforge_config::MoveSelectorConfig,
-    assignment: &impl Fn(&str) -> bool,
-) -> bool {
-    use solverforge_config::{MoveSelectorConfig, UnionSelectionOrder, UnionWeighting};
-    match selector {
-        MoveSelectorConfig::GroupedScalarMoveSelector(group) => {
-            assignment(&group.group_name)
-                && matches!(
-                    group.selection_order,
-                    None | Some(
-                        solverforge_config::SelectionOrder::Random
-                            | solverforge_config::SelectionOrder::Shuffled
-                    )
-                )
-        }
-        MoveSelectorConfig::LimitedNeighborhood(limit) => {
-            eligible_union(&limit.selector, assignment)
-        }
-        MoveSelectorConfig::UnionMoveSelector(u) => {
-            let enabled = |i: usize| {
-                u.weighting.unwrap_or_default() != UnionWeighting::Fixed || u.weights[i] != 0
-            };
-            let count = (0..u.selectors.len()).filter(|&i| enabled(i)).count();
-            (u.selection_order.unwrap_or_default() == UnionSelectionOrder::StratifiedRandom
-                && u.weighting.unwrap_or_default() != UnionWeighting::CandidateCount
-                && (2..=65535).contains(&count))
-                || u.selectors
-                    .iter()
-                    .enumerate()
-                    .any(|(i, s)| enabled(i) && eligible_union(s, assignment))
-        }
-        _ => false,
-    }
 }

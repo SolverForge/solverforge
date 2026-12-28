@@ -128,3 +128,51 @@ fn assignment_and_candidate_groups_reject_sharing_one_name() {
         "duplicate group names must be rejected at model resolution: {message}"
     );
 }
+
+#[test]
+fn inherited_default_policy_requires_a_reachable_choice_in_this_partition() {
+    let config = SolverConfig {
+        search_policy: Some(solverforge_config::SearchPolicy::Adaptive),
+        termination: Some(TerminationConfig {
+            step_count_limit: Some(12),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for (model, expected, report) in [
+        (dynamic_scalar_model(), "static", "root=enabled_count"),
+        (
+            dynamic_assignment_model(),
+            "adaptive",
+            "root=enabled_count;root[0]=eligible",
+        ),
+    ] {
+        let context =
+            SearchContext::new(descriptor(), model, config.resolved_random_seed()).unwrap();
+        let mut found = true; // An eligible sibling already consumed the request.
+        let mut graph = super::super::compile::compile_subgraph(
+            &config,
+            RuntimeGraphInput::new(context, NoDynamicExtensions),
+            &mut found,
+        )
+        .unwrap();
+        // Isolate one declared family: only the assignment has an inner decision.
+        let bindings = &mut graph.default_bindings;
+        let plan = bindings.local_search_plan.as_mut().unwrap();
+        plan.selectors.truncate(1);
+        plan.selection_order = solverforge_config::UnionSelectionOrder::Sequential;
+        bindings.local_search_nodes.truncate(1);
+        let executor = super::super::executor::CompiledRuntimeExecutor::new(graph);
+        let runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
+        let phase = runner.phase_plan_for_test(0);
+        let search = &phase.children[0];
+        assert_eq!(
+            phase_trace_value(search, "selector_eligibility").as_deref(),
+            Some(report)
+        );
+        assert_eq!(
+            phase_trace_value(search, "search_policy").as_deref(),
+            Some(expected)
+        );
+    }
+}

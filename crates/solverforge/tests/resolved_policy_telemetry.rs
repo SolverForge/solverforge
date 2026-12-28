@@ -165,6 +165,10 @@ fn explicit_local_search_plan(forager: &str) -> CandidateTracePhasePlan {
 fn an_omitted_forager_inherits_the_default_policy() {
     let local_search = explicit_local_search_plan("");
     assert_eq!(
+        attribute(&local_search, "selector_eligibility"),
+        "root=eligible"
+    );
+    assert_eq!(
         attribute(&local_search, "forager"),
         "default:AcceptedCount { limit: 4 }"
     );
@@ -265,6 +269,52 @@ type = "list_swap_move_selector"
         assert_eq!(attribute(&plan, "selection_order"), order);
         assert_eq!(attribute(&plan, "weighting"), weighting);
     }
+}
+
+#[test]
+fn only_the_enabled_nested_union_can_learn() {
+    let config = explicit_local_search(
+        r#"
+search_policy = "adaptive"
+[phases.move_selector]
+type = "union_move_selector"
+weighting = "fixed"
+weights = [0, 1]
+[[phases.move_selector.selectors]]
+type = "union_move_selector"
+[[phases.move_selector.selectors.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors.selectors]]
+type = "list_swap_move_selector"
+[[phases.move_selector.selectors]]
+type = "limited_neighborhood"
+selected_count_limit = 10
+[phases.move_selector.selectors.selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors.selector.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors.selector.selectors]]
+type = "list_swap_move_selector"
+[candidate_trace]
+max_entries = 128
+"#,
+    );
+    let (telemetry, detail) = completed_with_detail(config);
+    let plan = telemetry.resolved_phase_plan.unwrap();
+    let search = find(&plan, "solverforge.runtime.local_search.acceptor_forager").unwrap();
+    assert_eq!(attribute(search, "search_policy"), "adaptive");
+    assert_eq!(
+        attribute(search, "selector_eligibility"),
+        "root=enabled_count;root[0]=zero_weight;root[1].selector=eligible"
+    );
+    let trace = detail.unwrap();
+    let learned: Vec<_> = trace
+        .search_choices()
+        .filter(|row| row.final_share.is_some())
+        .collect();
+    assert_eq!(learned.len(), 2);
+    assert_eq!(learned[0].node, learned[1].node);
+    assert!(learned.iter().all(|row| row.attempts > 0));
 }
 
 fn sibling_config(cap: usize) -> &'static str {

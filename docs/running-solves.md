@@ -131,7 +131,14 @@ its children and inspect `search_policy` and `search_policy_reason` on local
 search nodes. Reasons distinguish phase and solver requests (`phase_request`,
 `solver_request`), incompatible inherited choices (`incompatible_selector`) and
 an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
-attributes there as well. For per-edge totals, enable candidate tracing and
+attributes there as well. For example, `selector_eligibility` can read
+`root=enabled_count;root[0]=zero_weight;root[1].selector=eligible`. Only the
+second child is enabled, so the outer union cannot learn. The union inside
+that child's limit can. Child indexes start at zero. Disabled branches and
+Cartesian products stop the inspection. Eligibility describes the selector
+structure; `search_policy` tells you whether learning is enabled.
+
+For per-edge totals, enable candidate tracing and
 read the retained job detail before deletion. On the candidate trace, inspect
 `search_choices()` and look for a `redirect` on the selected lane. It gives the
 previous and updated shares, the update boundary, the first consumed turn that

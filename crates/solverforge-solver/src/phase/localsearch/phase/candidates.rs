@@ -12,7 +12,7 @@ use crate::heuristic::selector::move_selector::{
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
-use crate::phase::localsearch::evaluation::account_trial;
+use crate::phase::localsearch::evaluation::{account_trial, pull_candidate, trial_on_demand};
 use crate::phase::localsearch::parallel::{
     evaluate_window, remaining_evaluation_budget, EvaluatorPool, MAX_PARALLEL_EVALUATION_WINDOW,
 };
@@ -122,19 +122,7 @@ where
                 w.slot(window.len());
             }
             let generation_started = std::time::Instant::now();
-            let (candidate, interrupted) = {
-                let (director, stop) = step_scope
-                    .phase_scope_mut()
-                    .solver_scope_mut()
-                    .trial_parts();
-                let mut scan = super::candidates::Generation {
-                    work,
-                    stop,
-                    interrupted: false,
-                };
-                let id = cursor.pull_observed(director, resources, &mut scan);
-                (id, scan.interrupted)
-            };
+            let (candidate, interrupted) = pull_candidate(cursor, resources, step_scope, work);
             state.interrupted |= interrupted;
             let Some(candidate_id) = candidate else {
                 exhausted = !interrupted && !work.ledger().is_some_and(|w| w.deferred);
@@ -255,11 +243,7 @@ where
             let (outcome, elapsed, record) = if index == prefix {
                 let start = std::time::Instant::now();
                 let (outcome, record) =
-                    super::sequential::trial_on_demand::<_, _, _, _, C, Resources>(
-                        &mov,
-                        step_scope,
-                        last_step_score,
-                    );
+                    trial_on_demand::<_, _, _, _, C, Resources>(&mov, step_scope, last_step_score);
                 (outcome, start.elapsed(), record)
             } else {
                 results[index].take().expect("dispatched slot has a result")
@@ -326,20 +310,4 @@ where
     evaluators.finish_step(state.evaluated_moves - consumed_before);
     evaluators.restore_window_buffers(window, results);
     state
-}
-pub(super) struct Generation<'a, W, F> {
-    pub(super) work: &'a mut W,
-    pub(super) stop: F,
-    pub(super) interrupted: bool,
-}
-impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Observe
-    for Generation<'_, W, F>
-{
-    fn ledger(&mut self) -> Option<&mut crate::stats::choice::Ledger> {
-        self.work.ledger()
-    }
-    fn stopped(&mut self) -> bool {
-        self.interrupted |= (self.stop)();
-        self.interrupted
-    }
 }

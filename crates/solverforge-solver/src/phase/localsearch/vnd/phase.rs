@@ -7,6 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 use tracing::info;
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::{
     CandidateId, MoveStreamContext, ResourceMoveCursor,
@@ -16,7 +17,7 @@ use crate::phase::control::{
     should_interrupt_before_evaluation, StepInterrupt,
 };
 use crate::phase::localsearch::evaluation::{
-    evaluate_candidate, record_evaluated_move, CandidateEvaluation,
+    account_trial, pull_candidate, record_evaluated_move, trial_on_demand, CandidateEvaluation,
 };
 use crate::phase::localsearch::forager::reservoir_pick;
 use crate::phase::localsearch::vnd::telemetry::{candidate_selector_label, VndProgress};
@@ -80,11 +81,17 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
             .rng()
             .random::<u64>();
         let stream_context = MoveStreamContext::new(step_scope.step_index(), step_seed, None)
+            .at_generation(
+                step_scope
+                    .phase_scope()
+                    .solver_scope()
+                    .working_solution_generation(),
+            )
             .with_move_signatures(false);
         let mut cursor =
             neighborhoods[k].open_cursor(resources, step_scope.score_director(), stream_context);
 
-        let search = find_best_improving_move(
+        let (search, repair) = find_best_improving_move(
             &mut cursor,
             resources,
             &mut step_scope,
@@ -112,7 +119,12 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
                     .candidate(selected_index)
                     .expect("selected VND candidate id must remain borrowable until commit");
                 step_scope.apply_committed_change(|score_director| {
-                    cursor.apply_owned_candidate(selected_index, score_director);
+                    if let Some(steps) = repair {
+                        let winner = cursor.take_candidate(selected_index);
+                        Source::Cursor::replay(&winner, &steps, score_director);
+                    } else {
+                        cursor.apply_owned_candidate(selected_index, score_director);
+                    }
                 });
                 if let Some(token) = selected_trace_token {
                     step_scope
@@ -193,7 +205,7 @@ fn find_best_improving_move<S, D, ProgressCb, M, C, Resources>(
     current_score: &S::Score,
     progress: &mut VndProgress,
     mut ties: TieBreak,
-) -> MoveSearchResult<S::Score>
+) -> (MoveSearchResult<S::Score>, Option<RuinUndo>)
 where
     S: PlanningSolution,
     D: Director<S>,
@@ -202,22 +214,20 @@ where
     C: ResourceMoveCursor<S, M, Resources>,
 {
     let mut best: Option<(CandidateId, S::Score, Option<CandidateTracePullToken>)> = None;
+    let mut repair = None;
+    let mut stopped = false;
     loop {
         if should_interrupt_before_candidate(step_scope) {
-            if let Some((_, _, Some(token))) = best.take() {
-                step_scope
-                    .phase_scope_mut()
-                    .record_candidate_trace_disposition(
-                        token,
-                        CandidateTraceDisposition::ForagerIgnored,
-                    );
-            }
-            return MoveSearchResult::Interrupted;
+            stopped = true;
+            break;
         }
         let generation_started = Instant::now();
-        let Some(candidate_index) =
-            cursor.next_candidate_with_resources(step_scope.score_director_mut(), resources)
-        else {
+        let (candidate, interrupted) = pull_candidate(cursor, resources, step_scope, &mut ());
+        if interrupted {
+            stopped = true;
+            break;
+        }
+        let Some(candidate_index) = candidate else {
             break;
         };
         let generation_elapsed = generation_started.elapsed();
@@ -256,23 +266,23 @@ where
                         CandidateTraceDisposition::InterruptedBeforeEvaluation,
                     );
             }
-            if let Some((_, _, Some(token))) = best.take() {
-                step_scope
-                    .phase_scope_mut()
-                    .record_candidate_trace_disposition(
-                        token,
-                        CandidateTraceDisposition::ForagerIgnored,
-                    );
-            }
-            return MoveSearchResult::Interrupted;
+            stopped = true;
+            break;
         }
         let evaluation_started = Instant::now();
-        let move_score = match evaluate_candidate(
+        let (outcome, record) =
+            trial_on_demand::<_, _, _, _, C, Resources>(&mov, step_scope, *current_score);
+        step_scope
+            .phase_scope_mut()
+            .solver_scope_mut()
+            .record_inner_scores(record.scores);
+        let move_score = match account_trial(
             &mov,
             step_scope,
             *current_score,
             selector_index,
-            evaluation_started,
+            evaluation_started.elapsed(),
+            outcome,
         ) {
             CandidateEvaluation::Interrupted { .. } => {
                 if let Some(token) = trace_token {
@@ -283,15 +293,8 @@ where
                             CandidateTraceDisposition::InterruptedBeforeEvaluation,
                         );
                 }
-                if let Some((_, _, Some(token))) = best.take() {
-                    step_scope
-                        .phase_scope_mut()
-                        .record_candidate_trace_disposition(
-                            token,
-                            CandidateTraceDisposition::ForagerIgnored,
-                        );
-                }
-                return MoveSearchResult::Interrupted;
+                stopped = true;
+                break;
             }
             CandidateEvaluation::Scored(score) => {
                 if let Some(token) = trace_token {
@@ -387,9 +390,13 @@ where
                                 CandidateTraceDisposition::ForagerIgnored,
                             );
                     }
+                    repair = record.placements;
                     best = Some((candidate_index, move_score, trace_token));
                 }
-                None => best = Some((candidate_index, move_score, trace_token)),
+                None => {
+                    repair = record.placements;
+                    best = Some((candidate_index, move_score, trace_token));
+                }
                 _ => {
                     drop(mov);
                     assert!(cursor.release_candidate(candidate_index));
@@ -417,7 +424,7 @@ where
         }
     }
 
-    if should_interrupt_after_step(step_scope) {
+    if stopped || should_interrupt_after_step(step_scope) {
         if let Some((_, _, Some(token))) = best.take() {
             step_scope
                 .phase_scope_mut()
@@ -426,15 +433,18 @@ where
                     CandidateTraceDisposition::ForagerIgnored,
                 );
         }
-        return MoveSearchResult::Interrupted;
+        return (MoveSearchResult::Interrupted, None);
     }
 
     match best {
         Some((index, score, token)) => {
             let selector_index = cursor.selector_index(index);
-            MoveSearchResult::Found(index, score, selector_index, token)
+            (
+                MoveSearchResult::Found(index, score, selector_index, token),
+                repair,
+            )
         }
-        None => MoveSearchResult::NotFound,
+        None => (MoveSearchResult::NotFound, None),
     }
 }
 

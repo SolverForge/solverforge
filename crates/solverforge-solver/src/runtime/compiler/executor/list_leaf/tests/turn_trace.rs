@@ -266,3 +266,71 @@ fn truncated_trace_balances_cartesian_score_work() {
         }
     }
 }
+
+#[test]
+fn vnd_repair_charges_inner_scores_and_discards_incomplete_trials() {
+    use super::support::ListPlan;
+    use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
+    let cfg = SolverConfig::from_toml_str(
+        r#"random_seed = 11
+[[phases]]
+type = "local_search"
+local_search_type = "variable_neighborhood_descent"
+[phases.termination]
+step_count_limit = 1
+[[phases.neighborhoods]]
+type = "list_ruin_move_selector"
+min_ruin_count = 2
+max_ruin_count = 2
+moves_per_step = 8
+entity_class = "Vehicle"
+variable_name = "visits"
+"#,
+    )
+    .unwrap();
+    for limit in (3..=10).map(Some).chain([None]) {
+        let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+        let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let penalty = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "ascending pairs"),
+            ImpactType::Penalty,
+            source(
+                (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+                ChangeSource::Descriptor(0),
+            ),
+            |_: &ListPlan, _: &Vec<usize>| true,
+            |route: &Vec<usize>| {
+                SoftScore::of(route.windows(2).filter(|p| p[0] < p[1]).count() as i64)
+            },
+            false,
+        );
+        let scored =
+            ScoreDirector::with_descriptor(initial_plan(), (penalty,), descriptor(), |p, index| {
+                usize::from(index == 0) * p.routes.len()
+            });
+        let mut scope = SolverScope::new(scored).with_seed(11);
+        scope.inphase_score_calc_count_limit = limit;
+        scope.start_solving();
+        runner.solve(&mut scope);
+        let routes = &scope.working_solution().routes;
+        if let Some(n) = limit {
+            assert_eq!(scope.stats().score_calculations(), n);
+            assert_eq!(scope.stats().moves_applied(), 0);
+            assert_eq!(*routes, initial_plan().routes);
+        } else {
+            assert!(scope.stats().score_calculations() > 10);
+            assert_eq!(scope.stats().moves_applied(), 1);
+            assert!(
+                routes
+                    .iter()
+                    .flat_map(|r| r.windows(2))
+                    .filter(|p| p[0] < p[1])
+                    .count()
+                    < 6
+            );
+        }
+    }
+}

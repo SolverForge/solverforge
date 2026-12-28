@@ -7,7 +7,9 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::composite::with_applied_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
-use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCandidateUndo};
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, MoveCandidateUndo, ResourceMoveCursor,
+};
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 use crate::pinning::move_changes_pinned;
 use crate::scope::{ProgressCallback, StepScope};
@@ -37,35 +39,67 @@ pub(crate) enum TrialOutcome<Sc> {
     Scored(Sc),
 }
 
-#[inline]
-pub(crate) fn evaluate_candidate<S, D, ProgressCb, M>(
-    mov: &MoveCandidateRef<'_, S, M>,
-    step_scope: &mut StepScope<'_, '_, '_, S, D, ProgressCb>,
-    reference_score: S::Score,
-    selector_index: Option<usize>,
-    evaluation_started: Instant,
-) -> CandidateEvaluation<S::Score>
+pub(super) fn pull_candidate<S, D, BestCb, M, C, Resources>(
+    cursor: &mut C,
+    resources: &mut Resources,
+    scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
+    work: &mut impl crate::stats::choice::Observe,
+) -> (Option<CandidateId>, bool)
 where
     S: PlanningSolution,
     D: Director<S>,
-    ProgressCb: ProgressCallback<S>,
+    BestCb: ProgressCallback<S>,
     M: Move<S>,
+    C: ResourceMoveCursor<S, M, Resources>,
 {
-    let outcome = {
-        let (director, stop) = step_scope
-            .phase_scope_mut()
-            .solver_scope_mut()
-            .trial_parts();
-        controlled_trial(mov, director, reference_score, &stop)
+    let (director, stop) = scope.phase_scope_mut().solver_scope_mut().trial_parts();
+    let mut scan = Generation {
+        work,
+        stop,
+        interrupted: false,
     };
-    account_trial(
-        mov,
-        step_scope,
-        reference_score,
-        selector_index,
-        evaluation_started.elapsed(),
-        outcome,
-    )
+    let id = cursor.pull_observed(director, resources, &mut scan);
+    (id, scan.interrupted)
+}
+
+struct Generation<'a, W, F> {
+    work: &'a mut W,
+    stop: F,
+    interrupted: bool,
+}
+impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Observe
+    for Generation<'_, W, F>
+{
+    fn ledger(&mut self) -> Option<&mut crate::stats::choice::Ledger> {
+        self.work.ledger()
+    }
+    fn stopped(&mut self) -> bool {
+        self.interrupted |= (self.stop)();
+        self.interrupted
+    }
+}
+
+pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
+    reference: S::Score,
+) -> (
+    TrialOutcome<S::Score>,
+    crate::heuristic::r#move::list_kernel::RepairRecord,
+)
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    BestCb: ProgressCallback<S>,
+    M: Move<S>,
+    C: ResourceMoveCursor<S, M, Resources>,
+{
+    let solver = scope.phase_scope_mut().solver_scope_mut();
+    let limit = solver.remaining_trial_scores();
+    let (d, stop) = solver.trial_parts();
+    let mut budget = RepairBudget::new(&stop, limit);
+    let result = recorded_trial(mov, d, reference, C::trial, &mut budget);
+    (result, budget.record)
 }
 
 impl<Sc> TrialOutcome<Sc> {
@@ -81,6 +115,7 @@ impl<Sc> TrialOutcome<Sc> {
 
 /// A Cartesian trial validates the right child against the live left edit.
 /// Do not apply the left twice, or poll while unwinding a partial pair.
+#[cfg(test)]
 #[inline]
 pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     mov: &MoveCandidateRef<'_, S, M>,

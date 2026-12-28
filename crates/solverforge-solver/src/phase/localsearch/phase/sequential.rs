@@ -10,7 +10,7 @@ use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
-use crate::phase::localsearch::evaluation::{account_trial, recorded_trial};
+use crate::phase::localsearch::evaluation::{account_trial, pull_candidate, trial_on_demand};
 use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
 use crate::stats::CandidateTraceDisposition;
@@ -64,19 +64,7 @@ where
         }
 
         let generation_started = std::time::Instant::now();
-        let (candidate, interrupted) = {
-            let (director, stop) = step_scope
-                .phase_scope_mut()
-                .solver_scope_mut()
-                .trial_parts();
-            let mut scan = super::candidates::Generation {
-                work,
-                stop,
-                interrupted: false,
-            };
-            let id = cursor.pull_observed(director, resources, &mut scan);
-            (id, scan.interrupted)
-        };
+        let (candidate, interrupted) = pull_candidate(cursor, resources, step_scope, work);
         state.interrupted |= interrupted;
         let Some(candidate_id) = candidate else {
             if let Some(w) = work.ledger() {
@@ -146,26 +134,4 @@ where
         }
     }
     state
-}
-pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
-    mov: &crate::heuristic::selector::move_selector::MoveCandidateRef<'_, S, M>,
-    scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
-    reference: S::Score,
-) -> (
-    crate::phase::localsearch::evaluation::TrialOutcome<S::Score>,
-    crate::heuristic::r#move::list_kernel::RepairRecord,
-)
-where
-    S: PlanningSolution,
-    D: Director<S>,
-    BestCb: ProgressCallback<S>,
-    M: Move<S>,
-    C: ResourceMoveCursor<S, M, Resources>,
-{
-    let solver = scope.phase_scope_mut().solver_scope_mut();
-    let limit = solver.remaining_trial_scores();
-    let (d, stop) = solver.trial_parts();
-    let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&stop, limit);
-    let result = recorded_trial(mov, d, reference, C::trial, &mut budget);
-    (result, budget.record)
 }

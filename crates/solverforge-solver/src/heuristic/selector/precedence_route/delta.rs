@@ -79,7 +79,8 @@ fn route_edges_into(route: &[usize], edges: &mut Vec<(usize, usize)>) {
     edges.extend(route.windows(2).map(|window| (window[0], window[1])));
 }
 
-pub(super) fn changed_route_edges_into(
+/// Append one owner's changes. The caller clears the delta once per move.
+pub(super) fn append_route_changes(
     before: &[usize],
     after: &[usize],
     before_edges: &mut Vec<(usize, usize)>,
@@ -89,8 +90,6 @@ pub(super) fn changed_route_edges_into(
 ) {
     route_edges_into(before, before_edges);
     route_edges_into(after, after_edges);
-    removed.clear();
-    added.clear();
     for edge in before_edges.iter().copied() {
         if !after_edges.contains(&edge) {
             removed.push(edge);

@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+fn support_swaps_check_the_joint_cycle_in_each_owner_rotation() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    // Reversing all three routes closes 1→0→3→2→5→4→1. Every
+    // proper subset is acyclic, even though all fixed edges remain.
+    let routes = [[0usize, 1], [2, 3], [4, 5]];
+    let mut graph = build_precedence_route_graph(
+        &routes,
+        &[0, 1, 2, 3, 4, 5],
+        |_, task, out| {
+            if task % 2 == 0 {
+                out.push((task + 3) % 6);
+            }
+        },
+        |r| r.len(),
+        |r, i| r[i].len(),
+        |r, i, j| r[i].get(j).copied(),
+    );
+    let mut swaps = [(0, 0, 1), (1, 0, 1), (2, 0, 1)];
+    for _ in 0..3 {
+        assert!(graph.multi_intra_list_swaps_introduce_cycle(&swaps));
+        assert!(!graph.multi_intra_list_swaps_introduce_cycle(&swaps[..2]));
+        assert!(!graph.multi_intra_list_swaps_introduce_cycle(&swaps[..1]));
+        swaps.rotate_left(1);
+    }
+}
+
+#[test]
+fn support_swap_boundaries_match_rebuilt_routes() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    let routes = [[0usize, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]];
+    let elements: Vec<_> = (0..12).collect();
+    // Each fixed edge enters the next owner. A cycle exists exactly when
+    // each incoming task can reach its outgoing task in the rebuilt route.
+    for incoming in 0..4 {
+        for outgoing in 0..4 {
+            let mut graph = build_precedence_route_graph(
+                &routes,
+                &elements,
+                |_, task, out| {
+                    if task % 4 == outgoing {
+                        out.push((task / 4 + 1) % 3 * 4 + incoming);
+                    }
+                },
+                |r| r.len(),
+                |r, i| r[i].len(),
+                |r, i, j| r[i].get(j).copied(),
+            );
+            for a in 0..3 {
+                for b in 0..3 {
+                    for c in 0..3 {
+                        let swaps = [(0, a, a + 1), (1, b, b + 1), (2, c, c + 1)];
+                        let mut rebuilt = routes;
+                        for (owner, left, right) in swaps {
+                            rebuilt[owner].swap(left, right);
+                        }
+                        let cycle = rebuilt.iter().all(|route| {
+                            let pos = |i| route.iter().position(|t| t % 4 == i).unwrap();
+                            pos(incoming) <= pos(outgoing)
+                        });
+                        assert_eq!(graph.multi_intra_list_swaps_introduce_cycle(&swaps), cycle);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn sublist_probe_matches_reinsertion_for_every_fixed_pair() {
     use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
     let route: Vec<usize> = (0..7).collect();

@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 
 mod delta;
 use delta::{
-    added_edges_introduce_cycle, changed_route_edges_into, route_after_list_change_into,
+    added_edges_introduce_cycle, append_route_changes, route_after_list_change_into,
     route_after_permutation_into, route_after_sublist_change_into, route_after_sublist_swap_into,
     route_delta_has_cycle_into,
 };
@@ -309,11 +309,16 @@ impl PrecedenceRouteGraph {
             if first >= route.len() || second >= route.len() {
                 continue;
             }
+            // Support swaps use distinct owners. Only the two boundaries and
+            // the interval between the swapped positions can change edges.
+            let start = first.min(second).saturating_sub(1);
+            let end = (first.max(second) + 2).min(route.len());
+            let affected = &route[start..end];
             self.scratch_after_route.clear();
-            self.scratch_after_route.extend_from_slice(route);
-            self.scratch_after_route.swap(first, second);
-            changed_route_edges_into(
-                route,
+            self.scratch_after_route.extend_from_slice(affected);
+            self.scratch_after_route.swap(first - start, second - start);
+            append_route_changes(
+                affected,
                 &self.scratch_after_route,
                 &mut self.scratch_before_edges,
                 &mut self.scratch_after_edges,
@@ -369,7 +374,9 @@ impl PrecedenceRouteGraph {
 
     /// `after` must have been staged in `scratch_after_route` by the caller.
     fn route_move_introduces_cycle(&mut self, entity: usize) -> bool {
-        changed_route_edges_into(
+        self.scratch_removed.clear();
+        self.scratch_added.clear();
+        append_route_changes(
             &self.route_nodes[entity],
             &self.scratch_after_route,
             &mut self.scratch_before_edges,

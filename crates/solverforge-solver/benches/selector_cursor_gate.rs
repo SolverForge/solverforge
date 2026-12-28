@@ -182,6 +182,8 @@ include!("selector_cursor_gate/route_model.rs");
 include!("selector_cursor_gate/route_cases.rs");
 include!("selector_cursor_gate/fleet_model.rs");
 include!("selector_cursor_gate/fleet_cases.rs");
+#[cfg(feature = "fleet_search")]
+include!("selector_cursor_gate/fleet_search.rs");
 include!("selector_cursor_gate/list_first_fit.rs");
 
 include!("selector_cursor_gate/case_dispatch.rs");
@@ -232,6 +234,10 @@ fn main() {
     run_case!(case, matched, "group_ruin", group_ruin);
     run_case!(case, matched, "list_recreate", list_recreate);
     run_case!(case, matched, "list_scored", list_scored);
+    #[cfg(feature = "fleet_search")]
+    run_case!(case, matched, "fleet_static", fleet_static);
+    #[cfg(feature = "fleet_search")]
+    run_case!(case, matched, "fleet_adaptive", fleet_adaptive);
     run_case!(case, matched, "list_precedence", list_precedence);
     run_case!(case, matched, "list_first_fit", list_first_fit);
     run_case!(case, matched, "scoring", scoring);

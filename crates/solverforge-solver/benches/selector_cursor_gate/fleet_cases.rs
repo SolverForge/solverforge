@@ -166,29 +166,30 @@ fn list_recreate() {
 }
 
 fn list_scored() {
-    fleet_scored_case(
-        "list_scored",
-        MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
-            selectors: vec![
-                MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
-                    max_nearby: 8,
-                    selection_order: CANONICAL,
-                    ..NearbyListChangeMoveConfig::default()
-                }),
-                MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
-                    max_nearby: 8,
-                    selection_order: CANONICAL,
-                    ..NearbyListSwapMoveConfig::default()
-                }),
-                MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
-                    k: 3,
-                    min_segment_len: 1,
-                    max_nearby: 4,
-                    selection_order: CANONICAL,
-                    ..KOptMoveSelectorConfig::default()
-                }),
-            ],
-            ..UnionMoveSelectorConfig::default()
-        }),
-    );
+    fleet_scored_case("list_scored", fleet_union());
+}
+
+fn fleet_union() -> MoveSelectorConfig {
+    MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+        selectors: vec![
+            MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
+                max_nearby: 8,
+                selection_order: CANONICAL,
+                ..NearbyListChangeMoveConfig::default()
+            }),
+            MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
+                max_nearby: 8,
+                selection_order: CANONICAL,
+                ..NearbyListSwapMoveConfig::default()
+            }),
+            MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
+                k: 3,
+                min_segment_len: 1,
+                max_nearby: 4,
+                selection_order: CANONICAL,
+                ..KOptMoveSelectorConfig::default()
+            }),
+        ],
+        ..UnionMoveSelectorConfig::default()
+    })
 }

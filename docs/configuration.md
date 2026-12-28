@@ -70,6 +70,8 @@ fn solver_config_for_solution(solution: &Schedule, config: SolverConfig) -> Solv
 
 A budget that expires before required assignments finish fails the solve. An invalid `best_score_limit` also fails. A valid one is met only by a solution with all required assignments; a partition of a `partitioned_search` phase does not check the solve's limit. Move and score-calculation counts are not `TerminationConfig` keys.
 
+When a solve sets `best_score_limit`, an explicit local search inside a partition needs its own termination criterion or a time or step limit on the solve or an enclosing partitioned phase. Otherwise compilation fails: the solve can check its target only after the partitions merge. Strict hill climbing and variable neighborhood descent can stop at a local optimum and need no such limit.
+
 ## [Choosing a constraint set](https://solverforge.org/docs/solverforge/solver/settings/#score-director)
 
 ```toml

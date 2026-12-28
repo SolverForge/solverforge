@@ -216,7 +216,17 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         let mark = trail.placed.len();
         let width = self.plan.removed.len() - mark;
         let (source, gap) = self.plan.removed[0];
-        // Two links returning to the source duplicate an ordinary swap.
+        // A two-link return is a swap only if both stops fill the original
+        // vacancies. Widened singleton draws can reinsert elsewhere instead.
+        let exchange = depth == 1
+            && self.plan.widen
+            && width == 1
+            && mark == 1
+            && self.restrictions[depth].allows(source)
+            && !crate::pinning::entity_is_pinned(d, access.descriptor_index(), source);
+        let pivot = trail.placed[0].1;
+        let displaced_gap = self.plan.removed[mark].1;
+        let quota = self.remaining / 2;
         // Longer rotations can preserve every load when no spare route
         // can accept an extra unit. With a single trial left, reserve it
         // for the rotation only along the original vacancy path.
@@ -259,6 +269,20 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         // destination a contiguous insertion at both ends before its interior.
         let mut interiors: SmallVec<[(usize, usize); 8]> = SmallVec::new();
         let mut positions = SmallVec::<[usize; 4]>::new();
+        if exchange && quota > 0 {
+            // Keep at least half the branch budget for open transfers.
+            let len = access.list_len(d.working_solution(), source);
+            let first = (gap + pivot + 1) % (len + 1);
+            for pos in (first..=len)
+                .chain(0..first)
+                .filter(|&p| p != gap || pivot != displaced_gap)
+                .take(quota)
+            {
+                if !score(d, control, source, &[pos]) {
+                    return false;
+                }
+            }
+        }
         if rotate {
             let start = gap.min(access.list_len(d.working_solution(), source));
             positions.extend(start..start + width);

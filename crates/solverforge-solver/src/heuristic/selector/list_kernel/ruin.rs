@@ -241,8 +241,9 @@ where
         }
         if let Some(draw) = &self.chain {
             let sources = draw.select(&self.emitter, solution, work)?;
+            let widen = draw.nearby && sources.len() == 2;
             self.chain = None;
-            if let Some(candidate) = self.emitter.chain(sources) {
+            if let Some(candidate) = self.emitter.chain(sources, widen) {
                 return Some(candidate);
             }
         }

@@ -333,13 +333,13 @@ where
         super::recreate_scope::neighbor(self.recreate_scope?, solution, from, target, work)
     }
 
-    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>, widen: bool) -> Option<Self::Move> {
         let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
             removed: SmallVec::from_slice(&sources),
             unit_ends: (1..=sources.len() as u16).collect(),
             bounds: Default::default(),
             eliminate: false,
-            widen: false,
+            widen,
             chain: true,
             skip_empty_destinations: false,
         };

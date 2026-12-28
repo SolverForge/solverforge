@@ -28,7 +28,7 @@ pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
         None
     }
 
-    fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+    fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>, _widen: bool) -> Option<Self::Move> {
         None
     }
 

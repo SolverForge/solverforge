@@ -258,3 +258,61 @@ fn widened_chain_ranks_each_handoff_and_charges_only_consumed_probes() {
         }
     }
 }
+
+#[test]
+fn widened_exchange_reinserts_both_stops_away_from_their_vacancies() {
+    use crate::heuristic::selector::move_selector::SearchBias;
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1, 2], vec![3, 4, 5], vec![6, 7]];
+    for slot in [
+        Slot::from_static(native_slot(), 0),
+        super::super::support::dynamic_slot_for(ListLeafKind::Ruin),
+    ] {
+        let penalty = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "directed exchange"),
+            ImpactType::Penalty,
+            source(
+                (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+                ChangeSource::Descriptor(0),
+            ),
+            |_: &ListPlan, r: &Vec<usize>| !matches!(r.as_slice(), [1, 2, 3] | [4, 0, 5] | [6, 7]),
+            |_: &Vec<usize>| SoftScore::of(1),
+            false,
+        );
+        let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+        assert_eq!(d.calculate_score(), SoftScore::of(-2));
+        let selector = whole(slot);
+        let mut state = selector.new_stream_state();
+        let mut context = MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true);
+        context.bias = SearchBias::Escape;
+        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(m.telemetry_label(), "runtime_list_chain");
+        // Three outbound gaps times three spare gaps and three return gaps,
+        // excluding the one ordinary swap.
+        for limit in 0..=17 {
+            let mut budget = RepairBudget::new(&|| false, Some(limit));
+            let undo = m.trial(&mut d, &mut budget);
+            assert_eq!(budget.record.scores, limit);
+            if limit < 17 {
+                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert_eq!(d.working_solution().routes, initial.routes);
+            } else {
+                assert_eq!(d.calculate_score(), SoftScore::of(0));
+                assert_eq!(
+                    d.working_solution().routes,
+                    [vec![1, 2, 3], vec![4, 0, 5], vec![6, 7]]
+                );
+                let mut replica = director(initial.clone());
+                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                assert_eq!(
+                    replica.working_solution().routes,
+                    d.working_solution().routes
+                );
+            }
+            m.undo_move(&mut d, undo);
+            assert_eq!(d.working_solution().routes, initial.routes);
+            assert_eq!(d.calculate_score(), SoftScore::of(-2));
+        }
+    }
+}

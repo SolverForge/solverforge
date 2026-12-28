@@ -12,7 +12,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::metadata::{encode_usize, hash_str, MoveTabuScope};
 use crate::heuristic::r#move::MoveTabuSignature;
-use crate::list_groups::{search_joint_placement, JointBounds, JointSearch};
+use crate::list_groups::{JointBounds, JointSearch};
 use crate::list_placement::OwnerRestriction;
 use crate::stats::CandidateTraceIdentity;
 
@@ -159,6 +159,7 @@ where
         SmallVec::new()
     };
     let mut placements = RuinUndo::new();
+    let mut gaps = joint::PlacedGaps::default();
     for (unit_index, unit) in plan.units().enumerate() {
         let (unit, choice) = if BOUNDED {
             let Some(chosen) = regret::choose(
@@ -167,6 +168,7 @@ where
                 score_director,
                 control,
                 &mut values,
+                &gaps,
                 &destinations,
             ) else {
                 restore_unplaced(access, plan, &placements, &mut values, score_director);
@@ -203,6 +205,7 @@ where
                 control,
                 &mut values,
                 unit.clone(),
+                &gaps,
                 &owners,
                 |entity| lens[entity],
             );
@@ -218,6 +221,9 @@ where
         if !control.edit() {
             restore_unplaced(access, plan, &placements, &mut values, score_director);
             return RuinUndo::new();
+        }
+        if plan.bounds.max_member_gap().is_some() && unit_index + 1 < plan.unit_ends.len() {
+            gaps.insert(choice.entity, &choice.positions);
         }
         score_director.before_variable_changed(descriptor_index, choice.entity);
         for (removed_index, &position) in unit.zip(choice.positions.iter()) {

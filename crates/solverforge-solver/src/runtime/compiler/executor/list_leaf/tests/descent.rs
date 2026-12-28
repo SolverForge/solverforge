@@ -97,7 +97,24 @@ fn intact_pair_crosses_an_untouched_stop_in_either_direction() {
     }
 }
 
+#[test]
+fn later_singleton_cannot_split_a_recreated_adjacent_pair() {
+    check_bounded_pair(std::num::NonZeroU8::new(1), |row| match row {
+        [1, 0, 2, 3, 4] | [] | [3, 4] | [1, 2, 3, 4] => 0,
+        [1, 2, 0, 3, 4] | [0, 1, 2] => 1,
+        r if !r.contains(&1) => 2,
+        _ => 10,
+    });
+}
+
 fn check_pair(cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static) {
+    check_bounded_pair(None, cost);
+}
+
+fn check_bounded_pair(
+    max_member_distance: Option<std::num::NonZeroU8>,
+    cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static,
+) {
     let mut initial = initial_plan();
     initial.elements.truncate(5);
     initial.routes = vec![vec![0, 1, 2], vec![3, 4]];
@@ -122,7 +139,10 @@ fn check_pair(cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static) {
         })),
         0,
     );
-    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
+    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
+        max_member_distance,
+        ..Default::default()
+    });
     let selector = RuntimeListNeighborhoodSelector::new(
         RuntimeListNeighborhoodPlan::from_compiled(
             ListLeafKind::Ruin,
@@ -146,7 +166,13 @@ fn check_pair(cost: impl Fn(&[usize]) -> i64 + Send + Sync + 'static) {
         placements.iter().map(|x| x.2).collect::<Vec<_>>(),
         [1, 2, 0]
     );
-    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    if max_member_distance.is_some() {
+        assert_eq!(d.working_solution().routes[1], [1, 2, 0, 3, 4]);
+    }
+    assert_eq!(
+        d.calculate_score(),
+        SoftScore::of(-i64::from(max_member_distance.is_some()))
+    );
     let mut replica = super::support::director(initial.clone());
     m.replay(placements, &mut replica);
     assert_eq!(

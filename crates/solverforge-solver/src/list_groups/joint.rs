@@ -173,9 +173,32 @@ impl<Sc: Copy + Ord> Tracker<Sc> {
 pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
     owners: &[usize],
     member_count: usize,
-    mut list_len: impl FnMut(usize) -> usize,
+    list_len: impl FnMut(usize) -> usize,
     bounds: JointBounds,
     mut eval: impl FnMut(usize, &[usize]) -> Option<Sc>,
+) -> JointSearch<Sc> {
+    search_eligible_placement(
+        owners,
+        member_count,
+        list_len,
+        bounds,
+        |owner, positions| eval(owner, positions).map_or(Placement::Stop, Placement::Scored),
+    )
+}
+
+pub(crate) enum Placement<Sc> {
+    Scored(Sc),
+    Excluded,
+    Stop,
+}
+
+/// Excluded positions participate in neither owner ranking nor regret.
+pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
+    owners: &[usize],
+    member_count: usize,
+    mut list_len: impl FnMut(usize) -> usize,
+    bounds: JointBounds,
+    mut eval: impl FnMut(usize, &[usize]) -> Placement<Sc>,
 ) -> JointSearch<Sc> {
     let mut tracker = Tracker {
         best: None,
@@ -189,8 +212,10 @@ pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
             let mut placements =
                 JointPlacements::new(member_count, list_len(entity), bounds.max_member_gap());
             while let Some(positions) = placements.next() {
-                let Some(score) = eval(entity, positions) else {
-                    return JointSearch::Interrupted;
+                let score = match eval(entity, positions) {
+                    Placement::Scored(score) => score,
+                    Placement::Excluded => continue,
+                    Placement::Stop => return JointSearch::Interrupted,
                 };
                 tracker.record(entity, positions, score);
             }
@@ -210,8 +235,10 @@ pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
         for start in 0..=len {
             positions.clear();
             positions.extend(start..start + member_count);
-            let Some(score) = eval(entity, &positions) else {
-                return JointSearch::Interrupted;
+            let score = match eval(entity, &positions) {
+                Placement::Scored(score) => score,
+                Placement::Excluded => continue,
+                Placement::Stop => return JointSearch::Interrupted,
             };
             tracker.record(entity, &positions, score);
             if owner_best.is_none_or(|best| score > best) {
@@ -233,8 +260,10 @@ pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
             if JointPlacements::is_contiguous(positions) {
                 continue;
             }
-            let Some(score) = eval(entity, positions) else {
-                return JointSearch::Interrupted;
+            let score = match eval(entity, positions) {
+                Placement::Scored(score) => score,
+                Placement::Excluded => continue,
+                Placement::Stop => return JointSearch::Interrupted,
             };
             tracker.record(entity, positions, score);
         }

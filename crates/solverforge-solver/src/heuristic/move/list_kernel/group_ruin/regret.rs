@@ -42,6 +42,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     d: &mut D,
     control: &mut impl Control,
     values: &mut [Option<A::Element>],
+    gaps: &super::joint::PlacedGaps,
     owners: &[usize],
 ) -> Option<(Range<usize>, JointChoice<S::Score>)> {
     let lengths: SmallVec<[usize; 16]> = owners
@@ -78,6 +79,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             control,
             values,
             unit.clone(),
+            gaps,
             targets,
             |owner| lengths[owners.binary_search(&owner).unwrap()],
         )

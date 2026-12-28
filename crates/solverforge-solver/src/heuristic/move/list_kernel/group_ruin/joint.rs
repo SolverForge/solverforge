@@ -1,4 +1,40 @@
 use super::*;
+use crate::list_groups::{search_eligible_placement, Placement};
+
+// Track only consecutive members of groups recreated in this trial. Later
+// insertions can widen those gaps, even when the new unit is a singleton.
+#[derive(Default)]
+pub(super) struct PlacedGaps(SmallVec<[(usize, usize, usize); 4]>);
+
+fn shifted(mut point: usize, positions: &[usize]) -> usize {
+    for &pos in positions {
+        if pos > point {
+            break;
+        }
+        point += 1;
+    }
+    point
+}
+
+impl PlacedGaps {
+    pub(super) fn insert(&mut self, owner: usize, positions: &[usize]) {
+        for (e, left, right) in &mut self.0 {
+            if *e == owner {
+                *left = shifted(*left, positions);
+                *right = shifted(*right, positions);
+            }
+        }
+        self.0
+            .extend(positions.windows(2).map(|p| (owner, p[0], p[1])));
+    }
+
+    fn allows(&self, owner: usize, positions: &[usize], max_gap: usize) -> bool {
+        self.0.iter().all(|&(e, left, right)| {
+            e != owner || shifted(right, positions) - shifted(left, positions) - 1 <= max_gap
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     access: &A,
@@ -7,6 +43,7 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     control: &mut impl super::super::Control,
     values: &mut [Option<A::Element>],
     unit: std::ops::Range<usize>,
+    gaps: &PlacedGaps,
     owners: &[usize],
     lens: impl Fn(usize) -> usize,
 ) -> JointSearch<S::Score> {
@@ -16,12 +53,26 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         positions: SmallVec::new(),
     };
     debug_assert!(trial.members.iter().all(Option::is_some));
-    let search = search_joint_placement(
+    let search = search_eligible_placement(
         owners,
         unit.len(),
         lens,
         plan.bounds,
-        |entity, positions| trial.score(access, entity, positions, score_director, control),
+        |entity, positions| {
+            if !control.edit() {
+                return Placement::Stop;
+            }
+            if plan
+                .bounds
+                .max_member_gap()
+                .is_some_and(|gap| !gaps.allows(entity, positions, gap))
+            {
+                return Placement::Excluded;
+            }
+            trial
+                .score(access, entity, positions, score_director, control)
+                .map_or(Placement::Stop, Placement::Scored)
+        },
     );
     trial.take_out(access, score_director);
     debug_assert!(trial.members.iter().all(Option::is_some));
@@ -57,9 +108,6 @@ impl<E> JointTrial<'_, E> {
         A: ListRuinAccess<S, Element = E>,
         D: Director<S>,
     {
-        if !control.edit() {
-            return None;
-        }
         if self.entity != Some(entity) {
             self.take_out(access, score_director);
         }

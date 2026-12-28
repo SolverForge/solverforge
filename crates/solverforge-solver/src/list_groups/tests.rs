@@ -144,3 +144,29 @@ fn members_that_disagree_about_their_group_are_rejected() {
         },
     );
 }
+
+#[test]
+fn excluded_placements_neither_stop_nor_enter_regret() {
+    for shortlist in [None, std::num::NonZeroU8::new(1)] {
+        let result = search_eligible_placement(
+            &[0, 1],
+            2,
+            |_| 2,
+            JointBounds::from_config(None, shortlist),
+            |owner, pos| match (owner, pos) {
+                (1, [1, 2]) => Placement::Scored(3),
+                (1, [0, 3]) => Placement::Scored(7),
+                _ => Placement::Excluded,
+            },
+        );
+        let JointSearch::Done {
+            best: Some(best),
+            second,
+        } = result
+        else {
+            panic!()
+        };
+        assert_eq!((best.entity, best.score, second), (1, 7, Some(3)));
+        assert_eq!(best.positions.as_slice(), &[0, 3]);
+    }
+}

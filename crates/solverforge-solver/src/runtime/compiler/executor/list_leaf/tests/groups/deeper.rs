@@ -370,3 +370,52 @@ fn long_terminal_does_not_hide_later_closures_or_change_tie_order() {
         }
     }
 }
+
+#[test]
+fn two_link_rounds_reach_every_ordered_owner_pair() {
+    for count in 3..=7 {
+        let mut initial = initial_plan();
+        initial.elements = (0..count).collect();
+        initial.routes = (0..count).map(|i| vec![i]).collect();
+        let mut d = director(initial.clone());
+        let selector = whole(Slot::from_static(native_slot(), 0));
+        for source in 0..count {
+            let mut seen = vec![false; count];
+            // Sample the two-link depth once per depth cycle for this source.
+            for round in 0..count - 1 {
+                let step = 1 + 4 * (source + 3 * round * count);
+                let mut state = selector.new_stream_state();
+                let mut cursor = selector.open_cursor_with_stream_state(
+                    &mut state,
+                    &d,
+                    MoveStreamContext::new(step as u64, 3, None).with_adaptive_defaults(true),
+                );
+                let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+                assert_eq!(m.telemetry_label(), "runtime_list_chain");
+                let mut budget = RepairBudget::new(&|| false, None);
+                let undo = m.trial(&mut d, &mut budget);
+                let routes = &d.working_solution().routes;
+                assert!(routes[source].is_empty());
+                let receiver = routes
+                    .iter()
+                    .position(|r| r.as_slice() == [source])
+                    .unwrap();
+                assert!(
+                    !seen[receiver],
+                    "repeated {source} -> {receiver} with {count} owners"
+                );
+                seen[receiver] = true;
+                assert_eq!(budget.record.scores, 2 * (count - 2) as u64);
+                let mut replica = director(initial.clone());
+                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                assert_eq!(&replica.working_solution().routes, routes);
+                m.undo_move(&mut d, undo);
+                assert_eq!(d.working_solution().routes, initial.routes);
+            }
+            assert!(seen
+                .iter()
+                .enumerate()
+                .all(|(i, &hit)| hit == (i != source)));
+        }
+    }
+}

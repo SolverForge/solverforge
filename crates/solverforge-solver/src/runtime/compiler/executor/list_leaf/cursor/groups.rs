@@ -171,19 +171,21 @@ where
     }
     let draw = step / 4;
     // Rotate depth after each complete source round. Leave one free terminal.
-    let requested = 2 + ((draw / n as u64) % 3) as usize;
+    let round = draw / n as u64;
+    let requested = 2 + (round % 3) as usize;
     let available = (0..n).filter(|&e| !pinned(e)).take(requested + 1).count();
     if available < 3 {
         return None;
     }
     let start = (draw % n as u64) as usize;
     let explicit = slot.ownership_policy().is_explicit();
-    let owners = (start..n).chain(0..start).filter_map(|owner| {
+    let candidate = |offset: usize| {
+        let owner = (start + offset) % n;
         let len = ListAccess::list_len(slot, solution, owner);
         if len == 0 || pinned(owner) {
             return None;
         }
-        let first = ((draw / n as u64) % len as u64) as usize;
+        let first = (round % len as u64) as usize;
         if !explicit && grouped.is_none() {
             return Some((owner, first));
         }
@@ -198,7 +200,19 @@ where
             None => movable(pos),
         })?;
         Some((owner, pos))
-    });
-    let sources: smallvec::SmallVec<[_; 4]> = owners.take(available - 1).collect();
+    };
+    let mut offsets = 0..n;
+    let first = offsets.find_map(&candidate)?;
+    if offsets.is_empty() {
+        return None;
+    }
+    // Rotate the first displacement after each depth cycle. Keep the
+    // source fixed and visit each remaining owner at most once.
+    let pivot = offsets.start + ((round / 3) % offsets.len() as u64) as usize;
+    let rest = (pivot..n).chain(offsets.start..pivot).filter_map(candidate);
+    let sources: smallvec::SmallVec<[_; 4]> = std::iter::once(first)
+        .chain(rest)
+        .take(available - 1)
+        .collect();
     (sources.len() >= 2).then_some(sources)
 }

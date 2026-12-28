@@ -90,7 +90,15 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
     // partners without queuing every untouched route or probing a pair twice.
     let mut compared_score = best;
     let mut compared: SmallVec<[bool; 8]> = smallvec::smallvec![false; steps.len()];
-    'boundary: while let Some(i) = pending.pop() {
+    'boundary: while !pending.is_empty() {
+        let rows = final_rows(steps);
+        if plan.widen && (pending.len() == steps.len() || best > compared_score) {
+            // Process each repaired run from its head. A late insertion can
+            // precede the first one, whose shorter suffix would otherwise
+            // consume the trial budget before the whole run gets a turn.
+            pending.sort_unstable_by_key(|&idx| std::cmp::Reverse((rows[idx].0, rows[idx].1)));
+        }
+        let i = pending.pop().unwrap();
         if best > compared_score {
             compared.fill(false);
             compared_score = best;
@@ -98,7 +106,6 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         compared[i] = true;
         let count = steps.len();
         let partners = || (0..count).filter(|&j| !compared[j]);
-        let rows = final_rows(steps);
         let (owner, from, _) = rows[i];
         let lengths: SmallVec<[usize; 8]> = rows
             .iter()
@@ -172,7 +179,16 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             let min_width = if same { 2 } else { 1 };
             for width in (min_width..=left.len()).rev() {
                 let last = if same { length - width } else { length };
-                for position in 0..=last {
+                for offset in 0..=last {
+                    // A long destination cannot be exhausted. Visit both
+                    // boundaries before spending the rest on interior gaps.
+                    let position = if same || last < MAX_TRIALS {
+                        offset
+                    } else if offset.is_multiple_of(2) {
+                        offset / 2
+                    } else {
+                        last - offset / 2
+                    };
                     if same && position == from {
                         continue;
                     }

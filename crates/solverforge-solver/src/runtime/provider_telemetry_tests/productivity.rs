@@ -30,10 +30,14 @@ fn solve(cfg: SolverConfig) -> crate::stats::choice::WorkReport {
 fn run_observed(cfg: SolverConfig) -> (crate::stats::choice::WorkReport, Vec<Option<usize>>) {
     let mut runner = CompiledRuntimeRunner::compile(
         &cfg,
-        with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
+        seeded_repairs(
+            cfg.random_seed,
+            vec![ConflictRepair::new("empty", |_, _| vec![])],
+        ),
     )
     .unwrap();
-    let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(7);
+    let mut scope =
+        SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(cfg.random_seed.unwrap());
     enable_work_trace(&mut scope);
     scope.start_solving();
     runner.solve(&mut scope);

@@ -122,6 +122,8 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             .take_while(|_| control.poll())
             .map(|e| (e, access.list_len(d.working_solution(), e)))
             .collect();
+        let alternate_ends = targets.iter().map(|&(_, length)| length + 1).sum::<usize>()
+            > remaining.saturating_sub(partners().count());
         let mut attempt = |mut next: RuinUndo| -> Option<bool> {
             if remaining == 0 || !control.poll() {
                 return None;
@@ -174,42 +176,53 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         // owners stay ordered, so the resulting insertion recipe is exact.
         // Remove the run before measuring the insertion coordinate, even
         // on the same route. This also handles overlapping source and target.
-        for (target, length) in targets.into_iter().chain([(owner, len)]) {
-            let same = target == owner;
-            let min_width = if same { 2 } else { 1 };
-            for width in (min_width..=left.len()).rev() {
-                let last = if same { length - width } else { length };
-                for offset in 0..=last {
-                    // A long destination cannot be exhausted. Visit both
-                    // boundaries before spending the rest on interior gaps.
-                    let position = if same || last < MAX_TRIALS {
-                        offset
-                    } else if offset.is_multiple_of(2) {
-                        offset / 2
-                    } else {
-                        last - offset / 2
-                    };
-                    if same && position == from {
-                        continue;
-                    }
-                    let mut next = RuinUndo::from_slice(&rows);
-                    for (e, p, _) in &mut next {
-                        if *e == owner && *p >= from + width {
-                            *p -= width;
+        // Try the intact run on every destination before shortening it.
+        // Interleave gaps so a single long route cannot spend all trials.
+        let longest = targets.iter().map(|&(_, length)| length).max();
+        for width in (1..=left.len()).rev() {
+            let cross = longest.into_iter().flat_map(|last| {
+                (0..=last).flat_map(|offset| {
+                    targets.iter().copied().filter_map(move |(target, length)| {
+                        if offset > length {
+                            return None;
                         }
-                        if *e == target && *p >= position {
-                            *p += width;
-                        }
+                        let position = if !alternate_ends {
+                            offset
+                        } else if offset.is_multiple_of(2) {
+                            offset / 2
+                        } else {
+                            length - offset / 2
+                        };
+                        Some((target, position))
+                    })
+                })
+            });
+            let local = (width >= 2)
+                .then_some(owner)
+                .into_iter()
+                .flat_map(|e| (0..=len - width).map(move |position| (e, position)));
+            for (target, position) in cross.chain(local) {
+                let same = target == owner;
+                if same && position == from {
+                    continue;
+                }
+                let mut next = RuinUndo::from_slice(&rows);
+                for (e, p, _) in &mut next {
+                    if *e == owner && *p >= from + width {
+                        *p -= width;
                     }
-                    for (offset, &idx) in left[..width].iter().enumerate() {
-                        next[idx].0 = target;
-                        next[idx].1 = position + offset;
+                    if *e == target && *p >= position {
+                        *p += width;
                     }
-                    match attempt(next) {
-                        None => return,
-                        Some(true) => continue 'boundary,
-                        _ => {}
-                    }
+                }
+                for (offset, &idx) in left[..width].iter().enumerate() {
+                    next[idx].0 = target;
+                    next[idx].1 = position + offset;
+                }
+                match attempt(next) {
+                    None => return,
+                    Some(true) => continue 'boundary,
+                    _ => {}
                 }
             }
         }

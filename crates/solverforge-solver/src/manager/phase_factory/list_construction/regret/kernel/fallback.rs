@@ -108,14 +108,7 @@ where
             control_policy,
         );
     } else {
-        solve_owner_ordered_append(
-            access,
-            phase_scope,
-            source_index,
-            entries,
-            entity_count,
-            control_policy,
-        );
+        solve_owner_ordered_append(access, phase_scope, entries, entity_count, control_policy);
     }
     true
 }
@@ -123,7 +116,6 @@ where
 fn solve_owner_ordered_append<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    source_index: &RuntimeListSourceIndex<A::Element>,
     entries: &[SourceElement<A::Element>],
     entity_count: usize,
     control_policy: StepControlPolicy,
@@ -133,16 +125,6 @@ fn solve_owner_ordered_append<S, A, D, BestCb>(
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
-    if let Some(order) = precedence_dispatch_order(
-        access,
-        phase_scope.score_director().working_solution(),
-        source_index,
-        entries,
-        entity_count,
-    ) {
-        apply_owner_ordered_append(access, phase_scope, entries, &order, control_policy);
-        return;
-    }
     let mut order = Vec::with_capacity(entries.len());
     for (entry_position, entry) in entries.iter().enumerate() {
         let restriction = access.owner_restriction(

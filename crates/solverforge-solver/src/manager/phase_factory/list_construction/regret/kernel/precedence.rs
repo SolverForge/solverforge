@@ -202,6 +202,9 @@ fn frontier_fits_budget(
     Some(true)
 }
 
+// False permits dispatch on the original entries, so it is only valid
+// before starting the frontier. Completion is checked by the caller's
+// structural gate, not by whether this strategy handled the work.
 pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -248,7 +251,6 @@ where
         .copied()
         .filter(|&index| remaining[index] == 0)
         .collect::<Vec<_>>();
-    let mut inserted = 0usize;
 
     while !ready.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
@@ -331,7 +333,7 @@ where
         let Some((_, score, _, ready_position, entry_position, position, trace_token)) =
             best_choice
         else {
-            return false;
+            break;
         };
         ready.remove(ready_position);
         let entry = &entries[entry_position];
@@ -354,7 +356,6 @@ where
         }
         step_scope.set_step_score(score);
         step_scope.complete();
-        inserted += 1;
         for &successor in &graph.successors[entry_position] {
             remaining[successor] -= 1;
             if remaining[successor] == 0 {
@@ -362,7 +363,7 @@ where
             }
         }
     }
-    inserted == entries.len()
+    true
 }
 
 pub(super) fn precedence_dispatch_order<S, A>(

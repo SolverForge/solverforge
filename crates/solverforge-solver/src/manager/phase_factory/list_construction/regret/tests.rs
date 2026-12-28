@@ -156,14 +156,7 @@ fn director(plan: Plan, score: fn(&Plan) -> HardSoftScore) -> TestDirector {
     TestDirector::new(plan, score)
 }
 
-#[test]
-fn regret_insertion_excludes_pinned_owners_from_score_trials() {
-    let plan = Plan {
-        elements: vec![9, 0],
-        routes: vec![vec![9], vec![]],
-        pinned_element: Some(9),
-        score: None,
-    };
+fn pinned_director(plan: Plan) -> TestDirector {
     let mut director = director(plan, zero_score);
     director.descriptor = descriptor().with_entity(
         EntityDescriptor::new("Route", TypeId::of::<Vec<usize>>(), "routes").with_extractor(
@@ -175,7 +168,18 @@ fn regret_insertion_excludes_pinned_owners_from_score_trials() {
             )),
         ),
     );
-    let mut scope = SolverScope::new(director);
+    director
+}
+
+#[test]
+fn regret_insertion_excludes_pinned_owners_from_score_trials() {
+    let plan = Plan {
+        elements: vec![9, 0],
+        routes: vec![vec![9], vec![]],
+        pinned_element: Some(9),
+        score: None,
+    };
+    let mut scope = SolverScope::new(pinned_director(plan));
     scope.start_solving();
 
     phase().solve(&mut scope);

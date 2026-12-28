@@ -119,3 +119,60 @@ fn populated_owner_charges_existing_positions_at_both_work_cutoffs() {
         assert!(placed.into_iter().eq(0..count));
     }
 }
+
+#[test]
+fn blocked_frontier_does_not_append_already_placed_entries() {
+    let plan = Plan {
+        elements: (0..49).collect(),
+        routes: vec![vec![], vec![48]],
+        pinned_element: Some(48),
+        score: None,
+    };
+    let mut scope = SolverScope::new(pinned_director(plan));
+    scope.start_solving();
+    phase()
+        .with_element_owner_fn(Some(|_, &element| Some(usize::from(element >= 47))))
+        .with_precedence_hooks(Some(unit_duration), Some(|_, _, _| {}))
+        .solve(&mut scope);
+    // Only 47 is blocked. The completion gate owns that failure.
+    let routes = &scope.working_solution().routes;
+    assert_eq!(routes[1], [48]);
+    assert_eq!(routes[0].len(), 47);
+    let mut placed = routes[0].to_vec();
+    placed.sort_unstable();
+    assert!(placed.into_iter().eq(0..47));
+    assert_eq!(scope.stats().moves_applied(), 47);
+}
+
+#[test]
+fn interrupted_frontier_does_not_rebuild_dispatch_after_a_commit() {
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let plan = Plan {
+        elements: (0..47).collect(),
+        routes: vec![vec![]],
+        pinned_element: None,
+        score: None,
+    };
+    let mut scope = SolverScope::new(director(plan, zero_score));
+    scope.start_solving();
+    scope.inphase_step_count_limit = Some(1);
+    READS.set(0);
+    phase()
+        .with_element_owner_fn(Some(single_owner))
+        .with_precedence_hooks(
+            Some(|_, _| {
+                READS.set(READS.get() + 1);
+                1
+            }),
+            Some(|_, _, _| {}),
+        )
+        .solve(&mut scope);
+    assert_eq!(scope.working_solution().routes[0].len(), 1);
+    assert_eq!(
+        scope.terminal_reason(),
+        SolverTerminalReason::TerminatedByConfig
+    );
+    assert_eq!(READS.get(), 47);
+}

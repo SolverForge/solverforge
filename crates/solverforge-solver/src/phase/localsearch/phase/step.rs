@@ -218,10 +218,6 @@ where
         if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
             let mut region = None;
             w.membership.begin(stream_context.committed_generation);
-            #[cfg(test)]
-            if let Some(study) = &mut w.study {
-                study.begin(stream_context.committed_generation);
-            }
             selected_move.for_each_affected_entity(&mut |edit| {
                 region.get_or_insert((edit.descriptor_index, edit.entity_index));
                 if !w.families.is_empty() {
@@ -234,10 +230,6 @@ where
                         .is_some_and(|v| !v.variable_type.is_list());
                     w.membership
                         .touch(edit.descriptor_index, edit.entity_index, scalar);
-                }
-                #[cfg(test)]
-                if let Some(study) = &mut w.study {
-                    study.edit(edit);
                 }
             });
             w.penalties

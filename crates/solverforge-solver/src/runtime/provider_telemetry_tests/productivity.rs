@@ -404,8 +404,7 @@ fn fixed_outer_order_does_not_freeze_an_omitted_inner_order() {
     }
 }
 #[test]
-fn compiled_delayed_credit_moves_one_unit_on_the_same_repair() {
-    use crate::stats::choice::delayed::ENABLED;
+fn consecutive_repairs_on_the_same_row_keep_direct_credit() {
     fn chain(plan: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
         let worker = ScalarTarget::from_descriptor_index(0, "worker");
         match plan.workers[0] {
@@ -416,10 +415,10 @@ fn compiled_delayed_credit_moves_one_unit_on_the_same_repair() {
             _ => vec![],
         }
     }
-    let run = |delayed| {
+    let run = |threads| {
         let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
         cfg.search_policy = Some(SearchPolicy::Adaptive);
-        cfg.move_thread_count = MoveThreadCount::None;
+        cfg.move_thread_count = threads;
         let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
             unreachable!()
         };
@@ -439,9 +438,7 @@ fn compiled_delayed_credit_moves_one_unit_on_the_same_repair() {
         let mut scope = SolverScope::new(ShiftDirector::new(workers)).with_seed(7);
         enable_work_trace(&mut scope);
         scope.start_solving();
-        ENABLED.set(delayed);
         runner.solve(&mut scope);
-        ENABLED.set(false);
         assert_eq!(scope.working_solution().workers[0], Some(2));
         scope
             .stats()
@@ -451,12 +448,12 @@ fn compiled_delayed_credit_moves_one_unit_on_the_same_repair() {
             .choices
             .remove(0)
     };
-    let direct = run(false);
-    let mut delayed = run(true);
+    let direct = run(MoveThreadCount::None);
+    let parallel = run(MoveThreadCount::Count(2.try_into().unwrap()));
     assert_eq!(direct.commits, 2);
-    assert_eq!(std::mem::take(&mut delayed.transferred), 1, "{delayed:?}");
-    assert_eq!(direct.nodes, delayed.nodes);
-    assert_eq!(direct.consumed, delayed.consumed);
     assert_eq!(direct.shares[2], [Some((1, 2)); 2]);
-    assert_eq!(delayed.shares[2], [Some((7, 16)), Some((9, 16))]);
+    assert_eq!(parallel.shares, direct.shares);
+    assert_eq!(parallel.consumed, direct.consumed);
+    assert_eq!(parallel.nodes[2][0].direct_gain, 4);
+    assert_eq!(parallel.nodes[2][1].direct_gain, 4);
 }

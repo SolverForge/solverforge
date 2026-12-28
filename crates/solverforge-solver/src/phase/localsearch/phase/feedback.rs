@@ -210,10 +210,6 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 self.ledger.report.context_changes += 1;
                 self.context = next;
                 self.recent = Recent::default();
-                #[cfg(test)]
-                if let Some(study) = &mut self.ledger.study {
-                    *study = Default::default();
-                }
             }
         }
         self.ledger.start_step();
@@ -311,10 +307,6 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
         } else {
             None
         };
-        #[cfg(test)]
-        if let Some(study) = &mut self.ledger.study {
-            study.incumbent = progress.incumbent;
-        }
         self.ledger.commit(id, priority, |node, child, counts| {
             progress.record(selected, &mut self.maxima[node][child], counts);
         });

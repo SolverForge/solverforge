@@ -142,7 +142,9 @@ impl Progress {
         if fresh {
             *maximum = Some(selected);
         }
-        let gain = if self.incumbent || self.restored {
+        // A repair window survives excursions into feasible search. Returning
+        // to the same score is still a restoration, but earns no extra credit.
+        let gain = if self.incumbent || (fresh && self.restored) {
             4
         } else if fresh && self.improved {
             1

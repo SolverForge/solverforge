@@ -17,6 +17,33 @@ fn repair_beats_soft_gain() {
 }
 
 #[test]
+fn repeated_restoration_counts_each_commit_but_only_credits_fresh_scores() {
+    let mut history = History::new(vec![vec![0, 0]], 1);
+    history.ledger.protect_effects = true;
+    let broken = HardSoftScore::of(-1, 0);
+    let best = HardSoftScore::of(0, 10);
+    for (id, (lane, soft)) in [(0, 2), (0, 2), (0, 1), (1, 2), (0, 3)]
+        .into_iter()
+        .enumerate()
+    {
+        history.begin_step(broken);
+        history.ledger.attempt(0, lane, true, false);
+        history.ledger.consume(0, Trial::Retain(id));
+        let repaired = HardSoftScore::of(0, soft);
+        history.committed(id, broken, best, repaired, Some(best));
+        history.finish_step();
+        history.begin_step(repaired);
+        history.ledger.attempt(0, 1, true, false);
+        history.ledger.consume(0, Trial::Retain(id));
+        history.committed(id, repaired, best, broken, Some(best));
+        history.finish_step();
+    }
+    let row = &history.ledger.report.nodes[0];
+    assert_eq!((row[0].restorations, row[1].restorations), (4, 1));
+    assert_eq!((row[0].direct_gain, row[1].direct_gain), (8, 4));
+}
+
+#[test]
 fn second_soft_is_not_hard() {
     let before = BendableScore::<1, 2>::of([0], [1, -2]);
     let after = BendableScore::<1, 2>::of([0], [1, -1]);

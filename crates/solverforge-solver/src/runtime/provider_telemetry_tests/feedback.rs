@@ -201,13 +201,13 @@ fn cancellation_discards_retained_gain_but_a_move_limit_commits() {
 fn adaptive_first_accepted_never_opens_a_speculative_provider() {
     use std::sync::atomic::AtomicUsize;
     static CALLS: AtomicUsize = AtomicUsize::new(0);
-    fn guarded(_: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+    fn guarded(plan: &Shifts, limits: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
         assert_eq!(
             CALLS.fetch_add(1, Ordering::SeqCst),
             0,
             "pulled past first accepted repair"
         );
-        repairs_for(0)
+        repairs(plan, limits)
     }
     let run = |threads, seed| {
         CALLS.store(0, Ordering::SeqCst);
@@ -242,6 +242,15 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         assert_eq!(scope.working_solution().workers[0], Some(2));
         let trace = scope.stats().snapshot().candidate_trace.unwrap();
         assert_eq!(trace.choices[0].commits, 1);
+        // Six raw rows enter normalization, including duplicates and invalid
+        // edits. Only the first winner is scored; its sibling stays unopened.
+        for lane in &trace.choices[0].nodes[2] {
+            let reached = u128::from(lane.committed);
+            assert_eq!(lane.work.opens, reached);
+            assert_eq!(lane.work.probes, 6 * reached);
+            assert_eq!(lane.work.scores, reached);
+            assert_eq!(lane.speculative_work, Default::default());
+        }
         trace.choices
     };
     for seed in 0..16 {

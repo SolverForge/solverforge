@@ -65,8 +65,13 @@ fn toml_adaptation_changes_consumed_choices() {
     assert_eq!(parsed.search_policy, Some(SearchPolicy::Adaptive));
     let learned = solve(parsed.clone());
     assert_eq!(learned.commits, 48);
-    assert_eq!(learned.updates[0], (2, vec![3, 2]));
-    assert_eq!(learned.updates[8], (2, vec![71613, 52237]));
+    // The empty provider pays for both opening and its failed pull. Only
+    // change earns gain. Discounted work is 30:12, then 4189:1222 at window 9.
+    let empty = &learned.nodes[2][1];
+    assert_eq!(empty.work.opens, u128::from(empty.attempts));
+    assert_eq!(empty.work.probes, 0);
+    assert_eq!(learned.updates[0], (2, vec![80956, 41705]));
+    assert_eq!(learned.updates[8], (2, vec![77152, 45145]));
     assert_ne!(learned.consumed, frozen.consumed);
     parsed.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
     let parallel = solve(parsed);

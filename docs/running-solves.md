@@ -146,6 +146,10 @@ changed, and the lane the old weights would have chosen. The comparison uses the
 same starting state and stops at the first difference. It survives pull-prefix
 truncation. Absence of a redirect does not prove learning was disabled; a weight
 change need not change any turn before the next update.
+For a provider, `work.opens` counts cursor activations, even when the provider
+returns nothing. `work.probes` includes every row submitted for normalization,
+including invalid and duplicate rows. Later pulls from the same prepared cursor
+do not pay that setup cost again.
 
 The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
 exercises this path and compares every static pull with omission.

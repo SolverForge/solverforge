@@ -146,3 +146,92 @@ fn first_redirect_retains_the_winning_edit() {
         assert_eq!(changed, vec![(47, (&Some(0), &Some(1)))]);
     }
 }
+
+// A single edit can close the only opening for a better joint repair.
+// FirstAccepted must still stop. BestScore must still compare both, even
+// when the second provider has returned nothing for an entire window.
+#[test]
+fn a_cheap_gain_cannot_hide_a_better_repair_from_best_score() {
+    fn cheap(plan: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        let worker = ScalarTarget::from_descriptor_index(0, "worker");
+        let Some(row) = plan.workers.iter().position(|&w| w == Some(0)) else {
+            return vec![];
+        };
+        if row > 16 {
+            return vec![];
+        }
+        let target = if row == 16 { 2 } else { 1 };
+        vec![RepairCandidate::new(
+            "advance",
+            vec![worker.set(row, Some(target))],
+        )]
+    }
+    fn joint(plan: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        if plan.workers[15] != Some(1) || plan.workers[16] != Some(0) {
+            return vec![];
+        }
+        let worker = ScalarTarget::from_descriptor_index(0, "worker");
+        vec![RepairCandidate::new(
+            "pair",
+            vec![worker.set(16, Some(2)), worker.set(17, Some(2))],
+        )]
+    }
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        for first in [true, false] {
+            let mut cfg = change_pair(17);
+            cfg.move_thread_count = threads.clone();
+            let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+                unreachable!()
+            };
+            if !first {
+                phase.forager = Some(ForagerConfig::BestScore {});
+            }
+            let Some(MoveSelectorConfig::UnionMoveSelector(u)) = &mut phase.move_selector else {
+                unreachable!()
+            };
+            u.selectors = vec![branch("cheap"), branch("joint")];
+            u.weights = vec![20, 1];
+            let mut runner = CompiledRuntimeRunner::compile(
+                &cfg,
+                with_repairs(vec![
+                    ConflictRepair::new("cheap", cheap),
+                    ConflictRepair::new("joint", joint),
+                ]),
+            )
+            .unwrap();
+            let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 42])).with_seed(7);
+            enable_work_trace(&mut scope);
+            scope.start_solving();
+            runner.solve(&mut scope);
+            let stats = scope.stats().snapshot();
+            let trace = stats.candidate_trace.unwrap();
+            let report = &trace.choices[0];
+            let root = &report.nodes[2];
+            assert_eq!(report.commits, 17);
+            assert!(!report.updates.is_empty());
+            assert_eq!(root[0].accepted, 17);
+            let joint_wins = u64::from(!first);
+            assert_eq!(root[0].committed, 17 - joint_wins);
+            assert_eq!(root[0].direct_gain, 4 * u128::from(17 - joint_wins));
+            assert_eq!(root[1].committed, joint_wins);
+            assert_eq!(root[1].direct_gain, 4 * u128::from(joint_wins));
+            assert_eq!(
+                scope.best_score(),
+                Some(&HardSoftScore::of(if first { -420 } else { -397 }, 0))
+            );
+            assert_eq!(
+                scope.best_solution().unwrap().workers[17],
+                Some(if first { 0 } else { 2 })
+            );
+            // Every opened provider is charged once, even an empty one.
+            // Pulling the end marker after a stored result does not reopen it.
+            assert_eq!(root[0].work.opens, 17);
+            assert_eq!(root[0].work.probes, 17);
+            assert_eq!(root[1].work.opens, if first { 1 } else { 17 });
+            assert_eq!(root[1].work.probes, u128::from(joint_wins));
+        }
+    }
+}

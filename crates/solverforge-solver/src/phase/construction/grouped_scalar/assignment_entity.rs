@@ -84,7 +84,8 @@ impl EntityValueCursor {
                         solution,
                         entity_index,
                         &mut self.values,
-                    );
+                        should_stop,
+                    )?;
                 }
                 self.value_pos = 0;
             }

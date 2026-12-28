@@ -430,3 +430,67 @@ fn scarce_legal_support_precedes_equally_loaded_values() {
         assert_eq!(mov.edits()[0].to_value, Some(expected));
     }
 }
+
+#[test]
+fn interrupted_pressure_ranking_reopens_without_a_partial_order() {
+    use crate::phase::construction::grouped_scalar::assignment_state::ScalarAssignmentState;
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |p: &Plan| p.values.len(),
+        "value",
+        |p, i, _| p.values[i],
+        |p, i, _, v| p.values[i] = v,
+        ValueSource::CountableRange { from: 0, to: 1024 },
+        true,
+    );
+    let spec = ScalarGroup::assignment("pressure", ScalarTarget::from_descriptor_index(0, "value"))
+        .with_sequence_key(|_: &Plan, i, _| {
+            READS.fetch_add(1, Ordering::Relaxed);
+            Some(i)
+        });
+    let ScalarGroupBindingKind::Assignment(binding) =
+        bind_scalar_groups(vec![spec], &[slot]).remove(0).kind
+    else {
+        panic!()
+    };
+    let plan = Plan {
+        values: vec![Some(0)],
+        score: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let opts =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), Some(1024), 64, 0);
+    let AssignmentFamilyCursor::EntityValues(mut cursor) = AssignmentFamilyCursor::reassignment(
+        &binding,
+        &plan,
+        &mut state,
+        opts,
+        &mut (),
+        &mut || false,
+    )
+    .unwrap() else {
+        panic!()
+    };
+    READS.store(0, Ordering::Relaxed);
+    let mut edits = Vec::new();
+    assert!(cursor
+        .next(&binding, &plan, &mut state, &mut edits, &mut || READS
+            .load(Ordering::Relaxed)
+            != 0)
+        .is_none());
+    let reads = READS.swap(0, Ordering::Relaxed);
+    assert!(
+        (1..=GENERATION_POLL_INTERVAL).contains(&reads),
+        "{reads} callbacks"
+    );
+    assert!(cursor.values.is_empty());
+    let mov = cursor
+        .next(&binding, &plan, &mut state, &mut edits, &mut || false)
+        .unwrap();
+    assert_eq!(mov.edits()[0].to_value, Some(1));
+    assert!(cursor.values.iter().copied().eq((1..1024).chain([0])));
+}

@@ -53,15 +53,37 @@ impl ScalarAssignmentState {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         entity_index: usize,
-        values: &mut [usize],
-    ) {
-        values.sort_by_key(|value| {
-            (
-                self.target_sequence_neighbor_count(group, solution, entity_index, *value),
-                support.get(value).copied().unwrap_or(usize::MAX),
-                self.assigned_count(*value),
-            )
-        });
+        values: &mut Vec<usize>,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
+        if values.len() < 2 {
+            return Some(());
+        }
+        // Evaluate each binding key once. The original slot preserves priority
+        // ties, including repeated values. Never resume a half-ranked row.
+        let mut ranked = smallvec::SmallVec::<[_; 16]>::with_capacity(values.len());
+        for (index, &value) in values.iter().enumerate() {
+            if super::super::assignment_candidate::check_chunk(index, stop).is_none() {
+                values.clear();
+                return None;
+            }
+            ranked.push((
+                self.target_sequence_neighbor_count(group, solution, entity_index, value),
+                support.get(&value).copied().unwrap_or(usize::MAX),
+                self.assigned_count(value),
+                index,
+                value,
+            ));
+        }
+        if stop() {
+            values.clear();
+            return None;
+        }
+        ranked.sort_unstable();
+        for (slot, key) in values.iter_mut().zip(&ranked) {
+            *slot = key.4;
+        }
+        Some(())
     }
 
     // A materialized run covers every member of every occupied coordinate.

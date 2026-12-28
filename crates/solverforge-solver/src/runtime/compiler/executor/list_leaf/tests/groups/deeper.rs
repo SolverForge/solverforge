@@ -264,3 +264,54 @@ fn mixed_owners_offer_only_complete_movable_chain_units() {
         assert_eq!(d.working_solution().routes, initial.routes);
     }
 }
+
+#[test]
+fn oversized_and_short_destinations_compete_in_either_order() {
+    for long_first in [false, true] {
+        for target in [1, 600] {
+            let mut initial = initial_plan();
+            initial.elements = (0..602).collect();
+            initial.routes = vec![vec![0], vec![1], (2..602).collect()];
+            if long_first {
+                initial.routes.swap(1, 2);
+            }
+            let penalty = IncrementalUniConstraint::new(
+                ConstraintRef::new("", "last delivery"),
+                ImpactType::Penalty,
+                source(
+                    (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+                    ChangeSource::Descriptor(0),
+                ),
+                move |_: &ListPlan, row: &Vec<usize>| {
+                    row.contains(&0) && (row.len() != target + 1 || row.last() != Some(&0))
+                },
+                |_: &Vec<usize>| SoftScore::of(1),
+                false,
+            );
+            let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+            assert_eq!(d.calculate_score(), SoftScore::of(-1));
+            let selector = whole(Slot::from_static(native_slot(), 0));
+            let mut state = selector.new_stream_state();
+            let mut cursor = selector.open_cursor_with_stream_state(
+                &mut state,
+                &d,
+                MoveStreamContext::default().with_adaptive_defaults(true),
+            );
+            let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+            assert_eq!(m.telemetry_label(), "runtime_list_eliminate");
+            let mut budget = RepairBudget::new(&|| false, None);
+            let undo = m.trial(&mut d, &mut budget);
+            assert_eq!(budget.record.scores, 512);
+            assert_eq!(d.calculate_score(), SoftScore::of(0));
+            let mut replica = director(initial.clone());
+            m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+            assert_eq!(
+                replica.working_solution().routes,
+                d.working_solution().routes
+            );
+            m.undo_move(&mut d, undo);
+            assert_eq!(d.working_solution().routes, initial.routes);
+            assert_eq!(d.calculate_score(), SoftScore::of(-1));
+        }
+    }
+}

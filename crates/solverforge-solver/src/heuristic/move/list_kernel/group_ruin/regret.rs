@@ -27,14 +27,30 @@ fn owner_window(
         (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
     };
     let start = owners.partition_point(|&e| e < plan.removed[0].0) + placed;
+    if lengths.iter().any(|&len| len >= gaps) {
+        // Share the probe across destinations. A long first route must not
+        // hide a better short route (or vice versa). Give short routes their
+        // full cost, then divide the remainder among longer routes.
+        let count = owners.len().min((gaps / 2).max(1));
+        window.extend((0..count).map(|offset| (start + offset) % owners.len()));
+        window.sort_unstable_by_key(|&i| lengths[i]);
+        let mut limit = None;
+        for (rank, &i) in window.iter().enumerate() {
+            let share = gaps / (count - rank);
+            if lengths[i] >= share {
+                limit = Some(share);
+                break;
+            }
+            gaps -= lengths[i] + 1;
+        }
+        for i in &mut window {
+            *i = owners[*i];
+        }
+        window.sort_unstable();
+        return (window, limit);
+    }
     for offset in 0..owners.len() {
         let i = (start + offset) % owners.len();
-        // The rotating first owner must get a turn even when its full
-        // route exceeds the round budget. Sample across it, including both ends.
-        if offset == 0 && lengths[i] >= gaps {
-            window.push(owners[i]);
-            return (window, Some(gaps));
-        }
         if lengths[i] < gaps {
             window.push(owners[i]);
             gaps -= lengths[i] + 1;

@@ -196,6 +196,34 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
 }
 
 #[test]
+fn oversized_group_does_not_hide_a_movable_singleton() {
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1, 2, 3, 4, 5], vec![6], vec![7]];
+    let selector = whole(grouped_slot(|_, element, members| {
+        if element < 5 {
+            members.extend(0..5);
+        }
+    }));
+    let mut d = director(initial.clone());
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    assert!(m.is_doable(&d));
+    let undo = m.do_move(&mut d);
+    let routes = &d.working_solution().routes;
+    assert_eq!(routes[0], [0, 1, 2, 3, 4]);
+    assert_eq!(routes[1], [5]);
+    assert!(routes[2].contains(&6) && routes[2].contains(&7));
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
 fn mixed_owners_offer_only_complete_movable_chain_units() {
     for grouped in [false, true] {
         let mut initial = initial_plan();

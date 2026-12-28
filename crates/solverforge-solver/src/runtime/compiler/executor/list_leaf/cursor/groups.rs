@@ -184,13 +184,14 @@ where
             return None;
         }
         let first = ((draw / n as u64) % len as u64) as usize;
-        if !explicit {
+        if !explicit && grouped.is_none() {
             return Some((owner, first));
         }
-        // A fixed member protects its own unit, not unrelated units on the route.
+        // A fixed or oversized unit does not exclude other units on its route.
         let movable = |pos| {
-            runtime_owner_at(slot, solution, n, owner, pos, true, None)
-                == Some(OwnerRestriction::Unrestricted)
+            !explicit
+                || runtime_owner_at(slot, solution, n, owner, pos, true, None)
+                    == Some(OwnerRestriction::Unrestricted)
         };
         let pos = (first..len).chain(0..first).find(|&pos| match grouped {
             Some(emitter) => emitter.chain_unit_allowed(owner, pos, movable),

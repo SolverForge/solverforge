@@ -489,6 +489,7 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
         .next_owned_candidate(d.working_solution())
         .is_none());
 }
+mod branch_budget;
 #[path = "groups/deeper.rs"]
 mod deeper;
 mod plateau;

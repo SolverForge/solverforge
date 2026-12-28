@@ -71,6 +71,7 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
         plan,
         restrictions,
         remaining: MAX_CLOSURES,
+        next_terminal: 0,
         best: None,
         winner: RuinUndo::new(),
     };
@@ -101,6 +102,7 @@ struct Search<'a, Sc> {
     plan: &'a GroupRuinPlan,
     restrictions: &'a [OwnerRestriction],
     remaining: usize,
+    next_terminal: usize,
     best: Option<Sc>,
     winner: RuinUndo,
 }
@@ -130,19 +132,49 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             // Only this branch is blocked; try the next parent placement.
             return true;
         }
-        let mut placements = JointPlacements::new(
-            end - mark,
-            access.list_len(d.working_solution(), owner),
-            self.plan.bounds.max_member_gap(),
-        );
-        while let Some(positions) = placements.next() {
+        let width = end - mark;
+        let len = access.list_len(d.working_solution(), owner);
+        let gaps = self.plan.bounds.max_member_gap();
+        // Count only siblings that can receive at least one closure. A
+        // singleton has one placement per gap, regardless of group bounds.
+        let count = if width == 1 {
+            (len + 1).min(self.remaining)
+        } else {
+            let mut probe = JointPlacements::new(width, len, gaps);
+            let mut count = 0;
+            while count < self.remaining && probe.next().is_some() {
+                if !control.poll() {
+                    return false;
+                }
+                count += 1;
+            }
+            count
+        };
+        let mut placements = JointPlacements::new(width, len, gaps);
+        for rank in 0..count {
             if !control.edit() {
                 return false;
             }
+            // Include the far endpoint even if the group has more legal
+            // placements than the closure budget can accommodate.
+            let last;
+            let positions = if rank > 0 && rank + 1 == count {
+                last = (len..len + width).collect::<SmallVec<[usize; 4]>>();
+                last.as_slice()
+            } else {
+                placements.next().expect("counted intermediate placement")
+            };
+            let share = self.remaining.div_ceil(count - rank);
+            let reserve = self.remaining - share;
+            self.remaining = share;
             trail.push(access, d, owner, positions);
             let more = self.visit(access, d, control, trail, depth + 1);
             trail.rewind(access, d, mark);
-            if !more {
+            // Only a local quota may end this branch without stopping its
+            // siblings. A denied edit or score must unwind the whole chain.
+            let spent = self.remaining == 0;
+            self.remaining += reserve;
+            if !more && (!spent || reserve == 0) {
                 return false;
             }
         }
@@ -185,7 +217,11 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         // destination a contiguous insertion at both ends before its interior.
         let mut interiors: SmallVec<[(usize, usize); 8]> = SmallVec::new();
         let mut positions = SmallVec::<[usize; 4]>::new();
-        for owner in 0..access.entity_count(d.working_solution()) {
+        // A branch may have only one closure. Resume after the last legal
+        // terminal rather than spending every sibling's share on owner zero.
+        let count = access.entity_count(d.working_solution());
+        let start = self.next_terminal;
+        for owner in (start..count).chain(0..start) {
             if !control.poll() {
                 return false;
             }
@@ -196,6 +232,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                 continue;
             }
             let len = access.list_len(d.working_solution(), owner);
+            self.next_terminal = owner + 1;
             for start in [0, len] {
                 positions.clear();
                 positions.extend(start..start + width);

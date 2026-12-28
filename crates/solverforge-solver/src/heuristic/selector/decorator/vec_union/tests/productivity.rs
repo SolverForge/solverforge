@@ -200,23 +200,68 @@ fn weights_do_not_overflow() {
     assert_eq!(p.failures, 1);
     assert_eq!(p.weights(), base);
 }
+// Compare the ratio of reduced weights against the nearest representable
+// multiplier, found independently by binary search over half-unit cuts.
+fn oracle(g: u128, w: u128, total_g: u128, total_w: u128) -> u128 {
+    let mut lo = 32768u128;
+    let mut hi = 131072u128;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if (2 * mid + 1) * (2 * w + total_w) * total_g <= 131072 * (2 * g + total_g) * total_w {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+#[test]
+fn repeated_normalization_matches_exact_rates_and_recovers() {
+    let mut p = Productivity::new(&[1, 0, 1], 0, 1);
+    let mut history = [0u128; 4];
+    let mut shifts = 0;
+    for window in [
+        [1 << 60, 1 << 59, 1 << 64, 1 << 65],
+        [3, 5, (1 << 33) + 1, (1 << 34) + 3],
+        [1, 0, 1 << 90, 1 << 90],
+        [0, 4, 8, 8],
+    ] {
+        for (i, lane) in [0, 2].into_iter().enumerate() {
+            p.observe(lane, 8, window[i + 2]);
+            p.reward(lane, window[i]);
+        }
+        assert!(p.finish());
+        let raw: [u128; 4] = std::array::from_fn(|i| history[i] / 2 + window[i] * 65536);
+        // Find the least common divisor power directly from the original
+        // observations, independently of the scheduler's in-place reductions.
+        let (shift, reduced) = (0..128)
+            .find_map(|s| {
+                let v = raw.map(|x| x >> s);
+                ((v[0] + v[1]).max(v[2] + v[3]) < (1u128 << 47)).then_some((s, v))
+            })
+            .unwrap();
+        history = reduced;
+        shifts += shift;
+        assert_eq!(p.shifts, shifts);
+        assert_eq!(p.failures, 0);
+        let [a, b, x, y] = history;
+        let w = p.weights();
+        assert_eq!(w[1], 0);
+        if a + b == 0 {
+            assert_eq!(w, [1, 0, 1]);
+        } else {
+            assert_eq!(
+                u128::from(w[0]) * oracle(b, y, a + b, x + y),
+                u128::from(w[2]) * oracle(a, x, a + b, x + y)
+            );
+        }
+    }
+    assert!(p.weights()[2] > p.weights()[0]);
+}
+
 #[test]
 fn exact_rate_oracle_on_small_windows() {
-    // Compare the ratio of reduced weights against the nearest representable
-    // multiplier, found independently by binary search over half-unit cuts.
-    let oracle = |g: u128, w: u128, total_g: u128, total_w: u128| {
-        let mut lo = 32768u128;
-        let mut hi = 131072u128;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if (2 * mid + 1) * (2 * w + total_w) * total_g <= 131072 * (2 * g + total_g) * total_w {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    };
     for a in 0..=5 {
         for b in 0..=5 {
             for x in 8..=15 {

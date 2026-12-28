@@ -86,7 +86,18 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
     let mut best = d.calculate_score();
     let mut remaining = MAX_TRIALS;
     let mut pending: SmallVec<[usize; 8]> = (0..steps.len()).rev().collect();
+    // A strict gain invalidates earlier pair comparisons. Revisit settled
+    // partners without queuing every untouched route or probing a pair twice.
+    let mut compared_score = best;
+    let mut compared: SmallVec<[bool; 8]> = smallvec::smallvec![false; steps.len()];
     'boundary: while let Some(i) = pending.pop() {
+        if best > compared_score {
+            compared.fill(false);
+            compared_score = best;
+        }
+        compared[i] = true;
+        let count = steps.len();
+        let partners = || (0..count).filter(|&j| !compared[j]);
         let rows = final_rows(steps);
         let (owner, from, _) = rows[i];
         let lengths: SmallVec<[usize; 8]> = rows
@@ -134,7 +145,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             insert_members(access, &plan.unit_ends, steps, d, values);
             Some(false)
         };
-        for j in i + 1..rows.len() {
+        for j in partners() {
             let mut next = RuinUndo::from_slice(&rows);
             exchange(&mut next, i, j);
             match attempt(next) {
@@ -199,7 +210,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         }
         // Equal-length segment exchanges include repaired tails. Unequal
         // tails use the same insertion trail with translated endpoint offsets.
-        for j in i + 1..rows.len() {
+        for j in partners() {
             let (other, pos, _) = rows[j];
             let right = block(j);
             for width in 2..=left.len().min(right.len()) {

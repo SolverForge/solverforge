@@ -397,3 +397,69 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
         assert_eq!(d.calculate_score(), SoftScore::of(-10));
     }
 }
+
+#[test]
+fn improved_boundary_can_exchange_with_an_earlier_settled_route() {
+    let mut initial = initial_plan();
+    initial.elements.truncate(5);
+    initial.routes = vec![vec![0, 1, 2], vec![3], vec![4]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "ordered handoff"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, _: &Vec<usize>| true,
+        |r: &Vec<usize>| {
+            SoftScore::of(match r.as_slice() {
+                // Regret places 0 first, then 1 and 2. Only relocating 1 unlocks
+                // a profitable swap with the already settled 0 on another route.
+                [] | [3] | [4] | [3, 0] | [0, 4, 2] => 0,
+                [4, 1] => 1,
+                [3, 1] => 2,
+                [1, 4, 2] => 3,
+                [4, 1, 2] => 5,
+                _ => 20,
+            })
+        },
+        false,
+    );
+    let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-20));
+    let slot: Slot = Slot::from_static(native_slot(), 0);
+    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
+    let selector = RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Ruin,
+            &config,
+            vec![slot],
+            Some(7),
+        )
+        .unwrap(),
+    );
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::default().with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_eliminate");
+    let mut budget = RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut budget);
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![], vec![3, 1], vec![0, 4, 2]]
+    );
+    assert_eq!(d.calculate_score(), SoftScore::of(-2));
+    let mut replica = super::support::director(initial.clone());
+    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    assert_eq!(
+        replica.working_solution().routes,
+        d.working_solution().routes
+    );
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    assert_eq!(d.calculate_score(), SoftScore::of(-20));
+}

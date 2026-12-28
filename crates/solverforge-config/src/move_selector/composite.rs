@@ -47,12 +47,12 @@ pub struct LimitedNeighborhoodConfig {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct UnionMoveSelectorConfig {
-    /// Child interleaving order. Default: `stratified_random`.
-    #[serde(default)]
-    pub selection_order: UnionSelectionOrder,
-    /// Child weighting. Default: `equal`.
-    #[serde(default)]
-    pub weighting: UnionWeighting,
+    /// Explicit child order. Omission resolves to `stratified_random` at compilation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_order: Option<UnionSelectionOrder>,
+    /// Explicit child weighting. Omission resolves to `equal` at compilation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weighting: Option<UnionWeighting>,
     /// One weight per child for `weighting = "fixed"`; a zero weight disables
     /// that child, which is then never opened nor counted in the union's
     /// size. At least one weight must be positive. Weights other than `1`

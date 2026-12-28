@@ -247,6 +247,7 @@ where
         self.clear();
         self.input.initialize(solution);
         let inserted = self.input.handles();
+        self.tokens.reserve(inserted.len());
         let mut sink_removed = Vec::new();
         let mut sink_inserted = Vec::new();
         self.apply_changes(
@@ -339,6 +340,48 @@ where
     K: Eq + Hash + 'static,
     A: Accumulator<V, R> + 'static,
 {
+    fn append_sequence_groups(
+        &self,
+        descriptor: usize,
+        mut penalized: impl FnMut(RowHandle) -> bool,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        if !A::tracks_sequence_points() {
+            return 0;
+        }
+        let mut visited = 0;
+        for (output, id) in self.rows.iter() {
+            visited += 1;
+            if !penalized(output) {
+                continue;
+            }
+            let group = self.groups.get(*id).expect("live group");
+            let group_start = members.len();
+            for &input in &group.inputs {
+                visited += 1;
+                let (_, token, _) = self.tokens.get(input).expect("retained group token");
+                let mut source = None;
+                let mut ambiguous = false;
+                self.input.visit_provenance(input, &mut |_, d, row| {
+                    if d != descriptor || source.replace(row).is_some() {
+                        ambiguous = true;
+                    }
+                });
+                match (source, A::sequence_point(token)) {
+                    (Some(row), Some(point)) if !ambiguous => members.push(crate::SequenceMember {
+                        group_start,
+                        row,
+                        point,
+                    }),
+                    _ => {
+                        members.truncate(group_start);
+                        break;
+                    }
+                }
+            }
+        }
+        visited
+    }
     fn changed_group_count(&self) -> usize {
         self.changed_group_count
     }

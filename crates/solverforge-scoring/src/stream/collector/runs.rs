@@ -147,6 +147,13 @@ impl RunsAccumulator {
 impl Accumulator<i64, Runs> for RunsAccumulator {
     type Retraction = i64;
 
+    fn tracks_sequence_points() -> bool {
+        true
+    }
+    fn sequence_point(token: &Self::Retraction) -> Option<i64> {
+        Some(*token)
+    }
+
     #[inline]
     fn accumulate(&mut self, value: i64) -> Self::Retraction {
         *self.points.entry(value).or_insert(0) += 1;

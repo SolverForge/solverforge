@@ -145,6 +145,22 @@ where
         }
     }
 
+    fn enable_adaptive_history(&mut self) {
+        match self {
+            Self::SimulatedAnnealing(a) => Acceptor::<S>::enable_adaptive_history(a),
+            Self::LateAcceptance(a) => a.enable_adaptive_history(),
+            Self::DiversifiedLateAcceptance(a) => a.enable_adaptive_history(),
+            _ => {}
+        }
+    }
+    fn search_window(&mut self, progress: bool) {
+        match self {
+            Self::SimulatedAnnealing(a) => Acceptor::<S>::search_window(a, progress),
+            Self::LateAcceptance(a) => a.search_window(progress),
+            Self::DiversifiedLateAcceptance(a) => a.search_window(progress),
+            _ => {}
+        }
+    }
     fn step_started(&mut self) {
         match self {
             Self::HillClimbing(a) => Acceptor::<S>::step_started(a),

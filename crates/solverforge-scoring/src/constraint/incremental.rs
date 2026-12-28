@@ -103,6 +103,39 @@ where
     W: Fn(&A) -> Sc + Send + Sync,
     Sc: Score,
 {
+    fn append_penalized_rows(
+        &self,
+        solution: &S,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        if !self.change_source.owns_descriptor(descriptor)
+            || !matches!(self.impact_type, ImpactType::Penalty)
+        {
+            return 0;
+        }
+        let entities = self.extractor.extract(solution);
+        let mut inspect = |row: usize, entity: &A| {
+            if self.matches(solution, entity) && (self.weight)(entity) > Sc::zero() {
+                rows.push(row);
+            }
+        };
+        if let Some(indices) = subset {
+            let mut visits = 0;
+            for &row in indices {
+                if let Some(entity) = entities.get(row) {
+                    inspect(row, entity);
+                    visits += 1;
+                }
+            }
+            return visits;
+        }
+        for (row, entity) in entities.iter().enumerate() {
+            inspect(row, entity);
+        }
+        entities.len()
+    }
     fn evaluate(&self, solution: &S) -> Sc {
         let entities = self.extractor.extract(solution);
         let mut total = Sc::zero();

@@ -115,7 +115,7 @@ where
 }
 
 /// Adds `key` to a plan node, keeping its attributes sorted and unique.
-fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
+pub(super) fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
     let position = plan
         .attributes
         .binary_search_by(|attribute| attribute.key.as_str().cmp(key))

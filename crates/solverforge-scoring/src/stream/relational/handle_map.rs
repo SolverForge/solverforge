@@ -10,6 +10,10 @@ impl<T> HandleMap<T> {
     pub(crate) fn new() -> Self {
         Self { slots: Vec::new() }
     }
+    /// Live handles need at least this many slots, even for sparse inputs.
+    pub(crate) fn reserve(&mut self, additional: usize) {
+        self.slots.reserve(additional);
+    }
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
     }

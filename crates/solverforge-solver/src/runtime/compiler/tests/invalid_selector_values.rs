@@ -322,3 +322,42 @@ fn group_candidate_limit_needs_a_group_name() {
         "with group_name",
     );
 }
+#[test]
+fn cartesian_preview_checks_reachable_descendants_only() {
+    for (weights, unsafe_left) in [("[1, 1]", true), ("[1, 0]", false)] {
+        let mut config = local_search(&format!(
+            r#"
+type = "cartesian_product_move_selector"
+[[phases.move_selector.selectors]]
+type = "union_move_selector"
+selection_order = "random"
+weighting = "fixed"
+weights = {weights}
+[[phases.move_selector.selectors.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors.selectors]]
+type = "list_ruin_move_selector"
+min_ruin_count = 1
+max_ruin_count = 2
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"
+"#
+        ));
+        let PhaseConfig::LocalSearch(phase) = config.phases.pop().unwrap() else {
+            unreachable!()
+        };
+        let result = compile(PrecedenceShape::Absent, phase.move_selector.unwrap());
+        if unsafe_left {
+            let err = result.expect_err("reachable repair in left preview");
+            assert!(
+                matches!(
+                    err.kind,
+                    RuntimeCompileErrorKind::PreviewUnsafeCartesianLeft
+                ),
+                "{err}"
+            );
+        } else {
+            result.expect("disabled repair cannot be previewed");
+        }
+    }
+}

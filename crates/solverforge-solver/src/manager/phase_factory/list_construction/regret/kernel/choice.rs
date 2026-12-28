@@ -3,52 +3,26 @@
 
 use crate::list_placement::OwnerRestriction;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum RegretValue<Sc> {
-    Finite(Sc),
-    Forced,
-}
-
+use crate::list_groups::RegretValue;
+use solverforge_core::score::Score;
 pub(super) enum RegretEvaluation<T> {
     Complete(Option<T>),
     Interrupted,
 }
 
-impl<Sc: Copy> Copy for RegretValue<Sc> {}
-
-impl<Sc: Copy> Clone for RegretValue<Sc> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Sc: Ord> PartialOrd for RegretValue<Sc> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl<Sc: Ord> Ord for RegretValue<Sc> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match (self, other) {
-            (Self::Forced, Self::Forced) => std::cmp::Ordering::Equal,
-            (Self::Forced, Self::Finite(_)) => std::cmp::Ordering::Greater,
-            (Self::Finite(_), Self::Forced) => std::cmp::Ordering::Less,
-            (Self::Finite(left), Self::Finite(right)) => left.cmp(right),
-        }
-    }
-}
-
-pub(super) fn regret_choice_is_better<Sc: Copy + Ord>(
+pub(super) fn regret_choice_is_better<Sc: Score>(
     regret: RegretValue<Sc>,
     score: Sc,
     best_regret: RegretValue<Sc>,
     best_score: Sc,
 ) -> bool {
-    regret > best_regret || (regret == best_regret && score > best_score)
+    regret
+        .compare(best_regret)
+        .then_with(|| score.cmp(&best_score))
+        .is_gt()
 }
 
-pub(super) fn regret_choice_is_better_with_downstream<Sc: Copy + Ord>(
+pub(super) fn regret_choice_is_better_with_downstream<Sc: Score>(
     regret: RegretValue<Sc>,
     score: Sc,
     downstream: usize,
@@ -56,11 +30,14 @@ pub(super) fn regret_choice_is_better_with_downstream<Sc: Copy + Ord>(
     best_score: Sc,
     best_downstream: usize,
 ) -> bool {
-    regret_choice_is_better(regret, score, best_regret, best_score)
-        || (regret == best_regret && score == best_score && downstream > best_downstream)
+    regret
+        .compare(best_regret)
+        .then_with(|| score.cmp(&best_score))
+        .then_with(|| downstream.cmp(&best_downstream))
+        .is_gt()
 }
 
-pub(super) fn precedence_frontier_choice_is_better<Sc: Copy + Ord>(
+pub(super) fn precedence_frontier_choice_is_better<Sc: Score>(
     downstream: usize,
     regret: RegretValue<Sc>,
     score: Sc,

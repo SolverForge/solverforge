@@ -97,19 +97,19 @@ fn custom_non_contiguous_hard_labels_are_compared_in_level_order() {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct SplitHardScore {
+pub(super) struct SplitHardScore {
     levels: [i64; 3],
 }
 
 impl SplitHardScore {
-    const fn new(levels: [i64; 3]) -> Self {
+    pub(super) const fn new(levels: [i64; 3]) -> Self {
         Self { levels }
     }
 }
 
 impl Ord for SplitHardScore {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.levels.cmp(&other.levels)
+        self.compare(other)
     }
 }
 
@@ -162,6 +162,11 @@ impl fmt::Display for SplitHardScore {
 }
 
 impl Score for SplitHardScore {
+    fn compare(&self, other: &Self) -> Ordering {
+        let priority = |[first, soft, second]: [i64; 3]| [first, second, soft];
+        priority(self.levels).cmp(&priority(other.levels))
+    }
+
     fn is_feasible(&self) -> bool {
         self.levels[0] >= 0 && self.levels[2] >= 0
     }

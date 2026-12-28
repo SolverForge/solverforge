@@ -30,6 +30,9 @@ pub(crate) struct GroupRuinPlan {
     /// End offset in `removed` of each unit.
     pub(crate) unit_ends: SmallVec<[u16; 8]>,
     pub(crate) bounds: JointBounds,
+    pub(crate) eliminate: bool,
+    pub(crate) widen: bool,
+    pub(crate) chain: bool,
     pub(crate) skip_empty_destinations: bool,
 }
 
@@ -52,70 +55,55 @@ impl GroupRuinPlan {
     }
 }
 
-pub(crate) fn group_ruin_is_doable<S, A, D>(
-    access: &A,
-    plan: &GroupRuinPlan,
-    score_director: &D,
-) -> bool
-where
-    S: PlanningSolution,
-    A: ListRuinAccess<S>,
-    D: Director<S>,
-{
-    if plan.removed.is_empty() {
-        return false;
-    }
-    let solution = score_director.working_solution();
-    let descriptor_index = access.descriptor_index();
-    let removed = &plan.removed;
-    if super::group::has_duplicate(removed)
-        || removed
-            .iter()
-            .any(|&(entity, position)| position >= access.list_len(solution, entity))
-        || plan.entities().iter().any(|&entity| {
-            crate::pinning::entity_is_pinned(score_director, descriptor_index, entity)
-        })
-    {
-        return false;
-    }
-    let entity_count = access.entity_count(solution);
-    plan.units().all(|unit| {
-        let restriction = unit_restriction(access, solution, entity_count, &plan.removed[unit]);
-        (0..entity_count).any(|destination| {
-            restriction.allows(destination)
-                && !crate::pinning::entity_is_pinned(score_director, descriptor_index, destination)
-        })
-    })
-}
-
-fn unit_restriction<S, A>(
-    access: &A,
-    solution: &S,
-    entity_count: usize,
-    members: &[(usize, usize)],
-) -> OwnerRestriction
-where
-    S: PlanningSolution,
-    A: ListRuinAccess<S>,
-{
-    if !access.has_owner_binding() {
-        return OwnerRestriction::Unrestricted;
-    }
-    members.iter().fold(
-        OwnerRestriction::Unrestricted,
-        |restriction, &(entity, position)| {
-            let element = access
-                .list_get(solution, entity, position)
-                .expect("a ruined member position holds the member");
-            restriction.and(access.owner_restriction(solution, entity_count, &element))
-        },
-    )
-}
+mod chain;
+mod descent;
+mod legality;
+mod regret;
+pub(crate) use legality::group_ruin_is_doable;
+use legality::unit_restriction;
 
 pub(crate) fn group_ruin_do_move<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
     score_director: &mut D,
+) -> RuinUndo
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    group_ruin_trial(access, plan, score_director, &mut ())
+}
+
+pub(crate) fn group_ruin_trial<S, A, D>(
+    access: &A,
+    plan: &GroupRuinPlan,
+    score_director: &mut D,
+    control: &mut impl super::Control,
+) -> RuinUndo
+where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    if plan.eliminate || plan.chain {
+        return reconstruct::<true, _, _, _>(
+            access,
+            plan,
+            score_director,
+            &mut regret::Allowance::new(control),
+        );
+    }
+    reconstruct::<false, _, _, _>(access, plan, score_director, control)
+}
+
+// Only elimination and chain repairs use a local allowance. Specialize at
+// that boundary so ordinary repairs do not carry the regret and descent code.
+fn reconstruct<const BOUNDED: bool, S, A, D>(
+    access: &A,
+    plan: &GroupRuinPlan,
+    score_director: &mut D,
+    control: &mut impl super::Control,
 ) -> RuinUndo
 where
     S: PlanningSolution,
@@ -136,80 +124,101 @@ where
         })
         .collect();
 
-    // Remove every member, later positions of an entity first.
-    let mut order: SmallVec<[usize; 8]> = (0..plan.removed.len()).collect();
-    order.sort_unstable_by(|&left, &right| {
-        let (left_entity, left_position) = plan.removed[left];
-        let (right_entity, right_position) = plan.removed[right];
-        left_entity
-            .cmp(&right_entity)
-            .then(right_position.cmp(&left_position))
-    });
-    let mut values: SmallVec<[Option<A::Element>; 8]> =
-        (0..plan.removed.len()).map(|_| None).collect();
-    let mut current_entity = None;
-    for index in order {
-        let (entity, position) = plan.removed[index];
-        if current_entity != Some(entity) {
-            if let Some(previous) = current_entity {
-                score_director.after_variable_changed(descriptor_index, previous);
-            }
-            score_director.before_variable_changed(descriptor_index, entity);
-            current_entity = Some(entity);
-        }
-        values[index] =
-            Some(access.list_remove(score_director.working_solution_mut(), entity, position));
+    if BOUNDED
+        && plan.eliminate
+        && restrictions
+            .iter()
+            .any(|r| *r != OwnerRestriction::Unrestricted)
+    {
+        return RuinUndo::new();
     }
-    if let Some(entity) = current_entity {
-        score_director.after_variable_changed(descriptor_index, entity);
+    if !control.edit() {
+        return RuinUndo::new();
     }
+    let mut values = super::replay::remove_members(access, &plan.removed, score_director);
 
-    // One pass in the plan's unit order: each unit takes its best bounded
-    // joint placement given the units placed before it.
+    if BOUNDED && plan.chain {
+        return chain::transfer(
+            access,
+            plan,
+            score_director,
+            control,
+            &mut values,
+            &restrictions,
+        );
+    }
+    let destinations: SmallVec<[usize; 16]> = if BOUNDED {
+        (0..entity_count)
+            .take_while(|_| control.poll())
+            .filter(|&e| {
+                plan.permits(access, score_director.working_solution(), e)
+                    && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
+            })
+            .collect()
+    } else {
+        SmallVec::new()
+    };
     let mut placements = RuinUndo::new();
     for (unit_index, unit) in plan.units().enumerate() {
-        let owners: SmallVec<[usize; 16]> = (0..entity_count)
-            .filter(|&destination| {
-                restrictions[unit_index].allows(destination)
-                    && !crate::pinning::entity_is_pinned(
-                        score_director,
-                        descriptor_index,
-                        destination,
-                    )
-                    && !(plan.skip_empty_destinations
-                        && !access.has_owner_binding()
-                        && access.list_len(score_director.working_solution(), destination) == 0)
-            })
-            .collect();
-        let lens: SmallVec<[usize; 16]> = (0..entity_count)
-            .map(|entity| access.list_len(score_director.working_solution(), entity))
-            .collect();
-        let mut trial = JointTrial::new(
-            values[unit.start..unit.end]
-                .iter_mut()
-                .map(|value| value.take().expect("an unplaced member is held"))
-                .collect(),
-        );
-        let search = search_joint_placement(
-            &owners,
-            unit.len(),
-            |entity| lens[entity],
-            plan.bounds,
-            |entity, positions| Some(trial.score(access, entity, positions, score_director)),
-        );
-        for (slot, member) in values[unit.start..unit.end]
-            .iter_mut()
-            .zip(trial.into_members(access, score_director))
-        {
-            *slot = Some(member);
-        }
-        let JointSearch::Done {
-            best: Some(choice), ..
-        } = search
-        else {
+        let (unit, choice) = if BOUNDED {
+            let Some(chosen) = regret::choose(
+                access,
+                plan,
+                score_director,
+                control,
+                &mut values,
+                &destinations,
+            ) else {
+                restore_unplaced(access, plan, &placements, &mut values, score_director);
+                return RuinUndo::new();
+            };
+            chosen
+        } else {
+            let owners: SmallVec<[usize; 16]> = (0..entity_count)
+                .take_while(|_| control.poll())
+                .filter(|&destination| {
+                    restrictions[unit_index].allows(destination)
+                        && !crate::pinning::entity_is_pinned(
+                            score_director,
+                            descriptor_index,
+                            destination,
+                        )
+                        && !(plan.skip_empty_destinations
+                            && !access.has_owner_binding()
+                            && access.list_len(score_director.working_solution(), destination) == 0)
+                })
+                .collect();
+            let lens: SmallVec<[usize; 16]> = (0..entity_count)
+                .take_while(|_| control.poll())
+                .map(|entity| access.list_len(score_director.working_solution(), entity))
+                .collect();
+            if !control.poll() {
+                restore_unplaced(access, plan, &placements, &mut values, score_director);
+                return RuinUndo::new();
+            }
+            let search = probe(
+                access,
+                plan,
+                score_director,
+                control,
+                &mut values,
+                unit.clone(),
+                &owners,
+                |entity| lens[entity],
+            );
+            let JointSearch::Done {
+                best: Some(choice), ..
+            } = search
+            else {
+                restore_unplaced(access, plan, &placements, &mut values, score_director);
+                return RuinUndo::new();
+            };
+            (unit, choice)
+        };
+        if !control.edit() {
             restore_unplaced(access, plan, &placements, &mut values, score_director);
             return RuinUndo::new();
-        };
+        }
         score_director.before_variable_changed(descriptor_index, choice.entity);
         for (removed_index, &position) in unit.zip(choice.positions.iter()) {
             access.list_insert(
@@ -224,122 +233,26 @@ where
         }
         score_director.after_variable_changed(descriptor_index, choice.entity);
     }
+    if BOUNDED {
+        descent::improve(
+            access,
+            &destinations,
+            plan,
+            score_director,
+            control,
+            &mut values,
+            &mut placements,
+        );
+    }
+    if !control.poll() {
+        restore_unplaced(access, plan, &placements, &mut values, score_director);
+        return RuinUndo::new();
+    }
     placements
 }
 
-/// The members of one unit while its joint placements are scored.
-///
-/// Members stay in the list between trials: the search enumerates an
-/// owner's placements in lexicographic order of positions, so consecutive
-/// placements usually share the positions of their first members, and only
-/// the members after the shared prefix are taken out and put back, in one
-/// owner change per trial.
-struct JointTrial<E> {
-    // Each member, or `None` while it sits in `entity`'s list.
-    members: SmallVec<[Option<E>; 4]>,
-    entity: Option<usize>,
-    // Positions of the inserted members, a prefix of the unit.
-    positions: SmallVec<[usize; 4]>,
-}
-
-impl<E> JointTrial<E> {
-    fn new(members: SmallVec<[E; 4]>) -> Self {
-        Self {
-            members: members.into_iter().map(Some).collect(),
-            entity: None,
-            positions: SmallVec::new(),
-        }
-    }
-
-    /// Places the members at `positions` of `entity` and scores the result.
-    fn score<S, A, D>(
-        &mut self,
-        access: &A,
-        entity: usize,
-        positions: &[usize],
-        score_director: &mut D,
-    ) -> S::Score
-    where
-        S: PlanningSolution,
-        A: ListRuinAccess<S, Element = E>,
-        D: Director<S>,
-    {
-        if self.entity != Some(entity) {
-            self.take_out(access, score_director);
-        }
-        let shared = self
-            .positions
-            .iter()
-            .zip(positions)
-            .take_while(|(inserted, wanted)| inserted == wanted)
-            .count();
-        let descriptor_index = access.descriptor_index();
-        score_director.before_variable_changed(descriptor_index, entity);
-        // Later members sit at higher positions, so they leave first.
-        for member in (shared..self.positions.len()).rev() {
-            self.members[member] = Some(access.list_remove(
-                score_director.working_solution_mut(),
-                entity,
-                self.positions[member],
-            ));
-        }
-        self.positions.truncate(shared);
-        for (member, &position) in positions.iter().enumerate().skip(shared) {
-            access.list_insert(
-                score_director.working_solution_mut(),
-                entity,
-                position,
-                self.members[member]
-                    .take()
-                    .expect("a member outside the list is held"),
-            );
-            self.positions.push(position);
-        }
-        score_director.after_variable_changed(descriptor_index, entity);
-        self.entity = Some(entity);
-        score_director.calculate_score()
-    }
-
-    /// Takes every inserted member out of the list.
-    fn take_out<S, A, D>(&mut self, access: &A, score_director: &mut D)
-    where
-        S: PlanningSolution,
-        A: ListRuinAccess<S, Element = E>,
-        D: Director<S>,
-    {
-        let Some(entity) = self.entity.take() else {
-            return;
-        };
-        if self.positions.is_empty() {
-            return;
-        }
-        let descriptor_index = access.descriptor_index();
-        score_director.before_variable_changed(descriptor_index, entity);
-        for member in (0..self.positions.len()).rev() {
-            self.members[member] = Some(access.list_remove(
-                score_director.working_solution_mut(),
-                entity,
-                self.positions[member],
-            ));
-        }
-        score_director.after_variable_changed(descriptor_index, entity);
-        self.positions.clear();
-    }
-
-    /// Takes every member out of the list and hands them back in order.
-    fn into_members<S, A, D>(mut self, access: &A, score_director: &mut D) -> SmallVec<[E; 4]>
-    where
-        S: PlanningSolution,
-        A: ListRuinAccess<S, Element = E>,
-        D: Director<S>,
-    {
-        self.take_out(access, score_director);
-        self.members
-            .into_iter()
-            .map(|member| member.expect("every member is out of the list"))
-            .collect()
-    }
-}
+mod joint;
+use joint::probe;
 
 /// Takes back the placements already made, then restores every removed
 /// element to its original position.
@@ -423,6 +336,10 @@ pub(crate) fn group_ruin_undo_move<S, A, D>(
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
+    // Failed trials already restored their pending members.
+    if placements.is_empty() {
+        return;
+    }
     let mut values: SmallVec<[Option<A::Element>; 8]> =
         (0..plan.removed.len()).map(|_| None).collect();
     restore_unplaced(access, plan, &placements, &mut values, score_director);
@@ -459,6 +376,12 @@ where
         move_id.push(encode_usize(entity));
         move_id.push(encode_usize(position));
     }
+    if plan.chain {
+        move_id.push(hash_str("list_chain"));
+    }
+    if plan.eliminate {
+        move_id.push(hash_str("list_eliminate"));
+    }
     move_id.extend(value_ids.iter().copied());
     MoveTabuSignature::from_self_undoing_identity(scope, move_id)
         .with_entity_tokens(
@@ -479,7 +402,13 @@ where
     CandidateTraceIdentity::logical_move(
         access.descriptor_index(),
         access.variable_name(),
-        "list_group_ruin",
+        if plan.chain {
+            "list_chain"
+        } else if plan.eliminate {
+            "list_eliminate"
+        } else {
+            "list_group_ruin"
+        },
         plan.removed
             .iter()
             .flat_map(|&(entity, position)| [entity, position]),

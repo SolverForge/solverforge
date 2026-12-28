@@ -99,3 +99,100 @@ where
         bounds,
     ))
 }
+/// Rotate the first draw across occupied owners; ordinary draws still run on alternate steps.
+pub(in super::super) fn elimination_source<S, V, DM, IDM>(
+    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    solution: &S,
+    pinned: impl Fn(usize) -> bool,
+    step: u64,
+    limit: usize,
+    bias: crate::heuristic::selector::move_selector::SearchBias,
+) -> Option<(usize, usize, bool)>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let count = ListAccess::entity_count(slot, solution);
+    if count < 2 || !step.is_multiple_of(2) || slot.precedence_policy().has_successors() {
+        return None;
+    }
+    use crate::heuristic::selector::move_selector::SearchBias;
+    let start = match bias {
+        SearchBias::Focus(descriptor, row)
+            if descriptor == slot.descriptor_index() && row < count =>
+        {
+            row
+        }
+        _ => ((step / 2) % count as u64) as usize,
+    };
+    let occupied = |e| ListAccess::list_len(slot, solution, e) > 0 && !pinned(e);
+    (0..count).filter(|&e| occupied(e)).nth(1)?;
+    let explicit = slot.ownership_policy().is_explicit();
+    (start..count).chain(0..start).find_map(|owner| {
+        let len = ListAccess::list_len(slot, solution, owner);
+        if len == 0 || len > limit || pinned(owner) {
+            return None;
+        }
+        if explicit
+            && !(0..len).all(|pos| {
+                runtime_owner_at(slot, solution, count, owner, pos, true, None)
+                    == Some(OwnerRestriction::Unrestricted)
+            })
+        {
+            return None;
+        }
+        Some((
+            owner,
+            len,
+            matches!(bias, SearchBias::Broaden | SearchBias::Escape),
+        ))
+    })
+}
+/// Sample a pending transfer and a displacement without guessing capacity
+/// from the model. Only the completed chain will be scored.
+pub(super) fn chain_sources<S, V, DM, IDM>(
+    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    solution: &S,
+    pinned: impl Fn(usize) -> bool,
+    step: u64,
+) -> Option<smallvec::SmallVec<[(usize, usize); 4]>>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let n = ListAccess::entity_count(slot, solution);
+    if n < 3 || step % 4 != 1 || slot.precedence_policy().has_successors() {
+        return None;
+    }
+    let draw = step / 4;
+    // Rotate depth after each complete source round. Leave one free terminal.
+    let requested = 2 + ((draw / n as u64) % 3) as usize;
+    let available = (0..n).filter(|&e| !pinned(e)).take(requested + 1).count();
+    if available < 3 {
+        return None;
+    }
+    let start = (draw % n as u64) as usize;
+    let explicit = slot.ownership_policy().is_explicit();
+    let owners = (start..n).chain(0..start).filter_map(|owner| {
+        let len = ListAccess::list_len(slot, solution, owner);
+        if len == 0 || pinned(owner) {
+            return None;
+        }
+        // A grouped draw can expand to any other position of this owner.
+        if explicit
+            && !(0..len).all(|pos| {
+                runtime_owner_at(slot, solution, n, owner, pos, true, None)
+                    == Some(OwnerRestriction::Unrestricted)
+            })
+        {
+            return None;
+        }
+        Some((owner, ((draw / n as u64) % len as u64) as usize))
+    });
+    let sources: smallvec::SmallVec<[_; 4]> = owners.take(available - 1).collect();
+    (sources.len() >= 2).then_some(sources)
+}

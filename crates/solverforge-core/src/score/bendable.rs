@@ -127,6 +127,10 @@ impl<const H: usize, const S: usize> Score for BendableScore<H, S> {
         H + S
     }
 
+    fn has_lexicographic_levels() -> bool {
+        true
+    }
+
     fn level_number(&self, index: usize) -> i64 {
         if index < H {
             self.hard[index]

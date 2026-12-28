@@ -141,6 +141,17 @@ pub trait Operator<S: 'static>: 'static {
 /// countable set of group keys. Grouped nodes report their own groups;
 /// complemented and joined grouped nodes report their group input's.
 pub trait GroupedOperator<S: 'static>: Operator<S> {
+    /// Append groups with retained sequence coordinates and unambiguous source rows.
+    /// Return the number of group and input rows inspected.
+    fn append_sequence_groups(
+        &self,
+        descriptor: usize,
+        penalized: impl FnMut(RowHandle) -> bool,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        let _ = (descriptor, penalized, members);
+        0
+    }
     /// Number of group keys whose collector result the last `insert` or
     /// `retract` changed, including groups it created or emptied.
     fn changed_group_count(&self) -> usize;

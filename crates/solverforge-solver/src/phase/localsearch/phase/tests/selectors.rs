@@ -24,7 +24,8 @@ impl Move<TestSolution> for NoopMove {
         "noop"
     }
 
-    fn tabu_signature<D: Director<TestSolution>>(&self,
+    fn tabu_signature<D: Director<TestSolution>>(
+        &self,
         _score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
         let scope = crate::heuristic::r#move::metadata::MoveTabuScope::new(0, "noop");
@@ -75,6 +76,9 @@ impl ScoreFieldDirector {
 }
 
 impl Director<TestSolution> for ScoreFieldDirector {
+    fn fork_replica(&self) -> Option<Self> {
+        Some(self.clone())
+    }
     fn working_solution(&self) -> &TestSolution {
         &self.working_solution
     }
@@ -148,7 +152,8 @@ impl Move<TestSolution> for ScoreFieldMove {
         "score"
     }
 
-    fn tabu_signature<D: Director<TestSolution>>(&self,
+    fn tabu_signature<D: Director<TestSolution>>(
+        &self,
         _score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
         let scope = crate::heuristic::r#move::metadata::MoveTabuScope::new(0, "score");
@@ -194,10 +199,15 @@ impl Move<TestSolution> for ScoreImprovementRequiredMove {
         true
     }
 
-    fn tabu_signature<D: Director<TestSolution>>(&self,
+    fn tabu_signature<D: Director<TestSolution>>(
+        &self,
         score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
-        Cow::Owned(ScoreFieldMove(self.0).tabu_signature(score_director).into_owned())
+        Cow::Owned(
+            ScoreFieldMove(self.0)
+                .tabu_signature(score_director)
+                .into_owned(),
+        )
     }
 }
 
@@ -362,7 +372,8 @@ impl Move<TestSolution> for CancelOnDoableMove {
         "score"
     }
 
-    fn tabu_signature<D: Director<TestSolution>>(&self,
+    fn tabu_signature<D: Director<TestSolution>>(
+        &self,
         _score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
         let scope = crate::heuristic::r#move::metadata::MoveTabuScope::new(0, "score");
@@ -442,10 +453,15 @@ impl Move<TestSolution> for UnchangedReportingMove {
         "score"
     }
 
-    fn tabu_signature<D: Director<TestSolution>>(&self,
+    fn tabu_signature<D: Director<TestSolution>>(
+        &self,
         score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
-        Cow::Owned(ScoreFieldMove(self.0).tabu_signature(score_director).into_owned())
+        Cow::Owned(
+            ScoreFieldMove(self.0)
+                .tabu_signature(score_director)
+                .into_owned(),
+        )
     }
 }
 

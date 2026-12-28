@@ -127,14 +127,16 @@ where
             )
         }
         RuntimeListNeighborhoodSpec::Precedence => {
-            let Some(analysis) =
-                runtime_precedence_analysis(slot, solution, precedence_route_graph)
-            else {
+            let Some(analysis) = runtime_precedence_analysis(
+                slot,
+                solution,
+                precedence_route_graph,
+                context.adaptive_defaults && context.step_index().is_multiple_of(2),
+            ) else {
                 return RuntimeListSlotCursor::Empty;
             };
             RuntimeListSlotCursor::Precedence(PrecedenceCursor::new(
-                analysis.blocks,
-                analysis.route_graph,
+                analysis,
                 context,
                 RuntimeListEmitter::new(slot, move_access, false),
                 descriptor_index,
@@ -337,6 +339,22 @@ where
                     max_routes,
                 ));
             }
+            let chain = context
+                .adaptive_defaults
+                .then(|| chain_sources(slot, solution, &is_pinned, context.step_index()))
+                .flatten();
+            let elimination = if context.adaptive_defaults {
+                elimination_source(
+                    slot,
+                    solution,
+                    &is_pinned,
+                    context.step_index(),
+                    max_ruin_count,
+                    context.bias,
+                )
+            } else {
+                None
+            };
             if let Some(emitter) = runtime_grouped_ruin_emitter(
                 slot,
                 move_access,
@@ -344,23 +362,33 @@ where
                 skip_empty_destinations,
                 bounds,
             ) {
-                return RuntimeListSlotCursor::GroupRuin(RuinCursor::new(
-                    emitter,
+                return RuntimeListSlotCursor::GroupRuin(
+                    RuinCursor::new(
+                        emitter,
+                        SmallRng::seed_from_u64(seed),
+                        source_pool,
+                        moves_per_step,
+                        min_ruin_count,
+                        max_ruin_count,
+                    )
+                    .with_elimination(elimination)
+                    .with_chain(chain)
+                    .with_escape(context.escape()),
+                );
+            }
+            RuntimeListSlotCursor::Ruin(
+                RuinCursor::new(
+                    RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
                     SmallRng::seed_from_u64(seed),
                     source_pool,
                     moves_per_step,
                     min_ruin_count,
                     max_ruin_count,
-                ));
-            }
-            RuntimeListSlotCursor::Ruin(RuinCursor::new(
-                RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
-                SmallRng::seed_from_u64(seed),
-                source_pool,
-                moves_per_step,
-                min_ruin_count,
-                max_ruin_count,
-            ))
+                )
+                .with_elimination(elimination)
+                .with_chain(chain)
+                .with_escape(context.escape()),
+            )
         }
         RuntimeListNeighborhoodSpec::GroupChange {
             max_member_distance,

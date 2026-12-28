@@ -1,0 +1,253 @@
+use super::*;
+use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionSelectionOrder};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[test]
+fn same_label_different_children_and_accepted_loser_gets_no_commit() {
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        let union = |selectors| {
+            MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+                selection_order: Some(UnionSelectionOrder::Sequential),
+                selectors,
+                ..Default::default()
+            })
+        };
+        let mut cfg = config();
+        cfg.move_thread_count = threads;
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        phase.move_selector = Some(union(vec![
+            branch("empty"),
+            union(vec![branch("left"), branch("right")]),
+        ]));
+        let mut runner = CompiledRuntimeRunner::compile(
+            &cfg,
+            with_repairs(vec![
+                ConflictRepair::new("empty", |_, _| Vec::new()),
+                ConflictRepair::new("left", |_, _| repairs_for(0)),
+                ConflictRepair::new("right", |_, _| repairs_for(1)),
+            ]),
+        )
+        .unwrap();
+        let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        let stats = scope.stats().snapshot();
+        assert_eq!(stats.moves_accepted, 2);
+        let trace = stats.candidate_trace.unwrap();
+        let report = &trace.choices[0];
+        let root = report.nodes.last().unwrap();
+        assert_eq!(
+            (root[0].attempts, root[0].failed, root[0].evaluated),
+            (1, 1, 0)
+        );
+        assert_eq!((root[1].evaluated, root[1].committed), (2, 1));
+        let nested = &report.nodes[3];
+        let winner = usize::from(scope.working_solution().workers[1] == Some(2));
+        assert_eq!((nested[0].accepted, nested[1].accepted), (1, 1));
+        assert_eq!(nested[winner].committed, 1);
+        assert_eq!(nested[winner].restorations, 1);
+        assert_eq!(nested[winner].direct_gain, 4);
+        assert_eq!(nested[1 - winner].direct_gain, 0);
+        assert_eq!(root[1].direct_gain, 4);
+        assert_eq!(root[1].work.scores, 2);
+        assert_eq!(root[1].work.undos, 2);
+        assert_eq!(root[1].work.endpoints, 2);
+        assert_eq!(nested[1 - winner].work.undos, 1);
+        assert_eq!(nested[1 - winner].committed, 0);
+        assert_eq!(report.commits, stats.moves_applied);
+        assert_eq!(report.commits, 1);
+    }
+}
+
+fn two_repairs(threads: MoveThreadCount) -> SolverConfig {
+    let mut cfg = config();
+    cfg.move_thread_count = threads;
+    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+        unreachable!()
+    };
+    phase.move_selector = Some(MoveSelectorConfig::UnionMoveSelector(
+        UnionMoveSelectorConfig {
+            selection_order: Some(UnionSelectionOrder::Sequential),
+            selectors: vec![branch("left"), branch("right")],
+            ..Default::default()
+        },
+    ));
+    cfg
+}
+
+fn run_pair(
+    cfg: SolverConfig,
+    observe: Option<fn(&Shifts)>,
+    stop: Option<&AtomicBool>,
+    budget: Option<u64>,
+) -> crate::stats::choice::WorkReport {
+    let mut runner = CompiledRuntimeRunner::compile(
+        &cfg,
+        seeded_repairs(
+            cfg.random_seed,
+            vec![
+                ConflictRepair::new("left", |_, _| repairs_for(0)),
+                ConflictRepair::new("right", |_, _| repairs_for(1)),
+            ],
+        ),
+    )
+    .unwrap();
+    let mut director = ShiftDirector::new(vec![Some(0), Some(0), Some(1)]);
+    director.observe_score = observe;
+    let mut scope = SolverScope::new(director)
+        .with_seed(cfg.random_seed.unwrap())
+        .with_terminate(stop);
+    scope.inphase_move_count_limit = budget;
+    enable_work_trace(&mut scope);
+    scope.start_solving();
+    runner.solve(&mut scope);
+    scope
+        .stats()
+        .snapshot()
+        .candidate_trace
+        .unwrap()
+        .choices
+        .remove(0)
+}
+
+#[test]
+fn reversed_trial_completion_preserves_the_consumed_transcript() {
+    use std::time::{Duration, Instant};
+    static RIGHT: AtomicBool = AtomicBool::new(false);
+    static LEFT: AtomicBool = AtomicBool::new(false);
+    let mut winners = [false; 2];
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for seed in 0..16 {
+        RIGHT.store(false, Ordering::Release);
+        LEFT.store(false, Ordering::Release);
+        let mut cfg = two_repairs(MoveThreadCount::None);
+        cfg.random_seed = Some(seed);
+        let expected = run_pair(cfg.clone(), None, None, None);
+        cfg.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
+        let actual = pool.install(|| {
+            run_pair(
+                cfg,
+                Some(|plan| {
+                    if plan.workers[1] == Some(2) && !RIGHT.load(Ordering::Acquire) {
+                        crate::phase::localsearch::AFTER_OUTPUT.with(|hook| {
+                            hook.set(Some(|index| {
+                                assert_eq!(index, 1);
+                                RIGHT.store(true, Ordering::Release);
+                            }));
+                        });
+                    }
+                    if plan.workers[0] == Some(2) {
+                        let start = Instant::now();
+                        while !RIGHT.load(Ordering::Acquire) {
+                            assert!(
+                                start.elapsed() < Duration::from_secs(5),
+                                "second evaluator did not publish the right trial"
+                            );
+                            std::hint::spin_loop();
+                        }
+                        LEFT.store(true, Ordering::Release);
+                    }
+                }),
+                None,
+                None,
+            )
+        });
+        assert!(LEFT.load(Ordering::Acquire));
+        assert_eq!(expected, actual, "seed {seed}");
+        winners[actual
+            .nodes
+            .last()
+            .unwrap()
+            .iter()
+            .position(|c| c.committed == 1)
+            .unwrap()] = true;
+    }
+    assert_eq!(winners, [true, true]);
+}
+
+#[test]
+fn cancellation_discards_retained_gain_but_a_move_limit_commits() {
+    static STOP: AtomicBool = AtomicBool::new(false);
+    let cancelled = run_pair(
+        two_repairs(MoveThreadCount::None),
+        Some(|plan| {
+            if plan.workers[0] == Some(2) {
+                STOP.store(true, Ordering::Release);
+            }
+        }),
+        Some(&STOP),
+        None,
+    );
+    let root = cancelled.nodes.last().unwrap();
+    assert_eq!(root[0].accepted, 1);
+    assert_eq!((cancelled.commits, root[0].direct_gain), (0, 0));
+    let limited = run_pair(two_repairs(MoveThreadCount::None), None, None, Some(1));
+    let root = limited.nodes.last().unwrap();
+    assert_eq!(
+        (limited.commits, root[0].direct_gain, root[1].evaluated),
+        (1, 4, 0)
+    );
+}
+#[test]
+fn adaptive_first_accepted_never_opens_a_speculative_provider() {
+    use std::sync::atomic::AtomicUsize;
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn guarded(_: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
+        assert_eq!(
+            CALLS.fetch_add(1, Ordering::SeqCst),
+            0,
+            "pulled past first accepted repair"
+        );
+        repairs_for(0)
+    }
+    let run = |threads, seed| {
+        CALLS.store(0, Ordering::SeqCst);
+        let mut cfg = two_repairs(threads);
+        cfg.random_seed = Some(seed);
+        cfg.search_policy = Some(solverforge_config::SearchPolicy::Adaptive);
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        phase.forager = Some(ForagerConfig::FirstAccepted {});
+        let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut phase.move_selector else {
+            unreachable!()
+        };
+        union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
+        let mut runner = CompiledRuntimeRunner::compile(
+            &cfg,
+            seeded_repairs(
+                Some(seed),
+                vec![
+                    ConflictRepair::new("left", guarded),
+                    ConflictRepair::new("right", guarded),
+                ],
+            ),
+        )
+        .unwrap();
+        let mut scope =
+            SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)])).with_seed(seed);
+        enable_work_trace(&mut scope);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(scope.working_solution().workers[0], Some(2));
+        let trace = scope.stats().snapshot().candidate_trace.unwrap();
+        assert_eq!(trace.choices[0].commits, 1);
+        trace.choices
+    };
+    for seed in 0..16 {
+        assert_eq!(
+            run(MoveThreadCount::None, seed),
+            run(MoveThreadCount::Count(2.try_into().unwrap()), seed)
+        );
+    }
+}

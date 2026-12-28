@@ -142,6 +142,9 @@ where
         GroupRuinPlan {
             removed,
             unit_ends,
+            eliminate: false,
+            widen: false,
+            chain: false,
             bounds: self.bounds,
             skip_empty_destinations: self.inner.skip_empty_destinations(),
         }
@@ -164,6 +167,53 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
+
+    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+        for &(owner, pos) in &sources {
+            let group = self.group_at[owner][pos];
+            if group == u32::MAX {
+                continue;
+            }
+            let group = group as usize;
+            let len = self.groups.members(group).len();
+            if len > 4
+                || !(0..len).all(|i| {
+                    self.placement
+                        .member_position(&self.groups, group, i)
+                        .is_some_and(|(e, _)| e == owner)
+                })
+            {
+                return None;
+            }
+        }
+        let mut plan = self.group_ruin_plan(
+            sources
+                .into_iter()
+                .map(|(e, p)| (e, smallvec::smallvec![p])),
+        );
+        plan.chain = true;
+        Some(self.group_ruin(plan))
+    }
+
+    fn eliminate(&self, entity: usize, len: usize, widen: bool) -> Option<Self::Move> {
+        for &group in &self.group_at[entity] {
+            if group == u32::MAX {
+                continue;
+            }
+            let group = group as usize;
+            if !(0..self.groups.members(group).len()).all(|i| {
+                self.placement
+                    .member_position(&self.groups, group, i)
+                    .is_some_and(|(owner, _)| owner == entity)
+            }) {
+                return None;
+            }
+        }
+        let mut plan = self.group_ruin_plan(std::iter::once((entity, (0..len).collect())));
+        plan.eliminate = true;
+        plan.widen = widen;
+        Some(self.group_ruin(plan))
+    }
 
     fn emit_ruin(&self, _solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         self.group_ruin(self.group_ruin_plan(std::iter::once((entity, indices))))

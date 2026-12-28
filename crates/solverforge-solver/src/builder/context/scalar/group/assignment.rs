@@ -169,6 +169,16 @@ impl<S> ScalarAssignmentBinding<S> {
         self.target.current_value(solution, entity_index)
     }
 
+    /// Metadata hooks receive the whole solution, including derived shadows.
+    pub(crate) fn has_membership_hooks(&self) -> bool {
+        match &self.metadata {
+            AssignmentMetadataAccess::Static(m) => {
+                m.required_entity.is_some() || m.capacity_key.is_some() || m.sequence_key.is_some()
+            }
+            AssignmentMetadataAccess::Dynamic(_) => true,
+        }
+    }
+
     pub(crate) fn is_required(&self, solution: &S, entity_index: usize) -> bool {
         match &self.metadata {
             AssignmentMetadataAccess::Static(metadata) => metadata
@@ -299,7 +309,14 @@ impl<S> ScalarAssignmentBinding<S> {
         values.clear();
         self.target
             .extend_candidate_values(solution, entity_index, value_candidate_limit, values);
-        values.sort_by_key(|value| (self.value_order_key(solution, entity_index, *value), *value));
+        if matches!(&self.metadata, AssignmentMetadataAccess::Static(m) if m.value_order.is_none())
+        {
+            values.sort_unstable();
+        } else {
+            values.sort_by_key(|value| {
+                (self.value_order_key(solution, entity_index, *value), *value)
+            });
+        }
     }
 
     pub(crate) fn value_is_legal(

@@ -166,3 +166,112 @@ fn late_worse_recount_when_occurrences_exhaust() {
     assert_eq!(acceptor.late_worse_occurrences, 2);
     assert!(!acceptor.is_accepted(&SoftScore::of(-100), &SoftScore::of(-105), None));
 }
+#[test]
+fn worst_count_survives_shrink() {
+    let mut a = dlas(8);
+    a.enable_adaptive_history();
+    let start = SoftScore::of(-100);
+    a.phase_started(&start);
+    for _ in 0..8 {
+        assert!(a.is_accepted(&start, &start, None));
+    }
+    a.search_window(false);
+    assert_eq!(a.previous_scores.len(), 6);
+    assert_eq!(a.late_worse_occurrences, 6);
+    for _ in 0..16 {
+        assert!(!a.is_accepted(&start, &SoftScore::of(-101), None));
+    }
+    a.search_window(false);
+    assert_eq!(a.previous_scores.len(), 8);
+    assert_eq!(a.late_worse_occurrences, 8);
+    for i in 0..25 {
+        let current = SoftScore::of(-100 + i % 3);
+        a.is_accepted(&current, &current, None);
+    }
+    a.search_window(false);
+    let worst = *a.previous_scores.iter().min().unwrap();
+    assert_eq!(a.late_worse_score, worst);
+    assert_eq!(
+        a.late_worse_occurrences,
+        a.previous_scores.iter().filter(|&&s| s == worst).count()
+    );
+}
+
+#[test]
+fn adaptive_candidate_history_matches_chronological_replay() {
+    use std::collections::VecDeque;
+
+    for nominal in 1usize..=17 {
+        let mut a = dlas(nominal);
+        a.enable_adaptive_history();
+        a.phase_started(&SoftScore::of(-100));
+        let storage = a.previous_scores.as_ptr();
+        let mut history = VecDeque::from(vec![-100_i64; nominal]);
+        let mut current = -100;
+        let step = nominal.div_ceil(4);
+        for window in 0..48 {
+            let mut accepted = 0;
+            let mut neutral = 0;
+            for offset in [1, 3, 1, 2, 0, 3, 4, 4] {
+                let proposed = match window % 6 {
+                    0 | 1 => current,
+                    2 | 3 => -1000,
+                    _ => -100 + window / 6 + offset,
+                };
+                let worst = *history.iter().min().unwrap();
+                let take = proposed == current || proposed > worst;
+                assert_eq!(
+                    a.is_accepted(&SoftScore::of(current), &SoftScore::of(proposed), None),
+                    take
+                );
+                accepted += usize::from(take);
+                neutral += usize::from(proposed == current);
+                let old = history.pop_front().unwrap();
+                let result = if take { proposed } else { current };
+                history.push_back(if result < old || result > current {
+                    result
+                } else {
+                    old
+                });
+                current = result;
+                check_history(&a, &history);
+            }
+            let progress = window % 6 == 5;
+            let len = history.len();
+            let target = match (progress, len.cmp(&nominal)) {
+                (true, std::cmp::Ordering::Less) => nominal.min(len + step),
+                (true, _) => nominal.max(len.saturating_sub(step)),
+                _ if accepted <= 2 => (nominal * 2).min(len + step),
+                _ if neutral >= 6 => nominal.div_ceil(2).max(len.saturating_sub(step)),
+                _ => len,
+            };
+            while history.len() > target {
+                history.pop_front();
+            }
+            while history.len() < target {
+                history.push_front(history[0]);
+            }
+            a.search_window(progress);
+            assert_eq!(storage, a.previous_scores.as_ptr());
+            check_history(&a, &history);
+        }
+    }
+}
+
+fn check_history(
+    a: &DiversifiedLateAcceptanceAcceptor<TestSolution>,
+    history: &std::collections::VecDeque<i64>,
+) {
+    let (past, future) = a.previous_scores.split_at(a.late_score_index);
+    assert!(future
+        .iter()
+        .chain(past)
+        .copied()
+        .eq(history.iter().copied().map(SoftScore::of)));
+    let worst = *history.iter().min().unwrap();
+    assert_eq!(a.late_worse_score, SoftScore::of(worst));
+    assert_eq!(
+        a.late_worse_occurrences,
+        history.iter().filter(|&&s| s == worst).count()
+    );
+}

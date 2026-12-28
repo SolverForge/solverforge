@@ -22,7 +22,7 @@ impl ScalarAssignmentState {
         solution: &S,
         rows: impl IntoIterator<Item = (usize, Option<usize>)>,
         keep_required: bool,
-    ) {
+    ) -> bool {
         let updates: SmallVec<[MembershipUpdate; 8]> = rows
             .into_iter()
             .map(|(entity, value)| MembershipUpdate {
@@ -32,30 +32,109 @@ impl ScalarAssignmentState {
                 capacity_key: value.and_then(|value| group.capacity_key(solution, entity, value)),
                 sequence_key: value.and_then(|value| group.sequence_key(solution, entity, value)),
             })
+            .filter(|update| {
+                let i = update.entity;
+                self.rows[i].value() != update.value
+                    || self.rows[i].capacity() != update.capacity_key
+                    || self.rows[i].sequence() != update.sequence_key
+                    || self.required[i] != (update.required || (keep_required && self.required[i]))
+            })
             .collect();
+        self.apply_updates(updates, keep_required)
+    }
+
+    // Only the placement writes genuine values. Solution-wide hooks can
+    // still rekey other rows, so refresh those against their retained values.
+    pub(in crate::phase::construction::grouped_scalar) fn refresh_placement<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        changed: &[(usize, Option<usize>)],
+    ) -> bool {
+        let mut updates = SmallVec::new();
+        // A placement supplies sorted, distinct edits. Scan the untouched
+        // intervals without merging an edit iterator into every row probe.
+        let mut start = 0;
+        for &(end, value) in changed.iter().chain(&[(self.rows.len(), None)]) {
+            for entity in start..end.min(self.placement_prefix) {
+                let value = self.rows[entity].value();
+                let was_required = self.required[entity];
+                if value.is_none() && was_required {
+                    // Sticky obligations have no keys until placed.
+                    continue;
+                }
+                let required = was_required || group.is_required(solution, entity);
+                let capacity_key = value.and_then(|v| group.capacity_key(solution, entity, v));
+                let sequence_key = value.and_then(|v| group.sequence_key(solution, entity, v));
+                if required != was_required
+                    || capacity_key != self.rows[entity].capacity()
+                    || sequence_key != self.rows[entity].sequence()
+                {
+                    updates.push(MembershipUpdate {
+                        entity,
+                        value,
+                        required,
+                        capacity_key,
+                        sequence_key,
+                    });
+                }
+            }
+            if end == self.rows.len() {
+                break;
+            }
+            debug_assert!(start <= end && self.rows[end].value() != value);
+            updates.push(MembershipUpdate {
+                entity: end,
+                value,
+                required: self.required[end] || group.is_required(solution, end),
+                capacity_key: value.and_then(|v| group.capacity_key(solution, end, v)),
+                sequence_key: value.and_then(|v| group.sequence_key(solution, end, v)),
+            });
+            start = end + 1;
+        }
+        self.apply_updates(updates, true)
+    }
+
+    fn apply_updates(
+        &mut self,
+        updates: SmallVec<[MembershipUpdate; 8]>,
+        keep_required: bool,
+    ) -> bool {
         // Retract every old row before inserting any final membership. Keys come
         // from the base, never from callbacks evaluated on the changed solution.
         for update in &updates {
             let entity = update.entity;
-            if let Some(value) = self.values[entity] {
+            if let Some(value) = self.rows[entity].value() {
                 remove_member(&mut self.assigned_by_value, value, entity);
-                if let Some(sequence) = self.sequence_keys[entity] {
+                if let Some(sequence) = self.rows[entity].sequence() {
+                    self.invalidate_run(value, sequence);
                     remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
                 }
-                if let Some(key) = self.capacity_keys[entity] {
+                if let Some(key) = self.rows[entity].capacity() {
                     remove_member(&mut self.occupancy, key, entity);
                 }
             }
         }
+        let new_obligation = updates
+            .iter()
+            .any(|u| u.value.is_none() && u.required && !self.required[u.entity]);
         for update in updates {
             let entity = update.entity;
-            self.values[entity] = update.value;
+            self.rows[entity] = Row::new(update.value, update.capacity_key, update.sequence_key);
             self.required[entity] = update.required || (keep_required && self.required[entity]);
-            self.capacity_keys[entity] = update.capacity_key;
-            self.sequence_keys[entity] = update.sequence_key;
+            self.only_required &= self.required[entity];
+            if update.value.is_some() || !self.required[entity] {
+                self.placement_prefix = self.placement_prefix.max(entity + 1);
+            }
             if let Some(value) = update.value {
                 insert_member(&mut self.assigned_by_value, value, entity);
                 if let Some(sequence) = update.sequence_key {
+                    if !self.run_lengths.is_empty() {
+                        self.invalidate_run(value, sequence);
+                        for neighbor in adjacent_sequences(sequence) {
+                            self.invalidate_run(value, neighbor);
+                        }
+                    }
                     insert_member(&mut self.assigned_by_sequence, (value, sequence), entity);
                 }
                 if let Some(key) = update.capacity_key {
@@ -63,6 +142,7 @@ impl ScalarAssignmentState {
                 }
             }
         }
+        new_obligation
     }
 }
 

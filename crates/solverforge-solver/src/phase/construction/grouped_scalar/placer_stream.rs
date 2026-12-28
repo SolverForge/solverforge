@@ -38,7 +38,7 @@ where
 {
     pub(super) group_index: usize,
     pub(super) assignment: ScalarAssignmentBinding<S>,
-    pub(super) cursor: ScalarAssignmentMoveCursor<S>,
+    pub(super) cursor: ScalarAssignmentMoveCursor<S, true>,
     pub(super) pending: Option<CompoundScalarMove<S>>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) accepted: usize,
@@ -65,7 +65,7 @@ where
         candidates: std::vec::IntoIter<ScalarCandidate<S>>,
     },
     Assignment {
-        generator: AssignmentPlacementGenerator<S>,
+        generator: Box<AssignmentPlacementGenerator<S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: Option<(CompoundScalarMove<S>, ConstructionTarget)>,
@@ -106,7 +106,7 @@ where
     }
 
     fn assignment(
-        mut generator: AssignmentPlacementGenerator<S>,
+        mut generator: Box<AssignmentPlacementGenerator<S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: (CompoundScalarMove<S>, ConstructionTarget),
@@ -275,7 +275,7 @@ where
 dry hands its required flags to `retained` for the construction's next
 fresh generator. */
 pub(super) fn next_assignment_placement<S, IsCompleted, ShouldStop>(
-    mut generator: AssignmentPlacementGenerator<S>,
+    mut generator: Box<AssignmentPlacementGenerator<S>>,
     solution: &S,
     mut is_completed: IsCompleted,
     mut should_stop: ShouldStop,
@@ -287,14 +287,30 @@ where
     IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
-    let completed_slots =
-        completed_assignment_slots(&mut generator, solution, &mut is_completed, probe);
     if generator.accepted < generator.options.max_moves && !should_stop() {
-        generator.cursor.exclude_completed_optional_entities(
-            &generator.assignment,
+        let Some(completed_slots) = completed_assignment_slots(
+            &mut generator,
             solution,
-            &completed_slots,
-        );
+            &mut is_completed,
+            probe,
+            &mut should_stop,
+        ) else {
+            *retained = generator.cursor.take_required_rows();
+            return None;
+        };
+        if generator
+            .cursor
+            .exclude_completed_optional_entities(
+                &generator.assignment,
+                solution,
+                &completed_slots,
+                &mut should_stop,
+            )
+            .is_none()
+        {
+            *retained = generator.cursor.take_required_rows();
+            return None;
+        }
         let Some((entity_index, mov, target)) =
             next_assignment_candidate(&mut generator, solution, &completed_slots, &mut should_stop)
         else {

@@ -164,3 +164,18 @@ fn entities_without_a_planning_id_still_report_their_display() {
     assert_eq!(ward.planning_id, None);
     assert!(ward.display.contains("north"), "{}", ward.display);
 }
+#[test]
+fn trial_never_leaks_guidance() {
+    let mut director = ScoreDirector::new(roster(), define_constraints());
+    let start = director.calculate_score();
+    let mut rows = Vec::new();
+    for (assignment, expected) in [(None, vec![3]), (Some(0), vec![]), (None, vec![3])] {
+        director.before_variable_changed(0, 3);
+        director.working_solution_mut().shifts[3].nurse_idx = assignment;
+        director.after_variable_changed(0, 3);
+        director.penalized_rows(0, None, &mut rows);
+        assert_eq!(rows, expected);
+        assert_eq!(director.constraint_analyses()[0].matches.len(), rows.len());
+    }
+    assert_eq!(director.calculate_score(), start);
+}

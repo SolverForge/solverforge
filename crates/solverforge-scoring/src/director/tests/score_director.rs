@@ -1,5 +1,7 @@
 // Tests for ScoreDirector.
 
+mod contributors;
+
 use crate::api::constraint_set::IncrementalConstraint;
 use crate::constraint::incremental::IncrementalUniConstraint;
 use crate::director::score_director::ScoreDirector;

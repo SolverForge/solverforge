@@ -127,6 +127,7 @@ Each module groups re-exports from one layer crate, so every type a facade signa
 
 - `Director` (trait)
 - `ScoreDirector`
+- `SequenceMember` — one source row and point in a penalized sequence group.
 
 ### Constraint Identity (from `solverforge-core`)
 
@@ -150,6 +151,7 @@ The root keeps these; `solverforge::config` has every configuration type:
 - `RecreateHeuristicType`
 - `SolverConfig`
 - `SolverConfigOverride`
+- `SearchPolicy`
 - `REPRODUCIBLE_RANDOM_SEED`
 - `UnionSelectionOrder`
 
@@ -206,7 +208,7 @@ The root keeps these; `solverforge::config` has every configuration type:
   `CandidateTraceOperationIdentity`, `CandidateTracePhaseAttribute`,
   `CandidateTracePhasePlan`, `CandidateTraceProvenanceStatus`,
   `CandidateTraceQualificationError`, `CandidateTraceQualificationStatus`,
-  `CandidateTraceSource`, `CandidateTraceTelemetry`,
+  `CandidateTraceSource`, `CandidateTraceTelemetry`, `SearchChoiceOutcome`, `SearchChoiceRedirect`, `SearchChoiceWork`,
   `QualifiedCandidateTraceRunProvenance`, and
   `CANDIDATE_TRACE_FORMAT_VERSION`
 - `ScoreAnalysis`

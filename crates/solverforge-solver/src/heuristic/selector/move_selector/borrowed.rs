@@ -1,4 +1,5 @@
 
+use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
 impl<S, M> Move<S> for &M
 where
     S: PlanningSolution,
@@ -406,6 +407,18 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
 /// implement it; it is reachable only as the bound of the local-search
 /// cursor source behind `local_search`.
 pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
+    /// Whether this trial requires a variable number of score calculations.
+    fn is_repair(_mov: &M) -> bool { false }
+    /// Trials a move with evaluator-owned repair control.
+    fn trial<D: Director<S>, F: Fn() -> bool>(mov: &M, director: &mut D, _budget: &mut RepairBudget<'_, F>) -> M::Undo {
+        mov.do_move(director)
+    }
+
+    /// Applies a retained repair without entering placement search again.
+    fn replay<D: Director<S>>(_mov: &M, _steps: &RuinUndo, _director: &mut D) {
+        unreachable!("cursor does not produce repair records")
+    }
+
     /// Discovers the next candidate, lending `resources` to the child that
     /// produces it; `None` once the stream is exhausted.
     fn next_candidate_with_resources<D: Director<S>>(
@@ -413,6 +426,16 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
         director: &mut D,
         resources: &mut Resources,
     ) -> Option<CandidateId>;
+
+    /// Pulls with phase-owned work accounting. Ordinary selectors have no compiled choices.
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        _work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.next_candidate_with_resources(director, resources)
+    }
 
     /// Borrows the live candidate `id`.
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>>;

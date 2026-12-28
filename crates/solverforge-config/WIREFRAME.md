@@ -58,6 +58,7 @@ Top-level solver configuration. Derives: `Debug, Clone, Default, Deserialize, Se
 
 | Field | Type | Default | Note |
 |-------|------|---------|------|
+| `search_policy` | `Option<SearchPolicy>` | `None` | `Static` or `Adaptive`; inherited by local search |
 | `environment_mode` | `EnvironmentMode` | `NonReproducible` | `#[serde(default)]` |
 | `random_seed` | `Option<u64>` | `None` | Read through `resolved_random_seed()` |
 | `move_thread_count` | `MoveThreadCount` | `Auto` | `#[serde(default)]` |
@@ -188,6 +189,7 @@ Derives: `Debug, Clone, Default, Deserialize, Serialize`.
 
 | Field | Type |
 |-------|------|
+| `search_policy` | `Option<SearchPolicy>` (overrides the solver) |
 | `local_search_type` | `LocalSearchType` |
 | `acceptor` | `Option<AcceptorConfig>` |
 | `forager` | `Option<ForagerConfig>` |
@@ -668,8 +670,8 @@ Derives: `Debug, Clone, Default, Deserialize, Serialize`.
 
 | Field | Type | Default |
 |-------|------|---------|
-| `selection_order` | `UnionSelectionOrder` | `StratifiedRandom` |
-| `weighting` | `UnionWeighting` | `Equal` |
+| `selection_order` | `Option<UnionSelectionOrder>` | `None` resolves to `StratifiedRandom` |
+| `weighting` | `Option<UnionWeighting>` | `None` resolves to `Equal` |
 | `weights` | `Vec<u64>` | `[]` |
 | `selectors` | `Vec<MoveSelectorConfig>` |
 

@@ -9,7 +9,7 @@ mod native_emission;
 mod support;
 
 #[cfg(test)]
-pub(crate) use analysis::critical_analysis;
+pub(crate) use analysis::{critical_analysis, FREEZE_PRIORITY};
 pub(crate) use analysis::{critical_analysis_from_graph, CriticalAnalysis};
 #[cfg(test)]
 pub(crate) use coordinates::filtered_move_count;

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn search_policy_roundtrip_preserves_each_scope_independently() {
+    let choices = [
+        ("", None),
+        ("search_policy = \"static\"\n", Some(SearchPolicy::Static)),
+        (
+            "search_policy = \"adaptive\"\n",
+            Some(SearchPolicy::Adaptive),
+        ),
+    ];
+    for (solver, requested) in choices {
+        for (phase, local) in choices {
+            let input = format!("{solver}[[phases]]\ntype = \"local_search\"\n{phase}");
+            let config = SolverConfig::from_toml_str(&input).unwrap();
+            let canonical = config.canonical_toml();
+            let reparsed = SolverConfig::from_toml_str(&canonical).unwrap();
+            for parsed in [&config, &reparsed] {
+                assert_eq!(parsed.search_policy, requested, "{input}");
+                let [PhaseConfig::LocalSearch(search)] = parsed.phases.as_slice() else {
+                    panic!("expected one local search phase: {input}");
+                };
+                assert_eq!(search.search_policy, local, "{input}");
+            }
+            assert_eq!(reparsed.canonical_toml(), canonical);
+        }
+    }
+}
+
+#[test]
 fn test_custom_phase_name_roundtrip() {
     let toml = r#"
         [[phases]]

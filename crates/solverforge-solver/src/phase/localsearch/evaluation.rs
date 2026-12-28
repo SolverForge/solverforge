@@ -1,18 +1,30 @@
+use crate::heuristic::r#move::list_kernel::RepairBudget;
 use std::time::{Duration, Instant};
 
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
+use crate::heuristic::r#move::composite::with_applied_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
-use crate::heuristic::selector::move_selector::MoveCandidateRef;
+use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCandidateUndo};
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 use crate::pinning::move_changes_pinned;
 use crate::scope::{ProgressCallback, StepScope};
 
+/// Last operation reached by a discarded trial. This separates outright
+/// refusal from an applied-and-undone no-op or a scored list reversal.
+#[derive(Clone, Copy)]
+pub(crate) enum Discard {
+    BeforeApply,
+    Unchanged,
+    Reversal,
+}
+
 pub(crate) enum CandidateEvaluation<Sc> {
+    Interrupted { scored: bool, applied: bool },
     Scored(Sc),
-    NotDoable,
+    NotDoable(Discard),
     RejectedByHardImprovement(Sc),
     RejectedByScoreImprovement(Sc),
 }
@@ -20,7 +32,8 @@ pub(crate) enum CandidateEvaluation<Sc> {
 /// Director-only result of one trial transaction. Statistics are recorded by
 /// `account_trial` on the thread that owns the step scope.
 pub(crate) enum TrialOutcome<Sc> {
-    NotDoable,
+    Interrupted { scored: bool, applied: bool },
+    NotDoable(Discard),
     Scored(Sc),
 }
 
@@ -38,109 +51,133 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
-    if move_changes_pinned(mov, step_scope.score_director())
-        || !mov.is_doable_with_working_preview(step_scope.score_director_mut())
-    {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
+    let outcome = {
+        let (director, stop) = step_scope
             .phase_scope_mut()
-            .record_move_kind_evaluated_unscored(move_label);
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_not_doable(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_not_doable();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_not_doable(move_label);
-        return CandidateEvaluation::NotDoable;
-    }
-
-    let score_state = step_scope.score_director().snapshot_score_state();
-    let undo = mov.do_move(step_scope.score_director_mut());
-    let move_score = trial_score(mov, &undo, step_scope.score_director_mut(), reference_score);
-    mov.undo_move(step_scope.score_director_mut(), undo);
-    step_scope
-        .score_director_mut()
-        .restore_score_state(score_state);
-    let Some(move_score) = move_score else {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated_unscored(move_label);
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_not_doable(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_not_doable();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_not_doable(move_label);
-        return CandidateEvaluation::NotDoable;
+            .solver_scope_mut()
+            .trial_parts();
+        controlled_trial(mov, director, reference_score, &stop)
     };
+    account_trial(
+        mov,
+        step_scope,
+        reference_score,
+        selector_index,
+        evaluation_started.elapsed(),
+        outcome,
+    )
+}
 
-    step_scope.phase_scope_mut().record_score_calculation();
-
-    let hard_delta = hard_score_delta(reference_score, move_score);
-    match hard_delta {
-        Some(HardScoreDelta::Improving) => {
-            step_scope.phase_scope_mut().record_move_hard_improving();
-            record_conflict_repair_hard_improving(mov, step_scope);
-        }
-        Some(HardScoreDelta::Neutral) => {
-            step_scope.phase_scope_mut().record_move_hard_neutral();
-        }
-        Some(HardScoreDelta::Worse) => {
-            step_scope.phase_scope_mut().record_move_hard_worse();
-        }
-        None => {}
+impl<Sc> TrialOutcome<Sc> {
+    pub(crate) fn calculated_score(&self) -> bool {
+        matches!(
+            self,
+            Self::Scored(_)
+                | Self::NotDoable(Discard::Reversal)
+                | Self::Interrupted { scored: true, .. }
+        )
     }
+}
 
-    if mov.requires_hard_improvement() && hard_delta != Some(HardScoreDelta::Improving) {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated(move_label, move_score.compare(&reference_score));
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_acceptor_rejected(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_acceptor_rejected();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_acceptor_rejected(move_label, move_score.compare(&reference_score));
-        return CandidateEvaluation::RejectedByHardImprovement(move_score);
+/// A Cartesian trial validates the right child against the live left edit.
+/// Do not apply the left twice, or poll while unwinding a partial pair.
+#[inline]
+pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference: S::Score,
+    stop: &impl Fn() -> bool,
+) -> TrialOutcome<S::Score> {
+    recorded_trial(
+        mov,
+        director,
+        reference,
+        |m, d, _| m.do_move(d),
+        &mut RepairBudget::new(stop, None),
+    )
+}
+
+#[inline]
+pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> bool>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference: S::Score,
+    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
+    budget: &mut RepairBudget<'_, F>,
+) -> TrialOutcome<S::Score> {
+    let MoveCandidateRef::Sequential(pair) = mov else {
+        return single_trial(mov, director, reference, apply, budget);
+    };
+    let stop = budget.stop;
+    if move_changes_pinned(mov, director) || !pair.first().is_doable_with_working_preview(director)
+    {
+        return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
-
-    if mov.requires_score_improvement() && move_score <= reference_score {
-        let move_label = mov.telemetry_label();
-        record_evaluated_move(step_scope, selector_index, evaluation_started);
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_evaluated(move_label, move_score.compare(&reference_score));
-        if let Some(selector_index) = selector_index {
-            step_scope
-                .phase_scope_mut()
-                .record_selector_move_acceptor_rejected(selector_index);
-        } else {
-            step_scope.phase_scope_mut().record_move_acceptor_rejected();
-        }
-        step_scope
-            .phase_scope_mut()
-            .record_move_kind_acceptor_rejected(move_label, move_score.compare(&reference_score));
-        return CandidateEvaluation::RejectedByScoreImprovement(move_score);
+    if stop() {
+        return TrialOutcome::Interrupted {
+            scored: false,
+            applied: false,
+        };
     }
-
-    CandidateEvaluation::Scored(move_score)
+    let root = director.snapshot_score_state();
+    let undo = apply(pair.first(), director, budget);
+    let result = with_applied_preview(director, root, pair.first(), undo, |d, left| {
+        if budget.interrupted || stop() {
+            return TrialOutcome::Interrupted {
+                scored: false,
+                applied: true,
+            };
+        }
+        if !pair.second().is_doable_with_working_preview(d) {
+            return TrialOutcome::NotDoable(Discard::Unchanged);
+        }
+        let parent = d.snapshot_score_state();
+        let undo = apply(pair.second(), d, budget);
+        with_applied_preview(d, parent, pair.second(), undo, |d, right| {
+            if budget.interrupted || stop() {
+                return TrialOutcome::Interrupted {
+                    scored: false,
+                    applied: true,
+                };
+            }
+            if budget.incomplete
+                || (pair.first().left_solution_unchanged(left)
+                    && pair.second().left_solution_unchanged(right))
+            {
+                return TrialOutcome::NotDoable(Discard::Unchanged);
+            }
+            if budget.limit == Some(budget.record.scores) {
+                budget.interrupted = true;
+                return TrialOutcome::Interrupted {
+                    scored: false,
+                    applied: true,
+                };
+            }
+            let score = d.calculate_score();
+            if stop() {
+                return TrialOutcome::Interrupted {
+                    scored: true,
+                    applied: true,
+                };
+            }
+            if score == reference
+                && pair.first().left_lists_reversed(left, d)
+                && pair.second().left_lists_reversed(right, d)
+            {
+                TrialOutcome::NotDoable(Discard::Reversal)
+            } else {
+                TrialOutcome::Scored(score)
+            }
+        })
+    });
+    if !matches!(result, TrialOutcome::Interrupted { .. }) && stop() {
+        TrialOutcome::Interrupted {
+            scored: result.calculated_score(),
+            applied: true,
+        }
+    } else {
+        result
+    }
 }
 
 /// Runs the trial transaction on `director`: the pinned/doable check, then
@@ -148,9 +185,28 @@ where
 /// is not doable and is not scored. Touches nothing but the director, so it
 /// can run on an evaluator replica.
 #[inline]
-pub(crate) fn run_trial<S, D, M>(
+#[cfg(test)]
+pub(crate) fn run_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
+    reference: S::Score,
+) -> TrialOutcome<S::Score> {
+    single_trial(
+        mov,
+        director,
+        reference,
+        |m, d, _| m.do_move(d),
+        &mut RepairBudget::new(&|| false, None),
+    )
+}
+
+#[inline]
+fn single_trial<S, D, M, F: Fn() -> bool>(
+    mov: &MoveCandidateRef<'_, S, M>,
+    director: &mut D,
+    reference_score: S::Score,
+    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
+    budget: &mut RepairBudget<'_, F>,
 ) -> TrialOutcome<S::Score>
 where
     S: PlanningSolution,
@@ -158,19 +214,36 @@ where
     M: Move<S>,
 {
     if move_changes_pinned(mov, director) || !mov.is_doable_with_working_preview(director) {
-        return TrialOutcome::NotDoable;
+        return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
 
-    let reference_score = director.calculate_score();
     let score_state = director.snapshot_score_state();
-    let undo = mov.do_move(director);
-    let move_score = trial_score(mov, &undo, director, reference_score);
+    let undo = match mov {
+        MoveCandidateRef::Borrowed(m) => MoveCandidateUndo::Borrowed(apply(m, director, budget)),
+        MoveCandidateRef::Sequential(_) => unreachable!("pairs have their own preview transaction"),
+    };
+    let repair = budget.record.placements.is_some();
+    if repair && !mov.left_solution_unchanged(&undo) && budget.limit == Some(budget.record.scores) {
+        budget.interrupted = true;
+    }
+    let move_score = if budget.interrupted || (repair && (budget.stop)()) {
+        budget.interrupted = true;
+        Err(Discard::Unchanged)
+    } else {
+        trial_score(mov, &undo, director, reference_score)
+    };
     mov.undo_move(director, undo);
     director.restore_score_state(score_state);
-    move_score.map_or(TrialOutcome::NotDoable, TrialOutcome::Scored)
+    if budget.interrupted || (repair && (budget.stop)()) {
+        return TrialOutcome::Interrupted {
+            applied: true,
+            scored: matches!(move_score, Ok(_) | Err(Discard::Reversal)),
+        };
+    }
+    move_score.map_or_else(TrialOutcome::NotDoable, TrialOutcome::Scored)
 }
 
-/// The score of an applied trial, or `None` when the trial is not a
+/// The score of an applied trial, or the discard stage when it is not a
 /// candidate: it left the solution unchanged, or it only reversed whole
 /// lists and left the score at `reference_score`, the score before the move.
 #[inline]
@@ -179,17 +252,19 @@ fn trial_score<S, D, M>(
     undo: &<MoveCandidateRef<'_, S, M> as Move<S>>::Undo,
     director: &mut D,
     reference_score: S::Score,
-) -> Option<S::Score>
+) -> Result<S::Score, Discard>
 where
     S: PlanningSolution,
     D: Director<S>,
     M: Move<S>,
 {
     if mov.left_solution_unchanged(undo) {
-        return None;
+        return Err(Discard::Unchanged);
     }
     let score = director.calculate_score();
-    (score != reference_score || !mov.left_lists_reversed(undo, director)).then_some(score)
+    (score != reference_score || !mov.left_lists_reversed(undo, director))
+        .then_some(score)
+        .ok_or(Discard::Reversal)
 }
 
 /// Records the statistics and improvement-gate decisions for one trial
@@ -209,8 +284,15 @@ where
     ProgressCb: ProgressCallback<S>,
     M: Move<S>,
 {
+    if outcome.calculated_score() {
+        step_scope.phase_scope_mut().record_score_calculation();
+    }
     let move_score = match outcome {
-        TrialOutcome::NotDoable => {
+        TrialOutcome::Interrupted { scored, applied } => {
+            record_evaluated_elapsed(step_scope, selector_index, elapsed);
+            return CandidateEvaluation::Interrupted { scored, applied };
+        }
+        TrialOutcome::NotDoable(reason) => {
             let move_label = mov.telemetry_label();
             record_evaluated_elapsed(step_scope, selector_index, elapsed);
             step_scope
@@ -226,12 +308,10 @@ where
             step_scope
                 .phase_scope_mut()
                 .record_move_kind_not_doable(move_label);
-            return CandidateEvaluation::NotDoable;
+            return CandidateEvaluation::NotDoable(reason);
         }
         TrialOutcome::Scored(move_score) => move_score,
     };
-
-    step_scope.phase_scope_mut().record_score_calculation();
 
     let hard_delta = hard_score_delta(reference_score, move_score);
     match hard_delta {

@@ -9,11 +9,18 @@ use super::support::{config, director, initial_plan, static_slot_for};
 
 #[test]
 fn closing_a_step_hands_the_candidate_tables_to_the_next() {
+    let single = check_reuse(1);
+    assert_eq!(check_reuse(2), 2 * single);
+}
+
+fn check_reuse(slots: usize) -> usize {
     let selector = RuntimeListNeighborhoodSelector::new(
         RuntimeListNeighborhoodPlan::from_compiled(
             ListLeafKind::Change,
             &config(ListLeafKind::Change),
-            vec![static_slot_for(ListLeafKind::Change)],
+            (0..slots)
+                .map(|_| static_slot_for(ListLeafKind::Change))
+                .collect(),
             Some(7),
         )
         .expect("test list plan compiles"),
@@ -41,10 +48,11 @@ fn closing_a_step_hands_the_candidate_tables_to_the_next() {
         slot_capacity >= first,
         "slot table kept {slot_capacity} of {first}"
     );
-    assert!(
-        discovered_capacity >= first,
-        "union table kept {discovered_capacity} of {first}"
-    );
+    if slots == 1 {
+        assert_eq!(discovered_capacity, 0, "dense IDs need no union table");
+    } else {
+        assert!(discovered_capacity >= first / 2, "keep the mapped suffix");
+    }
 
     let mut cursor = selector.open_cursor_with_stream_state(
         &mut stream_state,
@@ -64,4 +72,10 @@ fn closing_a_step_hands_the_candidate_tables_to_the_next() {
         second += 1;
     }
     assert_eq!(second, first, "a reused table yields the same stream");
+    stream_state.reclaim(&mut cursor);
+    assert_eq!(
+        stream_state.pool_capacities(),
+        (slot_capacity, discovered_capacity)
+    );
+    first
 }

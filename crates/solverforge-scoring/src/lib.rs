@@ -49,7 +49,7 @@ pub use director::score_director::{
     requires_weighted_mode, DirectorDescriptor, ScoreDirector, UnweightedMode, WeightMode,
     WeightedMode,
 };
-pub use director::{Director, DirectorScoreState, SolvableSolution};
+pub use director::{Director, DirectorScoreState, SequenceMember, SolvableSolution};
 
 /* ============================================================================
 Analysis (for score explanation)

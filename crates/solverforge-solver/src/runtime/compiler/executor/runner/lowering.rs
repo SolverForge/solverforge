@@ -82,7 +82,7 @@ where
                     (
                         Some(RuntimeLocalSearch::AcceptorForager {
                             phase_termination: None,
-                            selector,
+                            selector: selector.with_policy(solver_config.search_policy, true),
                             components: plan.components,
                             acceptor: None,
                             forager: None,
@@ -90,7 +90,12 @@ where
                             random_seed: solver_config.resolved_random_seed(),
                             move_thread_count: solver_config.move_thread_count.clone(),
                         }),
-                        Some(plan.candidate_trace_plan()),
+                        Some(policy_plan(
+                            plan.candidate_trace_plan(),
+                            solver_config,
+                            phase_index,
+                            solver_config.search_policy,
+                        )),
                     )
                 }
                 (None, _)
@@ -116,7 +121,7 @@ where
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
     solver_config: &SolverConfig,
-    mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
+    mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
 ) -> RuntimeBuildResult<(RuntimeLocalSearch<S, V, DM, IDM>, CandidateTracePhasePlan)>
 where
@@ -153,7 +158,8 @@ where
                             solver_config,
                             plan.selection_order,
                             plan.family_weights(),
-                            std::mem::take(&mut mandatory.local_search_nodes),
+                            // Each omitted occurrence lowers the same immutable declaration.
+                            mandatory.local_search_nodes.clone(),
                         )
                         .map_err(|error| lowering_error(phase_index, error))?,
                         Some(plan),
@@ -170,7 +176,7 @@ where
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,
-                    selector,
+                    selector: selector.with_policy(config.search_policy, omitted_plan.is_some()),
                     components: mandatory.local_search_components,
                     acceptor,
                     forager,
@@ -178,7 +184,12 @@ where
                     random_seed: solver_config.resolved_random_seed(),
                     move_thread_count: solver_config.move_thread_count.clone(),
                 },
-                declaration,
+                policy_plan(
+                    declaration,
+                    solver_config,
+                    phase_index,
+                    config.search_policy,
+                ),
             ))
         }
         CompiledLocalSearch::VariableNeighborhoodDescent {
@@ -200,10 +211,45 @@ where
                     neighborhoods,
                     score_tie_break: config.score_tie_break,
                 },
-                declaration,
+                policy_plan(
+                    declaration,
+                    solver_config,
+                    phase_index,
+                    config.search_policy,
+                ),
             ))
         }
     }
+}
+
+/// Keep the resolved choice distinct from its source: a solver-wide request
+/// can skip an incompatible phase while still adapting a later one.
+fn policy_plan(
+    mut plan: CandidateTracePhasePlan,
+    solver: &SolverConfig,
+    index: usize,
+    resolved: Option<solverforge_config::SearchPolicy>,
+) -> CandidateTracePhasePlan {
+    use super::phase_plan::insert_attribute;
+    use solverforge_config::{PhaseConfig, SearchPolicy};
+    let requested = match solver.phases.get(index) {
+        Some(PhaseConfig::LocalSearch(ls)) => ls.search_policy,
+        _ => None,
+    };
+    let active = resolved == Some(SearchPolicy::Adaptive);
+    let reason = match (requested, solver.search_policy) {
+        (Some(_), _) => "phase_request",
+        (None, Some(SearchPolicy::Adaptive)) if !active => "incompatible_selector",
+        (None, Some(_)) => "solver_request",
+        (None, None) => "not_qualified",
+    };
+    insert_attribute(
+        &mut plan,
+        "search_policy",
+        if active { "adaptive" } else { "static" }.into(),
+    );
+    insert_attribute(&mut plan, "search_policy_reason", reason.into());
+    plan
 }
 
 fn extension_trace_kind(extension: &CompiledRuntimeExtension) -> &'static str {

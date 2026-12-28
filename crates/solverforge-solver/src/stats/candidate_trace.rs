@@ -10,6 +10,7 @@ use super::{
     QualifiedCandidateTraceRunProvenance,
 };
 
+pub(crate) mod choice;
 pub(crate) mod identity;
 pub(crate) use identity::CandidateTracePullToken;
 pub(crate) use identity::{
@@ -209,6 +210,7 @@ pub struct CandidateTraceTelemetry {
     /// completion; do not infer one from configuration or observed pulls.
     resolved_phase_plan_finalized: bool,
     next_phase_index: usize,
+    pub(crate) choices: Vec<crate::stats::choice::WorkReport>,
 }
 
 impl CandidateTraceTelemetry {
@@ -226,6 +228,7 @@ impl CandidateTraceTelemetry {
             unencoded_identity_count: 0,
             resolved_phase_plan_finalized: false,
             next_phase_index: 0,
+            choices: Vec::new(),
         }
     }
 

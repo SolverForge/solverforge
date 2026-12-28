@@ -1,3 +1,4 @@
+use crate::heuristic::r#move::list_kernel::RepairRecord;
 use std::marker::PhantomData;
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::MoveCandidateRef;
+
 use crate::phase::localsearch::evaluation::TrialOutcome;
 use crate::phase::localsearch::phase::WindowSlot;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -18,10 +19,10 @@ use crate::scope::{ProgressCallback, SolverScope};
 /// evaluations.
 pub(crate) const MAX_PARALLEL_EVALUATION_WINDOW: usize = 32;
 
-pub(super) type TrialOutputs<Sc> = Vec<(usize, TrialOutcome<Sc>, Duration)>;
+pub(super) type TrialOutputs<Sc> = Vec<(usize, TrialOutcome<Sc>, Duration, RepairRecord)>;
 
 /// Trial results of one window, indexed by window slot.
-pub(crate) type WindowResults<Sc> = Vec<Option<(TrialOutcome<Sc>, Duration)>>;
+pub(crate) type WindowResults<Sc> = Vec<Option<(TrialOutcome<Sc>, Duration, RepairRecord)>>;
 
 /// Evaluators for one local-search phase: the main director plus
 /// `evaluators - 1` persistent replicas, kept at the committed working solution.
@@ -162,12 +163,12 @@ where
     /// Applies the selected move to every replica by borrow, ahead of the
     /// owned commit on the main director, and checks that each replica reaches
     /// the committed step score.
-    pub(crate) fn advance(&mut self, selected: &MoveCandidateRef<'_, S, M>, expected: S::Score) {
+    pub(crate) fn advance(&mut self, apply: impl Fn(&mut D) + Sync, expected: S::Score) {
         if !self.is_parallel() {
             return;
         }
         self.replicas.par_iter_mut().for_each(|replica| {
-            let _undo = selected.do_move(&mut replica.director);
+            apply(&mut replica.director);
             let score = replica.director.calculate_score();
             assert!(
                 score == expected,

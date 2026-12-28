@@ -92,6 +92,9 @@ where
     E: RuinEmitter<S>,
 {
     pub(crate) store: CandidateStore<S, E::Move>,
+    elimination: Option<(usize, usize, bool)>,
+    escape: bool,
+    chain: Option<SmallVec<[(usize, usize); 4]>>,
     emitter: E,
     rng: SmallRng,
     source_pool: RuinSourcePool,
@@ -115,6 +118,9 @@ where
     ) -> Self {
         Self {
             store: CandidateStore::new(),
+            elimination: None,
+            chain: None,
+            escape: false,
             emitter,
             rng,
             source_pool,
@@ -124,11 +130,28 @@ where
         }
     }
 
+    pub(crate) fn with_escape(mut self, enabled: bool) -> Self {
+        self.escape = enabled;
+        self
+    }
+
+    pub(crate) fn with_chain(mut self, sources: Option<SmallVec<[(usize, usize); 4]>>) -> Self {
+        self.chain = sources;
+        self
+    }
+
+    pub(crate) fn with_elimination(mut self, source: Option<(usize, usize, bool)>) -> Self {
+        self.elimination = source;
+        self
+    }
+
     #[inline(always)]
     fn choose_ruin_count(&mut self, eligible_len: usize) -> usize {
         let min = self.min_ruin_count.min(eligible_len);
         let max = self.max_ruin_count.min(eligible_len);
-        if min == max {
+        if std::mem::take(&mut self.escape) {
+            max
+        } else if min == max {
             min
         } else {
             self.rng.random_range(min..=max)
@@ -136,6 +159,17 @@ where
     }
 
     fn next_ruin_move(&mut self, solution: &S) -> Option<E::Move> {
+        if let Some((owner, len, widen)) = self.elimination.take() {
+            if let Some(candidate) = self.emitter.eliminate(owner, len, widen) {
+                return Some(candidate);
+            }
+        }
+        if let Some(sources) = self.chain.take() {
+            if let Some(candidate) = self.emitter.chain(sources) {
+                return Some(candidate);
+            }
+        }
+        self.remaining_moves -= 1;
         let route = self.rng.random_range(0..self.source_pool.route_count());
         let eligible_len = self.source_pool.position_count(route);
         let ruin_count = self.choose_ruin_count(eligible_len);
@@ -193,7 +227,6 @@ where
         if self.remaining_moves == 0 || self.source_pool.is_empty() {
             return None;
         }
-        self.remaining_moves -= 1;
         let move_value = self.next_ruin_move(solution)?;
         Some(self.store.push(move_value))
     }

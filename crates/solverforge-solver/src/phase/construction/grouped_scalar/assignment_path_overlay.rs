@@ -3,24 +3,36 @@ use solverforge_core::fast_hash::FastMap;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
 
+pub(super) struct PathMark {
+    start: usize,
+    parent: usize,
+}
+
 #[derive(Default)]
 pub(super) struct AssignmentPathOverlay {
     changed: FastMap<usize, Option<usize>>,
+    frame: usize,
     journal: Vec<(usize, Option<Option<usize>>)>,
-    left_members: Vec<usize>,
-    right_members: Vec<usize>,
+    members: Vec<usize>,
 }
 
 impl AssignmentPathOverlay {
     pub(super) fn clear(&mut self) {
         self.changed.clear();
         self.journal.clear();
-        self.left_members.clear();
-        self.right_members.clear();
+        self.frame = 0;
+        self.members.clear();
     }
 
-    pub(super) fn checkpoint(&self) -> usize {
+    #[cfg(test)]
+    pub(super) fn touch_count(&self) -> usize {
         self.journal.len()
+    }
+
+    pub(super) fn checkpoint(&mut self) -> PathMark {
+        let start = self.journal.len();
+        let parent = std::mem::replace(&mut self.frame, start);
+        PathMark { start, parent }
     }
 
     pub(super) fn current_value(
@@ -44,11 +56,19 @@ impl AssignmentPathOverlay {
             return;
         }
         let previous = self.changed.insert(entity, value);
-        self.journal.push((entity, previous));
+        // First touch per frame, even when an ancestor edited the same row.
+        if previous.is_none()
+            || !self.journal[self.frame..]
+                .iter()
+                .any(|&(row, _)| row == entity)
+        {
+            self.journal.push((entity, previous));
+        }
     }
 
-    pub(super) fn rollback(&mut self, checkpoint: usize) {
-        while self.journal.len() > checkpoint {
+    pub(super) fn rollback(&mut self, checkpoint: PathMark) {
+        self.frame = checkpoint.parent;
+        while self.journal.len() > checkpoint.start {
             let (entity, previous) = self.journal.pop().expect("journal length was checked");
             match previous {
                 Some(value) => {
@@ -70,6 +90,19 @@ impl AssignmentPathOverlay {
         value: usize,
         blockers: &mut Vec<usize>,
     ) -> Option<bool> {
+        self.capacity_blockers(state, group, solution, entity, value, blockers);
+        self.complete_blockers(state, group, solution, entity, value, blockers)
+    }
+
+    pub(super) fn capacity_blockers<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        blockers: &mut Vec<usize>,
+    ) {
         blockers.clear();
         if let Some(key) = group.capacity_key(solution, entity, value) {
             for occupant in state.capacity_occupants(key) {
@@ -93,7 +126,17 @@ impl AssignmentPathOverlay {
                 blockers.push(*changed);
             }
         }
+    }
 
+    pub(super) fn complete_blockers<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        blockers: &mut Vec<usize>,
+    ) -> Option<bool> {
         let verdict = self.push_rule_blockers(state, group, solution, entity, value, blockers);
         blockers.sort_unstable();
         blockers.dedup();
@@ -134,9 +177,9 @@ impl AssignmentPathOverlay {
             .into_iter()
             .flatten()
         {
-            self.collect_members(state, group, solution, value, adjacent, true);
+            self.collect_members(state, group, solution, value, adjacent);
             blockers.extend(
-                self.left_members
+                self.members
                     .iter()
                     .copied()
                     .filter(|blocker| *blocker != entity),
@@ -160,8 +203,8 @@ impl AssignmentPathOverlay {
             return true;
         };
         if let Some(previous) = sequence.checked_sub(1) {
-            self.collect_members(state, group, solution, value, previous, true);
-            if self.left_members.iter().copied().any(|left| {
+            self.collect_members(state, group, solution, value, previous);
+            if self.members.iter().copied().any(|left| {
                 left != entity
                     && !group.assignment_edge_allowed(solution, left, value, entity, value)
             }) {
@@ -169,8 +212,8 @@ impl AssignmentPathOverlay {
             }
         }
         if let Some(next) = sequence.checked_add(1) {
-            self.collect_members(state, group, solution, value, next, false);
-            if self.right_members.iter().copied().any(|right| {
+            self.collect_members(state, group, solution, value, next);
+            if self.members.iter().copied().any(|right| {
                 right != entity
                     && !group.assignment_edge_allowed(solution, entity, value, right, value)
             }) {
@@ -187,14 +230,9 @@ impl AssignmentPathOverlay {
         solution: &S,
         value: usize,
         sequence: usize,
-        left: bool,
     ) {
         let changed = &self.changed;
-        let members = if left {
-            &mut self.left_members
-        } else {
-            &mut self.right_members
-        };
+        let members = &mut self.members;
         members.clear();
         for entity in state.sequence_members(value, sequence) {
             if changed

@@ -159,6 +159,21 @@ fn assignment_group_with_required(
     candidate_values: TestCandidateValues,
     required_entity: fn(&AssignmentPlan, usize) -> bool,
 ) -> ScalarGroupBinding<AssignmentPlan> {
+    let declaration = ScalarGroup::assignment(
+        "worker_assignment",
+        ScalarTarget::from_descriptor_index(0, "worker"),
+    )
+    .with_required_entity(required_entity)
+    .with_capacity_key(capacity_key)
+    .with_limits(limits);
+    bind_test_assignment(descriptor, candidate_values, declaration)
+}
+
+fn bind_test_assignment(
+    descriptor: &SolutionDescriptor,
+    candidate_values: TestCandidateValues,
+    declaration: ScalarGroup<AssignmentPlan>,
+) -> ScalarGroupBinding<AssignmentPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -173,16 +188,7 @@ fn assignment_group_with_required(
         true,
     )
     .with_candidate_values(candidate_values);
-    let groups = bind_scalar_groups(
-        vec![ScalarGroup::assignment(
-            "worker_assignment",
-            ScalarTarget::from_descriptor_index(0, "worker"),
-        )
-        .with_required_entity(required_entity)
-        .with_capacity_key(capacity_key)
-        .with_limits(limits)],
-        &[slot],
-    );
+    let groups = bind_scalar_groups(vec![declaration], &[slot]);
     let model = RuntimeModel::<
         AssignmentPlan,
         usize,
@@ -244,7 +250,7 @@ fn required_construction_rematches_rows_it_assigned() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
 
     phase.solve(&mut scope);
 
@@ -301,7 +307,7 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
     phase.solve(&mut scope);
 
     assert_eq!(
@@ -337,7 +343,7 @@ fn required_construction_does_not_displace_a_pinned_assignment() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
 
     phase.solve(&mut scope);
 

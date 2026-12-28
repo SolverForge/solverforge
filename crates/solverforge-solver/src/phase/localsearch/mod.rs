@@ -25,5 +25,7 @@ pub(crate) use forager::{
     FirstLastStepScoreImprovingForager, ForagerDecision, LocalSearchForager,
 };
 pub(crate) use parallel::resolve_evaluation_policy;
+#[cfg(test)]
+pub(crate) use parallel::AFTER_OUTPUT;
 pub(crate) use phase::solve_local_search_with_resources;
 pub(crate) use phase::LocalSearchPhase;

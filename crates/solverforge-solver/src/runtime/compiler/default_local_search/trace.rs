@@ -263,8 +263,8 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
         ),
         MoveSelectorConfig::UnionMoveSelector(config) => format!(
             "union(selection_order={},weighting={},weights={:?},selectors=[{}])",
-            selection_order_label(config.selection_order),
-            format!("{:?}", config.weighting).to_ascii_lowercase(),
+            selection_order_label(config.selection_order.unwrap_or_default()),
+            format!("{:?}", config.weighting.unwrap_or_default()).to_ascii_lowercase(),
             config.weights,
             config
                 .selectors

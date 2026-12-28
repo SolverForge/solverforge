@@ -28,6 +28,80 @@ impl Clone for Plan {
     }
 }
 
+fn fixture(name: &'static str) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    fixture_with(name, |s| s)
+}
+
+fn fixture_with(
+    name: &'static str,
+    configure: impl FnOnce(ScalarGroup<Plan>) -> ScalarGroup<Plan>,
+) -> (ScalarAssignmentBinding<Plan>, Plan) {
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |plan: &Plan| plan.values.len(),
+        "value",
+        |plan, entity, _| plan.values[entity],
+        |plan, entity, _, value| plan.values[entity] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0, 1, 2, 3],
+        },
+        true,
+    );
+    let spec = ScalarGroup::assignment(name, ScalarTarget::from_descriptor_index(0, "value"))
+        .with_sequence_key(|_: &Plan, row, _| Some(row));
+    let mut group = bind_scalar_groups(vec![configure(spec)], &[slot]).remove(0);
+    group
+        .assignment_mut()
+        .expect("assignment binding")
+        .target_mut()
+        .set_construction_binding_index(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!("expected assignment");
+    };
+    let plan = Plan {
+        values: vec![Some(0), Some(0), None, Some(2), Some(3), Some(2)],
+        score: None,
+    };
+
+    (binding, plan)
+}
+
+#[test]
+fn capacity_open_stops_on_many_keys_or_one_crowded_key() {
+    let (binding, mut plan) = fixture_with("capacity", |s| {
+        s.with_capacity_key(|_, _, value| Some(value))
+    });
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
+    let family = AssignmentMoveFamily::Capacity;
+    for width in [1, 2, 1024] {
+        plan.values = (0..1024).map(|i| Some(i / width)).collect();
+        let state = ScalarAssignmentState::new(&binding, &plan);
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
+            options, family, family, false, state,
+        );
+        let before = cursor.state.index_snapshot();
+        let mut polls = 0;
+        let mut stop = || {
+            polls += 1;
+            polls >= 3
+        };
+        assert!(
+            cursor
+                .open_family_cursor(&binding, &plan, family, options, &mut stop, &mut ())
+                .is_none(),
+            "width={width}"
+        );
+        assert_eq!(polls, 3);
+        assert_eq!(cursor.state.index_snapshot(), before);
+        assert!(cursor
+            .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut ())
+            .is_some());
+    }
+}
+
 #[test]
 fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
     let slot = ScalarVariableSlot::new(
@@ -167,6 +241,167 @@ fn required_only_pulls_do_not_build_the_value_sequence_index() {
     );
 }
 
+#[test]
+fn pooled_activation_does_not_build_a_discarded_assignment_state() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |plan: &Plan| plan.values.len(),
+        "value",
+        |plan, entity, _| plan.values[entity],
+        |plan, entity, _, value| plan.values[entity] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[1],
+        },
+        true,
+    );
+    let mut group = bind_scalar_groups(
+        vec![ScalarGroup::assignment(
+            "assignment",
+            ScalarTarget::from_descriptor_index(0, "value"),
+        )
+        .with_required_entity(|_: &Plan, _| {
+            READS.fetch_add(1, Ordering::Relaxed);
+            true
+        })],
+        &[slot],
+    )
+    .remove(0);
+    group
+        .assignment_mut()
+        .expect("assignment binding")
+        .target_mut()
+        .set_construction_binding_index(0);
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
+    let director = ScoreDirector::simple(
+        Plan {
+            values: vec![None; 8],
+            score: None,
+        },
+        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+        |_, _| 1,
+    );
+    let mut pool = None;
+    let committed =
+        crate::heuristic::selector::move_selector::MoveStreamContext::default().at_generation(0);
+    for (context, expected) in [
+        (committed, 8),
+        (committed, 0),
+        (committed.at_generation(1), 8),
+        (committed.preview(), 8),
+        (committed, 8),
+    ] {
+        let mut cursor = selector.open_cursor_with_retained_state(&mut pool, &director, context);
+        let id = cursor.next_candidate(director.working_solution()).unwrap();
+        assert_eq!(union_edit_rows(&cursor.take_candidate(id)), [(0, Some(1))]);
+        pool = cursor.into_pooled_assignment();
+        assert!(pool.is_some());
+        assert_eq!(READS.swap(0, Ordering::Relaxed), expected);
+    }
+}
+
+#[test]
+fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
+    static KEYS: AtomicUsize = AtomicUsize::new(0);
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |plan: &Plan| plan.values.len(),
+        "value",
+        |plan, entity, _| plan.values[entity],
+        |plan, entity, _, value| plan.values[entity] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[1],
+        },
+        true,
+    );
+    let mut group = bind_scalar_groups(
+        vec![ScalarGroup::assignment(
+            "assignment",
+            ScalarTarget::from_descriptor_index(0, "value"),
+        )
+        .with_sequence_key(|_: &Plan, row, _| Some(row))
+        .with_entity_order(|_, row| {
+            KEYS.fetch_add(1, Ordering::Relaxed);
+            if row == 5 {
+                i64::MIN
+            } else {
+                0
+            }
+        })],
+        &[slot],
+    )
+    .remove(0);
+    group
+        .assignment_mut()
+        .expect("assignment binding")
+        .target_mut()
+        .set_construction_binding_index(0);
+    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+        panic!("expected assignment");
+    };
+    let plan = Plan {
+        values: vec![Some(0), Some(0), None, Some(2), Some(3), Some(2)],
+        score: None,
+    };
+    let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 16, 0);
+    let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
+    let mut storage = None;
+    for offset in [0, 1, 4, 5, usize::MAX] {
+        let mut expected = [0, 1, 5, 3, 4];
+        expected.rotate_left(offset % 5);
+        let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
+        cursor.state.guide_penalties = false;
+        if offset == 4 || offset == usize::MAX {
+            cursor.state.guide_penalties = true;
+            work.penalties
+                .refresh(std::num::NonZeroU64::MIN, 0, |_, _, rows| {
+                    rows.extend([2, 3]); // 2 is unassigned and ineligible.
+                    6
+                });
+            let first = expected.iter().position(|&i| i == 3).unwrap();
+            expected[..=first].rotate_right(1);
+        }
+        KEYS.store(0, Ordering::Relaxed);
+        let mut family = cursor
+            .open_family_cursor(
+                &binding,
+                &plan,
+                AssignmentMoveFamily::Reassignment,
+                ScalarAssignmentMoveOptions {
+                    entity_offset: offset,
+                    ..options
+                },
+                &mut || false,
+                &mut work,
+            )
+            .unwrap();
+        let mut edits = Vec::new();
+        while let Some(mov) = next_family_move::<false, _, _>(
+            &mut family,
+            None,
+            &binding,
+            &plan,
+            &mut cursor.state,
+            &mut cursor.edit_scratch,
+            &mut || false,
+        ) {
+            edits.push(union_edit_rows(&mov));
+        }
+        assert_eq!(edits, expected.map(|row| vec![(row, Some(1))]));
+        assert_eq!(KEYS.load(Ordering::Relaxed), 5);
+        assert_eq!(work.meter.pressure_keys, 5);
+        assert!(work.meter.comparisons > 0);
+        let current = cursor.state.pressure_storage();
+        assert!(current.1 >= 5);
+        assert_eq!(*storage.get_or_insert(current), current);
+    }
+}
+
 fn union_edit_rows(
     mov: &crate::heuristic::r#move::CompoundScalarMove<Plan>,
 ) -> Vec<(usize, Option<usize>)> {
@@ -252,3 +487,7 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
         "the reactivated cursor must not refill the already-committed row: {second:?}"
     );
 }
+#[path = "index_laziness/families.rs"]
+mod families;
+#[path = "index_laziness/guidance.rs"]
+mod guidance;

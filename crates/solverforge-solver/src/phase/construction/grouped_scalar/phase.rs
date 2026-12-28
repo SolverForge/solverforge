@@ -102,6 +102,7 @@ pub(crate) fn build_scalar_group_construction<S>(
     group: ScalarGroupBinding<S>,
     scalar_bindings: Vec<ResolvedVariableBinding<S>>,
     required_only: bool,
+    rank_support: bool,
 ) -> ScalarGroupConstruction<S>
 where
     S: PlanningSolution + 'static,
@@ -114,7 +115,7 @@ where
         .map(|cfg| cfg.construction_obligation)
         .unwrap_or_default();
     let limits = effective_group_limits(config, group.limits);
-    let placer = ScalarGroupPlacer::new(
+    let mut placer = ScalarGroupPlacer::new(
         group_index,
         group,
         scalar_bindings,
@@ -124,6 +125,7 @@ where
         required_only,
     );
 
+    placer.rank_support = rank_support;
     match construction_type {
         ConstructionHeuristicType::FirstFit | ConstructionHeuristicType::FirstFitDecreasing => {
             ScalarGroupConstruction::First(build_phase(

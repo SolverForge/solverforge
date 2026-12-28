@@ -7,7 +7,6 @@ use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
-use solverforge_core::fast_hash::FastMap;
 
 pub(super) struct ValueRunGapSwapCursor {
     pairs: ValuePairCoordinates,
@@ -37,7 +36,10 @@ impl ValueRunGapSwapCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
+        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
+        if let Some(target) = index.target {
+            pairs.start_at_target(&index.values, target);
+        }
 
         Self {
             pairs,
@@ -54,19 +56,34 @@ impl ValueRunGapSwapCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while let Some((target_value, source_value)) = self.pairs.current(&index.values) {
-            self.ensure_pair_loaded(index);
+            self.ensure_pair_loaded(index, state, stop_scan)?;
             while self.fill_pos < self.fill_sequences.len() {
+                // The two flanks stop being islands as soon as the gap is filled.
+                // Prefer a surviving island without dropping either flank.
+                if self.release_pos == 0 && index.target == Some(target_value) {
+                    let fill = self.fill_sequences[self.fill_pos];
+                    if let Some(first) = self
+                        .release_sequences
+                        .iter()
+                        .position(|&key| key.abs_diff(fill) > 1)
+                    {
+                        self.release_sequences[..=first].rotate_right(1);
+                    }
+                }
                 while self.release_pos < self.release_sequences.len() {
+                    if stop_scan() {
+                        return None;
+                    }
                     let fill_sequence = self.fill_sequences[self.fill_pos];
                     let release_sequence = self.release_sequences[self.release_pos];
                     self.release_pos += 1;
                     let edits = self.swap_edits(
-                        index,
                         group,
                         solution,
                         state,
@@ -103,37 +120,33 @@ impl ValueRunGapSwapCursor {
         None
     }
 
-    fn ensure_pair_loaded(&mut self, index: &AssignedValueSequenceIndex) {
+    fn ensure_pair_loaded(
+        &mut self,
+        index: &AssignedValueSequenceIndex,
+        state: &ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
         if !self.fill_sequences.is_empty() || !self.release_sequences.is_empty() {
-            return;
+            return Some(());
         }
-        let Some((target_value, source_value)) = self.pairs.current(&index.values) else {
-            return;
-        };
-        self.fill_sequences = index
-            .sequence_keys
-            .iter()
-            .copied()
-            .filter(|sequence| {
-                index.has_value(source_value, *sequence)
-                    && is_single_gap(index, target_value, *sequence)
-            })
-            .collect();
-        self.release_sequences = index
-            .sequence_keys
-            .iter()
-            .copied()
-            .filter(|sequence| {
-                index.has_value(target_value, *sequence)
-                    && !index.has_value(source_value, *sequence)
-            })
-            .collect();
-        self.release_sequences.sort_by_key(|sequence| {
-            (
-                !is_single_island(&index.by_value_sequence, target_value, *sequence),
-                *sequence,
-            )
-        });
+        let (target, source) = self.pairs.current(&index.values)?;
+        for &key in &index.sequence_keys {
+            if stop_scan() {
+                self.fill_sequences.clear();
+                self.release_sequences.clear();
+                return None;
+            }
+            if state.has_value(source, key) {
+                if is_single_gap(state, target, key) {
+                    self.fill_sequences.push(key);
+                }
+            } else if state.has_value(target, key) {
+                self.release_sequences.push(key);
+            }
+        }
+        self.release_sequences
+            .sort_by_key(|&key| (!is_single_island(state, target, key), key));
+        Some(())
     }
 
     fn advance_pair(&mut self) {
@@ -146,7 +159,6 @@ impl ValueRunGapSwapCursor {
 
     fn swap_edits<S>(
         &self,
-        index: &AssignedValueSequenceIndex,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &ScalarAssignmentState,
@@ -157,7 +169,6 @@ impl ValueRunGapSwapCursor {
     {
         let mut edits = Vec::new();
         push_reassign_edits(
-            &index.by_value_sequence,
             group,
             solution,
             state,
@@ -169,7 +180,6 @@ impl ValueRunGapSwapCursor {
             &mut edits,
         );
         push_reassign_edits(
-            &index.by_value_sequence,
             group,
             solution,
             state,
@@ -185,7 +195,6 @@ impl ValueRunGapSwapCursor {
 }
 
 fn push_reassign_edits<S>(
-    by_value_sequence: &FastMap<(usize, usize), Vec<usize>>,
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
@@ -194,7 +203,7 @@ fn push_reassign_edits<S>(
 ) where
     S: PlanningSolution,
 {
-    let Some(entities) = by_value_sequence.get(&(step.from_value, step.sequence)) else {
+    let Some(entities) = state.sequence_rows(step.from_value, step.sequence) else {
         return;
     };
     for entity_index in entities {
@@ -206,44 +215,28 @@ fn push_reassign_edits<S>(
     }
 }
 
-fn is_single_gap(index: &AssignedValueSequenceIndex, value: usize, sequence: usize) -> bool {
-    !index.has_value(value, sequence)
+fn is_single_gap(state: &ScalarAssignmentState, value: usize, sequence: usize) -> bool {
+    !state.has_value(value, sequence)
         && sequence
             .checked_sub(1)
-            .is_some_and(|previous| index.has_value(value, previous))
+            .is_some_and(|previous| state.has_value(value, previous))
         && sequence
             .checked_add(1)
-            .is_some_and(|next| index.has_value(value, next))
+            .is_some_and(|next| state.has_value(value, next))
 }
 
-impl AssignedValueSequenceIndex {
-    pub(super) fn has_value(&self, value: usize, sequence: usize) -> bool {
-        self.by_value_sequence
-            .get(&(value, sequence))
-            .is_some_and(|entities| !entities.is_empty())
+impl ScalarAssignmentState {
+    fn has_value(&self, value: usize, sequence: usize) -> bool {
+        self.sequence_rows(value, sequence).is_some()
     }
 }
 
-fn is_single_island(
-    by_value_sequence: &FastMap<(usize, usize), Vec<usize>>,
-    value: usize,
-    sequence: usize,
-) -> bool {
-    has_value(by_value_sequence, value, sequence)
+fn is_single_island(state: &ScalarAssignmentState, value: usize, sequence: usize) -> bool {
+    state.has_value(value, sequence)
         && sequence
             .checked_sub(1)
-            .is_none_or(|previous| !has_value(by_value_sequence, value, previous))
+            .is_none_or(|previous| !state.has_value(value, previous))
         && sequence
             .checked_add(1)
-            .is_none_or(|next| !has_value(by_value_sequence, value, next))
-}
-
-fn has_value(
-    by_value_sequence: &FastMap<(usize, usize), Vec<usize>>,
-    value: usize,
-    sequence: usize,
-) -> bool {
-    by_value_sequence
-        .get(&(value, sequence))
-        .is_some_and(|entities| !entities.is_empty())
+            .is_none_or(|next| !state.has_value(value, next))
 }

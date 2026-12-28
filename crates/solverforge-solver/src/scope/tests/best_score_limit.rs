@@ -39,6 +39,8 @@ fn a_partial_solution_does_not_meet_a_phase_limit() {
     scope.defer_best_solution_publication();
     scope.with_phase_termination(Some(&limit), None, |scope| {
         assert_eq!(scope.pending_control(), PendingControl::Continue);
+        let (_, stop) = scope.trial_parts();
+        assert!(!stop());
     });
     scope.publish_current_solution_as_best();
     scope.with_phase_termination(Some(&limit), None, |scope| {
@@ -46,6 +48,8 @@ fn a_partial_solution_does_not_meet_a_phase_limit() {
             scope.pending_control(),
             PendingControl::ConfigTerminationRequested
         );
+        let (_, stop) = scope.trial_parts();
+        assert!(stop());
     });
 }
 

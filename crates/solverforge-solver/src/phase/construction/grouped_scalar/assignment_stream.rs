@@ -1,14 +1,14 @@
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{
-    normalized_move_key, ordered_entities, AssignmentMoveKey, ScalarAssignmentMoveOptions,
+    normalized_move_key, AssignmentMoveKey, ScalarAssignmentMoveOptions,
 };
 use super::assignment_cycle::CycleWindowCursor;
-use super::assignment_entity::{AssignmentMoveKind, CapacityCursor, OptionalAdjustmentCursor};
+use super::assignment_entity::{CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
 use super::assignment_pair::PairWindowCursor;
 use super::assignment_state::ScalarAssignmentState;
-use super::assignment_value_index::{assigned_value_sequence_index, AssignedValueSequenceIndex};
+use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::phase::construction::ConstructionSlotId;
@@ -23,7 +23,7 @@ pub(super) struct ResumeScratch {
     values: Vec<usize>,
 }
 
-pub(crate) struct ScalarAssignmentMoveCursor<S>
+pub(crate) struct ScalarAssignmentMoveCursor<S, const PLACEMENT: bool = false>
 where
     S: PlanningSolution,
 {
@@ -55,61 +55,45 @@ struct AssignmentFamilySlot {
     exhausted: bool,
 }
 
-impl<S> ScalarAssignmentMoveCursor<S>
-where
-    S: PlanningSolution,
-{
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
+    #[cfg(test)]
     pub(crate) fn new(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
     ) -> Self {
-        Self::from_family_range(
-            group,
-            solution,
-            options,
-            AssignmentMoveFamily::Required,
-            AssignmentMoveFamily::EjectionReinsert,
-            true,
-        )
+        Self::with_pooled_state(options, ScalarAssignmentState::new(group, solution))
     }
 
-    /// Step cursor seeded from the solve-owned retained base. The state moves
-    /// into the cursor for the step and is handed back through `into_state`.
+    /// Use the retained base directly; membership has already been validated.
     pub(crate) fn with_pooled_state(
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
         options: ScalarAssignmentMoveOptions,
         state: ScalarAssignmentState,
     ) -> Self {
-        let mut cursor = Self::from_family_range(
-            group,
-            solution,
+        Self::from_family_range_with_state(
             options,
             AssignmentMoveFamily::Required,
             AssignmentMoveFamily::EjectionReinsert,
             true,
-        );
-        cursor.state = state;
-        cursor
+            state,
+        )
     }
+}
 
-    /// Moves the maintained assignment base out of the step cursor so the
-    /// solve-owned slot can retain it for the next step.
-    pub(crate) fn into_state(self) -> ScalarAssignmentState {
-        self.state
-    }
-
+// Construction opens a single entity domain. Keep window and repair-family
+// dispatch out of the generated placement loop for each control callback.
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S, true> {
     pub(super) fn exclude_completed_optional_entities(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         completed: &FastSet<ConstructionSlotId>,
-    ) {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
         if self.family_slots.len() != 1
             || self.family_slots[0].family != AssignmentMoveFamily::OptionalAssign
         {
-            return;
+            return Some(());
         }
         // Keep occupancy intact: completed rows can still block an assignment.
         // Exclude roots before generation so they cannot consume the move budget.
@@ -120,7 +104,9 @@ where
             &self.state,
             self.options,
             |entity| completed.contains(&ConstructionSlotId::new(binding_index, entity)),
-        );
+            stop,
+        )?;
+        Some(())
     }
     /* `retained` is the required-flag buffer of the construction's previous
     generator; a row that read as required there stays required here. */
@@ -159,22 +145,13 @@ where
     pub(super) fn take_required_rows(&mut self) -> Vec<bool> {
         self.state.take_required()
     }
+}
 
-    fn from_family_range(
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        options: ScalarAssignmentMoveOptions,
-        family: AssignmentMoveFamily,
-        stop_after: AssignmentMoveFamily,
-        spread_budget: bool,
-    ) -> Self {
-        Self::from_family_range_with_state(
-            options,
-            family,
-            stop_after,
-            spread_budget,
-            ScalarAssignmentState::new(group, solution),
-        )
+impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
+    /// Moves the maintained assignment base out of the step cursor so the
+    /// solve-owned slot can retain it for the next step.
+    pub(crate) fn into_state(self) -> ScalarAssignmentState {
+        self.state
     }
 
     fn from_family_range_with_state(
@@ -209,12 +186,8 @@ where
         }
     }
 
-    /* Carries the cursor across a finished placement instead of rebuilding
-    it: `touched` (sorted, deduplicated) holds every row an edit of the
-    placement's candidates names, so it covers the committed move. Rows whose
-    value changed are refreshed in the assignment state, required rows that
-    gained a value leave the value degrees, and generation resumes after
-    `placed`. Returns whether any row changed. */
+    // Touched rows cover writes, not dependencies of solution-wide hooks.
+    // A commit can also change support on any unplaced row.
     pub(super) fn resume_after_placement(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -244,10 +217,20 @@ where
             }
         }
         let any_changed = !changed.is_empty();
-        self.state
-            .refresh_rows(group, solution, changed.iter().copied(), true);
+        let new_obligation = if any_changed && group.has_membership_hooks() {
+            self.state.refresh_placement(group, solution, changed)
+        } else {
+            self.state
+                .refresh_rows(group, solution, changed.iter().copied(), true)
+        };
+        let rerank = any_changed && self.options.rank_support;
         for slot in &mut self.family_slots {
-            slot.cursor.resume_after_placement(placed);
+            if (new_obligation || rerank) && slot.family == AssignmentMoveFamily::Required {
+                slot.cursor = AssignmentFamilyCursor::Empty;
+                slot.exhausted = false;
+            } else {
+                slot.cursor.resume_after_placement(placed);
+            }
         }
         self.index_cache = None;
         self.seen.clear();
@@ -267,6 +250,16 @@ where
         if should_stop() {
             return None;
         }
+        self.pull_family(group, solution, should_stop, &mut ())
+    }
+
+    pub(crate) fn pull_family(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CompoundScalarMove<S>> {
         if self.options.max_moves == 0 || self.yielded >= self.options.max_moves {
             return None;
         }
@@ -276,14 +269,30 @@ where
             if should_stop() {
                 return None;
             }
-            let slot_index = self.family_pos % self.family_slots.len();
-            self.family_pos = (slot_index + 1) % self.family_slots.len();
+            let slot_index = if let Some(w) = work.ledger().filter(|w| w.learn_family) {
+                let ordinal = w.choose_family(self.options.entity_offset)?;
+                self.family_slots
+                    .iter()
+                    .position(|slot| slot.family as usize == ordinal)?
+            } else {
+                let i = self.family_pos % self.family_slots.len();
+                self.family_pos = (i + 1) % self.family_slots.len();
+                i
+            };
             if self.family_slots[slot_index].exhausted {
                 exhausted_turns += 1;
                 continue;
             }
-            let Some(candidate) = self.next_slot_move(group, solution, slot_index, should_stop)
-            else {
+            let family = self.family_slots[slot_index].family as usize;
+            let start = work.ledger().map(|w| w.meter);
+            let candidate = self.next_slot_move(group, solution, slot_index, should_stop, work);
+            if work.stopped() {
+                return None;
+            }
+            let Some(candidate) = candidate else {
+                if let Some(w) = work.ledger() {
+                    w.family(family, false, false, start.unwrap());
+                }
                 if should_stop() {
                     return None;
                 }
@@ -291,7 +300,11 @@ where
                 continue;
             };
             exhausted_turns = 0;
-            if !self.seen.insert(normalized_move_key(&candidate)) {
+            let unique = self.seen.insert(normalized_move_key(&candidate));
+            if let Some(w) = work.ledger() {
+                w.family(family, unique, !unique, start.unwrap());
+            }
+            if !unique {
                 continue;
             }
             self.yielded += 1;
@@ -300,23 +313,24 @@ where
         None
     }
 
-    fn next_slot_move<ShouldStop>(
+    fn next_slot_move(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         slot_index: usize,
-        should_stop: &mut ShouldStop,
-    ) -> Option<CompoundScalarMove<S>>
-    where
-        ShouldStop: FnMut() -> bool,
-    {
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CompoundScalarMove<S>> {
         if matches!(
             self.family_slots[slot_index].cursor,
             AssignmentFamilyCursor::Empty
         ) {
             let family = self.family_slots[slot_index].family;
+            if let Some(w) = work.ledger() {
+                w.meter.opens += 1;
+            }
             let cursor =
-                self.open_family_cursor(group, solution, family, self.options, should_stop)?;
+                self.open_family_cursor(group, solution, family, self.options, should_stop, work)?;
             self.family_slots[slot_index].cursor = cursor;
             if matches!(
                 self.family_slots[slot_index].cursor,
@@ -330,36 +344,20 @@ where
         let candidate = {
             let cursor = &mut self.family_slots[slot_index].cursor;
             let index = self.index_cache.as_ref();
-            next_family_move(
+            next_family_move::<PLACEMENT, _, _>(
                 cursor,
                 index,
                 group,
                 solution,
                 &mut self.state,
                 &mut self.edit_scratch,
-                should_stop,
+                &mut || should_stop() || work.stopped(),
             )
         };
-        if candidate.is_none() && !should_stop() {
+        if candidate.is_none() && !should_stop() && !work.stopped() {
             self.family_slots[slot_index].exhausted = true;
         }
         candidate
-    }
-
-    /// Builds the assigned value/sequence index once per step. Family opens
-    /// and pulls borrow it; no family cursor owns a copy any more. Builds
-    /// are pure reads of the committed solution/state (every candidate
-    /// build rolls back), so the content is identical across opens within
-    /// a step.
-    fn build_index_if_needed(&mut self, group: &ScalarAssignmentBinding<S>, solution: &S) {
-        if self.index_cache.is_none() {
-            self.index_cache = Some(assigned_value_sequence_index(
-                group,
-                solution,
-                &self.state,
-                self.options,
-            ));
-        }
     }
 
     fn open_family_cursor<ShouldStop>(
@@ -369,6 +367,7 @@ where
         family: AssignmentMoveFamily,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut ShouldStop,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<AssignmentFamilyCursor>
     where
         ShouldStop: FnMut() -> bool,
@@ -377,11 +376,12 @@ where
             return AssignmentFamilyCursor::required_entity_values(
                 group,
                 solution,
-                &self.state,
+                &mut self.state,
                 options,
-                should_stop,
+                &mut || should_stop() || work.stopped(),
             );
         }
+        let mut stop_open = || should_stop() || work.stopped();
         let cursor = match family {
             AssignmentMoveFamily::Required => unreachable!("required cursor opened above"),
             AssignmentMoveFamily::OptionalAssign => AssignmentFamilyCursor::optional_entity_values(
@@ -390,102 +390,103 @@ where
                 &self.state,
                 options,
                 |_| false,
-            ),
+                &mut stop_open,
+            )?,
+            _ if PLACEMENT => unreachable!("placement requires an entity domain"),
             AssignmentMoveFamily::SequenceWindow => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::sequence_window(group, solution, options),
+                PairWindowCursor::sequence_window(group, solution, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Rematch => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::rematch(group, solution, &self.state, options),
+                PairWindowCursor::rematch(group, solution, &self.state, options, &mut stop_open)?,
             ),
-            AssignmentMoveFamily::AugmentingRematch => AssignmentFamilyCursor::CycleWindow(
-                CycleWindowCursor::augmenting(group, solution, &self.state, options),
-            ),
+            AssignmentMoveFamily::AugmentingRematch => {
+                AssignmentFamilyCursor::CycleWindow(CycleWindowCursor::augmenting(
+                    group,
+                    solution,
+                    &self.state,
+                    options,
+                    &mut stop_open,
+                )?)
+            }
             AssignmentMoveFamily::Swap => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::swap(group, solution, &self.state, options),
+                PairWindowCursor::swap(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::PairedReassignment => AssignmentFamilyCursor::PairWindow(
-                PairWindowCursor::paired(group, solution, &self.state, options),
+                PairWindowCursor::paired(group, solution, &self.state, options, &mut stop_open)?,
             ),
-            AssignmentMoveFamily::ValueWindowSwap => {
-                self.build_index_if_needed(group, solution);
-                AssignmentFamilyCursor::ValueWindow(
-                    super::assignment_block::ValueWindowCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueLongWindowSwap => {
-                self.build_index_if_needed(group, solution);
-                AssignmentFamilyCursor::ValueLongWindow(
-                    super::assignment_block::ValueLongWindowCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueRunGapSwap => {
-                self.build_index_if_needed(group, solution);
-                AssignmentFamilyCursor::ValueRunGapSwap(
-                    super::assignment_value_run::ValueRunGapSwapCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueRunRelease => {
-                self.build_index_if_needed(group, solution);
-                AssignmentFamilyCursor::ValueRunRelease(
-                    super::assignment_value_release::ValueRunReleaseCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
-            AssignmentMoveFamily::ValueWindowCycle => {
-                self.build_index_if_needed(group, solution);
-                AssignmentFamilyCursor::ValueWindowCycle(
-                    super::assignment_value_cycle::ValueWindowCycleCursor::new(
-                        options,
-                        self.index_cache.as_ref().expect("just built"),
-                    ),
-                )
-            }
+            AssignmentMoveFamily::ValueWindowSwap => AssignmentFamilyCursor::ValueWindow(
+                super::assignment_block::ValueWindowCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueLongWindowSwap => AssignmentFamilyCursor::ValueLongWindow(
+                super::assignment_block::ValueLongWindowCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueRunGapSwap => AssignmentFamilyCursor::ValueRunGapSwap(
+                super::assignment_value_run::ValueRunGapSwapCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueRunRelease => AssignmentFamilyCursor::ValueRunRelease(
+                super::assignment_value_release::ValueRunReleaseCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
+            AssignmentMoveFamily::ValueWindowCycle => AssignmentFamilyCursor::ValueWindowCycle(
+                super::assignment_value_cycle::ValueWindowCycleCursor::new(
+                    options,
+                    self.value_index(should_stop, work)?,
+                ),
+            ),
             AssignmentMoveFamily::ValueBlockReassignment => {
-                self.build_index_if_needed(group, solution);
                 AssignmentFamilyCursor::ValueBlockReassignment(
                     super::assignment_block::ValueBlockReassignmentCursor::new(
                         options,
-                        self.index_cache.as_ref().expect("just built"),
+                        self.value_index(should_stop, work)?,
                     ),
                 )
             }
-            AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::entity_values(
-                {
-                    let mut entities = ordered_entities(group, solution, |entity_index| {
-                        self.state.current_value(entity_index).is_some()
-                    });
-                    self.state.sort_entities_by_current_value_pressure(
-                        group,
-                        solution,
-                        &mut entities,
-                    );
-                    entities
-                },
+            AssignmentMoveFamily::Reassignment => AssignmentFamilyCursor::reassignment(
+                group,
+                solution,
+                &mut self.state,
                 options,
-                AssignmentMoveKind::Reassignment,
-            ),
-            AssignmentMoveFamily::OptionalTransfer => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::transfer(group, solution, &self.state, options),
-            ),
-            AssignmentMoveFamily::OptionalRelease => AssignmentFamilyCursor::OptionalAdjustment(
-                OptionalAdjustmentCursor::release(group, solution, &self.state, options),
-            ),
+                work,
+                should_stop,
+            )?,
+            AssignmentMoveFamily::OptionalTransfer => {
+                let cursor = OptionalAdjustmentCursor::transfer(
+                    group,
+                    solution,
+                    &mut self.state,
+                    options,
+                    work,
+                    should_stop,
+                )?;
+                AssignmentFamilyCursor::OptionalAdjustment(cursor)
+            }
+            AssignmentMoveFamily::OptionalRelease => {
+                let cursor = OptionalAdjustmentCursor::release(
+                    group,
+                    solution,
+                    &mut self.state,
+                    options,
+                    work,
+                    should_stop,
+                )?;
+                AssignmentFamilyCursor::OptionalAdjustment(cursor)
+            }
             AssignmentMoveFamily::EjectionReinsert => AssignmentFamilyCursor::CycleWindow(
-                CycleWindowCursor::ejection(group, solution, &self.state, options),
+                CycleWindowCursor::ejection(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Capacity => AssignmentFamilyCursor::Capacity(
-                CapacityCursor::new(group, solution, &self.state, options),
+                CapacityCursor::new(group, solution, &self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Done => AssignmentFamilyCursor::Empty,
         };

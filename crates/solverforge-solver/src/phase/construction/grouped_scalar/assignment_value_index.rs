@@ -1,56 +1,67 @@
-use solverforge_core::domain::PlanningSolution;
-
 use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
 use super::assignment_state::ScalarAssignmentState;
-use crate::builder::ScalarAssignmentBinding;
-use solverforge_core::fast_hash::{FastMap, FastSet};
+use solverforge_core::fast_hash::FastSet;
 
-#[derive(Clone)]
+/// Rotated traversal coordinates. Membership lives only in the committed base.
 pub(super) struct AssignedValueSequenceIndex {
     pub(super) values: Vec<usize>,
+    pub(super) target: Option<usize>,
     pub(super) sequence_keys: Vec<usize>,
-    pub(super) by_value_sequence: FastMap<(usize, usize), Vec<usize>>,
 }
 
-pub(super) fn assigned_value_sequence_index<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
+#[cfg(test)]
+pub(super) fn assigned_value_sequence_index(
     state: &ScalarAssignmentState,
     options: ScalarAssignmentMoveOptions,
-) -> AssignedValueSequenceIndex
-where
-    S: PlanningSolution,
-{
-    let mut assigned_values = FastSet::default();
-    let mut sequence_keys = FastSet::default();
-    let mut by_value_sequence: FastMap<(usize, usize), Vec<usize>> = FastMap::default();
+) -> AssignedValueSequenceIndex {
+    AssignedValueSequenceIndex::build(state, options, &mut || false, &mut ()).unwrap()
+}
 
-    for entity_index in 0..group.entity_count(solution) {
-        let Some(value) = state.current_value(entity_index) else {
-            continue;
-        };
-        let Some(sequence_key) = state.recorded_sequence_key(entity_index) else {
-            continue;
-        };
-        assigned_values.insert(value);
-        sequence_keys.insert(sequence_key);
-        by_value_sequence
-            .entry((value, sequence_key))
-            .or_default()
-            .push(entity_index);
-    }
+impl AssignedValueSequenceIndex {
+    pub(super) fn build(
+        state: &ScalarAssignmentState,
+        options: ScalarAssignmentMoveOptions,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<Self> {
+        use crate::phase::control::GENERATION_POLL_INTERVAL;
+        let mut assigned_values = FastSet::default();
+        let mut sequence_keys = FastSet::default();
+        let mut rows = state.sequence_entries();
+        while rows.len() > 0 {
+            if should_stop() || work.stopped() {
+                return None;
+            }
+            let count = rows.len().min(GENERATION_POLL_INTERVAL);
+            for &(value, key) in rows.by_ref().take(count) {
+                assigned_values.insert(value);
+                sequence_keys.insert(key);
+            }
+            if let Some(w) = work.ledger() {
+                w.meter.index_rows += count as u128;
+            }
+        }
+        if should_stop() || work.stopped() {
+            return None;
+        }
+        let mut values = assigned_values.into_iter().collect::<Vec<_>>();
+        values.sort_unstable();
+        order_candidates(&mut values, options);
 
-    let mut values = assigned_values.into_iter().collect::<Vec<_>>();
-    values.sort_unstable();
-    order_candidates(&mut values, options);
+        if should_stop() || work.stopped() {
+            return None;
+        }
+        let mut sequence_keys = sequence_keys.into_iter().collect::<Vec<_>>();
+        sequence_keys.sort_unstable();
+        order_candidates(&mut sequence_keys, options);
 
-    let mut sequence_keys = sequence_keys.into_iter().collect::<Vec<_>>();
-    sequence_keys.sort_unstable();
-    order_candidates(&mut sequence_keys, options);
-
-    AssignedValueSequenceIndex {
-        values,
-        sequence_keys,
-        by_value_sequence,
+        if should_stop() || work.stopped() {
+            return None;
+        }
+        Some(Self {
+            target: state.sequence_target,
+            values,
+            sequence_keys,
+        })
     }
 }

@@ -6,3 +6,6 @@ variable_name = "color_idx"
 
 [[phases]]
 type = "local_search"
+
+[phases.termination]
+step_count_limit = 20

@@ -8,5 +8,6 @@ pub use solverforge_solver::{
     CandidateTraceProvenanceStatus, CandidateTraceQualificationError,
     CandidateTraceQualificationStatus, CandidateTraceSource, CandidateTraceTelemetry,
     MoveTelemetry, PhaseStats, PhaseTelemetry, QualifiedCandidateTraceRunProvenance,
-    SelectorTelemetry, SolverStats, SolverTelemetry, Throughput, CANDIDATE_TRACE_FORMAT_VERSION,
+    SearchChoiceOutcome, SearchChoiceRedirect, SearchChoiceWork, SelectorTelemetry, SolverStats,
+    SolverTelemetry, Throughput, CANDIDATE_TRACE_FORMAT_VERSION,
 };

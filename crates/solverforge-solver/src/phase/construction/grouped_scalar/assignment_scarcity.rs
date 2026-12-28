@@ -9,7 +9,8 @@ pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
-    value_candidate_limit: Option<usize>,
+    options: super::assignment_candidate::ScalarAssignmentMoveOptions,
+    degrees: &mut FastMap<usize, usize>,
     should_stop: &mut ShouldStop,
 ) -> Option<Vec<usize>>
 where
@@ -25,8 +26,52 @@ where
         if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
             continue;
         }
-        group.candidate_values_into(solution, entity_index, value_candidate_limit, &mut values);
-        let candidate_count = values.len();
+        values.clear();
+        group.target.extend_candidate_values(
+            solution,
+            entity_index,
+            options.value_candidate_limit,
+            &mut values,
+        );
+        for (i, &v) in values.iter().enumerate() {
+            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                return None;
+            }
+            *degrees.entry(v).or_default() += 1;
+        }
+        let candidate_count = if options.rank_support {
+            // Degrees count the original edges; direct support counts distinct values.
+            values.sort_unstable();
+            values.dedup();
+            let legal = group.target.legal_slice(solution, entity_index);
+            let all_legal = legal == Some(values.as_slice());
+            let mut count = 0;
+            let mut edges = 0usize;
+            for (i, &value) in values.iter().enumerate() {
+                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                    return None;
+                }
+                if (all_legal
+                    || legal.map_or_else(
+                        || group.value_is_legal(solution, entity_index, Some(value)),
+                        |domain| domain.contains(&value),
+                    ))
+                    && direct_support(group, solution, state, entity_index, value, &mut || {
+                        edges += 1;
+                        edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop()
+                    })?
+                {
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                usize::MAX
+            } else {
+                count
+            }
+        } else {
+            values.len()
+        };
         if should_stop() {
             return None;
         }
@@ -48,6 +93,57 @@ where
     )
 }
 
+// Only for an unassigned row and a legal value. A single arrival cannot
+// remove capacity or sequence members. Check the same incident edges as
+// the edit overlay, including pre-existing peers sharing the arrival slot.
+pub(super) fn direct_support<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    row: usize,
+    value: usize,
+    stop_edge: &mut impl FnMut() -> bool,
+) -> Option<bool> {
+    debug_assert!(state.current_value(row).is_none());
+    if group
+        .capacity_key(solution, row, value)
+        .is_some_and(|key| !state.capacity_occupants(key).is_empty())
+    {
+        return Some(false);
+    }
+    if !group.has_assignment_rule() {
+        return Some(true);
+    }
+    let Some(seq) = group.sequence_key(solution, row, value) else {
+        return Some(true);
+    };
+    // A single value can connect two arbitrarily large sequence slots.
+    // Propagate cancellation separately from infeasibility to discard the rank.
+    for other in super::assignment_state::adjacent_sequences(seq) {
+        for &neighbor in state.sequence_members(value, other) {
+            for peer in state
+                .sequence_members(value, seq)
+                .iter()
+                .copied()
+                .chain(std::iter::once(row))
+            {
+                if stop_edge() {
+                    return None;
+                }
+                let (left, right) = if other < seq {
+                    (neighbor, peer)
+                } else {
+                    (peer, neighbor)
+                };
+                if !group.assignment_edge_allowed(solution, left, value, right, value) {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    Some(true)
+}
+
 pub(super) fn required_value_degrees<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
@@ -66,7 +162,13 @@ where
         if should_stop() {
             return None;
         }
-        group.candidate_values_into(solution, *entity_index, value_candidate_limit, &mut values);
+        values.clear();
+        group.target.extend_candidate_values(
+            solution,
+            *entity_index,
+            value_candidate_limit,
+            &mut values,
+        );
         for value in values.iter().copied() {
             *degrees.entry(value).or_insert(0) += 1;
             processed_edges += 1;
@@ -81,18 +183,51 @@ where
     Some(degrees)
 }
 
-pub(super) fn sort_values_by_required_scarcity<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    entity_index: usize,
+pub(super) fn sort_values_by_required_scarcity(
     degrees: &FastMap<usize, usize>,
     values: &mut [usize],
 ) {
-    values.sort_by_key(|value| {
-        (
-            degrees.get(value).copied().unwrap_or(usize::MAX),
-            group.value_order_key(solution, entity_index, *value),
-            *value,
-        )
-    });
+    values.sort_by_key(|value| degrees.get(value).copied().unwrap_or(usize::MAX));
+}
+// Count distinct movable rows with direct domain and capacity support.
+// A zero count is not exclusion: a displacement can still free the value.
+pub(super) fn available_support<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    rows: &[usize],
+    limit: Option<usize>,
+    work: &mut impl crate::stats::choice::Observe,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<FastMap<usize, usize>> {
+    let mut support = FastMap::default();
+    let mut values = Vec::new();
+    for &row in rows {
+        if stop() || work.stopped() {
+            return None;
+        }
+        group.candidate_values_into(solution, row, limit, &mut values);
+        // Binding orders by (declared priority, value), so duplicates are adjacent.
+        values.dedup();
+        for (i, &value) in values.iter().enumerate() {
+            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
+                return None;
+            }
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
+            if state.current_value(row) != Some(value)
+                && group.value_is_legal(solution, row, Some(value))
+                && group.capacity_key(solution, row, value).is_none_or(|key| {
+                    state
+                        .capacity_occupants(key)
+                        .iter()
+                        .all(|&other| other == row)
+                })
+            {
+                *support.entry(value).or_default() += 1;
+            }
+        }
+    }
+    Some(support)
 }

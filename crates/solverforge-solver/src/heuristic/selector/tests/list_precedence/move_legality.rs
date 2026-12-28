@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn sublist_probe_matches_reinsertion_for_every_fixed_pair() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    let route: Vec<usize> = (0..7).collect();
+    let n = route.len();
+    for from in 0..n {
+        for to in from + 1..n {
+            let mut graph = build_precedence_route_graph(
+                &route,
+                &route,
+                |_, task, out| {
+                    if task == from {
+                        out.push(to);
+                    }
+                },
+                |_| 1,
+                |tasks, _| tasks.len(),
+                |tasks, _, index| tasks.get(index).copied(),
+            );
+            for start in 0..n {
+                for end in start + 1..=n {
+                    for dest in 0..=n - (end - start) {
+                        let mut after = route.to_vec();
+                        let moved: Vec<_> = after.drain(start..end).collect();
+                        after.splice(dest..dest, moved);
+                        let position = |task| after.iter().position(|&t| t == task).unwrap();
+                        assert_eq!(
+                            graph.intra_sublist_change_introduces_cycle(0, start, end, dest),
+                            position(from) > position(to),
+                            "{from}->{to} {start}..{end} at {dest}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn list_precedence_selector_ignores_noncritical_route_arcs() {
     let director = create_director(
         vec![

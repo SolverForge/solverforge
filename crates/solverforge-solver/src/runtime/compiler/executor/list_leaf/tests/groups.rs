@@ -181,6 +181,22 @@ fn grouped_ruin_takes_whole_groups_and_recreates_them_together() {
         assert!(candidate.is_doable(&score_director));
         let undo = candidate.do_move(&mut score_director);
         assert_pairs_together(&score_director.working_solution().routes, 1);
+        let mut replica = director(initial_plan());
+        candidate.replay(candidate.placements(&undo).unwrap(), &mut replica);
+        assert_eq!(
+            replica.working_solution().routes,
+            score_director.working_solution().routes
+        );
+        for limit in [0, 1, 2] {
+            let mut worker = director(initial_plan());
+            let mut budget =
+                crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+            let discarded = candidate.trial(&mut worker, &mut budget);
+            assert!(budget.interrupted);
+            assert_eq!(budget.record.scores, limit);
+            assert!(candidate.left_solution_unchanged(&discarded));
+            assert_eq!(worker.working_solution().routes, initial);
+        }
         candidate.undo_move(&mut score_director, undo);
         assert_eq!(score_director.working_solution().routes, initial);
     }
@@ -214,3 +230,241 @@ fn single_element_moves_keep_grouped_elements_on_their_owner() {
     }
     assert!(crossings > 0, "ungrouped elements still change owner");
 }
+fn whole(slot: Slot) -> Selector {
+    selector(
+        ListLeafKind::Ruin,
+        MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
+        slot,
+    )
+}
+
+#[test]
+fn group_cannot_split_and_failed_elimination_restores_all_owners() {
+    for (grouped, slot) in [
+        (true, grouped_slot(pairs)),
+        (false, Slot::from_static(native_slot(), 0)),
+    ] {
+        let selector = whole(slot);
+        let mut initial = initial_plan();
+        initial.routes.push(Vec::new());
+        let mut d = director(initial.clone());
+        let mut stream = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut stream,
+            &d,
+            MoveStreamContext::default().with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(m.telemetry_label(), "runtime_list_eliminate");
+        assert!(m.is_doable(&d));
+        let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+        let undo = m.trial(&mut d, &mut full);
+        assert!(d.working_solution().routes[0].is_empty());
+        assert!(d.working_solution().routes[2].is_empty());
+        let mut replica = director(initial.clone());
+        m.replay(m.placements(&undo).unwrap(), &mut replica);
+        assert_eq!(
+            d.working_solution().routes,
+            replica.working_solution().routes
+        );
+        if grouped {
+            assert_pairs_together(&d.working_solution().routes, 4);
+        }
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial.routes);
+        assert!(full.record.scores > 1);
+        for limit in 0..full.record.scores {
+            let mut budget =
+                crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+            let undo = m.trial(&mut d, &mut budget);
+            assert!(budget.interrupted && m.left_solution_unchanged(&undo));
+            assert_eq!(d.working_solution().routes, initial.routes);
+        }
+    }
+}
+
+#[test]
+fn fixed_owner_prevents_elimination() {
+    for restricted in [0, usize::MAX] {
+        let slot = if restricted == 0 {
+            native_slot().with_element_owner_fn(Some(|_, &e| (e == 2).then_some(0)))
+        } else {
+            native_slot().with_element_owner_fn(Some(|_, &e| (e == 2).then_some(usize::MAX)))
+        };
+        let selector = whole(Slot::from_static(slot, 0));
+        let d = director(initial_plan());
+        for (step, adaptive) in [(0, true), (1, true), (0, false)] {
+            let mut stream = selector.new_stream_state();
+            let mut cursor = selector.open_cursor_with_stream_state(
+                &mut stream,
+                &d,
+                MoveStreamContext::new(step, 3, None).with_adaptive_defaults(adaptive),
+            );
+            let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+            if adaptive && step == 0 {
+                assert!(m.is_doable(&d));
+                let RuntimeListRecipe::GroupRuin { plan, .. } = m.into_recipe() else {
+                    panic!()
+                };
+                assert!(plan.eliminate && plan.removed.iter().all(|&(owner, _)| owner == 1));
+            } else {
+                assert_eq!(m.telemetry_label(), "runtime_list_ruin");
+            }
+        }
+    }
+}
+fn three_pairs(plan: &ListPlan, element: usize, members: &mut Vec<usize>) {
+    if element < 6 {
+        pairs(plan, element, members);
+    }
+}
+
+#[test]
+fn pending_group_cannot_escape_and_interruption_at_depth_restores() {
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7]];
+    let mut d = director(initial.clone());
+    let selector = whole(grouped_slot(three_pairs));
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    assert!(m.is_doable(&d));
+    let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut full);
+    // All ways to merge each ordered pair with the untouched members.
+    let mut legal = Vec::new();
+    for i in 0..2 {
+        for j in i + 1..3 {
+            for k in 0..4 {
+                for l in k + 1..5 {
+                    let mut b = vec![6];
+                    b.insert(i, 0);
+                    b.insert(j, 1);
+                    let mut c = vec![4, 5, 7];
+                    c.insert(k, 2);
+                    c.insert(l, 3);
+                    legal.push(vec![vec![], b, c]);
+                }
+            }
+        }
+    }
+    assert_eq!(full.record.scores as usize, legal.len());
+    assert_eq!(d.working_solution().routes, legal[0]);
+    assert_pairs_together(&d.working_solution().routes, 3);
+    let mut replica = director(initial.clone());
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
+    assert_eq!(replica.working_solution().routes, legal[0]);
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    for limit in 0..full.record.scores {
+        let mut budget =
+            crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, Some(limit));
+        let discarded = m.trial(&mut d, &mut budget);
+        assert!(budget.interrupted && m.left_solution_unchanged(&discarded));
+        m.undo_move(&mut d, discarded);
+        assert_eq!(d.working_solution().routes, initial.routes);
+    }
+}
+#[test]
+fn two_hop_chain_unlocks_feasible_transfer() {
+    use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "terminal loads"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, row: &Vec<usize>| {
+            !matches!(row.as_slice(), [] | [6, 0, 1] | [4, 5, 7, 2, 3])
+        },
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+    let selector = whole(grouped_slot(three_pairs));
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let undo = m.do_move(&mut d);
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![], vec![6, 0, 1], vec![4, 5, 7, 2, 3]]
+    );
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
+fn closed_cycle_terminates_and_owner_hook_is_authoritative() {
+    let slot = Slot::from_static(
+        native_slot().with_element_owner_fn(Some(|_, &e| (e == 1).then_some(0))),
+        0,
+    );
+    let selector = whole(slot);
+    let mut initial = initial_plan();
+    initial.routes.push(Vec::new());
+    let d = director(initial);
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_ruin");
+}
+#[test]
+fn chain_bound_preserves_the_ordinary_seeded_stream() {
+    let mut initial = initial_plan();
+    initial.elements = (0..36).collect();
+    initial.routes = (0..3).map(|i| (12 * i..12 * i + 12).collect()).collect();
+    let mut d = director(initial.clone());
+    let selector = whole(Slot::from_static(native_slot(), 0));
+    let stream = |adaptive| {
+        let mut state = selector.new_stream_state();
+        selector.open_cursor_with_stream_state(
+            &mut state,
+            &d,
+            MoveStreamContext::new(1, 3, None).with_adaptive_defaults(adaptive),
+        )
+    };
+    let mut adaptive = stream(true);
+    let mut ordinary = stream(false);
+    let m = adaptive.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    let mut full = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut full);
+    assert_eq!(full.record.scores, 64);
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    while let Some(expected) = ordinary.next_owned_candidate(d.working_solution()) {
+        let actual = adaptive.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(
+            actual.candidate_trace_identity(),
+            expected.candidate_trace_identity()
+        );
+    }
+    assert!(adaptive
+        .next_owned_candidate(d.working_solution())
+        .is_none());
+}
+#[path = "groups/deeper.rs"]
+mod deeper;
+mod plateau;

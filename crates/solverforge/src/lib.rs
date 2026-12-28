@@ -102,8 +102,8 @@ Score Types
 pub use solverforge_config::{
     AcceptorConfig, CandidateTraceConfig, ConstructionHeuristicType, ConstructionObligation,
     EnvironmentMode, ForagerConfig, HardRegressionPolicyConfig, MoveSelectorConfig,
-    MoveThreadCount, PhaseConfig, RecreateHeuristicType, SolverConfig, SolverConfigOverride,
-    UnionSelectionOrder, REPRODUCIBLE_RANDOM_SEED,
+    MoveThreadCount, PhaseConfig, RecreateHeuristicType, SearchPolicy, SolverConfig,
+    SolverConfigOverride, UnionSelectionOrder, REPRODUCIBLE_RANDOM_SEED,
 };
 pub use solverforge_core::domain::{EntityClassId, ProblemFactClassId, VariableId};
 pub use solverforge_core::score::{
@@ -166,7 +166,7 @@ Score Director
 ============================================================================
 */
 
-pub use solverforge_scoring::{Director, ScoreDirector};
+pub use solverforge_scoring::{Director, ScoreDirector, SequenceMember};
 
 /* ============================================================================
 Solver
@@ -196,7 +196,8 @@ pub use solverforge_solver::{
     CandidateTraceInputProvenanceStatus, CandidateTraceOperationIdentity,
     CandidateTracePhaseAttribute, CandidateTracePhasePlan, CandidateTraceProvenanceStatus,
     CandidateTraceQualificationError, CandidateTraceQualificationStatus, CandidateTraceSource,
-    CandidateTraceTelemetry, QualifiedCandidateTraceRunProvenance, CANDIDATE_TRACE_FORMAT_VERSION,
+    CandidateTraceTelemetry, QualifiedCandidateTraceRunProvenance, SearchChoiceOutcome,
+    SearchChoiceRedirect, SearchChoiceWork, CANDIDATE_TRACE_FORMAT_VERSION,
 };
 pub use solverforge_solver::{
     PhaseScope, ProgressCallback, SolverProgressKind, SolverProgressRef, SolverScope, StepScope,

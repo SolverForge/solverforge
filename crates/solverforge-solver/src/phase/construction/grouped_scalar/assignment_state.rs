@@ -12,6 +12,8 @@ use smallvec::SmallVec;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 mod membership;
+mod row;
+use row::Row;
 
 #[cfg(test)]
 #[path = "tests/membership_keys.rs"]
@@ -23,10 +25,12 @@ no member list. */
 type Members = SmallVec<[usize; 2]>;
 
 pub(crate) struct ScalarAssignmentState {
-    values: Vec<Option<usize>>,
-    capacity_keys: Vec<Option<usize>>,
-    sequence_keys: Vec<Option<usize>>,
+    pub(crate) committed_generation: Option<std::num::NonZeroU64>,
+    rows: Vec<Row>,
     required: Vec<bool>,
+    // Rows beyond this bound are unassigned with sticky obligations and no keys.
+    placement_prefix: usize,
+    pub(super) only_required: bool,
     occupancy: FastMap<usize, Members>,
     assigned_by_value: FastMap<usize, Members>,
     assigned_by_sequence: FastMap<(usize, usize), Members>,
@@ -35,6 +39,10 @@ pub(crate) struct ScalarAssignmentState {
     overlay: OverlayScratch,
     path_overlay: AssignmentPathOverlay,
     path_scratch: PathScratch,
+    pub(crate) guide_penalties: bool,
+    pub(crate) sequence_target: Option<usize>,
+    pressure_keys: Vec<pressure::PressureKey>,
+    run_lengths: Vec<usize>,
 }
 
 /* The visited set and blocker list one augmenting-path discovery uses,
@@ -87,7 +95,7 @@ impl ScalarAssignmentState {
         }
     }
 
-    pub(super) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {
+    pub(crate) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {
         Self::build(group, solution, Vec::new(), false)
     }
 
@@ -115,16 +123,21 @@ impl ScalarAssignmentState {
             required.resize(entity_count, false);
         }
         let mut state = Self {
-            values: vec![None; entity_count],
-            capacity_keys: vec![None; entity_count],
-            sequence_keys: vec![None; entity_count],
+            committed_generation: None,
+            rows: vec![Row::Empty; entity_count],
             required,
+            placement_prefix: 0,
+            only_required: true,
             occupancy: FastMap::default(),
             assigned_by_value: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
             overlay: OverlayScratch::default(),
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
+            guide_penalties: false,
+            sequence_target: None,
+            pressure_keys: Vec::new(),
+            run_lengths: Vec::new(),
         };
         for entity in 0..entity_count {
             state.refresh_rows(
@@ -133,12 +146,25 @@ impl ScalarAssignmentState {
                 std::iter::once((entity, group.current_value(solution, entity))),
                 keep_required,
             );
+            // Optional empty rows may not produce an update on first bind.
+            if !state.required[entity] {
+                state.only_required = false;
+                state.placement_prefix = entity + 1;
+            }
         }
         state
     }
 
+    #[cfg(test)]
+    pub(super) fn pressure_storage(&self) -> (*const (), usize) {
+        (
+            self.pressure_keys.as_ptr().cast(),
+            self.pressure_keys.capacity(),
+        )
+    }
+
     pub(crate) fn row_count(&self) -> usize {
-        self.values.len()
+        self.rows.len()
     }
 
     pub(super) fn is_required(&self, entity_index: usize) -> bool {
@@ -152,11 +178,21 @@ impl ScalarAssignmentState {
     }
 
     pub(crate) fn current_value(&self, entity_index: usize) -> Option<usize> {
-        self.values.get(entity_index).copied().flatten()
+        self.rows.get(entity_index).copied().and_then(Row::value)
     }
 
     pub(super) fn recorded_sequence_key(&self, entity: usize) -> Option<usize> {
-        self.sequence_keys.get(entity).copied().flatten()
+        self.rows.get(entity).copied().and_then(Row::sequence)
+    }
+
+    pub(super) fn sequence_entries(&self) -> impl ExactSizeIterator<Item = &(usize, usize)> {
+        self.assigned_by_sequence.keys()
+    }
+
+    pub(super) fn sequence_rows(&self, value: usize, sequence: usize) -> Option<&[usize]> {
+        self.assigned_by_sequence
+            .get(&(value, sequence))
+            .map(Members::as_slice)
     }
 
     pub(super) fn assigned_count(&self, value: usize) -> usize {
@@ -206,10 +242,7 @@ impl ScalarAssignmentState {
     }
 
     pub(super) fn sequence_members(&self, value: usize, sequence: usize) -> &[usize] {
-        self.assigned_by_sequence
-            .get(&(value, sequence))
-            .map(Members::as_slice)
-            .unwrap_or(&[])
+        self.sequence_rows(value, sequence).unwrap_or_default()
     }
 
     #[cfg(test)]
@@ -220,15 +253,19 @@ impl ScalarAssignmentState {
         entity: usize,
         value: Option<usize>,
     ) {
-        self.values[entity] = value;
+        self.rows[entity] = Row::new(value, None, None);
+        self.placement_prefix = self.placement_prefix.max(entity + 1);
+        self.run_lengths.clear();
         self.occupancy.clear();
         self.assigned_by_value.clear();
         self.assigned_by_sequence.clear();
-        for (entity, value) in self.values.iter().copied().enumerate() {
-            self.capacity_keys[entity] =
-                value.and_then(|value| group.capacity_key(solution, entity, value));
-            self.sequence_keys[entity] =
-                value.and_then(|value| group.sequence_key(solution, entity, value));
+        for (entity, row) in self.rows.iter_mut().enumerate() {
+            let value = row.value();
+            *row = Row::new(
+                value,
+                value.and_then(|v| group.capacity_key(solution, entity, v)),
+                value.and_then(|v| group.sequence_key(solution, entity, v)),
+            );
             let Some(value) = value else {
                 continue;
             };
@@ -236,13 +273,13 @@ impl ScalarAssignmentState {
                 .entry(value)
                 .or_default()
                 .push(entity);
-            if let Some(sequence) = self.sequence_keys[entity] {
+            if let Some(sequence) = row.sequence() {
                 self.assigned_by_sequence
                     .entry((value, sequence))
                     .or_default()
                     .push(entity);
             }
-            if let Some(key) = self.capacity_keys[entity] {
+            if let Some(key) = row.capacity() {
                 self.occupancy.entry(key).or_default().push(entity);
             }
         }
@@ -320,25 +357,33 @@ impl ScalarAssignmentState {
         &self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-    ) -> Vec<CapacityConflict> {
-        let mut conflicts = self
-            .occupancy
-            .iter()
-            .filter_map(|(key, occupants)| {
-                if occupants.len() <= 1 {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Vec<CapacityConflict>> {
+        use crate::phase::control::GENERATION_POLL_INTERVAL;
+        let mut conflicts = Vec::new();
+        for (i, (&key, occupants)) in self.occupancy.iter().enumerate() {
+            super::assignment_candidate::check_chunk(i, stop)?;
+            if occupants.len() <= 1 {
+                continue;
+            }
+            let mut ordered_occupants = Vec::with_capacity(occupants.len());
+            for (part, chunk) in occupants.chunks(GENERATION_POLL_INTERVAL).enumerate() {
+                if part != 0 && stop() {
                     return None;
                 }
-                let mut ordered_occupants = Vec::with_capacity(occupants.len());
-                ordered_occupants.extend(occupants.iter().copied());
-                ordered_occupants.sort_by_key(|entity_index| {
-                    self.occupant_order_key(group, solution, *entity_index)
-                });
-                Some(CapacityConflict {
-                    key: *key,
-                    occupants: ordered_occupants,
-                })
-            })
-            .collect::<Vec<_>>();
+                ordered_occupants.extend_from_slice(chunk);
+            }
+            ordered_occupants.sort_by_key(|entity_index| {
+                self.occupant_order_key(group, solution, *entity_index)
+            });
+            conflicts.push(CapacityConflict {
+                key,
+                occupants: ordered_occupants,
+            });
+        }
+        if stop() {
+            return None;
+        }
         conflicts.sort_by_key(|conflict| {
             let first_occupant = conflict.occupants[0];
             (
@@ -346,7 +391,7 @@ impl ScalarAssignmentState {
                 conflict.key,
             )
         });
-        conflicts
+        Some(conflicts)
     }
 
     fn occupant_order_key<S>(
@@ -367,10 +412,4 @@ pub(super) fn adjacent_sequences(sequence: usize) -> impl Iterator<Item = usize>
     [sequence.checked_sub(1), sequence.checked_add(1)]
         .into_iter()
         .flatten()
-}
-
-fn pair_was_checked(checked: &[(usize, usize)], left: usize, right: usize) -> bool {
-    checked
-        .iter()
-        .any(|(checked_left, checked_right)| *checked_left == left && *checked_right == right)
 }

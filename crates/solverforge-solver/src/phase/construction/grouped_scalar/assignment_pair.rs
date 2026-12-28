@@ -1,7 +1,8 @@
 use solverforge_core::domain::PlanningSolution;
 
-use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
-use super::assignment_entity::assigned_entities_by_position;
+use super::assignment_candidate::{
+    assigned_entities_by_position, check_chunk, order_candidates, ScalarAssignmentMoveOptions,
+};
 use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
@@ -35,10 +36,12 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
         let mut assigned = Vec::new();
         if group.has_position_metadata() && group.has_sequence_metadata() {
             for entity_index in 0..group.entity_count(solution) {
+                check_chunk(entity_index, should_stop)?;
                 let Some(value) = group.current_value(solution, entity_index) else {
                     continue;
                 };
@@ -52,10 +55,17 @@ impl PairWindowCursor {
                     value,
                 ));
             }
+            if should_stop() {
+                return None;
+            }
             assigned.sort_unstable();
             order_candidates(&mut assigned, options);
         }
-        Self::from_assigned(PairWindowKind::SequenceWindow, assigned, options)
+        Some(Self::from_assigned(
+            PairWindowKind::SequenceWindow,
+            assigned,
+            options,
+        ))
     }
 
     pub(super) fn swap<S>(
@@ -63,10 +73,11 @@ impl PairWindowCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut entities = assigned_entities_by_position(group, solution, state);
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
         order_candidates(&mut entities, options);
-        Self::from_entities(PairWindowKind::Swap, entities, options)
+        Some(Self::from_entities(PairWindowKind::Swap, entities, options))
     }
 
     pub(super) fn rematch<S>(
@@ -74,9 +85,11 @@ impl PairWindowCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
         let mut by_sequence: FastMap<Option<usize>, Vec<usize>> = FastMap::default();
         for entity_index in 0..group.entity_count(solution) {
+            check_chunk(entity_index, should_stop)?;
             let Some(value) = state.current_value(entity_index) else {
                 continue;
             };
@@ -85,11 +98,15 @@ impl PairWindowCursor {
                 .or_default()
                 .push(entity_index);
         }
+        if should_stop() {
+            return None;
+        }
         let mut sequence_keys = by_sequence.keys().copied().collect::<Vec<_>>();
         sequence_keys.sort_unstable();
         order_candidates(&mut sequence_keys, options);
         let mut groups = Vec::with_capacity(sequence_keys.len());
-        for sequence_key in sequence_keys {
+        for (i, sequence_key) in sequence_keys.into_iter().enumerate() {
+            check_chunk(i, should_stop)?;
             let Some(mut entities) = by_sequence.remove(&sequence_key) else {
                 continue;
             };
@@ -103,7 +120,7 @@ impl PairWindowCursor {
             order_candidates(&mut entities, options);
             groups.push(entities);
         }
-        Self::from_groups(PairWindowKind::Rematch, groups, options)
+        Some(Self::from_groups(PairWindowKind::Rematch, groups, options))
     }
 
     pub(super) fn paired<S>(
@@ -111,10 +128,15 @@ impl PairWindowCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut entities = assigned_entities_by_position(group, solution, state);
+        should_stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
         order_candidates(&mut entities, options);
-        Self::from_entities(PairWindowKind::PairedReassignment, entities, options)
+        Some(Self::from_entities(
+            PairWindowKind::PairedReassignment,
+            entities,
+            options,
+        ))
     }
 
     fn from_assigned(
@@ -185,15 +207,20 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         match self.kind {
-            PairWindowKind::SequenceWindow => self.next_sequence_window(group, solution, state),
-            PairWindowKind::Swap => self.next_swap(group, solution, state),
-            PairWindowKind::Rematch => self.next_rematch(group, solution, state),
-            PairWindowKind::PairedReassignment => self.next_paired(group, solution, state),
+            PairWindowKind::SequenceWindow => {
+                self.next_sequence_window(group, solution, state, stop_scan)
+            }
+            PairWindowKind::Swap => self.next_swap(group, solution, state, stop_scan),
+            PairWindowKind::Rematch => self.next_rematch(group, solution, state, stop_scan),
+            PairWindowKind::PairedReassignment => {
+                self.next_paired(group, solution, state, stop_scan)
+            }
         }
     }
 
@@ -202,6 +229,7 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -210,6 +238,9 @@ impl PairWindowCursor {
             let right_limit =
                 (self.left_pos + self.options.max_rematch_size).min(self.assigned.len());
             while self.right_pos < right_limit {
+                if stop_scan() {
+                    return None;
+                }
                 let (_, _, left_entity, left_value) = self.assigned[self.left_pos];
                 let (_, _, right_entity, right_value) = self.assigned[self.right_pos];
                 self.right_pos += 1;
@@ -250,12 +281,16 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.left_pos < self.entities.len() {
             while self.right_pos < self.entities.len() {
+                if stop_scan() {
+                    return None;
+                }
                 let left = self.entities[self.left_pos];
                 let right = self.entities[self.right_pos];
                 self.right_pos += 1;
@@ -293,16 +328,23 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.group_pos < self.groups.len() {
+            if stop_scan() {
+                return None;
+            }
             let entities = &self.groups[self.group_pos];
             while self.left_pos < entities.len() {
                 let right_limit =
                     (self.left_pos + self.options.max_rematch_size).min(entities.len());
                 while self.right_pos < right_limit {
+                    if stop_scan() {
+                        return None;
+                    }
                     let left = entities[self.left_pos];
                     let right = entities[self.right_pos];
                     self.right_pos += 1;
@@ -347,6 +389,7 @@ impl PairWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
@@ -361,6 +404,9 @@ impl PairWindowCursor {
                 self.left_value_pos = 0;
             }
             while self.right_pos < right_limit {
+                if stop_scan() {
+                    return None;
+                }
                 if self.right_values.is_empty() {
                     let right = self.entities[self.right_pos];
                     self.right_values =
@@ -378,6 +424,9 @@ impl PairWindowCursor {
                     continue;
                 };
                 while self.left_value_pos < self.left_values.len() {
+                    if stop_scan() {
+                        return None;
+                    }
                     let left_value = self.left_values[self.left_value_pos];
                     if left_value == left_current
                         || !group.value_is_legal(solution, left, Some(left_value))
@@ -387,6 +436,9 @@ impl PairWindowCursor {
                         continue;
                     }
                     while self.right_value_pos < self.right_values.len() {
+                        if stop_scan() {
+                            return None;
+                        }
                         let right_value = self.right_values[self.right_value_pos];
                         self.right_value_pos += 1;
                         if right_value == right_current

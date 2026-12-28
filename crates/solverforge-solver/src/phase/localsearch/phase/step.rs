@@ -8,7 +8,9 @@ use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::{
+    MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+};
 use crate::phase::control::{
     settle_search_interrupt, should_interrupt_after_step, should_interrupt_before_candidate,
     StepInterrupt,
@@ -36,6 +38,7 @@ pub(super) fn execute_step<S, M, Source, A, Fo, D, BestCb, E>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     last_step_score: &mut S::Score,
     evaluator: &mut E,
+    work: &mut impl super::feedback::Feedback<S::Score>,
 ) -> StepOutcome
 where
     S: PlanningSolution,
@@ -47,6 +50,7 @@ where
     BestCb: ProgressCallback<S>,
     E: StepEvaluator<S, D, M>,
 {
+    work.begin_step(*last_step_score);
     let mut step_scope = StepScope::new(phase_scope);
     evaluator.step_started(step_scope.phase_scope().solver_scope());
 
@@ -72,9 +76,25 @@ where
 
     let interrupted = should_interrupt_before_candidate(&step_scope);
     let generation_started = Instant::now();
-    let stream_context =
+    let mut stream_context =
         MoveStreamContext::new(step_index, step_seed, forager.accepted_count_limit())
+            .at_generation(
+                step_scope
+                    .phase_scope()
+                    .solver_scope()
+                    .working_solution_generation(),
+            )
             .with_move_signatures(requires_move_signatures);
+    stream_context.bias = work.bias();
+    #[cfg(test)]
+    if step_scope
+        .phase_scope()
+        .solver_scope()
+        .stats()
+        .freeze_plateau_order
+    {
+        stream_context.bias = crate::heuristic::selector::move_selector::SearchBias::Ordinary;
+    }
     let mut cursor =
         move_source.open_cursor(resources, step_scope.score_director(), stream_context);
     step_scope
@@ -82,6 +102,7 @@ where
         .record_generation_time(generation_started.elapsed());
 
     let CandidateLoopState {
+        repair,
         mut interrupted,
         accepted_moves,
         generated_moves,
@@ -97,9 +118,24 @@ where
         forager,
         requires_move_signatures,
         CandidateLoopState::new(interrupted),
+        work,
     );
     resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
 
+    // Select first, then settle control before publishing the decision or
+    // replaying any edits on the replicas. A queued change invalidates it.
+    let selected = forager.pick_move_index();
+    #[cfg(test)]
+    if repair.is_some() && selected.is_some() {
+        if let Some(hook) = super::REPAIR_PICKED.take() {
+            hook(
+                step_scope
+                    .phase_scope()
+                    .solver_scope()
+                    .working_solution_generation(),
+            );
+        }
+    }
     if !interrupted && should_interrupt_after_step(&step_scope) {
         interrupted = true;
     }
@@ -125,7 +161,21 @@ where
 
     // The online forager retains only the selected candidate.
     let mut accepted_move_signature = None;
-    if let Some((selected_index, selected_score)) = forager.pick_move_index() {
+    if let Some((selected_index, selected_score)) = selected {
+        if let Some((id, _)) = &repair {
+            assert_eq!(*id, selected_index);
+            let current = step_scope
+                .phase_scope()
+                .solver_scope()
+                .working_solution_generation();
+            if stream_context.committed_generation.is_none()
+                || stream_context.committed_generation
+                    != std::num::NonZeroU64::new(current.wrapping_add(1))
+            {
+                record_ignored_trace_tokens(&mut step_scope, &mut accepted_trace_tokens);
+                return StepOutcome::Restart;
+            }
+        }
         let selected_trace_token = take_trace_token(&mut accepted_trace_tokens, selected_index);
         if let Some(token) = selected_trace_token {
             step_scope
@@ -148,9 +198,76 @@ where
             );
         }
         let previous_score = *last_step_score;
-        evaluator.step_selected(&selected_move, selected_score);
+        evaluator.step_selected(
+            |director| {
+                if let Some((_, steps)) = &repair {
+                    let mov = match &selected_move {
+                        MoveCandidateRef::Borrowed(mov) => *mov,
+                        MoveCandidateRef::Sequential(pair) => {
+                            pair.first().do_move(director);
+                            pair.second()
+                        }
+                    };
+                    Source::Cursor::replay(mov, steps, director);
+                } else {
+                    selected_move.do_move(director);
+                }
+            },
+            selected_score,
+        );
+        if let Some(w) = work.ledger().filter(|w| w.protect_effects) {
+            let mut region = None;
+            w.membership.begin(stream_context.committed_generation);
+            #[cfg(test)]
+            if let Some(study) = &mut w.study {
+                study.begin(stream_context.committed_generation);
+            }
+            selected_move.for_each_affected_entity(&mut |edit| {
+                region.get_or_insert((edit.descriptor_index, edit.entity_index));
+                if !w.families.is_empty() {
+                    let scalar = step_scope
+                        .score_director()
+                        .solution_descriptor()
+                        .entity_descriptors
+                        .get(edit.descriptor_index)
+                        .and_then(|e| e.find_variable(edit.variable_name))
+                        .is_some_and(|v| !v.variable_type.is_list());
+                    w.membership
+                        .touch(edit.descriptor_index, edit.entity_index, scalar);
+                }
+                #[cfg(test)]
+                if let Some(study) = &mut w.study {
+                    study.edit(edit);
+                }
+            });
+            w.penalties
+                .commit(stream_context.committed_generation, |index| {
+                    let model = step_scope.score_director().solution_descriptor();
+                    selected_move.for_each_affected_entity(&mut |edit| {
+                        let scalar = model
+                            .entity_descriptors
+                            .get(edit.descriptor_index)
+                            .and_then(|entity| entity.find_variable(edit.variable_name))
+                            .is_some_and(|variable| !variable.variable_type.is_list());
+                        index.changed(edit.descriptor_index, edit.entity_index, scalar);
+                    });
+                });
+            if let Some(signature) = &accepted_move_signature {
+                use std::hash::{Hash, Hasher};
+                let mut hash = solverforge_core::fast_hash::FastHasher::default();
+                signature.scope().hash(&mut hash);
+                signature.move_id().hash(&mut hash);
+                work.fingerprint(hash.finish());
+            }
+            work.region(region);
+        }
         step_scope.apply_committed_change(|score_director| {
-            cursor.apply_owned_candidate(selected_index, score_director);
+            if let Some((_, steps)) = repair {
+                let winner = cursor.take_candidate(selected_index);
+                Source::Cursor::replay(&winner, &steps, score_director);
+            } else {
+                cursor.apply_owned_candidate(selected_index, score_director);
+            }
         });
         evaluator.step_committed(
             step_scope
@@ -202,6 +319,17 @@ where
 
         *last_step_score = selected_score;
         step_scope.phase_scope_mut().update_best_solution();
+        work.committed(
+            selected_index.index(),
+            previous_score,
+            best_score,
+            selected_score,
+            step_scope
+                .phase_scope()
+                .solver_scope()
+                .best_score()
+                .copied(),
+        );
         if accepted_moves > 1 {
             step_scope
                 .phase_scope_mut()

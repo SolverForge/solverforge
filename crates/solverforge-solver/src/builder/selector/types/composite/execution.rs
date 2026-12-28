@@ -1,5 +1,6 @@
 //! Retained indexed composition state and resource-lending cursor sources.
 
+use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
@@ -32,6 +33,8 @@ where
 {
     selector: SelectorComposition<S, Flat, FlatState>,
     stream_state: Option<SelectorCompositionStreamState<FlatState>>,
+    adaptive: bool,
+    adaptive_defaults: bool,
     _resources: PhantomData<fn() -> Resources>,
 }
 
@@ -44,8 +47,20 @@ where
         Self {
             stream_state: Some(new_stream_state(&selector)),
             selector,
+            adaptive: false,
+            adaptive_defaults: false,
             _resources: PhantomData,
         }
+    }
+
+    pub(crate) fn with_policy(
+        mut self,
+        policy: Option<solverforge_config::SearchPolicy>,
+        omitted: bool,
+    ) -> Self {
+        self.adaptive = policy == Some(solverforge_config::SearchPolicy::Adaptive);
+        self.adaptive_defaults = self.adaptive && omitted;
+        self
     }
 
     /// Discards retained stream state derived from an earlier working
@@ -69,6 +84,8 @@ where
         Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
     {
         SelectorCompositionBorrowedSource {
+            adaptive: self.adaptive,
+            adaptive_defaults: self.adaptive_defaults,
             selector: &self.selector,
             stream_state: &mut self.stream_state,
             _marker: PhantomData,
@@ -90,7 +107,7 @@ where
             &mut self.stream_state,
             resources,
             score_director,
-            context,
+            context.with_adaptive_defaults(self.adaptive_defaults),
         )
     }
 }
@@ -122,6 +139,8 @@ where
     Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
 {
     selector: &'a SelectorComposition<S, Flat, FlatState>,
+    adaptive: bool,
+    adaptive_defaults: bool,
     stream_state: &'a mut Option<SelectorCompositionStreamState<FlatState>>,
     _marker: PhantomData<fn() -> (M, Resources)>,
 }
@@ -144,7 +163,7 @@ where
             self.stream_state,
             resources,
             score_director,
-            context,
+            context.with_adaptive_defaults(self.adaptive_defaults),
         )
     }
 }
@@ -206,6 +225,24 @@ where
     /// retain only selector state.
     type Resources = Resources;
 
+    fn adaptive_search(&self) -> bool {
+        self.adaptive
+    }
+
+    fn choice_layout(&self) -> Vec<Vec<usize>> {
+        use super::SelectorCompositionNode::*;
+        self.selector
+            .nodes
+            .iter()
+            .map(|node| match node {
+                Flat(flat) => flat.family_counts(),
+                Union { children, .. } => vec![0; children.len()],
+                Cartesian { .. } => vec![0],
+                Limited { .. } => Vec::new(),
+            })
+            .collect()
+    }
+
     type Cursor<'state>
         = SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources>
     where
@@ -248,6 +285,29 @@ where
     ) -> Option<CandidateId> {
         self.inner_mut()
             .next_candidate_with_resources(director, resources)
+    }
+
+    fn is_repair(mov: &M) -> bool {
+        mov.is_repair()
+    }
+    fn trial<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> M::Undo {
+        mov.trial(director, budget)
+    }
+    fn replay<D: Director<S>>(mov: &M, steps: &RuinUndo, director: &mut D) {
+        mov.replay(steps, director);
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.inner_mut().pull_observed(director, resources, work)
     }
 
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {

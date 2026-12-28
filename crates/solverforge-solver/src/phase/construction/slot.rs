@@ -37,14 +37,6 @@ impl ConstructionGroupSlotId {
     pub(crate) fn new(group_index: usize, key: ConstructionGroupSlotKey) -> Self {
         Self { group_index, key }
     }
-
-    pub(crate) fn group_index(&self) -> usize {
-        self.group_index
-    }
-
-    pub(crate) fn key(&self) -> &ConstructionGroupSlotKey {
-        &self.key
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

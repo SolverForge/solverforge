@@ -146,3 +146,80 @@ fn owner_restricted_lists_recreate_on_every_owner() {
     });
     assert_eq!(count, 60);
 }
+#[test]
+fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
+    use std::cell::Cell;
+    thread_local! { static SEARCH: Cell<bool> = const { Cell::new(true) }; }
+    let slot = native_slot().with_element_owner_fn(Some(|_, _| {
+        assert!(SEARCH.get(), "placement search during replay");
+        None
+    }));
+    let selector = ruin_selector(2, 2, Slot::from_static(slot, 0));
+    let mut state = selector.new_stream_state();
+    let mut d = director(fleet());
+    let mut cursor =
+        selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
+    let first = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let undo = first.do_move(&mut d);
+    let expected = d.working_solution().routes.clone();
+    assert_ne!(expected, fleet().routes);
+    let expected_score = d.calculate_score();
+    let placements = first.placements(&undo).unwrap().iter().copied().collect();
+    first.undo_move(&mut d, undo);
+    let mut later = 0;
+    while let Some(other) = cursor.next_owned_candidate(d.working_solution()) {
+        let undo = other.do_move(&mut d);
+        other.undo_move(&mut d, undo);
+        later += 1;
+    }
+    assert_eq!(later, 59);
+    SEARCH.set(false);
+    for replica in [&mut d, &mut director(fleet())] {
+        first.replay(&placements, replica);
+        assert_eq!(replica.working_solution().routes, expected);
+        assert_eq!(replica.calculate_score(), expected_score);
+        assert_eq!(
+            director(replica.working_solution().clone()).calculate_score(),
+            expected_score
+        );
+    }
+    SEARCH.set(true);
+}
+#[test]
+fn cancel_mid_repair_is_atomic() {
+    use crate::heuristic::r#move::list_kernel::RepairBudget;
+    use std::cell::Cell;
+    let selector = ruin_selector(2, 2, Slot::from_static(native_slot(), 0));
+    let mut state = selector.new_stream_state();
+    let mut d = director(fleet());
+    let baseline = d.calculate_score();
+    let mut cursor =
+        selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
+    let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let run = |limit, interrupt_at, d: &mut solverforge_scoring::ScoreDirector<ListPlan, ()>| {
+        let polls = Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() == interrupt_at
+        };
+        let mut budget = RepairBudget::new(&stop, limit);
+        let undo = candidate.trial(d, &mut budget);
+        if budget.interrupted {
+            assert!(candidate.left_solution_unchanged(&undo));
+        }
+        candidate.undo_move(d, undo);
+        assert_eq!(d.working_solution().routes, fleet().routes);
+        assert_eq!(d.calculate_score(), baseline);
+        (budget.interrupted, budget.record.scores, polls.get())
+    };
+    let (interrupted, scores, polls) = run(None, 0, &mut d);
+    assert!(!interrupted && scores > 1);
+    for limit in [0, 1, scores - 1, scores] {
+        let (stopped, used, _) = run(Some(limit), 0, &mut d);
+        assert_eq!(used, limit);
+        assert_eq!(stopped, limit < scores);
+    }
+    for at in 1..=polls {
+        assert!(run(None, at, &mut d).0, "missed poll {at}");
+    }
+}

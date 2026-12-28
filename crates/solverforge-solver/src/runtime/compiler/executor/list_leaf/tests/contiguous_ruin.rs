@@ -203,3 +203,35 @@ fn grouped_slots_ruin_whole_groups_across_both_segments() {
     }
     assert!(pair_ruins > 0, "some ruin drew the pair");
 }
+/// On tied placements the first owner wins. The same complete removal must
+/// exclude that owner only when the candidate promises consolidation.
+#[test]
+fn contiguous_removal_can_refill_the_source_but_elimination_cannot() {
+    let slot = || Slot::from_static(native_slot().with_element_group_fn(Some(first_pair)), 0);
+    let ordinary = contiguous(4, Some(1), slot());
+    let adaptive = Selector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Ruin,
+            &MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
+            vec![slot()],
+            Some(11),
+        )
+        .unwrap(),
+    );
+    for (selector, eliminate) in [(&ordinary, false), (&adaptive, true)] {
+        let mut d = director(initial_plan());
+        let mut stream = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut stream,
+            &d,
+            MoveStreamContext::default().with_adaptive_defaults(eliminate),
+        );
+        let m = std::iter::from_fn(|| cursor.next_owned_candidate(d.working_solution()))
+            .find(|m| m.entity_indices() == [0])
+            .expect("owner zero");
+        let undo = m.do_move(&mut d);
+        assert_eq!(d.working_solution().routes[0].is_empty(), eliminate);
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial_plan().routes);
+    }
+}

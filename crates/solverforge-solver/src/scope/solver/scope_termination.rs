@@ -5,6 +5,40 @@ statistics accessors and the committed-mutation bookkeeping. Included by
 impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     SolverScope<'t, S, D, ProgressCb>
 {
+    pub(crate) fn remaining_trial_scores(&self) -> Option<u64> {
+        if let Some(budget) = self.phase_budget {
+            return remaining_limit(budget.score_calc_count_limit, budget.score_calculations.load(Ordering::SeqCst));
+        }
+        remaining_limit(self.inphase_score_calc_count_limit, self.stats.score_calculations())
+    }
+
+    // The coordinator checks count limits before reserving this window.
+    // Only the clock, shared partition budget and external control can
+    // change while its directors are borrowed. Never drain control here.
+    pub(crate) fn trial_parts(&mut self) -> (&mut D, impl Fn() -> bool + Sync + '_) {
+        let terminate=self.terminate;
+        let runtime=self.runtime;
+        let stats=&self.stats;
+        let limit=self.time_limit;
+        let deadline=self.time_deadline;
+        let phase = self.phase_termination.as_ref();
+        let best_is_complete = self.best_solution_publication_enabled;
+        let steps=self.total_step_count;
+        let budget=self.phase_budget;
+        let bound=self.partition_bound;
+        (&mut self.score_director,move || {
+            terminate.is_some_and(|flag|flag.load(Ordering::SeqCst))
+                || runtime.is_some_and(|job|job.is_cancel_requested() || job.has_pending_control())
+                || deadline.is_some_and(|d|Instant::now()>=d)
+                || limit.is_some_and(|l| stats.active_elapsed().is_some_and(|t|t>=l))
+                || phase.is_some_and(|p| {
+                    p.is_reached(steps, stats.active_elapsed().unwrap_or_default(), best_is_complete)
+                })
+                || budget.is_some_and(PhaseBudget::limit_reached)
+                || bound.is_some_and(PartitionBound::reached)
+        })
+    }
+
     /// Whether cancellation was requested through the flag or the runtime.
     pub fn is_terminate_early(&self) -> bool {
         self.terminate

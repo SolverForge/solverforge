@@ -95,6 +95,11 @@ construction_heuristic_type = "first_fit"
 type = "local_search"
 ```
 
+With a solver-wide score calculation limit, partitions run in declaration
+order. Each gets the remaining allowance, including scores spent inside
+repairs. Move evaluators within a partition can still run in parallel.
+Without that limit, `thread_count` controls concurrent partitions.
+
 ## [Real-time problem changes](https://solverforge.org/docs/solverforge/solver/solver-manager/#problem-changes)
 
 `SolverManager::add_problem_change` queues a `ProblemChange<S>` (or a one-shot

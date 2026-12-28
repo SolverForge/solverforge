@@ -37,6 +37,7 @@ struct CandidateTracePhasePlan: pub struct CandidateTracePhasePlan { pub kind: S
 struct CandidateTraceProvenanceStatus: pub struct CandidateTraceProvenanceStatus { pub execution_policy_complete: bool, pub resolved_phase_plan_complete: bool, pub input_provenance: CandidateTraceInputProvenanceStatus, pub qualification: CandidateTraceQualificationStatus, }
     CandidateTraceProvenanceStatus: pub const fn has_complete_execution_plan(self) -> bool
 struct CandidateTraceTelemetry: pub struct CandidateTraceTelemetry { pub header: CandidateTraceHeader, pub max_entries: usize, pub total_pulls: u64, pub pulls: Vec<CandidatePullTelemetry>, pub truncated: bool, pub prefix_digest: CandidateTraceDigest, pub unencoded_identity_count: u64, /* private fields */ }
+    CandidateTraceTelemetry: pub fn search_choices(&self) -> impl Iterator<Item = SearchChoiceOutcome> + '_
     CandidateTraceTelemetry: pub fn is_complete(&self) -> bool
     CandidateTraceTelemetry: pub fn has_complete_execution_provenance(&self) -> bool
     CandidateTraceTelemetry: pub fn provenance_status(&self) -> CandidateTraceProvenanceStatus
@@ -343,6 +344,9 @@ struct ScalarVariableSlot: pub struct ScalarVariableSlot<S> {Show 18 fields pub 
 struct ScopedEntityTabuToken: pub struct ScopedEntityTabuToken { pub scope: MoveTabuScope, pub entity_id: u64, }
 struct ScopedValueTabuToken: pub struct ScopedValueTabuToken { pub scope: MoveTabuScope, pub value_id: u64, }
 struct ScoreAnalysis: pub struct ScoreAnalysis<Sc> { pub score: Sc, pub constraints: Vec<ConstraintAnalysis<Sc>>, }
+struct SearchChoiceOutcome: pub struct SearchChoiceOutcome {Show 14 fields pub search: usize, pub node: usize, pub lane: usize, pub attempts: u64, pub evaluated: u64, pub rejected: u64, pub commits: u64, pub new_bests: u64, pub work: SearchChoiceWork, pub speculative_attempts: u64, pub speculative_work: SearchChoiceWork, pub context_changes: u64, pub final_share: Option<(u64, u64)>, pub redirect: Option<SearchChoiceRedirect>, }
+struct SearchChoiceRedirect: pub struct SearchChoiceRedirect { pub updated_after: u64, pub attempt: u64, pub previous_lane: usize, pub before: (u64, u64), pub after: (u64, u64), }
+struct SearchChoiceWork: pub struct SearchChoiceWork { pub opens: u128, pub pressure_keys: u128, pub comparisons: u128, pub index_rows: u128, pub probes: u128, pub endpoints: u128, pub scores: u128, pub undos: u128, }
 struct SearchContext: pub struct SearchContext<S, V = usize, DM = DefaultCrossEntityDistanceMeter, IDM = DefaultCrossEntityDistanceMeter> where S: PlanningSolution,{ /* private fields */ }
     SearchContext: pub fn new( descriptor: SolutionDescriptor, model: RuntimeModel<S, V, DM, IDM>, random_seed: Option<u64>, ) -> RuntimeBuildResult<Self>
     SearchContext: pub fn descriptor(&self) -> &SolutionDescriptor
@@ -575,9 +579,11 @@ enum ThreadCount: pub enum ThreadCount { Auto, Unlimited, Specific(NonZeroUsize)
     ThreadCount: pub fn resolve( &self, partition_count: usize, recommended: Option<NonZeroUsize>, ) -> usize
 enum ValueSource: pub enum ValueSource<S> { Empty, CountableRange { from: usize, to: usize, }, SolutionCount { count_fn: fn(&S, usize) -> usize, provider_index: usize, }, EntitySlice { values_for_entity: for<'a> fn(&'a S, usize, usize) -> &'a [usize], }, }
 enum VariableSlot: pub enum VariableSlot<S, V, DM, IDM> { Scalar(ScalarVariableSlot<S>), List(ListVariableSlot<S, V, DM, IDM>), DynamicScalar(DynamicScalarVariableSlot<S>), DynamicList(DynamicListVariableSlot<S>), }
-trait Acceptor: pub trait Acceptor<S: PlanningSolution>: Send + Debug { // Required method fn is_accepted( &mut self, last_step_score: &S::Score, move_score: &S::Score, move_signature: Option<&MoveTabuSignature>, ) -> bool; // Provided methods fn requires_move_signatures(&self) -> bool { ... } fn phase_started(&mut self, _initial_score: &S::Score) { ... } fn phase_ended(&mut self) { ... } fn step_started(&mut self) { ... } fn step_ended( &mut self, _step_score: &S::Score, _accepted_move_signature: Option<MoveTabuSignature>, ) { ... } }
+trait Acceptor: pub trait Acceptor<S: PlanningSolution>: Send + Debug { // Required method fn is_accepted( &mut self, last_step_score: &S::Score, move_score: &S::Score, move_signature: Option<&MoveTabuSignature>, ) -> bool; // Provided methods fn requires_move_signatures(&self) -> bool { ... } fn enable_adaptive_history(&mut self) { ... } fn search_window(&mut self, _progress: bool) { ... } fn phase_started(&mut self, _initial_score: &S::Score) { ... } fn phase_ended(&mut self) { ... } fn step_started(&mut self) { ... } fn step_ended( &mut self, _step_score: &S::Score, _accepted_move_signature: Option<MoveTabuSignature>, ) { ... } }
     Acceptor: fn is_accepted( &mut self, last_step_score: &S::Score, move_score: &S::Score, move_signature: Option<&MoveTabuSignature>, ) -> bool
     Acceptor: fn requires_move_signatures(&self) -> bool
+    Acceptor: fn enable_adaptive_history(&mut self)
+    Acceptor: fn search_window(&mut self, _progress: bool)
     Acceptor: fn phase_started(&mut self, _initial_score: &S::Score)
     Acceptor: fn phase_ended(&mut self)
     Acceptor: fn step_started(&mut self)

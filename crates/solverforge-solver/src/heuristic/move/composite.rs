@@ -21,6 +21,34 @@ use crate::stats::CandidateTraceIdentity;
 use super::{Move, MoveAffectedEntity, MoveTabuSignature};
 
 mod preview;
+
+// Each nested scope owns its typed undo and restores its own parent, even
+// when the inspection returns an error. Capture the mark before any lazy
+// score initialization needed by the trial.
+#[inline]
+pub(crate) fn with_preview<S: PlanningSolution, D: Director<S>, M: Move<S>, T>(
+    director: &mut D,
+    mark: solverforge_scoring::DirectorScoreState<S::Score>,
+    mov: &M,
+    inspect: impl FnOnce(&mut D, &M::Undo) -> T,
+) -> T {
+    let undo = mov.do_move(director);
+    with_applied_preview(director, mark, mov, undo, inspect)
+}
+
+pub(crate) fn with_applied_preview<S: PlanningSolution, D: Director<S>, M: Move<S>, T>(
+    director: &mut D,
+    mark: solverforge_scoring::DirectorScoreState<S::Score>,
+    mov: &M,
+    undo: M::Undo,
+    inspect: impl FnOnce(&mut D, &M::Undo) -> T,
+) -> T {
+    let result = inspect(director, &undo);
+    mov.undo_move(director, undo);
+    director.restore_score_state(mark);
+    result
+}
+
 pub(crate) use preview::SequentialPreviewDirector;
 
 /// A cached sequential composite that owns both child moves.
@@ -201,11 +229,9 @@ where
             return false;
         }
         let score_state = score_director.snapshot_score_state();
-        let undo = self.first.do_move(score_director);
-        let doable = self.second.is_doable_with_working_preview(score_director);
-        self.first.undo_move(score_director, undo);
-        score_director.restore_score_state(score_state);
-        doable
+        with_preview(score_director, score_state, self.first, |d, _| {
+            self.second.is_doable_with_working_preview(d)
+        })
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
@@ -313,13 +339,9 @@ where
             return false;
         }
         let score_state = score_director.snapshot_score_state();
-        let undo = first.do_move(score_director);
-        let doable = self
-            .second_move()
-            .is_doable_with_working_preview(score_director);
-        first.undo_move(score_director, undo);
-        score_director.restore_score_state(score_state);
-        doable
+        with_preview(score_director, score_state, first, |d, _| {
+            self.second_move().is_doable_with_working_preview(d)
+        })
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {

@@ -1,5 +1,5 @@
+use super::super::assignment_candidate::assigned_entities_by_position;
 use super::super::assignment_cycle::CycleWindowCursor;
-use super::super::assignment_entity::assigned_entities_by_position;
 use super::*;
 
 fn simulation(
@@ -75,7 +75,8 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                     offset,
                 );
                 let mut state = ScalarAssignmentState::new(&binding, &plan);
-                let mut entities = assigned_entities_by_position(&binding, &plan, &state);
+                let mut entities =
+                    assigned_entities_by_position(&binding, &plan, &state, &mut || false).unwrap();
                 order_candidates(&mut entities, options);
                 let mut expected = Vec::new();
                 for start in 0..entities.len() {
@@ -98,9 +99,12 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                         }
                     }
                 }
-                let mut cursor = CycleWindowCursor::ejection(&binding, &plan, &state, options);
+                let mut cursor =
+                    CycleWindowCursor::ejection(&binding, &plan, &state, options, &mut || false)
+                        .unwrap();
                 let mut actual = Vec::new();
-                while let Some(candidate) = cursor.next(&binding, &plan, &mut state) {
+                while let Some(candidate) = cursor.next(&binding, &plan, &mut state, &mut || false)
+                {
                     actual.push(
                         candidate
                             .edits()

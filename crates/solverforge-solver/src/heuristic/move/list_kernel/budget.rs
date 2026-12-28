@@ -1,0 +1,64 @@
+//! One private allowance per evaluator. Rollback never consumes an allowance.
+use super::RuinUndo;
+
+#[derive(Default)]
+pub(crate) struct RepairRecord {
+    pub(crate) placements: Option<RuinUndo>,
+    pub(crate) scores: u64,
+    pub(crate) edits: u64,
+}
+
+/// The unmetered specialization is used only outside the compiled trial loop.
+pub(crate) trait Control {
+    fn poll(&mut self) -> bool {
+        true
+    }
+    fn score(&mut self) -> bool {
+        true
+    }
+    fn edit(&mut self) -> bool {
+        true
+    }
+}
+impl Control for () {}
+
+/// Private to the selector and evaluation machinery.
+pub struct RepairBudget<'a, F> {
+    pub(crate) stop: &'a F,
+    pub(crate) limit: Option<u64>,
+    pub(crate) record: RepairRecord,
+    pub(crate) interrupted: bool,
+    pub(crate) incomplete: bool,
+}
+impl<'a, F> RepairBudget<'a, F> {
+    pub(crate) fn new(stop: &'a F, limit: Option<u64>) -> Self {
+        Self {
+            stop,
+            limit,
+            record: RepairRecord::default(),
+            interrupted: false,
+            incomplete: false,
+        }
+    }
+}
+impl<F: Fn() -> bool> Control for RepairBudget<'_, F> {
+    fn poll(&mut self) -> bool {
+        self.interrupted |= (self.stop)();
+        !self.interrupted
+    }
+    fn score(&mut self) -> bool {
+        self.interrupted |= self.limit == Some(self.record.scores);
+        if !self.poll() {
+            return false;
+        }
+        self.record.scores += 1;
+        true
+    }
+    fn edit(&mut self) -> bool {
+        if !self.poll() {
+            return false;
+        }
+        self.record.edits += 1;
+        true
+    }
+}

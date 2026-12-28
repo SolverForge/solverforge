@@ -37,6 +37,43 @@ where
     Desc: DirectorDescriptor + Send,
     M: WeightMode,
 {
+    fn penalized_rows(
+        &self,
+        descriptor: usize,
+        subset: Option<&[usize]>,
+        rows: &mut Vec<usize>,
+    ) -> usize {
+        rows.clear();
+        if !self.initialized {
+            return 0;
+        }
+        let visited = self.constraints.append_penalized_rows_all(
+            &self.working_solution,
+            descriptor,
+            subset,
+            self.weight_mode.bound_weights(),
+            rows,
+        );
+        rows.sort_unstable();
+        rows.dedup();
+        visited
+    }
+    fn penalized_sequences(
+        &self,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        members.clear();
+        if !self.initialized {
+            return 0;
+        }
+        self.constraints.append_penalized_sequences_all(
+            descriptor,
+            self.weight_mode.bound_weights(),
+            members,
+        )
+    }
+
     fn working_solution(&self) -> &S {
         self.working_solution()
     }

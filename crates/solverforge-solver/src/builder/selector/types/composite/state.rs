@@ -1,6 +1,6 @@
 //! Indexed mutable cursor arena over one immutable declaration arena.
 
-use super::cartesian::{CartesianSizes, SelectorCompositionCartesianCursor};
+use super::cartesian::{CartesianSizes, Scan, SelectorCompositionCartesianCursor};
 use super::{
     ComposedFlat, CompositionNodeId, SelectorComposition, SelectorCompositionNode,
     SequentialMoveCarrier, StatefulComposedFlat,
@@ -11,6 +11,7 @@ use crate::heuristic::selector::decorator::{
 use crate::heuristic::selector::move_selector::{
     CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
 };
+use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 mod union;
@@ -180,11 +181,16 @@ where
                         .collect(),
                     _ => vec![0; children.len()],
                 };
+                let mut resolved = resolve_union_weights(*weighting, weights, &sizes);
+                if context.escape() {
+                    self.selector.promote_reconstruction(id, &mut resolved);
+                }
                 let union = SelectorCompositionUnionCursor::new(
                     children,
                     *selection_order,
                     context,
-                    resolve_union_weights(*weighting, weights, &sizes),
+                    resolved,
+                    *weighting != solverforge_config::UnionWeighting::CandidateCount,
                 );
                 // A disabled child is never scheduled, so it is never opened.
                 for (index, &child) in children.iter().enumerate() {
@@ -283,14 +289,21 @@ where
         }
     }
 
-    pub(super) fn next_at<D: Director<S>>(
+    pub(super) fn pull_at<D: Director<S>>(
         &mut self,
         node_id: CompositionNodeId,
         director: &mut D,
         resources: &mut Resources,
+        work: &mut Scan<'_, impl Observe>,
     ) -> Option<CandidateId> {
+        if work.cancelled {
+            return None;
+        }
         if let Some(cursor) = self.flats[node_id.index()].as_mut() {
-            return cursor.next_candidate_with_resources(director, resources);
+            if let Some(w) = work.ledger() {
+                w.node = node_id.index();
+            }
+            return cursor.pull_observed(director, resources, work);
         }
         let mut node = self.nodes[node_id.index()]
             .take()
@@ -301,7 +314,7 @@ where
                 if !budget.can_pull() {
                     None
                 } else {
-                    let result = self.next_at(*child, director, resources);
+                    let result = self.pull_at(*child, director, resources, work);
                     if result.is_some() {
                         budget.record_pull();
                     }
@@ -314,9 +327,20 @@ where
                 else {
                     unreachable!()
                 };
-                cursor.next(children, |child| self.next_at(child, director, resources))
+                cursor.next(children, node_id.index(), work, |child, work| {
+                    self.pull_at(child, director, resources, work)
+                })
             }
-            CursorNode::Cartesian(cursor) => cursor.next(self, director, resources),
+            CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
+            CursorNode::Cartesian(cursor) => {
+                let outer = std::mem::replace(&mut work.preview, true);
+                let result = cursor.next(self, director, resources, work);
+                work.preview = outer;
+                if let Some(w) = work.ledger() {
+                    w.attempt(node_id.index(), 0, result.is_some(), false);
+                }
+                result
+            }
         };
         self.nodes[node_id.index()] = Some(node);
         result
@@ -428,7 +452,24 @@ where
         director: &mut D,
         resources: &mut Resources,
     ) -> Option<CandidateId> {
-        self.next_at(self.selector.root(), director, resources)
+        self.pull_observed(director, resources, &mut ())
+    }
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut Resources,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.pull_at(
+            self.selector.root(),
+            director,
+            resources,
+            &mut Scan {
+                work,
+                preview: false,
+                cancelled: false,
+            },
+        )
     }
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
         self.candidate_at(self.selector.root(), id)

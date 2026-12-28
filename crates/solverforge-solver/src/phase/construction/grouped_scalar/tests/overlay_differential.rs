@@ -11,6 +11,13 @@ fn edge(plan: &AssignmentPlan, left: usize, value: usize, right: usize, _: usize
 }
 
 pub(super) fn rule_binding() -> ScalarAssignmentBinding<AssignmentPlan> {
+    sequence_binding(sequence, edge)
+}
+
+fn sequence_binding(
+    sequence: fn(&AssignmentPlan, usize, usize) -> Option<usize>,
+    edge: fn(&AssignmentPlan, usize, usize, usize, usize) -> bool,
+) -> ScalarAssignmentBinding<AssignmentPlan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -128,6 +135,26 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
                 pinned_assignment: None,
             };
             let mut state = ScalarAssignmentState::new(&binding, &plan);
+            for row in 0..3 {
+                if plan.assignments[row].is_some() {
+                    continue;
+                }
+                for value in 0..3 {
+                    assert_eq!(
+                        super::super::assignment_scarcity::direct_support(
+                            &binding,
+                            &plan,
+                            &state,
+                            row,
+                            value,
+                            &mut || false
+                        )
+                        .unwrap(),
+                        reference(&binding, &plan, &[(row, Some(value))]),
+                        "initial={initial}, row={row}, value={value}"
+                    );
+                }
+            }
             for mask in 1..8 {
                 for destination in 0..64 {
                     let final_values = decoded(destination);
@@ -157,5 +184,90 @@ fn overlay_matches_full_final_assignment_reference_and_preserves_state() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn required_support_stops_inside_dense_sequence_edges() {
+    use super::super::assignment_family::AssignmentFamilyCursor;
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    thread_local! {
+        static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let binding = sequence_binding(
+        |_, row, _| Some(row % 2),
+        |_, _, _, _, _| {
+            EDGES.set(EDGES.get() + 1);
+            true
+        },
+    );
+    let mut plan = AssignmentPlan {
+        score: None,
+        assignments: vec![Some(0); 64],
+        candidates: vec![vec![0]; 64],
+        pinned_assignment: None,
+    };
+    plan.assignments[0] = None;
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.rank_support = true;
+    EDGES.set(0);
+    let interrupted = AssignmentFamilyCursor::required_entity_values(
+        &binding,
+        &plan,
+        &mut state,
+        options,
+        &mut || EDGES.get() > 0,
+    );
+    assert!(interrupted.is_none());
+    assert!(
+        (1..=GENERATION_POLL_INTERVAL).contains(&EDGES.get()),
+        "{} edges",
+        EDGES.get()
+    );
+    EDGES.set(0);
+    assert!(AssignmentFamilyCursor::required_entity_values(
+        &binding,
+        &plan,
+        &mut state,
+        options,
+        &mut || false,
+    )
+    .is_some());
+    assert_eq!(EDGES.get(), 32 * 32);
+}
+
+#[test]
+fn direct_arrival_checks_each_edge_once_and_rematches_validate_final_edits() {
+    thread_local! {
+        static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let binding = sequence_binding(sequence, |_, _, value, _, _| {
+        EDGES.set(EDGES.get() + 1);
+        value == 1
+    });
+    for (depth, value, reads) in [(0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 2)] {
+        let plan = AssignmentPlan {
+            score: None,
+            assignments: vec![Some(value), None],
+            candidates: vec![vec![value]; 2],
+            pinned_assignment: None,
+        };
+        let mut state = ScalarAssignmentState::new(&binding, &plan);
+        let before = state.index_snapshot();
+        EDGES.set(0);
+        let candidate = assignment_move_for_entity_value(
+            &binding,
+            &plan,
+            &mut state,
+            AssignmentRequest::root(1, value, depth),
+            ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+            AssignmentMoveIntent::required(),
+            &mut Vec::new(),
+            &mut || false,
+        );
+        assert_eq!(candidate.is_some(), value == 1);
+        assert_eq!(state.index_snapshot(), before);
+        assert_eq!(EDGES.get(), reads);
     }
 }

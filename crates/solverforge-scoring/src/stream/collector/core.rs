@@ -51,6 +51,22 @@ pub trait Accumulator<V, R>: Send + Sync {
     /// Retained handle needed to undo one accumulated value.
     type Retraction: Send + Sync;
 
+    /// Whether retained tokens carry consecutive integer point coordinates.
+    fn tracks_sequence_points() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Original point from a retained token. Non-sequence collectors return none.
+    fn sequence_point(_token: &Self::Retraction) -> Option<i64>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Adds an owned value to the accumulator and returns its retraction handle.
     fn accumulate(&mut self, value: V) -> Self::Retraction;
 

@@ -72,18 +72,14 @@ impl EntityValueCursor {
                     self.options.value_candidate_limit,
                     &mut self.values,
                 );
+                // Both stable rankings preserve the binding's (priority, value) tie order.
                 if self.kind == AssignmentMoveKind::Required
                     && self.options.required_scarcity_ordering
                 {
-                    sort_values_by_required_scarcity(
-                        group,
-                        solution,
-                        entity_index,
-                        &self.value_degrees,
-                        &mut self.values,
-                    );
+                    sort_values_by_required_scarcity(&self.value_degrees, &mut self.values);
                 } else {
                     state.sort_values_by_target_pressure(
+                        &self.value_degrees,
                         group,
                         solution,
                         entity_index,
@@ -192,7 +188,8 @@ impl EntityValueCursor {
         if !self.augmenting || self.value_degrees.is_empty() {
             return;
         }
-        group.candidate_values_into(
+        values.clear();
+        group.target.extend_candidate_values(
             solution,
             entity_index,
             self.options.value_candidate_limit,
@@ -243,15 +240,16 @@ impl CapacityCursor {
         solution: &S,
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        Self {
-            conflicts: state.capacity_conflicts(group, solution),
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        Some(Self {
+            conflicts: state.capacity_conflicts(group, solution, stop)?,
             conflict_pos: 0,
             occupant_pos: 0,
             seen_entities: FastSet::default(),
             repair_cursor: None,
             options,
-        }
+        })
     }
 
     pub(super) fn next<S, ShouldStop>(
@@ -339,48 +337,53 @@ pub(super) struct OptionalAdjustmentCursor {
 }
 
 impl OptionalAdjustmentCursor {
-    pub(super) fn release<S>(
+    pub(super) fn release<S: PlanningSolution>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut targets = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_some()
-        });
-        state.sort_entities_by_current_value_pressure(group, solution, &mut targets);
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut targets = state.assigned_by_pressure(group, solution, true, work, stop)?;
         order_candidates(&mut targets, options);
-        Self {
+        state.guide_endpoints(group, solution, &mut targets, work);
+        Some(Self {
             kind: OptionalAdjustmentKind::Release,
             targets,
             sources: Vec::new(),
             target_pos: 0,
             source_pos: 0,
-        }
+        })
     }
 
-    pub(super) fn transfer<S>(
+    pub(super) fn transfer<S: PlanningSolution>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let mut targets = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_none()
-        });
-        let mut sources = ordered_entities(group, solution, |entity_index| {
-            !state.is_required(entity_index) && state.current_value(entity_index).is_some()
-        });
-        state.sort_entities_by_current_value_pressure(group, solution, &mut sources);
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut targets = ordered_entities(
+            group,
+            solution,
+            |entity_index| {
+                !state.is_required(entity_index) && state.current_value(entity_index).is_none()
+            },
+            &mut || stop() || work.stopped(),
+        )?;
+        let mut sources = state.assigned_by_pressure(group, solution, true, work, stop)?;
         order_candidates(&mut targets, options);
         order_candidates(&mut sources, options);
-        Self {
+        state.guide_endpoints(group, solution, &mut sources, work);
+        Some(Self {
             kind: OptionalAdjustmentKind::Transfer,
             targets,
             sources,
             target_pos: 0,
             source_pos: 0,
-        }
+        })
     }
 
     pub(super) fn next<S>(
@@ -388,13 +391,16 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         match self.kind {
-            OptionalAdjustmentKind::Release => self.next_release(group, solution, state),
-            OptionalAdjustmentKind::Transfer => self.next_transfer(group, solution, state),
+            OptionalAdjustmentKind::Release => self.next_release(group, solution, state, stop_scan),
+            OptionalAdjustmentKind::Transfer => {
+                self.next_transfer(group, solution, state, stop_scan)
+            }
         }
     }
 
@@ -403,11 +409,15 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
+            if stop_scan() {
+                return None;
+            }
             let entity_index = self.targets[self.target_pos];
             self.target_pos += 1;
             let edits = [(entity_index, None)];
@@ -432,13 +442,20 @@ impl OptionalAdjustmentCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
+            if stop_scan() {
+                return None;
+            }
             let target = self.targets[self.target_pos];
             while self.source_pos < self.sources.len() {
+                if stop_scan() {
+                    return None;
+                }
                 let source = self.sources[self.source_pos];
                 self.source_pos += 1;
                 let Some(value) = state.current_value(source) else {
@@ -463,22 +480,4 @@ impl OptionalAdjustmentCursor {
         }
         None
     }
-}
-
-pub(super) fn assigned_entities_by_position<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &ScalarAssignmentState,
-) -> Vec<usize> {
-    let mut entities = (0..group.entity_count(solution))
-        .filter(|entity_index| state.current_value(*entity_index).is_some())
-        .collect::<Vec<_>>();
-    entities.sort_by_key(|entity_index| {
-        (
-            group.position_key(solution, *entity_index),
-            group.entity_order_key(solution, *entity_index),
-            *entity_index,
-        )
-    });
-    entities
 }

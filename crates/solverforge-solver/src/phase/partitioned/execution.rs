@@ -71,9 +71,16 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
             return;
         }
 
-        let thread_count = config
-            .thread_count
-            .resolve(partition_count, partitioner.recommended_partition_count());
+        // A repair's cost is unknown until it runs. Under a shared score
+        // ceiling give each partition the remainder in declaration order;
+        // evaluator windows inside the child can still run in parallel.
+        let thread_count = if solver_scope.remaining_trial_scores().is_some() {
+            1
+        } else {
+            config
+                .thread_count
+                .resolve(partition_count, partitioner.recommended_partition_count())
+        };
         if config.log_progress {
             tracing::info!(
                 event = "phase_start",
@@ -106,6 +113,7 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
         let child_config = solver_scope.child_config(Some(&phase_budget));
         let outcomes = solve_partitions(children, thread_count, child_config, solve_children);
 
+        solver_scope.record_inner_scores(phase_budget.charged_scores());
         let mut solved_partitions = Vec::with_capacity(outcomes.len());
         for outcome in outcomes {
             match outcome {

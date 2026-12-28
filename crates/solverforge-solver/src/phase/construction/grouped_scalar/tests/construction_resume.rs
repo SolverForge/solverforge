@@ -47,7 +47,7 @@ fn construct_with(
         .collect();
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
-    let mut phase = build_scalar_group_construction(Some(config), 0, group, bindings, true);
+    let mut phase = build_scalar_group_construction(Some(config), 0, group, bindings, true, false);
     phase.solve(&mut scope);
     scope.working_solution().clone()
 }
@@ -171,4 +171,154 @@ fn construction_ends_when_required_rows_outnumber_their_values() {
         },
     );
     assert_eq!(solved.assignments, vec![Some(0), None]);
+}
+#[test]
+fn support_and_degree_read_each_provider_once_per_required_row() {
+    let group = assignment_group_with_candidate_values(
+        &descriptor(),
+        ScalarGroupLimits::new(),
+        counted_candidates,
+    );
+    let binding = group.assignment().unwrap();
+    let input = AssignmentPlan {
+        score: None,
+        assignments: vec![None; 32],
+        candidates: vec![vec![0, 0, 1, 2]; 32],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(binding, &input);
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.rank_support = true;
+    DOMAIN_READS.set(0);
+    super::super::assignment_family::AssignmentFamilyCursor::required_entity_values(
+        binding,
+        &input,
+        &mut state,
+        options,
+        &mut || false,
+    )
+    .unwrap();
+    // The fixture registers the counter for both the candidate and legal slices.
+    assert_eq!(DOMAIN_READS.get(), 2 * input.assignments.len());
+}
+
+#[test]
+fn scarce_entity_not_starved() {
+    let b = assignment_binding(&descriptor(), ScalarGroupLimits::new());
+    let input = AssignmentPlan {
+        score: None,
+        assignments: vec![None, None, Some(2), Some(3)],
+        candidates: vec![vec![0, 1], vec![0, 2, 3], vec![2], vec![3]],
+        pinned_assignment: None,
+    };
+    let mut opts = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    opts.rank_support = true;
+    let mut cursor = super::super::assignment_stream::ScalarAssignmentMoveCursor::required(
+        &b,
+        &input,
+        opts,
+        Vec::new(),
+    );
+    let first = cursor
+        .next_move_with_control(&b, &input, &mut || false)
+        .unwrap();
+    assert_eq!(first.edits()[0].entity_index, 1);
+}
+#[test]
+fn late_domain_opens_after_commit() {
+    let group = assignment_group_with_candidate_values(
+        &descriptor(),
+        ScalarGroupLimits::new(),
+        |p, row, _| {
+            if row == 0 && p.assignments[1].is_none() {
+                &[]
+            } else {
+                &p.candidates[row]
+            }
+        },
+    );
+    let solved = construct(
+        group,
+        AssignmentPlan {
+            score: None,
+            assignments: vec![None, None],
+            candidates: vec![vec![0], vec![1]],
+            pinned_assignment: None,
+        },
+    );
+    assert_eq!(solved.assignments, [Some(0), Some(1)]);
+}
+#[test]
+fn interrupted_construction_reports_truth() {
+    for (rank_support, steps, expected) in [
+        (true, 0, [None, None]),
+        (false, 1, [Some(1), None]),
+        (true, 1, [None, Some(0)]),
+    ] {
+        let input = AssignmentPlan {
+            score: None,
+            assignments: vec![None, None, Some(2), Some(3)],
+            candidates: vec![vec![0, 1], vec![0, 2, 3], vec![2], vec![3]],
+            pinned_assignment: None,
+        };
+        let desc = descriptor();
+        let group = assignment_group(&desc, ScalarGroupLimits::new());
+        let bindings = collect_bindings(&desc)
+            .into_iter()
+            .map(ResolvedVariableBinding::new)
+            .collect();
+        let director = ScoreDirector::simple(input, desc, |p, _| p.assignments.len());
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        scope.inphase_step_count_limit = Some(steps);
+        let mut phase = build_scalar_group_construction(
+            Some(&first_fit()),
+            0,
+            group,
+            bindings,
+            true,
+            rank_support,
+        );
+        phase.solve(&mut scope);
+        assert_eq!(scope.working_solution().assignments[..2], expected);
+        assert_eq!(
+            scope.terminal_reason(),
+            crate::manager::SolverTerminalReason::TerminatedByConfig
+        );
+    }
+}
+#[test]
+fn a_committed_assignment_can_make_an_untouched_row_urgent() {
+    for adaptive in [false, true] {
+        let desc = descriptor();
+        let group =
+            assignment_group_with_candidate_values(&desc, ScalarGroupLimits::new(), |p, row, _| {
+                if row == 2 && p.assignments[0].is_some() {
+                    &p.candidates[row][..1]
+                } else {
+                    &p.candidates[row]
+                }
+            });
+        let input = AssignmentPlan {
+            score: None,
+            assignments: vec![None; 3],
+            candidates: vec![vec![0], vec![1, 2], vec![1, 2, 3]],
+            pinned_assignment: None,
+        };
+        let bindings = collect_bindings(&desc)
+            .into_iter()
+            .map(ResolvedVariableBinding::new)
+            .collect();
+        let director = ScoreDirector::simple(input, desc, |p, _| p.assignments.len());
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        scope.inphase_step_count_limit = Some(2);
+        let mut phase =
+            build_scalar_group_construction(Some(&first_fit()), 0, group, bindings, true, adaptive);
+        phase.solve(&mut scope);
+        let rows = &scope.working_solution().assignments;
+        assert_eq!(rows[0], Some(0));
+        assert_eq!(rows[1].is_none(), adaptive);
+        assert_eq!(rows[2], adaptive.then_some(1));
+    }
 }

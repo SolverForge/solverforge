@@ -9,7 +9,7 @@ use super::assignment_entity::{
     AssignmentMoveKind, CapacityCursor, EntityValueCursor, OptionalAdjustmentCursor,
 };
 use super::assignment_pair::PairWindowCursor;
-use super::assignment_scarcity::{required_entities_by_scarcity, required_value_degrees};
+use super::assignment_scarcity::required_entities_by_scarcity;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_cycle::ValueWindowCycleCursor;
 use super::assignment_value_release::ValueRunReleaseCursor;
@@ -39,22 +39,35 @@ impl AssignmentFamilyCursor {
         state: &ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         mut is_completed: IsCompleted,
-    ) -> Self
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self>
     where
         IsCompleted: FnMut(usize) -> bool,
     {
-        let entities = super::assignment_candidate::ordered_entities(group, solution, |entity| {
-            !state.is_required(entity)
-                && state.current_value(entity).is_none()
-                && !is_completed(entity)
-        });
-        Self::entity_values(entities, options, AssignmentMoveKind::Optional)
+        let mut entities = super::assignment_candidate::ordered_entities(
+            group,
+            solution,
+            |entity| {
+                !state.is_required(entity)
+                    && state.current_value(entity).is_none()
+                    && !is_completed(entity)
+            },
+            stop,
+        )?;
+        order_candidates(&mut entities, options);
+        Some(Self::entity_values(
+            entities,
+            options,
+            AssignmentMoveKind::Optional,
+            FastMap::default(),
+            None,
+        ))
     }
 
     pub(super) fn required_entity_values<S, ShouldStop>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut ShouldStop,
     ) -> Option<Self>
@@ -62,34 +75,30 @@ impl AssignmentFamilyCursor {
         S: PlanningSolution,
         ShouldStop: FnMut() -> bool,
     {
+        let mut value_degrees = FastMap::default();
         let mut entities = if options.required_scarcity_ordering {
             required_entities_by_scarcity(
                 group,
                 solution,
                 state,
-                options.value_candidate_limit,
+                options,
+                &mut value_degrees,
                 should_stop,
             )?
         } else {
-            super::assignment_candidate::ordered_entities(group, solution, |entity_index| {
-                state.is_required(entity_index) && state.current_value(entity_index).is_none()
-            })
+            super::assignment_candidate::ordered_entities(
+                group,
+                solution,
+                |entity_index| {
+                    state.is_required(entity_index) && state.current_value(entity_index).is_none()
+                },
+                should_stop,
+            )?
         };
         if should_stop() {
             return None;
         }
         order_candidates(&mut entities, options);
-        let value_degrees = if options.required_scarcity_ordering {
-            required_value_degrees(
-                group,
-                solution,
-                &entities,
-                options.value_candidate_limit,
-                should_stop,
-            )?
-        } else {
-            FastMap::default()
-        };
         Some(Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,
@@ -112,18 +121,59 @@ impl AssignmentFamilyCursor {
         }
     }
 
-    pub(super) fn entity_values(
+    pub(super) fn reassignment<S: PlanningSolution>(
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        state: &mut ScalarAssignmentState,
+        options: ScalarAssignmentMoveOptions,
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let mut entities = state.assigned_by_pressure(group, solution, false, work, stop)?;
+        order_candidates(&mut entities, options);
+        state.guide_endpoints(group, solution, &mut entities, work);
+        let support = if state.guide_penalties {
+            super::assignment_scarcity::available_support(
+                group,
+                solution,
+                state,
+                &entities,
+                options.value_candidate_limit,
+                work,
+                stop,
+            )?
+        } else {
+            FastMap::default()
+        };
+        Some(Self::entity_values(
+            entities,
+            options,
+            AssignmentMoveKind::Reassignment,
+            support,
+            work.ledger()
+                .filter(|_| state.guide_penalties)
+                .and_then(|w| w.penalties.active(group.target.descriptor_index)),
+        ))
+    }
+
+    fn entity_values(
         mut entities: Vec<usize>,
         options: ScalarAssignmentMoveOptions,
         kind: AssignmentMoveKind,
+        value_degrees: FastMap<usize, usize>,
+        penalties: Option<&solverforge_core::fast_hash::FastSet<usize>>,
     ) -> Self {
-        order_candidates(&mut entities, options);
+        if let Some(penalties) = penalties.filter(|set| !set.is_empty()) {
+            if let Some(first) = entities.iter().position(|row| penalties.contains(row)) {
+                entities[..=first].rotate_right(1);
+            }
+        }
         Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,
             values: Vec::new(),
             value_pos: 0,
-            value_degrees: FastMap::default(),
+            value_degrees,
             options,
             kind,
             augmenting: false,
@@ -153,6 +203,8 @@ pub(super) enum AssignmentMoveFamily {
     EjectionReinsert,
     Done,
 }
+
+pub(crate) const FAMILY_COUNT: usize = AssignmentMoveFamily::Done as usize;
 
 impl AssignmentMoveFamily {
     pub(super) fn take_next(&mut self) -> Option<Self> {

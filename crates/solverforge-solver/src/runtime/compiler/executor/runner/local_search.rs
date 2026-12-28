@@ -15,9 +15,9 @@ use crate::builder::{AnyAcceptor, AnyForager, CompiledAcceptor, CompiledForager}
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::localsearch::vnd::solve_vnd_with_resources;
 use crate::phase::localsearch::{
-    resolve_evaluation_policy, solve_local_search_with_resources, AcceptedCountForager,
+    resolve_evaluation_policy, solve_local_search_with_resources, AcceptedCountForager, Acceptor,
     BestScoreForager, DiversifiedLateAcceptanceAcceptor, FirstLastStepScoreImprovingForager,
-    LateAcceptanceAcceptor, SimulatedAnnealingAcceptor,
+    LateAcceptanceAcceptor, MoveCursorSource, SimulatedAnnealingAcceptor,
 };
 use crate::runtime::compiler::{
     DefaultLocalSearchAcceptorPolicy, DefaultLocalSearchComponents, DefaultLocalSearchForagerPolicy,
@@ -84,6 +84,7 @@ where
                 random_seed,
                 move_thread_count,
             } => {
+                let default_acceptor = acceptor.is_none();
                 let (mut acceptor, mut forager) = build_acceptor_and_forager::<S>(
                     *components,
                     acceptor.as_ref(),
@@ -93,6 +94,9 @@ where
                 );
                 let evaluation_policy = resolve_evaluation_policy(move_thread_count);
                 let mut source = selector.borrowed_source();
+                if default_acceptor && source.adaptive_search() {
+                    acceptor.enable_adaptive_history();
+                }
                 solver_scope.with_phase_termination(
                     phase_termination.as_ref(),
                     None,

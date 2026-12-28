@@ -321,6 +321,16 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn family_counts(&self) -> Vec<usize> {
+        self.leaves
+            .iter()
+            .map(|leaf| match leaf {
+                RuntimeNeighborhoodLeaf::Grouped(selector) => selector.family_count(),
+                _ => 0,
+            })
+            .collect()
+    }
+
     fn new_stream_state(&self) -> RuntimeNeighborhoodFlatStreamState {
         RuntimeNeighborhoodFlatStreamState {
             leaves: self

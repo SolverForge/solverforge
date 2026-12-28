@@ -22,7 +22,6 @@ struct SublistSegmentCursor {
     route_len: usize,
     min_segment_size: usize,
     max_segment_size: usize,
-    context: MoveStreamContext,
     descriptor_index: usize,
     start_offset: usize,
     size_offset: usize,
@@ -36,7 +35,6 @@ impl SublistSegmentCursor {
         route_len: usize,
         min_segment_size: usize,
         max_segment_size: usize,
-        context: MoveStreamContext,
         descriptor_index: usize,
     ) -> Self {
         Self {
@@ -44,7 +42,6 @@ impl SublistSegmentCursor {
             route_len,
             min_segment_size,
             max_segment_size,
-            context,
             descriptor_index,
             start_offset: 0,
             size_offset: 0,
@@ -52,12 +49,8 @@ impl SublistSegmentCursor {
             current_size_count: 0,
         }
     }
-}
 
-impl Iterator for SublistSegmentCursor {
-    type Item = ListSegment;
-
-    fn next(&mut self) -> Option<Self::Item> {
+    fn next(&mut self, context: MoveStreamContext) -> Option<ListSegment> {
         if self.route_len < self.min_segment_size {
             return None;
         }
@@ -68,7 +61,7 @@ impl Iterator for SublistSegmentCursor {
                         + ordered_index(
                             self.size_offset,
                             self.current_size_count,
-                            self.context,
+                            context,
                             0x5B15_75A0_9000_0003 ^ self.entity as u64 ^ start as u64,
                         );
                     self.size_offset += 1;
@@ -86,7 +79,7 @@ impl Iterator for SublistSegmentCursor {
             let start = ordered_index(
                 self.start_offset,
                 self.route_len,
-                self.context,
+                context,
                 0x5B15_75A0_9000_0002 ^ self.entity as u64 ^ self.descriptor_index as u64,
             );
             self.start_offset += 1;
@@ -175,7 +168,6 @@ where
             self.route_lens[entity_idx],
             self.min_segment_size,
             self.max_segment_size,
-            self.context,
             self.descriptor_index,
         )
     }
@@ -219,7 +211,7 @@ where
             if let Some(first) = self
                 .first_segments
                 .as_mut()
-                .and_then(SublistSegmentCursor::next)
+                .and_then(|cursor| cursor.next(self.context))
             {
                 self.first_segment = Some(first);
                 self.second_entity_idx = self.first_entity_idx;
@@ -263,7 +255,7 @@ where
                 while let Some(second) = self
                     .second_segments
                     .as_mut()
-                    .and_then(SublistSegmentCursor::next)
+                    .and_then(|cursor| cursor.next(self.context))
                 {
                     if self.first_entity_idx == self.second_entity_idx {
                         if second.start < first.end {

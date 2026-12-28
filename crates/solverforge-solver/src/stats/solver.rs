@@ -45,6 +45,8 @@ mod snapshot;
 /// ```
 #[derive(Debug)]
 pub struct SolverStats {
+    #[cfg(test)]
+    pub(crate) freeze_plateau_order: bool,
     start_time: Option<Instant>,
     pause_started_at: Option<Instant>,
     // Work outside any phase plus every finished phase, folded together.
@@ -53,7 +55,7 @@ pub struct SolverStats {
     current_phase: Option<RunningPhase>,
     scalar_assignment_required_remaining_by_group: BTreeMap<&'static str, u64>,
     problem_changes_applied: u64,
-    candidate_trace: Option<CandidateTraceTelemetry>,
+    candidate_trace: Option<Box<CandidateTraceTelemetry>>,
     // Boxed so a solve that never resolves a plan keeps the stats one word
     // wider, not one plan wider.
     resolved_phase_plan: Option<Box<CandidateTracePhasePlan>>,
@@ -79,6 +81,8 @@ struct RunningPhase {
 impl Default for SolverStats {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            freeze_plateau_order: false,
             start_time: None,
             pause_started_at: None,
             folded: PhaseStats::new(0, "Solve"),
@@ -202,6 +206,10 @@ impl SolverStats {
     /// Mutable statistics of the phase that is running, if any.
     pub fn phase_mut(&mut self) -> Option<&mut PhaseStats> {
         self.current_phase.as_mut().map(|phase| &mut phase.stats)
+    }
+
+    pub(crate) fn record_inner_scores(&mut self, count: u64) {
+        self.active().score_calculations += count;
     }
 
     fn active(&mut self) -> &mut PhaseStats {
@@ -472,6 +480,9 @@ impl SolverStats {
     /// Adds `count` applied problem changes to the solve's total.
     pub fn record_problem_changes_applied(&mut self, count: u64) {
         self.problem_changes_applied += count;
+        if count != 0 {
+            self.reset_choice_revision();
+        }
     }
 
     /// Scored moves whose score beat the reference score, across the solve.

@@ -321,6 +321,8 @@ runs:
   existence check over the flattened routes and per-route totals: list
   ruin-and-recreate (`list_recreate`) and a union of nearby change, nearby
   swap and 3-opt (`list_scored`), each candidate done, scored and undone.
+- Fixed-owner machine queues with cross-machine job chains (`list_precedence`):
+  generate precedence moves, score makespan and undo each trial.
 
 The standalone `heuristic/selector` selectors, decorators, and
 `QueuedEntityPlacer` are test oracles only; no production path runs them.

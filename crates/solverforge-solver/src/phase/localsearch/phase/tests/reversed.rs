@@ -38,7 +38,11 @@ impl Move<TestSolution> for ReversingMove {
         &self,
         score_director: &D,
     ) -> Cow<'_, crate::heuristic::r#move::MoveTabuSignature> {
-        Cow::Owned(ScoreFieldMove(self.0).tabu_signature(score_director).into_owned())
+        Cow::Owned(
+            ScoreFieldMove(self.0)
+                .tabu_signature(score_director)
+                .into_owned(),
+        )
     }
 }
 
@@ -95,17 +99,63 @@ fn parallel_reversal_that_keeps_the_score_is_not_doable() {
     let outcome = crate::phase::localsearch::evaluation::run_trial(
         &MoveCandidateRef::Borrowed(&ReversingMove(0)),
         &mut director,
+        SoftScore::ZERO,
     );
     assert!(matches!(
         outcome,
-        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable
+        crate::phase::localsearch::evaluation::TrialOutcome::NotDoable(
+            crate::phase::localsearch::evaluation::Discard::Reversal
+        )
     ));
     let outcome = crate::phase::localsearch::evaluation::run_trial(
         &MoveCandidateRef::Borrowed(&ReversingMove(-2)),
         &mut director,
+        SoftScore::ZERO,
     );
     assert!(matches!(
         outcome,
         crate::phase::localsearch::evaluation::TrialOutcome::Scored(score) if score == SoftScore::of(-2)
     ));
+}
+#[test]
+fn discarded_reversal_spends_the_last_score_in_both_evaluators() {
+    for policy in [EvaluationPolicy::Sequential, EvaluationPolicy::Fixed(2)] {
+        let mut scope = SolverScope::new(ScoreFieldDirector::new());
+        scope.start_solving();
+        scope.inphase_score_calc_count_limit = Some(2);
+        solve_local_search_with_resources(
+            &mut SelectorCursorSource::new(ReversingSelector(vec![0, 7])),
+            &mut (),
+            &mut AlwaysAcceptAcceptor,
+            &mut AcceptedCountForager::new(1, false),
+            Some(1),
+            policy,
+            &mut scope,
+        );
+        assert_eq!(scope.stats().score_calculations(), 2, "{policy:?}");
+        assert_eq!(scope.stats().moves_evaluated(), 1, "{policy:?}");
+        assert_eq!(scope.stats().moves_applied(), 0);
+        assert_eq!(scope.working_solution().score, Some(SoftScore::ZERO));
+    }
+}
+
+#[test]
+fn speculative_score_cost_is_separate_from_consumed_move_count() {
+    let mut scope = SolverScope::new(ScoreFieldDirector::new());
+    scope.start_solving();
+    scope.inphase_score_calc_count_limit = Some(3);
+    solve_local_search_with_resources(
+        &mut SelectorCursorSource::new(ReversingSelector(vec![3, 4])),
+        &mut (),
+        &mut AlwaysAcceptAcceptor,
+        &mut AcceptedCountForager::new(1, false),
+        Some(2),
+        EvaluationPolicy::Fixed(2),
+        &mut scope,
+    );
+    assert_eq!(scope.stats().moves_speculative(), 1);
+    assert_eq!(scope.stats().moves_evaluated(), 1);
+    assert_eq!(scope.stats().score_calculations(), 3);
+    assert_eq!(scope.stats().moves_applied(), 1);
+    assert_eq!(scope.working_solution().score, Some(SoftScore::of(3)));
 }

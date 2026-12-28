@@ -4,12 +4,13 @@
 
 mod index;
 mod joint;
+mod regret;
+pub(crate) use regret::RegretValue;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use index::{ListElementGroups, ListGroupPlacement};
-#[cfg(test)]
 pub(crate) use joint::JointPlacements;
 pub(crate) use joint::{
     member_gap, search_joint_placement, JointBounds, JointChoice, JointPositions, JointSearch,

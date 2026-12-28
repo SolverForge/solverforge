@@ -30,7 +30,7 @@ fn window_dispatch_makes_no_heap_allocations() {
         let mut solver_scope =
             SolverScope::new(forkable_director!(starting_solution(), &descriptor));
         solver_scope.start_solving();
-        solver_scope.calculate_score();
+        let reference_score = solver_scope.calculate_score();
         let mut evaluators = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(4);
         evaluators.sync(&solver_scope);
 
@@ -40,20 +40,106 @@ fn window_dispatch_makes_no_heap_allocations() {
 
         // The first window sizes the reused buffers.
         evaluate_window(
+            &|| false,
+            reference_score,
             &candidates,
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
+            |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
         );
         let before = thread_allocations();
         evaluate_window(
+            &|| false,
+            reference_score,
             &candidates,
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
+            |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
         );
 
         assert_eq!(thread_allocations() - before, 0);
         assert!(results.iter().all(Option::is_some));
     });
+}
+#[test]
+fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
+    use crate::heuristic::r#move::SequentialCompositeMoveRef;
+    use crate::phase::localsearch::evaluation::TrialOutcome;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(|| {
+            let descriptor = create_nqueens_descriptor();
+            let mut scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
+            scope.start_solving();
+            let baseline = scope.calculate_score();
+            let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(2);
+            pool.sync(&scope);
+            let left = queen_move(0, 7);
+            let right = queen_move(1, 8);
+            let candidates: Vec<_> = (0..8)
+                .map(|_| {
+                    MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
+                        &left,
+                        &right,
+                        0,
+                        &[0, 1],
+                        "pair",
+                        None,
+                        false,
+                    ))
+                })
+                .collect();
+            let mut results = vec![];
+            let mut expected = starting_solution();
+            expected.queens[0].row = Some(7);
+            expected.queens[1].row = Some(8);
+            let score = forkable_director!(expected, &descriptor).calculate_score();
+            for boundary in 1..=5 {
+                let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
+                let stop = || {
+                    (calls[rayon::current_thread_index().unwrap()].fetch_add(1, Ordering::Relaxed)
+                        + 1)
+                    .is_multiple_of(boundary)
+                };
+                evaluate_window(
+                    &stop,
+                    baseline,
+                    &candidates,
+                    scope.score_director_mut(),
+                    &mut pool,
+                    &mut results,
+                    |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+                );
+                for result in &results {
+                    let outcome = &result.as_ref().unwrap().0;
+                    assert!(matches!(outcome, TrialOutcome::Interrupted { .. }));
+                    assert_eq!(outcome.calculated_score(), boundary >= 4);
+                }
+                let (_, replicas) = pool.parts_mut();
+                for director in std::iter::once(scope.score_director_mut())
+                    .chain(replicas.iter_mut().map(|r| &mut r.director))
+                {
+                    assert_eq!(director.working_solution().queens[0].row, Some(3));
+                    assert_eq!(director.working_solution().queens[1].row, Some(1));
+                    assert_eq!(director.calculate_score(), baseline);
+                }
+                evaluate_window(
+                    &|| false,
+                    baseline,
+                    &candidates,
+                    scope.score_director_mut(),
+                    &mut pool,
+                    &mut results,
+                    |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+                );
+                assert!(results
+                    .iter()
+                    .all(|r| matches!(r,Some((TrialOutcome::Scored(s),_,_)) if *s==score)));
+            }
+        });
 }

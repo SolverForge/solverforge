@@ -3,16 +3,17 @@
 
 use std::time::{Duration, Instant};
 
+use crate::stats::choice::Trial;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 use tracing::trace;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
-use crate::phase::localsearch::evaluation::{
-    account_trial, record_evaluated_elapsed, CandidateEvaluation, TrialOutcome,
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, ResourceMoveCursor,
 };
+use crate::phase::localsearch::evaluation::{record_evaluated_elapsed, CandidateEvaluation};
 use crate::phase::localsearch::{Acceptor, ForagerDecision, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken, CandidateTraceSource};
@@ -32,13 +33,13 @@ pub(in crate::phase::localsearch) struct WindowSlot {
 
 /// Records one pulled candidate: trace pull, generation counters and
 /// telemetry, and the periodic progress poll.
-pub(super) fn record_generated_candidate<S, D, BestCb, M, C, Resources>(
-    cursor: &C,
+pub(super) fn record_generated_candidate<'a, S, D, BestCb, M, C, Resources>(
+    cursor: &'a C,
     candidate_id: CandidateId,
     generation_started: Instant,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     state: &mut CandidateLoopState,
-) -> WindowSlot
+) -> (WindowSlot, MoveCandidateRef<'a, S, M>)
 where
     S: PlanningSolution,
     D: Director<S>,
@@ -81,34 +82,46 @@ where
     {
         step_scope.phase_scope_mut().report_progress_if_due();
     }
-    WindowSlot {
-        id: candidate_id,
-        selector_index,
-        move_label,
-        trace_token,
-    }
+    (
+        WindowSlot {
+            id: candidate_id,
+            selector_index,
+            move_label,
+            trace_token,
+        },
+        mov,
+    )
 }
 
 /// Feeds one trial result through accounting, the acceptor and the forager,
-/// and releases the candidate when the step no longer needs it.
+/// and returns the ID to release after the candidate borrow ends.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
-    cursor: &mut C,
+pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
+    mov: MoveCandidateRef<'_, S, M>,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     slot: &WindowSlot,
-    outcome: TrialOutcome<S::Score>,
-    elapsed: Duration,
+    evaluate: impl FnOnce(
+        &MoveCandidateRef<'_, S, M>,
+        &mut StepScope<'_, '_, '_, S, D, BestCb>,
+    ) -> (
+        CandidateEvaluation<S::Score>,
+        crate::heuristic::r#move::list_kernel::RepairRecord,
+    ),
+    elapsed: impl FnOnce() -> Duration,
+    trial_accounted: bool,
     last_step_score: S::Score,
     acceptor: &mut A,
     forager: &mut Fo,
     requires_move_signatures: bool,
     state: &mut CandidateLoopState,
-) where
+    work: &mut impl crate::stats::choice::Observe,
+    index: usize,
+) -> Option<CandidateId>
+where
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
     M: Move<S>,
-    C: ResourceMoveCursor<S, M, Resources>,
     A: Acceptor<S>,
     Fo: LocalSearchForager<S, M>,
 {
@@ -118,17 +131,38 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
     let trace_token = slot.trace_token;
     state.evaluated_moves += 1;
 
-    let mov = cursor
-        .candidate(candidate_id)
-        .expect("discovered candidate id must remain borrowable");
-    let move_score = match account_trial(
-        &mov,
-        step_scope,
-        last_step_score,
-        selector_index,
-        elapsed,
-        outcome,
-    ) {
+    let (evaluation, record) = evaluate(&mov, step_scope);
+    step_scope
+        .phase_scope_mut()
+        .solver_scope_mut()
+        .record_inner_scores(record.scores);
+    if let (false, Some(w)) = (trial_accounted, work.ledger()) {
+        let reason = match &evaluation {
+            CandidateEvaluation::NotDoable(reason) => Some(*reason),
+            CandidateEvaluation::Interrupted { scored, applied } => {
+                interrupted_work(*scored, *applied)
+            }
+            _ => None,
+        };
+        w.repair(index, record.edits, record.scores);
+        account_work(w, index, &mov, reason);
+    }
+    let move_score = match evaluation {
+        CandidateEvaluation::Interrupted { .. } => {
+            state.interrupted = true;
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Unscored);
+            }
+            if let Some(token) = trace_token {
+                step_scope
+                    .phase_scope_mut()
+                    .record_candidate_trace_disposition(
+                        token,
+                        CandidateTraceDisposition::InterruptedBeforeEvaluation,
+                    );
+            }
+            return Some(candidate_id);
+        }
         CandidateEvaluation::Scored(score) => {
             if let Some(token) = trace_token {
                 step_scope
@@ -143,32 +177,38 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
                 .record_move_kind_evaluated(move_label, score.compare(&last_step_score));
             score
         }
-        CandidateEvaluation::NotDoable => {
+        CandidateEvaluation::NotDoable(_) => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::NotDoable);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::NotDoable,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
         CandidateEvaluation::RejectedByHardImprovement(_) => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Reject);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::RejectedByHardImprovement,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
         CandidateEvaluation::RejectedByScoreImprovement(_) => {
+            if let Some(w) = work.ledger() {
+                w.consume(index, Trial::Reject);
+            }
             record_rejected_trace(
                 step_scope,
                 trace_token,
                 CandidateTraceDisposition::RejectedByScoreImprovement,
             );
-            assert!(cursor.release_candidate(candidate_id));
-            return;
+            return Some(candidate_id);
         }
     };
     // Moves that own a prebuilt signature lend it; dynamic builders produce
@@ -178,7 +218,10 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
 
     let accepted = acceptor.is_accepted(&last_step_score, &move_score, move_signature.as_deref());
 
-    record_evaluated_elapsed(step_scope, selector_index, elapsed);
+    record_evaluated_elapsed(step_scope, selector_index, elapsed());
+    if let (false, Some(w)) = (accepted, work.ledger()) {
+        w.consume(index, Trial::Reject);
+    }
     if accepted {
         step_scope
             .phase_scope_mut()
@@ -224,11 +267,19 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
     if accepted {
         match forager.add_move_index(candidate_id, move_score) {
             ForagerDecision::Keep => {
+                state.repair = record.placements.map(|steps| (candidate_id, steps));
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Retain(candidate_id.index()));
+                }
                 if let Some(token) = trace_token {
                     state.accepted_trace_tokens.push((candidate_id, token));
                 }
+                None
             }
             ForagerDecision::Release => {
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Accepted);
+                }
                 if let Some(token) = trace_token {
                     step_scope
                         .phase_scope_mut()
@@ -237,9 +288,13 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
                             CandidateTraceDisposition::ForagerIgnored,
                         );
                 }
-                assert!(cursor.release_candidate(candidate_id));
+                Some(candidate_id)
             }
             ForagerDecision::Replace(replaced_id) => {
+                state.repair = record.placements.map(|steps| (candidate_id, steps));
+                if let Some(w) = work.ledger() {
+                    w.consume(index, Trial::Retain(candidate_id.index()));
+                }
                 if let Some(token) = take_trace_token(&mut state.accepted_trace_tokens, replaced_id)
                 {
                     step_scope
@@ -252,11 +307,11 @@ pub(super) fn consume_candidate<S, D, BestCb, M, C, Resources, A, Fo>(
                 if let Some(token) = trace_token {
                     state.accepted_trace_tokens.push((candidate_id, token));
                 }
-                assert!(cursor.release_candidate(replaced_id));
+                Some(replaced_id)
             }
         }
     } else {
-        assert!(cursor.release_candidate(candidate_id));
+        Some(candidate_id)
     }
 }
 
@@ -269,7 +324,7 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     window: &[WindowSlot],
     index: usize,
-    evaluated: bool,
+    evaluated: usize,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -286,7 +341,7 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
                 CandidateTraceDisposition::InterruptedBeforeEvaluation,
             );
     }
-    if evaluated {
+    if index < evaluated {
         step_scope.phase_scope_mut().record_move_speculative();
     }
     discard_window_from(cursor, step_scope, window, index + 1, evaluated);
@@ -300,7 +355,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     window: &[WindowSlot],
     from: usize,
-    evaluated: bool,
+    evaluated: usize,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -308,7 +363,7 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
-    for slot in window.iter().skip(from) {
+    for (index, slot) in window.iter().enumerate().skip(from) {
         if let Some(token) = slot.trace_token {
             step_scope
                 .phase_scope_mut()
@@ -317,14 +372,14 @@ pub(super) fn discard_window_from<S, D, BestCb, M, C, Resources>(
                     CandidateTraceDisposition::DiscardedSpeculative,
                 );
         }
-        if evaluated {
+        if index < evaluated {
             step_scope.phase_scope_mut().record_move_speculative();
         }
         assert!(cursor.release_candidate(slot.id));
     }
 }
 
-pub(super) fn record_rejected_trace<S, D, BestCb>(
+fn record_rejected_trace<S, D, BestCb>(
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     trace_token: Option<CandidateTracePullToken>,
     disposition: CandidateTraceDisposition,
@@ -337,5 +392,35 @@ pub(super) fn record_rejected_trace<S, D, BestCb>(
         let phase_scope = step_scope.phase_scope_mut();
         phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
         phase_scope.record_candidate_trace_disposition(token, disposition);
+    }
+}
+pub(super) fn account_work<S: PlanningSolution, M: Move<S>>(
+    ledger: &mut crate::stats::choice::Ledger,
+    index: usize,
+    mov: &MoveCandidateRef<'_, S, M>,
+    reason: Option<crate::phase::localsearch::evaluation::Discard>,
+) {
+    use crate::phase::localsearch::evaluation::Discard;
+    if matches!(reason, Some(Discard::BeforeApply)) {
+        return;
+    }
+    let mut endpoints = 0;
+    let scored = !matches!(reason, Some(Discard::Unchanged));
+    if scored {
+        mov.for_each_affected_entity(&mut |_| endpoints += 1);
+    }
+    ledger.trial(index, endpoints, scored);
+}
+pub(super) fn interrupted_work(
+    scored: bool,
+    applied: bool,
+) -> Option<crate::phase::localsearch::evaluation::Discard> {
+    use crate::phase::localsearch::evaluation::Discard;
+    if !applied {
+        Some(Discard::BeforeApply)
+    } else if !scored {
+        Some(Discard::Unchanged)
+    } else {
+        None
     }
 }

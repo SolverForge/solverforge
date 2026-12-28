@@ -23,7 +23,9 @@ use super::super::emission::RuntimeListEmitter;
 use super::super::group_emission::GroupedRuinEmitter;
 use super::super::spec::{RuinSourceShape, RuntimeListNeighborhoodSpec};
 use super::super::RuntimeListMove;
-use super::groups::{runtime_group_snapshots, runtime_grouped_ruin_emitter};
+use super::groups::{
+    chain_sources, elimination_source, runtime_group_snapshots, runtime_grouped_ruin_emitter,
+};
 use super::precedence::{runtime_precedence_analysis, runtime_precedence_graph};
 use super::probe::{
     runtime_ruin_source_pool, runtime_selected_owners, RuntimeKOptProbe, RuntimeNearbyProbe,

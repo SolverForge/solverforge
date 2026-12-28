@@ -29,6 +29,8 @@ pub enum Phases {
     ConstructionOnly,
     /// Explicit construction then unbounded local search.
     ConstructionAndSearch,
+    /// Traced adaptive search with restartable assignment.
+    Adaptive,
     /// No configured phases: the default runtime constructs and searches.
     Default,
 }
@@ -91,6 +93,25 @@ fn realtime_config(solution: &Plan, _base: SolverConfig) -> SolverConfig {
         Phases::ConstructionOnly => CONSTRUCTION_TOML,
         Phases::ConstructionAndSearch => SEARCH_TOML,
         Phases::Default => DEFAULT_TOML,
+        Phases::Adaptive => r#"
+environment_mode = "full_assert"
+random_seed = 7
+move_thread_count = "none"
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 8
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "first_fit"
+[[phases]]
+type = "local_search"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+[[phases.move_selector.selectors]]
+type = "swap_move_selector"
+"#,
     };
     SolverConfig::from_toml_str(toml).expect("real-time fixture config must parse")
 }

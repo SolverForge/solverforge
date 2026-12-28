@@ -22,6 +22,7 @@ use super::coordinates::CriticalBlock;
 #[derive(Default)]
 pub(crate) struct CriticalAnalysis {
     pub(crate) blocks: Vec<CriticalBlock>,
+    pub(crate) priority: Option<(usize, usize)>,
     pub(crate) route_graph: PrecedenceRouteGraph,
 }
 
@@ -36,6 +37,7 @@ pub(crate) fn critical_analysis<S, V, D, ES>(
     node_duration: fn(&S, V) -> usize,
     list_len: fn(&S, usize) -> usize,
     route_hooks: PrecedenceRouteHooks<S, V>,
+    guided: bool,
 ) -> CriticalAnalysis
 where
     S: PlanningSolution,
@@ -57,13 +59,14 @@ where
         .collect::<Vec<_>>();
     let route_graph = route_hooks.build_graph_with_elements(solution, &elements);
     let selected = collect_selected_entities(entity_selector, score_director, list_len);
-    critical_analysis_from_graph(&durations, &selected.entities, route_graph)
+    critical_analysis_from_graph(&durations, &selected.entities, route_graph, guided)
 }
 
 pub(crate) fn critical_analysis_from_graph(
     durations: &[i64],
     selected_entities: &[usize],
     route_graph: PrecedenceRouteGraph,
+    guided: bool,
 ) -> CriticalAnalysis {
     let Some(summary) = graph_summary(
         durations,
@@ -72,6 +75,7 @@ pub(crate) fn critical_analysis_from_graph(
     ) else {
         return CriticalAnalysis {
             blocks: Vec::new(),
+            priority: None,
             route_graph,
         };
     };
@@ -116,13 +120,22 @@ pub(crate) fn critical_analysis_from_graph(
             position += 1;
         }
     }
+    #[cfg(test)]
+    let guided = guided && !FREEZE_PRIORITY.get();
+    let priority = if guided {
+        best_critical_change(&blocks, &route_graph, durations, &summary)
+    } else {
+        None
+    };
     CriticalAnalysis {
+        priority,
         blocks,
         route_graph,
     }
 }
 
 struct GraphSummary {
+    makespan: i64,
     earliest: Vec<i64>,
     latest: Vec<i64>,
 }
@@ -175,7 +188,11 @@ fn graph_summary(
                 .unwrap_or_else(|| makespan.saturating_sub(durations[node]))
         };
     }
-    Some(GraphSummary { earliest, latest })
+    Some(GraphSummary {
+        earliest,
+        latest,
+        makespan,
+    })
 }
 
 fn is_critical_arc(
@@ -198,4 +215,98 @@ fn is_critical_node(node: usize, summary: &GraphSummary) -> bool {
 #[cfg(test)]
 fn usize_to_i64(value: usize) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
+}
+/// Estimate changed paths using existing heads and tails. Unrelated tied paths can keep the
+/// global maximum unchanged. This orders trials, never certifies a score.
+fn best_critical_change(
+    blocks: &[CriticalBlock],
+    graph: &PrecedenceRouteGraph,
+    durations: &[i64],
+    timing: &GraphSummary,
+) -> Option<(usize, usize)> {
+    let finish = |n: usize| timing.earliest[n].saturating_add(durations[n]);
+    let tail = |n: usize| timing.makespan.saturating_sub(timing.latest[n]);
+    let mut best = timing.makespan;
+    let mut choice = None;
+    for (index, block) in blocks.iter().enumerate() {
+        let Some(route) = graph.route(block.entity) else {
+            continue;
+        };
+        for pos in block.start..block.end {
+            let (a, b) = (route[pos], route[pos + 1]);
+            // b inherits the machine predecessor, a inherits the successor.
+            let ready = graph
+                .fixed_predecessors(b)
+                .iter()
+                .copied()
+                .chain(pos.checked_sub(1).map(|p| route[p]))
+                .map(finish)
+                .max()
+                .unwrap_or(0);
+            let end_b = ready.saturating_add(durations[b]);
+            let end_a = end_b.max(timing.earliest[a]).saturating_add(durations[a]);
+            let after_a = graph
+                .fixed_successors(a)
+                .iter()
+                .chain(route.get(pos + 2))
+                .copied()
+                .map(tail)
+                .max()
+                .unwrap_or(0);
+            let after_b = graph
+                .fixed_successors(b)
+                .iter()
+                .copied()
+                .map(tail)
+                .max()
+                .unwrap_or(0);
+            let estimate = end_b
+                .saturating_add(after_b)
+                .max(end_a.saturating_add(after_a));
+            if estimate < best {
+                best = estimate;
+                choice = Some((index, pos - block.start));
+            }
+        }
+        if block.len() < 3 {
+            continue;
+        }
+        // Move the endpoint before the block. Propagate its delay through
+        // displaced tasks and include each fixed branch, not just the tail.
+        let last = route[block.end];
+        let mut end = graph
+            .fixed_predecessors(last)
+            .iter()
+            .copied()
+            .chain(block.start.checked_sub(1).map(|p| route[p]))
+            .map(finish)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(durations[last]);
+        let branch = |n: usize| {
+            graph
+                .fixed_successors(n)
+                .iter()
+                .copied()
+                .map(tail)
+                .max()
+                .unwrap_or(0)
+        };
+        let mut estimate = end.saturating_add(branch(last));
+        for &n in &route[block.start..block.end] {
+            end = end.max(timing.earliest[n]).saturating_add(durations[n]);
+            estimate = estimate.max(end.saturating_add(branch(n)));
+        }
+        estimate = estimate
+            .max(end.saturating_add(route.get(block.end + 1).copied().map(tail).unwrap_or(0)));
+        if estimate < best {
+            best = estimate;
+            choice = Some((index, block.endpoint_shift_index()));
+        }
+    }
+    choice
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FREEZE_PRIORITY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

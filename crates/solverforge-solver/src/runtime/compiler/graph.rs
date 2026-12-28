@@ -193,20 +193,48 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
     }
 
     pub(super) fn requires_score_during_move_root(&self) -> bool {
-        matches!(
-            self.node(self.root),
-            CompiledSelectorNode::Scalar {
-                kind: ScalarLeafKind::RuinRecreate,
-                ..
-            } | CompiledSelectorNode::List {
-                kind: ListLeafKind::Ruin,
-                ..
-            }
-        )
+        self.any_enabled_leaf(self.root, &|node| {
+            matches!(
+                node,
+                CompiledSelectorNode::Scalar {
+                    kind: ScalarLeafKind::RuinRecreate,
+                    ..
+                } | CompiledSelectorNode::List {
+                    kind: ListLeafKind::Ruin,
+                    ..
+                }
+            )
+        })
     }
 
-    pub(super) fn contains_provider_root(&self) -> bool {
-        matches!(self.node(self.root), CompiledSelectorNode::Provider { .. })
+    pub(super) fn contains_provider(&self) -> bool {
+        self.any_enabled_leaf(self.root, &|node| {
+            matches!(node, CompiledSelectorNode::Provider { .. })
+        })
+    }
+
+    fn any_enabled_leaf(
+        &self,
+        id: CompiledSelectorNodeId,
+        test: &impl Fn(&CompiledSelectorNode<S, V, DM, IDM>) -> bool,
+    ) -> bool {
+        use CompiledSelectorNode as Node;
+        match self.node(id) {
+            Node::Limited { selector, .. } => self.any_enabled_leaf(*selector, test),
+            Node::Cartesian { left, right, .. } => {
+                self.any_enabled_leaf(*left, test) || self.any_enabled_leaf(*right, test)
+            }
+            Node::Union {
+                children,
+                weighting,
+                weights,
+                ..
+            } => children.iter().enumerate().any(|(i, child)| {
+                (*weighting != UnionWeighting::Fixed || weights[i] != 0)
+                    && self.any_enabled_leaf(*child, test)
+            }),
+            leaf => test(leaf),
+        }
     }
 }
 

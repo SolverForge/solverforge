@@ -7,7 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{MoveCandidateRef, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::ResourceMoveCursor;
 use crate::phase::localsearch::parallel::{AutoPolicy, EvaluatorPool};
 use crate::phase::localsearch::{Acceptor, LocalSearchForager};
 use crate::scope::{ProgressCallback, SolverScope, StepScope};
@@ -86,6 +86,7 @@ where
         forager: &mut Fo,
         requires_move_signatures: bool,
         state: CandidateLoopState,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> CandidateLoopState
     where
         BestCb: ProgressCallback<S>,
@@ -106,6 +107,7 @@ where
                 requires_move_signatures,
                 &mut self.pool,
                 state,
+                work,
             )
         } else {
             let state = sequential::evaluate_candidates(
@@ -117,6 +119,7 @@ where
                 forager,
                 requires_move_signatures,
                 state,
+                work,
             );
             // Keep the window target current for the first parallel step.
             self.pool
@@ -137,9 +140,9 @@ where
         state
     }
 
-    fn step_selected(&mut self, selected: &MoveCandidateRef<'_, S, M>, score: S::Score) {
+    fn step_selected(&mut self, apply: impl Fn(&mut D) + Sync, score: S::Score) {
         if self.parallel_step {
-            self.pool.advance(selected, score);
+            self.pool.advance(apply, score);
         }
     }
 

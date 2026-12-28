@@ -49,6 +49,10 @@ struct ValuePlan {
 
 impl solverforge_core::domain::PlanningSolution for ValuePlan {
     type Score = solverforge_core::score::SoftScore;
+    const HAS_PINNED_ENTITIES: bool = true;
+    fn is_entity_pinned(&self, descriptor: usize, row: usize) -> bool {
+        descriptor == 0 && self.sequences[row] == usize::MAX
+    }
     fn score(&self) -> Option<Self::Score> {
         self.score
     }
@@ -123,13 +127,13 @@ fn real_value_cursors_preserve_complete_candidate_order() {
         }
         order_candidates(&mut pairs, opts);
         order_candidates(&mut directed, opts);
-        let index = assigned_value_sequence_index(&binding, &plan, &state, opts);
+        let index = assigned_value_sequence_index(&state, opts);
         let mut window = ValueWindowCursor::new(opts, &index);
         let mut long = ValueLongWindowCursor::new(opts, &index);
         for (left, right) in pairs {
             for candidate in [
-                window.next(&index, &binding, &plan, &mut state),
-                long.next(&index, &binding, &plan, &mut state),
+                window.next(&index, &binding, &plan, &mut state, &mut || false),
+                long.next(&index, &binding, &plan, &mut state, &mut || false),
             ] {
                 let candidate = candidate.expect("each pair swaps both sequences");
                 assert_eq!(candidate.edits().len(), 4);
@@ -139,12 +143,16 @@ fn real_value_cursors_preserve_complete_candidate_order() {
                 }
             }
         }
-        assert!(window.next(&index, &binding, &plan, &mut state).is_none());
-        assert!(long.next(&index, &binding, &plan, &mut state).is_none());
+        assert!(window
+            .next(&index, &binding, &plan, &mut state, &mut || false)
+            .is_none());
+        assert!(long
+            .next(&index, &binding, &plan, &mut state, &mut || false)
+            .is_none());
         let mut block = ValueBlockReassignmentCursor::new(opts, &index);
         for (source, target) in directed {
             let candidate = block
-                .next(&index, &binding, &plan, &mut state)
+                .next(&index, &binding, &plan, &mut state, &mut || false)
                 .expect("each directed pair reassigns a two-row block");
             assert_eq!(candidate.edits().len(), 2);
             for edit in candidate.edits() {
@@ -152,7 +160,9 @@ fn real_value_cursors_preserve_complete_candidate_order() {
                 assert_eq!(edit.to_value, Some(target));
             }
         }
-        assert!(block.next(&index, &binding, &plan, &mut state).is_none());
+        assert!(block
+            .next(&index, &binding, &plan, &mut state, &mut || false)
+            .is_none());
         let mut triples = vec![
             (values[0], values[1], values[2]),
             (values[0], values[2], values[1]),
@@ -161,7 +171,7 @@ fn real_value_cursors_preserve_complete_candidate_order() {
         let mut cycle = ValueWindowCycleCursor::new(opts, &index);
         for (a, b, c) in triples {
             let candidate = cycle
-                .next(&index, &binding, &plan, &mut state)
+                .next(&index, &binding, &plan, &mut state, &mut || false)
                 .expect("both cycle orientations cover both sequences");
             assert_eq!(candidate.edits().len(), 6);
             for edit in candidate.edits() {
@@ -178,7 +188,9 @@ fn real_value_cursors_preserve_complete_candidate_order() {
                 );
             }
         }
-        assert!(cycle.next(&index, &binding, &plan, &mut state).is_none());
+        assert!(cycle
+            .next(&index, &binding, &plan, &mut state, &mut || false)
+            .is_none());
         assert_eq!(state.current_value(0), Some(0));
     }
 }
@@ -197,11 +209,11 @@ fn real_gap_swap_releases_an_island_after_filling_the_gap() {
         score: None,
     };
     let mut state = ScalarAssignmentState::new(&binding, &plan);
-    let index = assigned_value_sequence_index(&binding, &plan, &state, options(0));
+    let index = assigned_value_sequence_index(&state, options(0));
     let mut cursor = ValueRunGapSwapCursor::new(options(0), &index);
     for released_entity in [0, 2, 3] {
         let candidate = cursor
-            .next(&index, &binding, &plan, &mut state)
+            .next(&index, &binding, &plan, &mut state, &mut || false)
             .expect("each isolated target row can be released after filling the gap");
         assert_eq!(
             candidate
@@ -212,8 +224,12 @@ fn real_gap_swap_releases_an_island_after_filling_the_gap() {
             vec![(1, Some(0)), (released_entity, Some(1))]
         );
     }
-    assert!(cursor.next(&index, &binding, &plan, &mut state).is_none());
-    assert!(cursor.next(&index, &binding, &plan, &mut state).is_none());
+    assert!(cursor
+        .next(&index, &binding, &plan, &mut state, &mut || false)
+        .is_none());
+    assert!(cursor
+        .next(&index, &binding, &plan, &mut state, &mut || false)
+        .is_none());
 }
 
 #[test]
@@ -389,3 +405,43 @@ fn lazy_pairs_match_eager_order_through_rotation_wrap_and_exhaustion() {
         }
     }
 }
+#[test]
+fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_entity::OptionalAdjustmentCursor, assignment_state::ScalarAssignmentState,
+    };
+    let binding = binding();
+    let plan = ValuePlan {
+        assignments: vec![Some(1), Some(1), Some(1), Some(0)],
+        sequences: vec![usize::MAX, usize::MAX - 1, usize::MAX - 2, 0],
+        score: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    state.guide_penalties = true;
+    state.sequence_target = Some(1);
+    for rotation in 0..4 {
+        let mut cursor = OptionalAdjustmentCursor::release(
+            &binding,
+            &plan,
+            &mut state,
+            options(rotation),
+            &mut (),
+            &mut || false,
+        )
+        .unwrap();
+        let mut released = vec![];
+        while let Some(candidate) = cursor.next(&binding, &plan, &mut state, &mut || false) {
+            let edit = &candidate.edits()[0];
+            assert_eq!(edit.to_value, None);
+            released.push(edit.entity_index);
+        }
+        assert_eq!(
+            released[0], 2,
+            "the fixed history still counts as a neighbor"
+        );
+        released.sort_unstable();
+        assert_eq!(released, [1, 2, 3]);
+    }
+}
+#[path = "window_repair.rs"]
+mod window_repair;

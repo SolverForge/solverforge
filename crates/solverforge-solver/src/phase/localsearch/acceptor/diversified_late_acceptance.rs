@@ -11,6 +11,7 @@ use crate::heuristic::r#move::MoveTabuSignature;
 
 pub(crate) struct DiversifiedLateAcceptanceAcceptor<S: PlanningSolution> {
     late_acceptance_size: usize,
+    horizon: Option<super::horizon::Horizon>,
     previous_scores: Vec<S::Score>,
     late_score_index: usize,
     late_worse_score: S::Score,
@@ -31,6 +32,7 @@ impl<S: PlanningSolution> Clone for DiversifiedLateAcceptanceAcceptor<S> {
     fn clone(&self) -> Self {
         Self {
             late_acceptance_size: self.late_acceptance_size,
+            horizon: self.horizon,
             previous_scores: self.previous_scores.clone(),
             late_score_index: self.late_score_index,
             late_worse_score: self.late_worse_score,
@@ -47,6 +49,7 @@ impl<S: PlanningSolution> DiversifiedLateAcceptanceAcceptor<S> {
         );
         Self {
             late_acceptance_size,
+            horizon: None,
             previous_scores: Vec::new(),
             late_score_index: 0,
             late_worse_score: S::Score::zero(),
@@ -62,6 +65,21 @@ impl<S: PlanningSolution> Default for DiversifiedLateAcceptanceAcceptor<S> {
 }
 
 impl<S: PlanningSolution> Acceptor<S> for DiversifiedLateAcceptanceAcceptor<S> {
+    fn enable_adaptive_history(&mut self) {
+        self.horizon = Some(Default::default());
+    }
+    fn search_window(&mut self, progress: bool) {
+        if self.horizon.as_mut().is_some_and(|h| {
+            h.finish(
+                progress,
+                self.late_acceptance_size,
+                &mut self.previous_scores,
+                &mut self.late_score_index,
+            )
+        }) {
+            self.recount_worst();
+        }
+    }
     fn is_accepted(
         &mut self,
         last_step_score: &S::Score,
@@ -76,6 +94,9 @@ impl<S: PlanningSolution> Acceptor<S> for DiversifiedLateAcceptanceAcceptor<S> {
 
         // accept = (move == current) || (move > lateWorse)
         let accepted = move_score == last_step_score || *move_score > self.late_worse_score;
+        if let Some(h) = &mut self.horizon {
+            h.observe(accepted, move_score == last_step_score);
+        }
         let current = if accepted {
             *move_score
         } else {
@@ -88,12 +109,20 @@ impl<S: PlanningSolution> Acceptor<S> for DiversifiedLateAcceptanceAcceptor<S> {
         if current_score_worse || current_score_better {
             self.update_late_score(current);
         }
-        self.late_score_index = (self.late_score_index + 1) % self.late_acceptance_size;
+        self.late_score_index = (self.late_score_index + 1) % self.previous_scores.len();
         accepted
     }
 
     fn phase_started(&mut self, initial_score: &S::Score) {
-        self.previous_scores = vec![*initial_score; self.late_acceptance_size];
+        if let Some(h) = &mut self.horizon {
+            h.start(
+                &mut self.previous_scores,
+                self.late_acceptance_size,
+                *initial_score,
+            );
+        } else {
+            self.previous_scores = vec![*initial_score; self.late_acceptance_size];
+        }
         self.late_score_index = 0;
         self.late_worse_occurrences = self.late_acceptance_size;
         self.late_worse_score = *initial_score;
@@ -131,21 +160,25 @@ impl<S: PlanningSolution> DiversifiedLateAcceptanceAcceptor<S> {
         self.previous_scores[self.late_score_index] = new_score;
 
         if self.late_worse_occurrences == 0 {
-            let mut worse = self.previous_scores[0];
-            let mut occurrences = 1;
-            for score in self.previous_scores.iter().skip(1) {
-                match (*score).cmp(&worse) {
-                    std::cmp::Ordering::Less => {
-                        worse = *score;
-                        occurrences = 1;
-                    }
-                    std::cmp::Ordering::Equal => occurrences += 1,
-                    std::cmp::Ordering::Greater => {}
-                }
-            }
-            self.late_worse_score = worse;
-            self.late_worse_occurrences = occurrences;
+            self.recount_worst();
         }
+    }
+
+    fn recount_worst(&mut self) {
+        let mut worse = self.previous_scores[0];
+        let mut occurrences = 1;
+        for score in self.previous_scores.iter().skip(1) {
+            match (*score).cmp(&worse) {
+                std::cmp::Ordering::Less => {
+                    worse = *score;
+                    occurrences = 1;
+                }
+                std::cmp::Ordering::Equal => occurrences += 1,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        self.late_worse_score = worse;
+        self.late_worse_occurrences = occurrences;
     }
 }
 

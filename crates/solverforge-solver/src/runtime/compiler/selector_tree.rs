@@ -299,7 +299,12 @@ where
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let weighting_error = match union.weighting {
+            let weighting_error = match union.weighting.unwrap_or_default() {
+                solverforge_config::UnionWeighting::Fixed
+                    if union.weights.iter().copied().try_fold(0u64,u64::checked_add).is_none() =>
+                {
+                    Some("fixed union weight sum exceeds u64; reduce weights by a common factor")
+                }
                 solverforge_config::UnionWeighting::Equal if !union.weights.is_empty() => {
                     Some("equal union weighting does not accept explicit weights")
                 }
@@ -317,14 +322,14 @@ where
                     Some("candidate_count union weighting does not accept explicit weights")
                 }
                 solverforge_config::UnionWeighting::CandidateCount
-                    if children.iter().any(|child| child.contains_provider_root()) =>
+                    if children.iter().any(|child| child.contains_provider()) =>
                 {
                     Some("candidate_count union weighting requires statically countable children")
                 }
                 solverforge_config::UnionWeighting::Fixed
                 | solverforge_config::UnionWeighting::CandidateCount
                     if !matches!(
-                        union.selection_order,
+                        union.selection_order.unwrap_or_default(),
                         solverforge_config::UnionSelectionOrder::Random
                             | solverforge_config::UnionSelectionOrder::StratifiedRandom
                     ) =>
@@ -346,8 +351,8 @@ where
                 .map(|child| rebase_graph(&mut builder, child))
                 .collect();
             builder.push(CompiledSelectorNode::Union {
-                selection_order: union.selection_order,
-                weighting: union.weighting,
+                selection_order: union.selection_order.unwrap_or_default(),
+                weighting: union.weighting.unwrap_or_default(),
                 weights: union.weights.clone(),
                 children,
             })

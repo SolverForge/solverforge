@@ -202,12 +202,16 @@ where
             change: 0,
             probed: true,
         };
-        for handle in self.left.handles() {
+        let left = self.left.handles();
+        self.left_live.reserve(left.len());
+        for &handle in &left {
             let row = self.left.resolve(solution, handle).expect("live left row");
             self.left_live.insert(handle, initial);
             self.plan.insert_left(&mut self.indexes, handle, &row);
         }
-        for handle in self.right.handles() {
+        let right = self.right.handles();
+        self.right_live.reserve(right.len());
+        for handle in right {
             let row = self
                 .right
                 .resolve(solution, handle)
@@ -215,7 +219,7 @@ where
             self.right_live.insert(handle, initial);
             self.plan.insert_right(&mut self.indexes, handle, &row);
         }
-        for handle in self.left.handles() {
+        for handle in left {
             self.probe_left(solution, handle, &mut |_| {});
         }
     }

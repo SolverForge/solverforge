@@ -226,9 +226,7 @@ where
     let Some((entity_index, position, best_score, trace_token)) = best else {
         return RegretEvaluation::Complete(None);
     };
-    let regret = second_best.map_or(RegretValue::Forced, |score| {
-        RegretValue::Finite(best_score - score)
-    });
+    let regret = RegretValue::new(best_score, second_best);
     RegretEvaluation::Complete(Some((
         regret,
         entity_index,
@@ -323,8 +321,6 @@ where
     let Some((position, best_score, trace_token)) = best else {
         return RegretEvaluation::Complete(None);
     };
-    let regret = second_best.map_or(RegretValue::Forced, |score| {
-        RegretValue::Finite(best_score - score)
-    });
+    let regret = RegretValue::new(best_score, second_best);
     RegretEvaluation::Complete(Some((regret, position, best_score, trace_token)))
 }

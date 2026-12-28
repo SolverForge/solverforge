@@ -32,6 +32,10 @@ impl ListPrecedenceState {
         &mut self,
         change: &mut RouteChange,
     ) -> GraphRefreshKind {
+        #[cfg(test)]
+        {
+            self.probe_visits = 0;
+        }
         if change.is_empty() && self.deferred_seeds.is_empty() {
             return GraphRefreshKind::Skipped;
         }
@@ -45,7 +49,7 @@ impl ListPrecedenceState {
         }
 
         if self.added_edges_introduce_cycle(&change.added_edges) {
-            if change.removed_edges.is_empty() {
+            if change.removed_edges.is_empty() && self.deferred_seeds.is_empty() {
                 self.mark_cyclic_from_route_change(change);
             } else {
                 self.mark_cyclic_without_cache();
@@ -85,16 +89,20 @@ impl ListPrecedenceState {
 
             let new_earliest = self.predecessors[node]
                 .iter()
-                .map(|&predecessor| {
-                    self.earliest[predecessor].saturating_add(self.durations[predecessor])
-                })
+                .map(|&predecessor| self.finishes[predecessor])
                 .max()
                 .unwrap_or(0);
             if new_earliest == self.earliest[node] {
                 continue;
             }
 
-            self.replace_earliest(node, new_earliest);
+            self.earliest[node] = new_earliest;
+            let finish = new_earliest.saturating_add(self.durations[node]);
+            // A saturated finish can hide a changed start from every successor.
+            if finish == self.finishes[node] {
+                continue;
+            }
+            self.replace_finish(node, finish);
             for &successor in &self.successors[node] {
                 if successor < node_count
                     && self.scratch_queued[successor] != self.scratch_visited_stamp
@@ -126,18 +134,10 @@ impl ListPrecedenceState {
         }
 
         let mut processed = 0usize;
-        let mut makespan = 0i64;
-        let mut max_finish_nodes = 0usize;
         while let Some(node) = ready.pop_front() {
             processed += 1;
             let finish = earliest[node].saturating_add(self.durations[node]);
             finishes[node] = finish;
-            if finish > makespan {
-                makespan = finish;
-                max_finish_nodes = 1;
-            } else if finish == makespan {
-                max_finish_nodes += 1;
-            }
             for &successor in &self.successors[node] {
                 earliest[successor] = earliest[successor].max(finish);
                 indegree[successor] -= 1;
@@ -154,8 +154,10 @@ impl ListPrecedenceState {
             self.finishes = finishes;
             self.cycle_penalty = 0;
             self.cycle_added_edges.clear();
-            self.makespan = makespan;
-            self.max_finish_nodes = max_finish_nodes;
+            for parent in (1..self.node_count).rev() {
+                self.finish_maxima[parent] = self.child_maximum(parent);
+            }
+            self.makespan = self.latest_finish();
         }
     }
 
@@ -164,7 +166,6 @@ impl ListPrecedenceState {
         std::mem::swap(&mut self.cycle_added_edges, &mut change.added_edges);
         self.cycle_penalty = self.node_count;
         self.makespan = 0;
-        self.max_finish_nodes = self.node_count;
     }
 
     fn mark_cyclic_without_cache(&mut self) {
@@ -174,12 +175,16 @@ impl ListPrecedenceState {
         self.cycle_added_edges.clear();
         self.cycle_penalty = self.node_count;
         self.makespan = 0;
-        self.max_finish_nodes = self.node_count;
     }
 
     fn recover_cached_cycle(&mut self, change: &RouteChange) -> bool {
-        self.clear_deferred_seeds();
-        if self.cycle_added_edges.is_empty() || !change.added_edges.is_empty() {
+        // The cached timing belongs to the exact graph before the cycle.
+        // Unmatched owner removals or extra departures invalidate that graph.
+        if !self.deferred_seeds.is_empty()
+            || self.cycle_added_edges.is_empty()
+            || change.removed_edges.len() != self.cycle_added_edges.len()
+            || !change.added_edges.is_empty()
+        {
             return false;
         }
         if self
@@ -191,52 +196,51 @@ impl ListPrecedenceState {
         }
         self.cycle_penalty = 0;
         self.cycle_added_edges.clear();
-        self.recount_max_finish();
+        self.makespan = self.latest_finish();
         true
     }
 
-    fn replace_earliest(&mut self, node: NodeId, new_earliest: i64) {
-        let old_finish = self.finishes[node];
-        self.earliest[node] = new_earliest;
-        let new_finish = new_earliest.saturating_add(self.durations[node]);
-        self.finishes[node] = new_finish;
-        if new_finish > self.makespan {
-            self.makespan = new_finish;
-            self.max_finish_nodes = 1;
-        } else if new_finish == self.makespan {
-            if old_finish != self.makespan {
-                self.max_finish_nodes += 1;
+    fn replace_finish(&mut self, node: NodeId, finish: i64) {
+        self.finishes[node] = finish;
+        let mut parent = (self.node_count + node) / 2;
+        while parent > 0 {
+            let maximum = self.child_maximum(parent);
+            if self.finish_maxima[parent] == maximum {
+                break;
             }
-        } else if old_finish == self.makespan {
-            self.max_finish_nodes -= 1;
-            if self.max_finish_nodes == 0 {
-                self.recount_max_finish();
+            self.finish_maxima[parent] = maximum;
+            parent /= 2;
+        }
+        self.makespan = self.latest_finish();
+    }
+
+    // Internal nodes occupy 1..N. Leaves N..2N use the existing finish array.
+    // A cached cycle keeps both arrays intact for exact recovery.
+    fn child_maximum(&mut self, parent: usize) -> i64 {
+        #[cfg(test)]
+        {
+            self.finish_reads += 2;
+        }
+        let value = |index: usize| {
+            if index < self.node_count {
+                self.finish_maxima[index]
+            } else {
+                self.finishes[index - self.node_count]
             }
+        };
+        value(2 * parent).max(value(2 * parent + 1))
+    }
+
+    fn latest_finish(&self) -> i64 {
+        match self.node_count {
+            0 => 0,
+            1 => self.finishes[0],
+            _ => self.finish_maxima[1],
         }
     }
 
-    /// Full O(N) recount; only runs when the last max-finish node drops
-    /// (rare: the makespan must strictly shrink to zero achievers) and
-    /// after bulk graph rebuilds.
-    /// All non-incremental refresh paths rescan the full graph, so the
-    /// deferred-retract seeds carry no information once one of them runs.
     pub(super) fn clear_deferred_seeds(&mut self) {
         self.deferred_seeds.clear();
-    }
-
-    fn recount_max_finish(&mut self) {
-        let mut max = 0i64;
-        let mut count = 0usize;
-        for &finish in &self.finishes {
-            if finish > max {
-                max = finish;
-                count = 1;
-            } else if finish == max {
-                count += 1;
-            }
-        }
-        self.makespan = max;
-        self.max_finish_nodes = count;
     }
 
     fn added_edges_introduce_cycle(&mut self, added_edges: &[Edge]) -> bool {
@@ -254,7 +258,15 @@ impl ListPrecedenceState {
         // the next probe, and stale stamps from previous refreshes read as
         // unvisited because the counter only moves forward (the BFS mask
         // follows the same scheme; no O(N) clearing per refresh).
+        // Old earliest times never decrease along surviving edges. On any
+        // new cycle, walk from a maximum-time node to the first added edge:
+        // its source is still at that maximum. Probing that edge within its
+        // source time bound therefore finds the entire cycle, even with other
+        // simultaneous additions. Keep ties for zero and saturated durations.
         for &(from, to) in added_edges {
+            if self.earliest[to] > self.earliest[from] {
+                continue;
+            }
             self.probe_visited_stamp = self.probe_visited_stamp.wrapping_add(1);
             if self.probe_visited_stamp == 0 {
                 self.probe_queued.iter_mut().for_each(|stamp| *stamp = 0);
@@ -276,6 +288,7 @@ impl ListPrecedenceState {
         if start == target {
             return true;
         }
+        let ceiling = self.earliest[target];
         self.scratch_probe_stack.clear();
         self.scratch_probe_stack.push(start);
         while let Some(node) = self.scratch_probe_stack.pop() {
@@ -283,11 +296,15 @@ impl ListPrecedenceState {
                 continue;
             }
             self.probe_queued[node] = visit_id;
+            #[cfg(test)]
+            {
+                self.probe_visits += 1;
+            }
             for &successor in &self.successors[node] {
                 if successor == target {
                     return true;
                 }
-                if self.probe_queued[successor] != visit_id {
+                if self.probe_queued[successor] != visit_id && self.earliest[successor] <= ceiling {
                     self.scratch_probe_stack.push(successor);
                 }
             }

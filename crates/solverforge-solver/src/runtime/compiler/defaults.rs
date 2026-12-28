@@ -133,26 +133,27 @@ where
 {
     let target = VariableTargetConfig::default();
     let list_slots = matching_list_slots(model, descriptor, &target, "default_runtime")?;
-    let scalar_slots: Vec<DefaultScalarBinding<S>> = model
-        .variables()
-        .iter()
-        .enumerate()
-        .filter_map(|(construction_slot_index, variable)| match variable {
-            VariableSlot::Scalar(slot) => Some(DefaultScalarBinding {
+    // The unfiltered list pass accounts for every non-scalar slot. These
+    // bindings live for the entire solve; avoid retaining spare growth capacity.
+    let mut scalar_slots = Vec::with_capacity(model.variables().len() - list_slots.len());
+    for (construction_slot_index, variable) in model.variables().iter().enumerate() {
+        let binding = match variable {
+            VariableSlot::Scalar(slot) => DefaultScalarBinding {
                 slot: RuntimeScalarSlot::Static(*slot),
                 assignment_owned: model.assignment_group_covers_scalar_variable(slot),
                 construction_slot_index,
                 schedule: ScalarConstructionSchedule::DescriptorPlacement,
-            }),
-            VariableSlot::DynamicScalar(slot) => Some(DefaultScalarBinding {
+            },
+            VariableSlot::DynamicScalar(slot) => DefaultScalarBinding {
                 slot: RuntimeScalarSlot::Dynamic(slot.clone()),
                 assignment_owned: model.assignment_group_covers_dynamic_scalar_variable(slot),
                 construction_slot_index,
                 schedule: ScalarConstructionSchedule::DescriptorPlacement,
-            }),
-            VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
-        })
-        .collect();
+            },
+            VariableSlot::List(_) | VariableSlot::DynamicList(_) => continue,
+        };
+        scalar_slots.push(binding);
+    }
     let group_scalar_bindings = resolved_scalar_bindings(descriptor, model);
     let assignment_groups = model
         .assignment_scalar_groups()

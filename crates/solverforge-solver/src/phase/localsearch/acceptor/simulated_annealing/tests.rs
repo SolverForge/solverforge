@@ -288,6 +288,169 @@ fn seeded_auto_calibration_starts_with_same_temperatures() {
         second.current_temperature_for_level(1)
     );
 }
+#[test]
+fn extreme_operands_and_hard_veto() {
+    let hi = HardSoftScore::of(i64::MAX, i64::MIN);
+    let lo = HardSoftScore::of(i64::MIN, i64::MAX);
+    assert!(worsening_distance_at_first_difference(&lo, &hi).is_none());
+    let (level, distance) = worsening_distance_at_first_difference(&hi, &lo).unwrap();
+    assert_eq!(level, 0);
+    assert_eq!(distance, u64::MAX);
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::NeverAcceptHardRegression,
+        Default::default(),
+        42,
+    );
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &hi);
+    assert!(!Acceptor::<HardSoftSol>::is_accepted(
+        &mut a, &hi, &lo, None
+    ));
+    assert!(Acceptor::<HardSoftSol>::is_accepted(&mut a, &lo, &hi, None));
+    assert!(a
+        .calibration_state
+        .unwrap()
+        .samples_by_level
+        .iter()
+        .all(Vec::is_empty));
+}
+
+#[test]
+fn outlier_cannot_dominate_temperature() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 5,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    Acceptor::<SimpleSol>::enable_adaptive_history(&mut a);
+    let start = SoftScore::of(0);
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    for _ in 0..10 {
+        assert!(Acceptor::<SimpleSol>::is_accepted(
+            &mut a, &start, &start, None
+        ));
+        Acceptor::<SimpleSol>::search_window(&mut a, false);
+        assert_eq!(a.current_temperature_for_level(0), 0.0);
+    }
+    for scale in [2, 8, 3] {
+        for loss in [scale, scale, 1_000_000_000, scale, scale] {
+            Acceptor::<SimpleSol>::is_accepted(&mut a, &start, &SoftScore::of(-loss), None);
+        }
+        let typical = scale as f64 / std::f64::consts::LN_2;
+        assert_eq!(a.starting_temperatures[0], typical);
+        let old = a.current_temperatures[0];
+        Acceptor::<SimpleSol>::search_window(&mut a, true);
+        assert!(a.current_temperatures[0] < old);
+        for _ in 0..100 {
+            Acceptor::<SimpleSol>::search_window(&mut a, false);
+        }
+        assert_eq!(a.current_temperatures[0], typical);
+    }
+}
+
+#[test]
+fn feasible_plateau_reheats_only_the_objective() {
+    let mut a = SimulatedAnnealingAcceptor::auto_calibrate_with_seed(1.0, 42);
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    let start = HardSoftScore::of(0, 0);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    for _ in 0..SimulatedAnnealingCalibration::default().sample_size {
+        for loss in [HardSoftScore::of(-2, 100), HardSoftScore::of(0, -3)] {
+            Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &loss, None);
+        }
+    }
+    Acceptor::<HardSoftSol>::search_window(&mut a, true);
+    let hard = a.current_temperatures[0];
+    let soft = a.current_temperatures[1];
+    assert!(hard > 0.0 && hard < a.starting_temperatures[0]);
+    assert!(soft > 0.0 && soft < a.starting_temperatures[1]);
+    for _ in 0..16 {
+        Acceptor::<HardSoftSol>::search_window(&mut a, false);
+    }
+    assert_eq!(a.current_temperatures[0], hard);
+    assert_eq!(a.current_temperatures[1], a.starting_temperatures[1]);
+}
+
+#[test]
+fn fixed_decay_trace_preserved() {
+    let mut a = single_level(5.0, 0.98);
+    let mut rng = SmallRng::seed_from_u64(42);
+    let start = SoftScore::of(0);
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    let mut t: f64 = 5.0;
+    for i in 0..128 {
+        Acceptor::<SimpleSol>::search_window(&mut a, i % 2 == 0);
+        assert_eq!(
+            Acceptor::<SimpleSol>::is_accepted(&mut a, &start, &SoftScore::of(-1), None),
+            rng.random::<f64>() < (-1.0 / t).exp()
+        );
+        Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
+        t *= 0.98;
+    }
+}
+
+#[test]
+fn sparse_levels_calibrate_independently_across_rejected_steps() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 4,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let mut draws = SmallRng::seed_from_u64(42);
+    let start = HardSoftScore::of(0, 0);
+    let hard = HardSoftScore::of(-7, 100);
+    let soft = HardSoftScore::of(0, -2);
+    Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    for _ in 0..3 {
+        for score in [hard, soft] {
+            assert!(!Acceptor::<HardSoftSol>::is_accepted(
+                &mut a, &start, &score, None
+            ));
+        }
+        Acceptor::<HardSoftSol>::step_ended(&mut a, &start, None);
+        Acceptor::<HardSoftSol>::search_window(&mut a, false);
+        assert_eq!(a.current_temperatures, [0.0, 0.0]);
+    }
+    for _ in 0..9 {
+        assert_eq!(
+            Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &soft, None),
+            draws.random::<f64>() < 0.5
+        );
+        assert_eq!(a.current_temperature_for_level(0), 0.0);
+        assert_eq!(
+            a.current_temperature_for_level(1),
+            2.0 / std::f64::consts::LN_2
+        );
+    }
+    assert_eq!(
+        Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &hard, None),
+        draws.random::<f64>() < 0.5
+    );
+    assert_eq!(
+        a.current_temperature_for_level(0),
+        7.0 / std::f64::consts::LN_2
+    );
+    Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    assert_eq!(a.current_temperatures, [0.0, 0.0]);
+    assert!(!Acceptor::<HardSoftSol>::is_accepted(
+        &mut a, &start, &hard, None
+    ));
+}
 
 #[test]
 fn calibration_uses_the_full_worsening_distance() {

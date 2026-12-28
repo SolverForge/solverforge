@@ -68,6 +68,23 @@ impl CalibrationState {
         self.samples_seen >= self.config.sample_size
     }
 
+    // Adaptive levels finish independently. A frequent soft-level change
+    // must not close a mostly empty hard-level sample.
+    fn typical(&mut self, level: usize, loss: u64) -> Option<f64> {
+        let samples = &mut self.samples_by_level[level];
+        samples.push(loss);
+        if samples.len() < self.config.sample_size {
+            return None;
+        }
+        let middle = (samples.len() - 1) / 2;
+        let median = *samples.select_nth_unstable(middle).1;
+        samples.clear();
+        Some(
+            (median as f64 / -self.config.target_acceptance_probability.ln())
+                .max(self.config.fallback_temperature),
+        )
+    }
+
     fn temperatures(&self) -> Vec<f64> {
         let denominator = -self.config.target_acceptance_probability.ln();
         self.samples_by_level
@@ -100,6 +117,7 @@ pub(crate) struct SimulatedAnnealingAcceptor {
     hill_climbing_temperature: f64,
     hard_regression_policy: HardRegressionPolicy,
     calibration_state: Option<CalibrationState>,
+    adaptive: bool,
     rng: SmallRng,
     level_count: usize,
 }
@@ -201,6 +219,7 @@ impl SimulatedAnnealingAcceptor {
             hill_climbing_temperature,
             hard_regression_policy,
             calibration_state: None,
+            adaptive: false,
             rng,
             level_count: 0,
         }
@@ -309,6 +328,35 @@ impl<S: PlanningSolution> Acceptor<S> for SimulatedAnnealingAcceptor
 where
     S::Score: Score,
 {
+    fn enable_adaptive_history(&mut self) {
+        self.adaptive = matches!(self.temperature_seed, TemperatureSeed::Calibrated(_));
+    }
+
+    fn search_window(&mut self, progress: bool) {
+        if !self.adaptive {
+            return;
+        }
+        for (level, (t, &ceiling)) in self
+            .current_temperatures
+            .iter_mut()
+            .zip(&self.starting_temperatures)
+            .enumerate()
+        {
+            // A feasible plateau is evidence for exploring the objective, not
+            // for undoing the cooling earned while repairing hard violations.
+            if ceiling <= self.hill_climbing_temperature
+                || (!progress && S::Score::level_label(level) == ScoreLevel::Hard)
+            {
+                continue;
+            }
+            *t = if progress {
+                (*t * 0.875).max(self.hill_climbing_temperature)
+            } else {
+                (*t + ceiling / 8.0).min(ceiling)
+            };
+        }
+    }
+
     #[inline(always)]
     fn is_accepted(
         &mut self,
@@ -332,7 +380,22 @@ where
             return false;
         }
 
-        if self.calibration_state.is_some() && !self.calibrate(level, distance) {
+        if self.adaptive {
+            if let Some(typical) = self
+                .calibration_state
+                .as_mut()
+                .and_then(|state| state.typical(level, distance))
+            {
+                let old = self.starting_temperatures[level];
+                let fraction = if old > 0.0 {
+                    (self.current_temperatures[level] / old).min(1.0)
+                } else {
+                    1.0
+                };
+                self.starting_temperatures[level] = typical;
+                self.current_temperatures[level] = typical * fraction;
+            }
+        } else if self.calibration_state.is_some() && !self.calibrate(level, distance) {
             return false;
         }
 
@@ -368,7 +431,13 @@ where
                     Some(calibration),
                 );
                 self.install_temperatures(vec![0.0; self.level_count]);
-                self.calibration_state = Some(CalibrationState::new(self.level_count, calibration));
+                let mut state = CalibrationState::new(self.level_count, calibration);
+                if self.adaptive {
+                    for samples in &mut state.samples_by_level {
+                        samples.reserve_exact(calibration.sample_size);
+                    }
+                }
+                self.calibration_state = Some(state);
             }
         }
     }
@@ -378,7 +447,7 @@ where
         _step_score: &S::Score,
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
-        if self.calibration_state.is_some() {
+        if !self.adaptive && self.calibration_state.is_some() {
             return;
         }
         for temperature in &mut self.current_temperatures {

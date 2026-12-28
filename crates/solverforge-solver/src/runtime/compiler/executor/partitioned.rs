@@ -16,7 +16,7 @@ use crate::phase::partitioned::config::PartitionedSearchConfig;
 use crate::phase::partitioned::execution::solve_partitioned;
 use crate::phase::Phase;
 use crate::runtime::compiler::{
-    compile_runtime_graph, partition_child_config, RuntimeGraphInput, RuntimeSource,
+    compile::compile_subgraph, partition_child_config, RuntimeGraphInput, RuntimeSource,
 };
 use crate::runtime_build_error::RuntimeBuildError;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -109,13 +109,14 @@ pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
     ProgressCb: ProgressCallback<S>,
 {
     let solve_children = |child_scope: &mut SolverScope<'_, S, D>| {
-        let graph = compile_runtime_graph(&instance.child_config, input).unwrap_or_else(|error| {
-            let message = error.to_string();
-            panic_runtime_execution_error(RuntimeBuildError::Compilation {
-                path: error.path,
-                message,
-            })
-        });
+        let graph =
+            compile_subgraph(&instance.child_config, input, &mut false).unwrap_or_else(|error| {
+                let message = error.to_string();
+                panic_runtime_execution_error(RuntimeBuildError::Compilation {
+                    path: error.path,
+                    message,
+                })
+            });
         let mut runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
             .unwrap_or_else(|error| panic_runtime_execution_error(error));
         Phase::solve(&mut runner, child_scope);

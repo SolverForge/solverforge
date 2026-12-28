@@ -29,6 +29,8 @@ where
     blocks: Vec<CriticalBlock>,
     route_graph: PrecedenceRouteGraph,
     context: MoveStreamContext,
+    priority: Option<(usize, usize)>,
+    priority_checked: bool,
     block_index: usize,
     move_index: usize,
     multi_swap_index: usize,
@@ -47,12 +49,16 @@ where
     E: PrecedenceEmitter<S>,
 {
     pub(crate) fn new(
-        blocks: Vec<CriticalBlock>,
-        route_graph: PrecedenceRouteGraph,
+        analysis: super::CriticalAnalysis,
         context: MoveStreamContext,
         emitter: E,
         descriptor_index: usize,
     ) -> Self {
+        let super::CriticalAnalysis {
+            blocks,
+            route_graph,
+            priority,
+        } = analysis;
         let critical_swaps = critical_adjacent_swaps(&blocks);
         let support_swaps = support_adjacent_swaps(&blocks, &route_graph);
         let multi_swap_count = multi_support_swap_count(&critical_swaps, &support_swaps);
@@ -62,6 +68,8 @@ where
             blocks,
             route_graph,
             context,
+            priority,
+            priority_checked: false,
             block_index: 0,
             move_index: 0,
             multi_swap_index: 0,
@@ -182,6 +190,15 @@ where
     E: PrecedenceEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
+        if !self.priority_checked {
+            self.priority_checked = true;
+            if let Some((index, offset)) = self.priority {
+                let block = self.blocks[index];
+                if !move_introduces_route_cycle(block, offset, &mut self.route_graph) {
+                    return Some(self.push_move(block, offset));
+                }
+            }
+        }
         loop {
             if self.multi_swap_index < self.multi_swap_count {
                 let move_index = crate::heuristic::selector::list_support::ordered_index(
@@ -215,15 +232,13 @@ where
             if self.block_index >= self.blocks.len() {
                 return None;
             }
-            let block =
-                *self
-                    .blocks
-                    .get(crate::heuristic::selector::list_support::ordered_index(
-                        self.block_index,
-                        self.blocks.len(),
-                        self.context,
-                        0xC917_1EAF_5EED_0001 ^ self.descriptor_index as u64,
-                    ))?;
+            let index = crate::heuristic::selector::list_support::ordered_index(
+                self.block_index,
+                self.blocks.len(),
+                self.context,
+                0xC917_1EAF_5EED_0001 ^ self.descriptor_index as u64,
+            );
+            let block = self.blocks[index];
             let move_count = block.move_count();
             if self.move_index < move_count {
                 let move_index = tiered_precedence_move_index(
@@ -237,7 +252,9 @@ where
                         ^ ((block.end as u64) << 32),
                 );
                 self.move_index += 1;
-                if move_introduces_route_cycle(block, move_index, &mut self.route_graph) {
+                if self.priority == Some((index, move_index))
+                    || move_introduces_route_cycle(block, move_index, &mut self.route_graph)
+                {
                     continue;
                 }
                 return Some(self.push_move(block, move_index));

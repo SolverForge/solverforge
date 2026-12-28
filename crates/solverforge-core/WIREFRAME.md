@@ -110,6 +110,7 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 | `zero` | `fn zero() -> Self` | Additive identity |
 | `levels_count` | `fn levels_count() -> usize` | Number of score levels |
 | `level_number` | `fn level_number(&self, index: usize) -> i64` | Required allocation-free per-level accessor |
+| `has_lexicographic_levels` | `fn has_lexicographic_levels() -> bool` | Defaults to false. Built-in scores guarantee that the first unequal indexed level determines comparison, allowing per-level adaptive credit. |
 | `to_level_numbers` | `fn to_level_numbers(&self) -> Vec<i64>` | Defaulted allocating vector view, high-priority first |
 | `from_level_numbers` | `fn from_level_numbers(levels: &[i64]) -> Self` | Panics on wrong count |
 | `multiply` | `fn multiply(&self, multiplicand: f64) -> Self` | Scalar multiply, rounded; panics for a non-finite factor or a level outside `i64` |
@@ -360,6 +361,7 @@ peers every element is its own node. `Default`.
 - `new<S: PlanningSolution>(&S) -> Self` — state with the dependency index and groups built.
 - `rebuild_dependencies<S: PlanningSolution>(&mut self, &S)` — rebuilds the index and the groups and resizes scratch; panics on a dependency or peer to a missing element.
 - `refresh_all<S: PlanningSolution>(&mut S)` — recomputes every cascading value.
+- `propagate_in_list_order<S, W>(&mut self, &mut S, changed: &[usize], before_write: W)` — for initialized disjoint lists, supply changed elements once in final order per owner, owners contiguous, detached elements last. Independent chains stop at unchanged outputs; joint groups and dependencies use graph propagation.
 - `propagate<S, I, W>(&mut self, &mut S, changed: I, before_write: W)` with `I: IntoIterator<Item = usize>`, `W: FnMut(&S, usize)` — recomputes the downstream cone of the nodes of the `changed` elements in dependency order: each node at most once, after the inputs of all its members in the cone, its members in ascending element order, and only when a member is changed, an input changed value, or a member is held by a list but unset; elements on a dependency cycle are unset. `before_write` sees the solution before each write.
 
 #### `EntityCollectionExtractor<S, E>`

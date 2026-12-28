@@ -83,6 +83,75 @@ let id = MANAGER
 
 ## [Telemetry](https://solverforge.org/docs/solverforge/solver/telemetry-and-traces/)
 
+### Choosing and checking a search policy
+
+Start with the model, constraints and a limit. The compiler chooses construction
+and search from the model. Omission currently keeps the static schedule.
+
+```toml
+[termination]
+step_count_limit = 20
+```
+
+To let eligible choices learn from committed moves, add `search_policy = "adaptive"`
+**above** the first table. To replay a static solve, use this complete file:
+
+```toml
+search_policy = "static"
+random_seed = 7
+move_thread_count = "none"
+[termination]
+step_count_limit = 20
+```
+
+Keep the same solver build, input order, model, configuration, seed and fixed
+work limit for replay. Automatic evaluator selection measures costs and can
+change speculative work. A wall-clock deadline can change the number of moves
+and the result. Static scheduling freezes selection policy, not the input or clock.
+
+An explicit local-search phase overrides the solver policy. A phase requesting
+adaptation needs an eligible stratified random union (2–65,535 positive equal or
+fixed weights) or a random or shuffled assignment-backed group. A sequential
+union alone cannot learn. Decisions inside a Cartesian product stay static.
+A zero-weight branch cannot qualify the phase through its children. An
+incompatible explicit adaptive phase fails during
+compilation; a solver-wide request can skip incompatible phases if another
+qualifies. This check covers the entire solve, including partition children.
+For example, a partition can use a static local search while the final search
+after merging the partitions learns from its own moves. If every phase opts
+out, the solver rejects the unused adaptive request.
+
+With the default simulated annealing acceptor, adaptive search can reheat
+objective levels when progress stalls. It does not reheat hard levels, but
+it can still accept a hard regression while those levels are cooling.
+See [configuration](configuration.md) for Rust literal migration.
+
+Read `metadata.telemetry.resolved_phase_plan` on the completion event. Traverse
+its children and inspect `search_policy` and `search_policy_reason` on local
+search nodes. Reasons distinguish phase and solver requests (`phase_request`,
+`solver_request`), incompatible inherited choices (`incompatible_selector`) and
+an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
+attributes there as well. For per-edge totals, enable candidate tracing and
+read the retained job detail before deletion. On the candidate trace, inspect
+`search_choices()` and look for a `redirect` on the selected lane. It gives the
+previous and updated shares, the update boundary, the first consumed turn that
+changed, and the lane the old weights would have chosen. The comparison uses the
+same starting state and stops at the first difference. It survives pull-prefix
+truncation. Absence of a redirect does not prove learning was disabled; a weight
+change need not change any turn before the next update.
+
+The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
+exercises this path and compares every static pull with omission.
+
+Run the public examples from the workspace root:
+
+| Model | Command |
+| --- | --- |
+| Scalar graph coloring | `cargo run -p scalar-graph-coloring` |
+| Grouped shift assignments | `cargo run -p minimal-shift-scheduling` |
+| Ordered tour | `cargo run -p list-tsp` |
+
+
 ## [Console output](https://solverforge.org/docs/solverforge/solver/console-and-logs/)
 
 ```

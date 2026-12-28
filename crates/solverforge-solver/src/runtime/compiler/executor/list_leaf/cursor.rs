@@ -1,6 +1,6 @@
 //! One streamed cursor for every compiled runtime list neighborhood.
 
-mod groups;
+pub(super) mod groups;
 mod precedence;
 mod probe;
 mod slot;
@@ -78,6 +78,12 @@ where
                 .collect(),
             _ => Vec::new(),
         };
+        #[cfg(test)]
+        crate::stats::choice::TURN_TRACE.with_borrow_mut(|trace| {
+            if let Some(t) = trace {
+                t.seeds.extend_from_slice(&ruin_seeds);
+            }
+        });
         let slot_cursors = self
             .plan
             .slots

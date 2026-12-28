@@ -323,6 +323,38 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
+    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+        let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
+            removed: SmallVec::from_slice(&sources),
+            unit_ends: (1..=sources.len() as u16).collect(),
+            bounds: Default::default(),
+            eliminate: false,
+            widen: false,
+            chain: true,
+            skip_empty_destinations: false,
+        };
+        Some(self.move_from_recipe(RuntimeListRecipe::GroupRuin {
+            access: self.move_access(),
+            plan,
+        }))
+    }
+
+    fn eliminate(&self, entity: usize, len: usize, widen: bool) -> Option<Self::Move> {
+        let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
+            removed: (0..len).map(|pos| (entity, pos)).collect(),
+            unit_ends: (1..=u16::try_from(len).ok()?).collect(),
+            bounds: Default::default(),
+            eliminate: true,
+            widen,
+            chain: false,
+            skip_empty_destinations: false,
+        };
+        Some(self.move_from_recipe(RuntimeListRecipe::GroupRuin {
+            access: self.move_access(),
+            plan,
+        }))
+    }
+
     fn emit_ruin(&self, solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
         let sources = single_ruin_source(entity, indices);
         let destinations = self.recreate_destinations(solution, &sources);

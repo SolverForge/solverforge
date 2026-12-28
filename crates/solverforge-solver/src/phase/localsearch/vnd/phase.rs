@@ -274,6 +274,25 @@ where
             selector_index,
             evaluation_started,
         ) {
+            CandidateEvaluation::Interrupted { .. } => {
+                if let Some(token) = trace_token {
+                    step_scope
+                        .phase_scope_mut()
+                        .record_candidate_trace_disposition(
+                            token,
+                            CandidateTraceDisposition::InterruptedBeforeEvaluation,
+                        );
+                }
+                if let Some((_, _, Some(token))) = best.take() {
+                    step_scope
+                        .phase_scope_mut()
+                        .record_candidate_trace_disposition(
+                            token,
+                            CandidateTraceDisposition::ForagerIgnored,
+                        );
+                }
+                return MoveSearchResult::Interrupted;
+            }
             CandidateEvaluation::Scored(score) => {
                 if let Some(token) = trace_token {
                     step_scope
@@ -285,7 +304,7 @@ where
                 }
                 score
             }
-            CandidateEvaluation::NotDoable => {
+            CandidateEvaluation::NotDoable(_) => {
                 if let Some(token) = trace_token {
                     let phase_scope = step_scope.phase_scope_mut();
                     phase_scope.record_candidate_trace_disposition(

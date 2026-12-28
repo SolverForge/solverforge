@@ -1,6 +1,29 @@
 //! Indexed owned-pair Cartesian cursor.
 
+use crate::stats::choice::{Ledger, Observe};
 use smallvec::SmallVec;
+
+// A Cartesian pair has one accounting identity. Its descendants inherit
+// cancellation but never publish their own speculative learning events.
+pub(super) struct Scan<'a, W> {
+    pub(super) work: &'a mut W,
+    pub(super) preview: bool,
+    pub(super) cancelled: bool,
+}
+impl<W: Observe> Observe for Scan<'_, W> {
+    fn stopped(&mut self) -> bool {
+        self.cancelled = self.cancelled || self.work.stopped();
+        self.cancelled
+    }
+    fn ledger(&mut self) -> Option<&mut Ledger> {
+        if self.preview {
+            None
+        } else {
+            self.work.ledger()
+        }
+    }
+}
+
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -244,56 +267,76 @@ where
         arena: &mut SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>,
         director: &mut D,
         resources: &mut Resources,
+        scan: &mut Scan<'_, impl Observe>,
     ) -> Option<CandidateId>
     where
         Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
         D: Director<S>,
     {
         loop {
+            if scan.stopped() {
+                return None;
+            }
             if let Some(active) = self.active_row.as_mut() {
                 let row_index = active.row_index;
                 let row = self.rows[row_index]
                     .as_mut()
                     .expect("active cartesian row must remain live");
                 let score_state = director.snapshot_score_state();
-                let undo = row.left.do_move(director);
-                if !active.right_open {
-                    arena.open_node(self.right, resources, director, self.context);
-                    active.right_open = true;
-                }
-                let inspected = loop {
-                    let Some(id) = arena.next_at(self.right, director, resources) else {
-                        break None;
-                    };
-                    let metadata = {
-                        let right = arena
-                            .candidate_at(self.right, id)
-                            .expect("right candidate must remain valid");
-                        if !right.is_doable_with_working_preview(director) {
-                            None
-                        } else {
-                            Some((
-                                combined_entity_indices(
-                                    row.left.entity_indices(),
-                                    right.entity_indices(),
-                                ),
-                                active.left_signature.as_ref().map(|left_signature| {
-                                    compose_sequential_tabu_signature(
-                                        "cartesian_product",
-                                        left_signature,
-                                        &right.tabu_signature(director),
-                                    )
-                                }),
-                            ))
+                let inspected = crate::heuristic::r#move::composite::with_preview(
+                    director,
+                    score_state,
+                    &row.left,
+                    |director, _| {
+                        if scan.stopped() {
+                            return None;
                         }
-                    };
-                    if let Some(metadata) = metadata {
-                        break Some((arena.take_at(self.right, id), metadata));
-                    }
-                    assert!(arena.release_at(self.right, id));
-                };
-                row.left.undo_move(director, undo);
-                director.restore_score_state(score_state);
+                        if !active.right_open {
+                            arena.open_node(
+                                self.right,
+                                resources,
+                                director,
+                                self.context.preview(),
+                            );
+                            active.right_open = true;
+                        }
+                        loop {
+                            if scan.stopped() {
+                                return None;
+                            }
+                            let Some(id) = arena.pull_at(self.right, director, resources, scan)
+                            else {
+                                break None;
+                            };
+                            let metadata = {
+                                let right = arena
+                                    .candidate_at(self.right, id)
+                                    .expect("right candidate must remain valid");
+                                if !right.is_doable_with_working_preview(director) {
+                                    None
+                                } else {
+                                    Some((
+                                        combined_entity_indices(
+                                            row.left.entity_indices(),
+                                            right.entity_indices(),
+                                        ),
+                                        active.left_signature.as_ref().map(|left_signature| {
+                                            compose_sequential_tabu_signature(
+                                                "cartesian_product",
+                                                left_signature,
+                                                &right.tabu_signature(director),
+                                            )
+                                        }),
+                                    ))
+                                }
+                            };
+                            if let Some(metadata) = metadata {
+                                break Some((arena.take_at(self.right, id), metadata));
+                            }
+                            assert!(arena.release_at(self.right, id));
+                        }
+                    },
+                );
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {
                     let right_id = row.right_moves.push(right);
                     let pair_id = CandidateId::new(self.pairs.len());
@@ -308,7 +351,10 @@ where
                 }
                 self.finish_active_row(arena);
             }
-            let left_id = arena.next_at(self.left, director, resources)?;
+            if scan.stopped() {
+                return None;
+            }
+            let left_id = arena.pull_at(self.left, director, resources, scan)?;
             let (left_is_doable, left_signature) = {
                 let left = arena
                     .candidate_at(self.left, left_id)

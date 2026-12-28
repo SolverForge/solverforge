@@ -1,14 +1,18 @@
 //! Candidate state for one local-search step and the parallel window loop.
 
+use crate::heuristic::r#move::list_kernel::RuinUndo;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, ResourceMoveCursor,
+};
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
+use crate::phase::localsearch::evaluation::account_trial;
 use crate::phase::localsearch::parallel::{
     evaluate_window, remaining_evaluation_budget, EvaluatorPool, MAX_PARALLEL_EVALUATION_WINDOW,
 };
@@ -22,6 +26,7 @@ use super::decision::{
 use super::StepMoveLabelCounts;
 
 pub(crate) struct CandidateLoopState {
+    pub(super) repair: Option<(CandidateId, RuinUndo)>,
     pub(super) interrupted: bool,
     pub(super) accepted_moves: u64,
     pub(super) generated_moves: u64,
@@ -33,6 +38,7 @@ pub(crate) struct CandidateLoopState {
 impl CandidateLoopState {
     pub(super) fn new(interrupted: bool) -> Self {
         Self {
+            repair: None,
             interrupted,
             accepted_moves: 0,
             generated_moves: 0,
@@ -57,6 +63,7 @@ pub(super) fn evaluate_candidate_windows<S, D, BestCb, M, C, Resources, A, Fo>(
     requires_move_signatures: bool,
     evaluators: &mut EvaluatorPool<S, D, M>,
     mut state: CandidateLoopState,
+    work: &mut impl crate::stats::choice::Observe,
 ) -> CandidateLoopState
 where
     S: PlanningSolution,
@@ -91,6 +98,12 @@ where
         ));
         window.clear();
         let mut exhausted = false;
+        let limited = step_scope
+            .phase_scope()
+            .solver_scope()
+            .remaining_trial_scores()
+            .is_some();
+        let mut on_demand = false;
         while window.len() < capacity {
             control_polls += 1;
             if !control_latched && control_polls.is_multiple_of(CONTROL_POLL_INTERVAL) {
@@ -105,22 +118,50 @@ where
                 break;
             }
 
+            if let Some(w) = work.ledger() {
+                w.slot(window.len());
+            }
             let generation_started = std::time::Instant::now();
-            let Some(candidate_id) =
-                cursor.next_candidate_with_resources(step_scope.score_director_mut(), resources)
-            else {
-                exhausted = true;
+            let (candidate, interrupted) = {
+                let (director, stop) = step_scope
+                    .phase_scope_mut()
+                    .solver_scope_mut()
+                    .trial_parts();
+                let mut scan = super::candidates::Generation {
+                    work,
+                    stop,
+                    interrupted: false,
+                };
+                let id = cursor.pull_observed(director, resources, &mut scan);
+                (id, scan.interrupted)
+            };
+            state.interrupted |= interrupted;
+            let Some(candidate_id) = candidate else {
+                exhausted = !interrupted && !work.ledger().is_some_and(|w| w.deferred);
                 break;
             };
-            window.push(record_generated_candidate(
+            let (slot, candidate) = record_generated_candidate(
                 &*cursor,
                 candidate_id,
                 generation_started,
                 step_scope,
                 &mut state,
-            ));
+            );
+            window.push(slot);
+            if limited
+                && match candidate {
+                    MoveCandidateRef::Borrowed(m) => C::is_repair(m),
+                    MoveCandidateRef::Sequential(pair) => C::is_repair(pair.second()),
+                }
+            {
+                on_demand = true;
+                break;
+            }
         }
         if window.is_empty() {
+            if let Some(w) = work.ledger() {
+                w.close_window(exhausted);
+            }
             break;
         }
 
@@ -132,7 +173,11 @@ where
                 .solver_scope_mut()
                 .should_terminate()
         {
-            interrupt_window_at(cursor, step_scope, &window, 0, false);
+            if let Some(w) = work.ledger() {
+                w.consume(0, crate::stats::choice::Trial::Unscored);
+                w.close_window(false);
+            }
+            interrupt_window_at(cursor, step_scope, &window, 0, 0);
             state.interrupted = true;
             break;
         }
@@ -140,7 +185,10 @@ where
         // Evaluation. A window never exceeds the pool's ceiling, so the
         // borrowed candidates stay in inline storage.
         debug_assert!(window.len() <= MAX_PARALLEL_EVALUATION_WINDOW);
-        let candidates: SmallVec<[_; MAX_PARALLEL_EVALUATION_WINDOW]> = window
+        // A repair may spend the entire remaining score allowance. Dispatch
+        // only its fixed-cost prefix and wait for the in-order decision.
+        let prefix = window.len() - usize::from(on_demand);
+        let candidates: SmallVec<[_; MAX_PARALLEL_EVALUATION_WINDOW]> = window[..prefix]
             .iter()
             .map(|slot| {
                 cursor
@@ -148,12 +196,38 @@ where
                     .expect("window candidate must remain borrowable")
             })
             .collect();
-        evaluate_window(
-            &candidates,
-            step_scope.score_director_mut(),
-            evaluators,
-            &mut results,
-        );
+        if candidates.is_empty() {
+            results.clear();
+        } else {
+            let (director, stop) = step_scope
+                .phase_scope_mut()
+                .solver_scope_mut()
+                .trial_parts();
+            evaluate_window(
+                &stop,
+                last_step_score,
+                &candidates,
+                director,
+                evaluators,
+                &mut results,
+                C::trial,
+            );
+        }
+        if let Some(w) = work.ledger() {
+            use crate::phase::localsearch::evaluation::TrialOutcome;
+            for (index, (candidate, result)) in candidates.iter().zip(&results).enumerate() {
+                let (outcome, _, record) = result.as_ref().expect("every slot has a result");
+                w.repair(index, record.edits, record.scores);
+                let reason = match outcome {
+                    TrialOutcome::NotDoable(reason) => Some(*reason),
+                    TrialOutcome::Scored(_) => None,
+                    TrialOutcome::Interrupted { scored, applied } => {
+                        super::decision::interrupted_work(*scored, *applied)
+                    }
+                };
+                super::decision::account_work(w, index, candidate, reason);
+            }
+        }
         // The borrowed candidates end here; consumption releases them.
         drop(candidates);
 
@@ -161,7 +235,7 @@ where
         for index in 0..window.len() {
             if index > 0 {
                 if forager.is_quit_early() {
-                    discard_window_from(cursor, step_scope, &window, index, true);
+                    discard_window_from(cursor, step_scope, &window, index, prefix);
                     break;
                 }
                 if should_interrupt_before_evaluation(step_scope)
@@ -170,25 +244,77 @@ where
                         .solver_scope_mut()
                         .should_terminate()
                 {
-                    interrupt_window_at(cursor, step_scope, &window, index, true);
+                    interrupt_window_at(cursor, step_scope, &window, index, prefix);
                     state.interrupted = true;
                     break;
                 }
             }
-            let (outcome, elapsed) = results[index]
-                .take()
-                .expect("every window slot has a trial result");
-            consume_candidate(
-                cursor,
+            let mov = cursor
+                .candidate(window[index].id)
+                .expect("window candidate must remain borrowable");
+            let (outcome, elapsed, record) = if index == prefix {
+                let start = std::time::Instant::now();
+                let (outcome, record) =
+                    super::sequential::trial_on_demand::<_, _, _, _, C, Resources>(
+                        &mov,
+                        step_scope,
+                        last_step_score,
+                    );
+                (outcome, start.elapsed(), record)
+            } else {
+                results[index].take().expect("dispatched slot has a result")
+            };
+            if let Some(id) = consume_candidate(
+                mov,
                 step_scope,
                 &window[index],
-                outcome,
-                elapsed,
+                |mov, scope| {
+                    (
+                        account_trial(
+                            mov,
+                            scope,
+                            last_step_score,
+                            window[index].selector_index,
+                            elapsed,
+                            outcome,
+                        ),
+                        record,
+                    )
+                },
+                || elapsed,
+                index < prefix,
                 last_step_score,
                 acceptor,
                 forager,
                 requires_move_signatures,
                 &mut state,
+                work,
+                index,
+            ) {
+                assert!(cursor.release_candidate(id));
+            }
+            if state.interrupted {
+                discard_window_from(cursor, step_scope, &window, index + 1, prefix);
+                break;
+            }
+        }
+        // Consumed slots were taken and charged by account_trial. Settle the
+        // unused suffix only after the decision, so speculation never cuts
+        // the reserved prefix short or feeds the acceptor.
+        for (outcome, _, record) in results.iter().flatten() {
+            step_scope
+                .phase_scope_mut()
+                .solver_scope_mut()
+                .record_inner_scores(record.scores);
+            if outcome.calculated_score() {
+                step_scope.phase_scope_mut().record_score_calculation();
+            }
+        }
+        if let Some(w) = work.ledger() {
+            // Failed attempts preceding a deferred pull become visible iff
+            // consumption reached the point where it asks for that pull.
+            w.close_window(
+                (exhausted || w.deferred) && !forager.is_quit_early() && !state.interrupted,
             );
         }
         if state.interrupted || exhausted {
@@ -200,4 +326,20 @@ where
     evaluators.finish_step(state.evaluated_moves - consumed_before);
     evaluators.restore_window_buffers(window, results);
     state
+}
+pub(super) struct Generation<'a, W, F> {
+    pub(super) work: &'a mut W,
+    pub(super) stop: F,
+    pub(super) interrupted: bool,
+}
+impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Observe
+    for Generation<'_, W, F>
+{
+    fn ledger(&mut self) -> Option<&mut crate::stats::choice::Ledger> {
+        self.work.ledger()
+    }
+    fn stopped(&mut self) -> bool {
+        self.interrupted |= (self.stop)();
+        self.interrupted
+    }
 }

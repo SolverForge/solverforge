@@ -1,34 +1,55 @@
 use super::{adjacent_sequences, ScalarAssignmentBinding, ScalarAssignmentState};
 
+use std::cmp::Reverse;
+
+pub(super) type PressureKey = (Reverse<usize>, Reverse<usize>, Option<i64>, usize);
+
 impl ScalarAssignmentState {
-    pub(in super::super) fn sort_entities_by_current_value_pressure<S>(
-        &self,
+    pub(in super::super) fn assigned_by_pressure<S>(
+        &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        entities: &mut [usize],
-    ) {
-        entities.sort_by_key(|entity_index| {
-            let Some(value) = self.current_value(*entity_index) else {
-                return (
-                    usize::MAX,
-                    usize::MAX,
-                    group.entity_order_key(solution, *entity_index),
-                    *entity_index,
-                );
+        optional_only: bool,
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Vec<usize>> {
+        // Recompute against the live solution on every open. Only storage survives.
+        self.pressure_keys.clear();
+        for row in 0..self.rows.len() {
+            super::super::assignment_candidate::check_chunk(row, &mut || stop() || work.stopped())?;
+            let Some(value) = self.rows[row].value() else {
+                continue;
             };
-            let load = self.assigned_count(value);
-            let run = self.sequence_run_len(group, solution, *entity_index, value);
-            (
-                usize::MAX - run,
-                usize::MAX - load,
-                group.entity_order_key(solution, *entity_index),
-                *entity_index,
-            )
+            if optional_only && self.is_required(row) {
+                continue;
+            }
+            if let Some(w) = work.ledger() {
+                w.meter.pressure_keys += 1;
+            }
+            let len = self.sequence_run_len(row, value, work, stop)?;
+            self.pressure_keys.push((
+                Reverse(len),
+                Reverse(self.assigned_count(value)),
+                group.entity_order_key(solution, row),
+                row,
+            ));
+        }
+        if stop() || work.stopped() {
+            return None;
+        }
+        // The row index breaks every tie, so no stable-sort buffer is needed.
+        self.pressure_keys.sort_unstable_by(|a, b| {
+            if let Some(w) = work.ledger() {
+                w.meter.comparisons += 1;
+            }
+            a.cmp(b)
         });
+        Some(self.pressure_keys.drain(..).map(|key| key.3).collect())
     }
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(
         &self,
+        support: &solverforge_core::fast_hash::FastMap<usize, usize>,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         entity_index: usize,
@@ -37,41 +58,97 @@ impl ScalarAssignmentState {
         values.sort_by_key(|value| {
             (
                 self.target_sequence_neighbor_count(group, solution, entity_index, *value),
+                support.get(value).copied().unwrap_or(usize::MAX),
                 self.assigned_count(*value),
-                group.value_order_key(solution, entity_index, *value),
-                *value,
             )
         });
     }
 
-    fn sequence_run_len<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity_index: usize,
-        value: usize,
-    ) -> usize {
-        let Some(sequence_key) = group.sequence_key(solution, entity_index, value) else {
-            return 0;
+    // A materialized run covers every member of every occupied coordinate.
+    // Zero denotes an unpriced coordinate. Invalidate before splitting or joining.
+    pub(super) fn invalidate_run(&mut self, value: usize, sequence: usize) {
+        if self.run_lengths.is_empty() {
+            return;
+        }
+        let clear = |state: &mut Self, key| {
+            let Some(rows) = state.assigned_by_sequence.get(&(value, key)) else {
+                return false;
+            };
+            if state.run_lengths[rows[0]] == 0 {
+                return false;
+            }
+            for &row in rows {
+                state.run_lengths[row] = 0;
+            }
+            true
         };
-        let mut len = 1;
-        let mut previous = sequence_key;
-        while let Some(next) = previous.checked_sub(1) {
-            if !self.sequence_has_value(value, next) {
-                break;
+        if clear(self, sequence) {
+            for key in (0..sequence).rev() {
+                if !clear(self, key) {
+                    break;
+                }
             }
-            len += 1;
-            previous = next;
-        }
-        let mut next = sequence_key;
-        while let Some(sequence) = next.checked_add(1) {
-            if !self.sequence_has_value(value, sequence) {
-                break;
+            for key in sequence..usize::MAX {
+                if !clear(self, key + 1) {
+                    break;
+                }
             }
-            len += 1;
-            next = sequence;
         }
-        len
+    }
+
+    fn sequence_run_len(
+        &mut self,
+        row: usize,
+        value: usize,
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<usize> {
+        let Some(key) = self.rows[row].sequence() else {
+            return Some(0);
+        };
+        if self.run_lengths.is_empty() {
+            self.run_lengths.resize(self.rows.len(), 0);
+        }
+        if self.run_lengths[row] != 0 {
+            return Some(self.run_lengths[row]);
+        }
+        let mut scanned = 0usize;
+        let mut occupied = |k| {
+            scanned += 1;
+            super::super::assignment_candidate::check_chunk(scanned, &mut || {
+                stop() || work.stopped()
+            })?;
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
+            Some(self.sequence_has_value(value, k))
+        };
+        let mut first = key;
+        while first > 0 && occupied(first - 1)? {
+            first -= 1;
+        }
+        let mut last = key;
+        while last < usize::MAX && occupied(last + 1)? {
+            last += 1;
+        }
+        let len = last - first + 1;
+        for k in first..=last {
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
+            for &member in &self.assigned_by_sequence[&(value, k)] {
+                scanned += 1;
+                if scanned.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+                    && (stop() || work.stopped())
+                {
+                    // Invalidation assumes each cached run covers all its members.
+                    self.run_lengths.clear();
+                    return None;
+                }
+                self.run_lengths[member] = len;
+            }
+        }
+        Some(len)
     }
 
     fn target_sequence_neighbor_count<S>(
@@ -93,5 +170,69 @@ impl ScalarAssignmentState {
         self.assigned_by_sequence
             .get(&(value, sequence_key))
             .is_some_and(|entities| !entities.is_empty())
+    }
+}
+impl ScalarAssignmentState {
+    // The scorer's grouping key is opaque. Only an exact match of the entire
+    // source membership AND every declared coordinate identifies a value.
+    pub(crate) fn target_sequence(&mut self, members: &mut [solverforge_scoring::SequenceMember]) {
+        self.sequence_target = members
+            .chunk_by_mut(|a, b| a.group_start == b.group_start)
+            .filter_map(|group| {
+                let value = self.current_value(group[0].row)?;
+                let assigned = self.assigned_by_value.get(&value)?;
+                if assigned.len() != group.len() {
+                    return None;
+                }
+                group.sort_unstable_by_key(|m| m.row);
+                assigned
+                    .iter()
+                    .zip(group)
+                    .all(|(&row, m)| {
+                        row == m.row
+                            && self.rows[row]
+                                .sequence()
+                                .is_some_and(|key| usize::try_from(m.point) == Ok(key))
+                    })
+                    .then_some(value)
+            })
+            .min();
+    }
+}
+impl ScalarAssignmentState {
+    // Rotate one nominee to the front. History remains in membership, even
+    // when it is pinned and cannot itself be nominated.
+    pub(in super::super) fn guide_endpoints<S: solverforge_core::domain::PlanningSolution>(
+        &self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        rows: &mut Vec<usize>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) {
+        if !self.guide_penalties {
+            return;
+        }
+        if S::HAS_PINNED_ENTITIES {
+            rows.retain(|&row| !solution.is_entity_pinned(group.target.descriptor_index, row));
+        }
+        let first = rows.iter().position(|&row| {
+            let (Some(key), Some(value)) = (self.rows[row].sequence(), self.rows[row].value())
+            else {
+                return false;
+            };
+            if self.sequence_target.is_some_and(|target| target != value) {
+                return false;
+            }
+            adjacent_sequences(key).any(|neighbor| {
+                if let Some(w) = work.ledger() {
+                    w.meter.probes += 1;
+                }
+                !self.sequence_has_value(value, neighbor)
+            }) || key == 0
+                || key == usize::MAX
+        });
+        if let Some(first) = first {
+            rows[..=first].rotate_right(1);
+        }
     }
 }

@@ -64,7 +64,7 @@ impl CascadePropagation {
     }
 
     /// Rebuilds the reverse dependency index and the joint groups from
-    /// `solution` and sizes the per-node scratch to its element count.
+    /// `solution`. Graph scratch is sized on the first unordered propagation.
     ///
     /// # Panics
     ///
@@ -89,17 +89,34 @@ impl CascadePropagation {
         }
         self.dependents.clear();
         self.dependents.resize(self.offsets[count], 0);
-        let mut fill = self.offsets.clone();
-        for element in 0..count {
-            self.scratch.clear();
-            solution.cascading_dependencies(element, &mut self.scratch);
-            for &dependency in &self.scratch {
-                self.dependents[fill[dependency]] = element;
-                fill[dependency] += 1;
+        if !self.dependents.is_empty() {
+            let mut fill = self.offsets.clone();
+            for element in 0..count {
+                self.scratch.clear();
+                solution.cascading_dependencies(element, &mut self.scratch);
+                for &dependency in &self.scratch {
+                    self.dependents[fill[dependency]] = element;
+                    fill[dependency] += 1;
+                }
             }
         }
         self.scratch.clear();
         self.rebuild_groups(solution, count);
+        self.in_cone.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_capacity(&self) -> usize {
+        self.pending_inputs.capacity()
+    }
+
+    // Ordered disjoint lists need only the dependency index. An overlap,
+    // arbitrary seed order or a graph can still request the full traversal.
+    fn prepare_graph(&mut self) {
+        let count = self.offsets.len().saturating_sub(1);
+        if self.in_cone.len() == count {
+            return;
+        }
         for flags in [
             &mut self.in_cone,
             &mut self.dirty,
@@ -125,6 +142,55 @@ impl CascadePropagation {
         propagation.propagate(solution, 0..count, |_, _| {});
     }
 
+    /// Propagates an edit of already initialized lists. Supply every changed
+    /// element once, in final list order within each owner, with each owner's
+    /// changes contiguous. Detached elements come last. Lists must be disjoint
+    /// chains. For arbitrary seed order use [`Self::propagate`].
+    ///
+    /// Without peers or extra dependencies, an unchanged output cuts off its
+    /// chain immediately. Otherwise the full dependency ordering applies.
+    pub fn propagate_in_list_order<S, W>(
+        &mut self,
+        solution: &mut S,
+        changed: &[usize],
+        mut before_write: W,
+    ) where
+        S: PlanningSolution,
+        W: FnMut(&S, usize),
+    {
+        if !self.dependents.is_empty() || !self.node.is_empty() {
+            self.propagate(solution, changed.iter().copied(), before_write);
+            return;
+        }
+        let mut remaining = self.offsets.len().saturating_sub(1);
+        for (index, &seed) in changed.iter().enumerate() {
+            let mut element = seed;
+            loop {
+                assert!(
+                    remaining > 0,
+                    "cascading list is cyclic or has overlapping changes"
+                );
+                remaining -= 1;
+                let assigned = solution.cascading_assigned(element);
+                if !solution
+                    .update_cascading_shadow(element, assigned, |s| before_write(s, element))
+                    || !assigned
+                {
+                    break;
+                }
+                let Some(next) = solution.cascading_next(element) else {
+                    break;
+                };
+                // The next seed owns its own disjoint segment, even if its
+                // predecessor did not change its output.
+                if changed.get(index + 1) == Some(&next) {
+                    break;
+                }
+                element = next;
+            }
+        }
+    }
+
     /// Recomputes the cascading values downstream of `changed`, the elements
     /// whose list position or list membership changed.
     ///
@@ -142,6 +208,7 @@ impl CascadePropagation {
         I: IntoIterator<Item = usize>,
         W: FnMut(&S, usize),
     {
+        self.prepare_graph();
         // A model without peers runs the element-per-node instance, which
         // compiles the group lookups away.
         if self.node.is_empty() {

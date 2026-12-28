@@ -156,3 +156,33 @@ fn analysis_rejects_unknown_constraint_weights() {
     weights.set("Nope", 1);
     let _ = analyze(&plan(weights));
 }
+#[test]
+fn guidance_uses_rebound_weights_and_only_requested_rows() {
+    use solverforge::stream::ConstraintFactory;
+    use solverforge::ScoreDirector;
+    let penalty = ConstraintFactory::<Plan, HardSoftScore>::new()
+        .for_each(Plan::tasks())
+        .filter(|task: &Task| task.worker.is_none())
+        .penalize(HardSoftScore::ONE_HARD)
+        .named("Unassigned");
+    let mut director = ScoreDirector::new_weighted(plan(ConstraintWeights::new()), (penalty,));
+    let mut rows = vec![99];
+    for multiplier in [1, 0, 3] {
+        director
+            .working_solution_mut()
+            .weights
+            .set("Unassigned", multiplier);
+        director.reset();
+        assert_eq!(director.penalized_rows(0, None, &mut rows), 0);
+        assert!(rows.is_empty());
+        director.calculate_score();
+        let reads = director.penalized_rows(0, Some(&[4, 2]), &mut rows);
+        if multiplier == 0 {
+            assert_eq!(reads, 0);
+            assert!(rows.is_empty());
+        } else {
+            assert_eq!(reads, 2);
+            assert_eq!(rows, [2, 4]);
+        }
+    }
+}

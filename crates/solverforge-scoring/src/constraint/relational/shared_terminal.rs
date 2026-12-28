@@ -295,6 +295,18 @@ where
     Right: OperatorScorerSet<S, O, Sc>,
     Sc: Score,
 {
+    fn append_penalized_sequences_all(
+        &self,
+        descriptor: usize,
+        weights: Option<&[u32]>,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        self.operator.append_sequence_groups(
+            descriptor,
+            |h| self.scorers.penalizes_row(h, weights),
+            members,
+        )
+    }
     fn evaluate_all(&self, solution: &S) -> Sc {
         self.scorers.evaluate(&self.operator, solution)
     }
@@ -426,6 +438,23 @@ where
     W: RowWeight<S, O, Sc>,
     Sc: Score,
 {
+    fn append_penalized_sequences(
+        &self,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize {
+        self.operator.append_sequence_groups(
+            descriptor,
+            |h| {
+                <OperatorScorer<W, Sc> as OperatorScorerSet<S, O, Sc>>::penalizes_row(
+                    &self.scorers,
+                    h,
+                    None,
+                )
+            },
+            members,
+        )
+    }
     fn evaluate(&self, solution: &S) -> Sc {
         self.scorers.evaluate(&self.operator, solution)
     }

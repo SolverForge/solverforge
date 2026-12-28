@@ -15,4 +15,4 @@ pub mod shadow_aware;
 mod tests;
 
 pub use shadow_aware::SolvableSolution;
-pub use traits::{Director, DirectorScoreState};
+pub use traits::{Director, DirectorScoreState, SequenceMember};

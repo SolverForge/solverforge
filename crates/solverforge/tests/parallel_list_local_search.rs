@@ -15,6 +15,7 @@ fn seeded_plan(move_threads: usize) -> RoutePlan {
     let routes = (0..3)
         .map(|id| Route {
             id,
+            occupancy_cost: 0,
             visits: Vec::new(),
         })
         .collect();
@@ -33,19 +34,35 @@ fn seeded_plan(move_threads: usize) -> RoutePlan {
         visits,
         score: None,
         move_threads,
+        repair_only: false,
+        repair_depth: 0,
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ConsumedChoice {
+    node: usize,
+    lane: usize,
+    attempts: u64,
+    commits: u64,
+    work: solverforge::SearchChoiceWork,
+    share: (u64, u64),
 }
 
 struct Run {
     plan: RoutePlan,
     telemetry: SolverTelemetry,
     consumed_pulls: Vec<String>,
+    repairs: Vec<(u64, solverforge::CandidateTraceIdentity)>,
+    shares: Vec<ConsumedChoice>,
 }
 
 fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run {
-    let (job_id, mut receiver) = manager
-        .solve(seeded_plan(move_threads))
-        .expect("job should start");
+    run_plan(manager, seeded_plan(move_threads))
+}
+
+fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run {
+    let (job_id, mut receiver) = manager.solve(plan).expect("job should start");
     let mut completed = None;
     while let Some(event) = receiver.blocking_recv() {
         match event {
@@ -91,11 +108,48 @@ fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run
             )
         })
         .collect();
+    let repairs = trace
+        .pulls
+        .iter()
+        .filter_map(|pull| {
+            use solverforge::CandidateTraceIdentity::{Composite, Operation};
+            let Composite(pair) = pull.identity.as_ref()? else {
+                return None;
+            };
+            let mut last = pair.children.last()?;
+            while let Composite(child) = last {
+                last = child.children.last()?;
+            }
+            let right @ Operation(op) = last else {
+                return None;
+            };
+            (op.operation == "list_ruin"
+                && pull
+                    .dispositions
+                    .contains(&CandidateTraceDisposition::Applied))
+            .then(|| (pull.step_index, right.clone()))
+        })
+        .collect();
+    let shares = trace
+        .search_choices()
+        .filter_map(|row| {
+            Some(ConsumedChoice {
+                node: row.node,
+                lane: row.lane,
+                attempts: row.attempts,
+                commits: row.commits,
+                work: row.work,
+                share: row.final_share?,
+            })
+        })
+        .collect();
     manager.delete(job_id).expect("delete completed job");
     Run {
         plan,
         telemetry,
         consumed_pulls,
+        repairs,
+        shares,
     }
 }
 
@@ -178,5 +232,126 @@ fn incremental_score_tracks_list_shadows_read_by_element_streams() {
             Some(solverforge::analyze(&run.plan).score),
             "move_threads = {move_threads}"
         );
+    }
+}
+#[test]
+fn repair_worker_and_coordinator_agree_after_multiple_windows() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let runs = [1, 2, 4].map(|threads| {
+        let mut plan = seeded_plan(threads);
+        plan.repair_only = true;
+        let run = run_plan(&MANAGER, plan);
+        assert_shadows_follow_routes(&run.plan);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert!(run
+            .telemetry
+            .applied_move_trace
+            .iter()
+            .any(|m| m.move_label == "runtime_list_ruin"));
+        run
+    });
+    for run in &runs[1..] {
+        assert_eq!(run.consumed_pulls, runs[0].consumed_pulls);
+        assert_eq!(
+            selected_moves(&run.telemetry.applied_move_trace),
+            selected_moves(&runs[0].telemetry.applied_move_trace)
+        );
+        assert_eq!(run.plan.score, runs[0].plan.score);
+        assert!(run.plan.routes.iter().map(|r| &r.visits).eq(runs[0]
+            .plan
+            .routes
+            .iter()
+            .map(|r| &r.visits)));
+    }
+}
+fn paired_routes(threads: usize, cost: i64) -> RoutePlan {
+    let mut plan = seeded_plan(threads);
+    plan.routes.truncate(2);
+    plan.visits.truncate(4);
+    for (i, route) in plan.routes.iter_mut().enumerate() {
+        route.occupancy_cost = cost;
+        route.visits = vec![2 * i, 2 * i + 1];
+    }
+    plan
+}
+
+#[test]
+fn last_element_unlocks_gain() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    for threads in [1, 2, 4] {
+        let plan = paired_routes(threads, 1);
+        for source in 0..2 {
+            for index in 0..2 {
+                let mut single = paired_routes(threads, 1);
+                let visit = single.routes[source].visits.remove(index);
+                single.routes[1 - source].visits.push(visit);
+                assert!(solverforge::analyze(&single).score < solverforge::analyze(&plan).score);
+            }
+        }
+        let run = run_plan(&MANAGER, plan);
+        assert!(
+            run.telemetry
+                .applied_move_trace
+                .iter()
+                .any(|m| m.move_label == "runtime_list_eliminate" && m.score_delta > 0.0),
+            "{:?}",
+            run.telemetry.applied_move_trace
+        );
+        assert_eq!(run.plan.score.unwrap().hard(), -1);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert_shadows_follow_routes(&run.plan);
+    }
+}
+
+#[test]
+fn more_owners_can_score_better() {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let run = run_plan(&MANAGER, paired_routes(2, -1));
+    assert!(run.plan.routes.iter().all(|route| route.visits.len() == 2));
+    assert_eq!(run.plan.score.unwrap().hard(), 0);
+}
+#[test]
+fn adaptive_cartesian_right_ruin_preserves_the_next_recipe_and_commit() {
+    for depth in [1, 2, 3] {
+        assert_repair_trajectory(depth);
+    }
+}
+
+fn assert_repair_trajectory(depth: usize) {
+    static MANAGER: SolverManager<RoutePlan> = SolverManager::new();
+    let runs = [1, 2, 4].map(|threads| {
+        let mut plan = seeded_plan(threads);
+        plan.repair_depth = depth;
+        let run = run_plan(&MANAGER, plan);
+        assert_shadows_follow_routes(&run.plan);
+        assert_eq!(run.plan.score, Some(solverforge::analyze(&run.plan).score));
+        assert_eq!(run.shares.len(), 2);
+        let pair = &run.shares[1];
+        assert!(
+            pair.work.probes > 0 && pair.work.scores > pair.work.undos,
+            "{pair:?}"
+        );
+        assert!(
+            run.repairs
+                .windows(2)
+                .any(|p| p[0].0 < p[1].0 && p[0].1 != p[1].1),
+            "{:?}",
+            run.repairs
+        );
+        run
+    });
+    for run in &runs[1..] {
+        assert_eq!(run.repairs, runs[0].repairs);
+        assert_eq!(run.shares, runs[0].shares);
+        assert_eq!(run.consumed_pulls, runs[0].consumed_pulls);
+        assert_eq!(
+            selected_moves(&run.telemetry.applied_move_trace),
+            selected_moves(&runs[0].telemetry.applied_move_trace)
+        );
+        assert!(run.plan.routes.iter().map(|r| &r.visits).eq(runs[0]
+            .plan
+            .routes
+            .iter()
+            .map(|r| &r.visits)));
     }
 }

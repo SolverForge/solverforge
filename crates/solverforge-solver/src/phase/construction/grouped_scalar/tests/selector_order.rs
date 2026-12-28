@@ -40,3 +40,91 @@ fn original_selector_order_keeps_assignment_candidates_canonical() {
 
     assert_eq!(candidates, [0, 1, 2, 3]);
 }
+
+#[test]
+fn numeric_order_sorts_only_the_requested_prefix_and_preserves_duplicates() {
+    let group = assignment_binding(&descriptor(), ScalarGroupLimits::new());
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None],
+        candidates: vec![vec![usize::MAX, 4, 1, 4, 0]],
+        pinned_assignment: None,
+    };
+    let mut values = vec![9];
+    let all = &[0, 1, 4, 4, usize::MAX][..];
+    for (limit, expected) in [
+        (None, all),
+        (Some(4), &all[1..]),
+        (Some(0), &[]),
+        (Some(1), &all[4..]),
+        (Some(usize::MAX), all),
+    ] {
+        group.candidate_values_into(&plan, 0, limit, &mut values);
+        assert_eq!(values, expected);
+    }
+}
+
+#[test]
+fn degree_counts_skip_order_hooks_and_rank_ties_keep_binding_order() {
+    use super::super::assignment_entity::{AssignmentMoveKind, EntityValueCursor};
+
+    thread_local! {
+        static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let declaration = ScalarGroup::assignment(
+        "worker_assignment",
+        ScalarTarget::from_descriptor_index(0, "worker"),
+    )
+    .with_required_entity(required)
+    .with_capacity_key(capacity_key)
+    .with_value_order(|_, _, value| {
+        CALLS.set(CALLS.get() + 1);
+        i64::from(value != 3)
+    });
+    let binding = bind_test_assignment(&descriptor(), candidates, declaration);
+    let ScalarGroupBindingKind::Assignment(group) = binding.kind else {
+        panic!("expected assignment metadata");
+    };
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None, None],
+        candidates: vec![vec![2, 1, 3, 1, 0], vec![4]],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.value_candidate_limit = Some(4);
+    let mut ordered = Vec::new();
+    CALLS.set(0);
+    group.candidate_values_into(&plan, 0, Some(4), &mut ordered);
+    assert_eq!(ordered, [3, 1, 1, 2]);
+    let binding_calls = CALLS.replace(0);
+    assert!(binding_calls > 0);
+    for scarcity in [true, false] {
+        options.required_scarcity_ordering = scarcity;
+        let degrees =
+            required_value_degrees(&group, &plan, &[0, 1], Some(4), &mut || false).unwrap();
+        assert_eq!(CALLS.get(), 0);
+        assert_eq!(degrees.len(), 4);
+        assert_eq!(degrees[&1], 2);
+        let mut cursor = EntityValueCursor {
+            entities: vec![0, 1],
+            entity_pos: 0,
+            values: Vec::new(),
+            value_pos: 0,
+            value_degrees: degrees,
+            options,
+            kind: AssignmentMoveKind::Required,
+            augmenting: true,
+        };
+        cursor
+            .next(&group, &plan, &mut state, &mut Vec::new(), &mut || false)
+            .expect("a free value");
+        assert_eq!(cursor.values, [3, 2, 1, 1]);
+        assert_eq!(CALLS.replace(0), binding_calls);
+        cursor.retire_required_row(&group, &plan, 0, &mut ordered);
+        assert_eq!(CALLS.get(), 0);
+        assert_eq!(cursor.value_degrees.len(), 1);
+        assert_eq!(cursor.value_degrees[&4], 1);
+    }
+}

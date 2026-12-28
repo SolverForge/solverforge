@@ -103,9 +103,11 @@ where
     /// carrier value and copied again into the store.
     fn push_next(
         &mut self,
-        solution: &S,
+        director: &impl Director<S>,
         resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
+        let solution = director.working_solution();
         let store = &mut self.store;
         match &mut self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
@@ -117,13 +119,23 @@ where
                 Some(store.push(RuntimeNeighborhoodMove::List(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {
-                let mov = cursor
+                let cursor = cursor
                     .as_mut()
-                    .expect("grouped leaf cursor must remain live during the step")
-                    .next_owned_candidate(solution)?;
+                    .expect("grouped leaf cursor must remain live during the step");
+                let id = cursor.pull_group(
+                    solution,
+                    &mut || false,
+                    work,
+                    |descriptor, subset, rows| director.penalized_rows(descriptor, subset, rows),
+                    |descriptor, members| director.penalized_sequences(descriptor, members),
+                )?;
+                let mov = cursor.take_candidate(id);
                 Some(store.push(RuntimeNeighborhoodMove::Grouped(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                if work.ledger().is_some_and(|w| w.defer_effect()) {
+                    return None;
+                }
                 let candidate = cursor.next_candidate(solution, resources)?;
                 let mov = cursor.cursor_mut().take_candidate(candidate);
                 Some(store.push(RuntimeNeighborhoodMove::Provider(mov)))
@@ -147,7 +159,16 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
-        self.push_next(director.working_solution(), resources)
+        self.push_next(director, resources, &mut ())
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        self.push_next(director, resources, work)
     }
 
     fn candidate(
@@ -194,7 +215,7 @@ where
     >,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-    context: MoveStreamContext,
+    candidate_seed: u64,
     ordered_candidates: Option<Vec<CandidateId>>,
     ordered_offset: usize,
 }
@@ -221,7 +242,7 @@ where
             inner,
             candidate_order,
             candidate_metric,
-            context,
+            candidate_seed: context.random_seed(0xA17E_93C4_D58B_6201),
             ordered_candidates: None,
             ordered_offset: 0,
         }
@@ -299,8 +320,7 @@ where
                 candidates.sort_by(|(_, left), (_, right)| left.total_cmp(right));
             }
             SelectionOrder::Probabilistic => {
-                let mut rng =
-                    StdRng::seed_from_u64(self.context.random_seed(0xA17E_93C4_D58B_6201));
+                let mut rng = StdRng::seed_from_u64(self.candidate_seed);
                 let mut weighted = Vec::with_capacity(candidates.len());
                 for (candidate_id, weight) in candidates {
                     assert!(
@@ -346,18 +366,40 @@ where
         director: &mut D,
         resources: &mut ProviderExecutionResources<S>,
     ) -> Option<CandidateId> {
+        self.pull_observed(director, resources, &mut ())
+    }
+
+    fn pull_observed<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        resources: &mut ProviderExecutionResources<S>,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
         if self.candidate_order.requires_complete_stream() {
+            if self.ordered_candidates.is_none() && work.ledger().is_some_and(|w| w.defer_effect())
+            {
+                return None;
+            }
             self.prepare_order(director, resources);
             let candidate = self
                 .ordered_candidates
                 .as_ref()
                 .and_then(|candidates| candidates.get(self.ordered_offset))
                 .copied();
+            if let (Some(w), Some(id)) = (work.ledger(), candidate) {
+                w.attempt(w.node, self.inner.selector_index(id).unwrap(), true, false);
+            }
             self.ordered_offset += usize::from(candidate.is_some());
             candidate
         } else {
-            self.inner
-                .next_candidate_with_resources(director, resources)
+            if let Some(w) = work.ledger() {
+                w.learn_family = w.protect_effects
+                    && matches!(
+                        self.candidate_order,
+                        SelectionOrder::Random | SelectionOrder::Shuffled
+                    );
+            }
+            self.inner.pull_observed(director, resources, work)
         }
     }
 

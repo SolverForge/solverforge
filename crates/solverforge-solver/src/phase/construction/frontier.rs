@@ -1,14 +1,12 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 
-use super::{
-    ConstructionGroupSlotId, ConstructionGroupSlotKey, ConstructionListElementId,
-    ConstructionSlotId,
-};
+use super::{ConstructionGroupSlotId, ConstructionListElementId, ConstructionSlotId};
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ConstructionFrontier {
     scalar_completed_at_revision: Vec<Vec<u64>>,
-    group_completed_at_revision: Vec<HashMap<ConstructionGroupSlotKey, u64>>,
+    group_revision: u64,
+    completed_groups: HashSet<ConstructionGroupSlotId>,
     list_completed_at_revision: Vec<Vec<u64>>,
 }
 
@@ -21,9 +19,7 @@ impl ConstructionFrontier {
         for slots in &mut self.scalar_completed_at_revision {
             slots.clear();
         }
-        for groups in &mut self.group_completed_at_revision {
-            groups.clear();
-        }
+        self.completed_groups.clear();
         for elements in &mut self.list_completed_at_revision {
             elements.clear();
         }
@@ -54,10 +50,7 @@ impl ConstructionFrontier {
         slot_id: &ConstructionGroupSlotId,
         solution_revision: u64,
     ) -> bool {
-        self.group_completed_at_revision
-            .get(slot_id.group_index())
-            .and_then(|groups| groups.get(slot_id.key()))
-            .is_some_and(|completed_revision| *completed_revision == solution_revision)
+        self.group_revision == solution_revision && self.completed_groups.contains(slot_id)
     }
 
     pub(crate) fn mark_group_completed(
@@ -65,8 +58,12 @@ impl ConstructionFrontier {
         slot_id: ConstructionGroupSlotId,
         solution_revision: u64,
     ) {
-        let slot = self.ensure_group_slot(&slot_id);
-        *slot = solution_revision;
+        // A commit invalidates all prior group completions, including target lists.
+        if self.group_revision != solution_revision {
+            self.completed_groups.clear();
+            self.group_revision = solution_revision;
+        }
+        self.completed_groups.insert(slot_id);
     }
 
     pub(crate) fn is_list_completed(
@@ -101,15 +98,6 @@ impl ConstructionFrontier {
         &mut slots[slot_id.entity_index()]
     }
 
-    fn ensure_group_slot(&mut self, slot_id: &ConstructionGroupSlotId) -> &mut u64 {
-        if self.group_completed_at_revision.len() <= slot_id.group_index() {
-            self.group_completed_at_revision
-                .resize_with(slot_id.group_index() + 1, HashMap::new);
-        }
-        let slots = &mut self.group_completed_at_revision[slot_id.group_index()];
-        slots.entry(slot_id.key().clone()).or_default()
-    }
-
     fn ensure_list_element(&mut self, element_id: ConstructionListElementId) -> &mut u64 {
         if self.list_completed_at_revision.len() <= element_id.list_index() {
             self.list_completed_at_revision
@@ -122,3 +110,6 @@ impl ConstructionFrontier {
         &mut elements[element_id.element_index()]
     }
 }
+
+#[cfg(test)]
+mod tests;

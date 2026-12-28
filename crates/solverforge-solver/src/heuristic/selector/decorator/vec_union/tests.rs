@@ -7,6 +7,10 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use super::*;
+#[path = "tests/discovery.rs"]
+mod discovery;
+#[path = "tests/productivity.rs"]
+mod productivity;
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::move_selector::{CandidateStore, ResourceMoveCursor};
 use std::rc::Rc;
@@ -386,4 +390,99 @@ fn resource_union_preserves_round_robin_order_and_shared_reason_interning() {
     assert_eq!(reasons, vec!["shared"]);
     assert!(first_pulls.get() >= 2);
     assert!(second_pulls.get() >= 2);
+}
+#[test]
+fn deferred_pulls_do_not_redraw_or_retire_a_live_branch() {
+    use crate::stats::choice::{Ledger, Trial};
+    for order in [
+        UnionSelectionOrder::RoundRobin,
+        UnionSelectionOrder::RotatingRoundRobin,
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::Random,
+        UnionSelectionOrder::StratifiedRandom,
+    ] {
+        let build =
+            || UnionScheduler::new(3, order, MoveStreamContext::new(1, 21, None), vec![1; 3]);
+        let mut serial = build();
+        let mut batched = build();
+        let mut ledger = Ledger::new(vec![vec![0; 3]], 2);
+        ledger.protect_effects = true;
+        let mut remaining = [2, 0, 4];
+        let mut observed = remaining;
+        let take = |count: &mut usize| {
+            *count = count.checked_sub(1)?;
+            Some(CandidateId::new(*count))
+        };
+        loop {
+            let expected = serial.next_child(3, |i| take(&mut remaining[i]));
+            ledger.slot(1);
+            let deferred = batched.next_observed(3, 0, &mut ledger, |_, w| {
+                assert!(w.defer_effect());
+                None
+            });
+            assert!(deferred.is_none());
+            ledger.close_window(false);
+            let actual = batched.next_observed(3, 0, &mut ledger, |i, _| take(&mut observed[i]));
+            assert_eq!(actual, expected);
+            ledger.consume(0, Trial::Unscored);
+            if expected.is_none() {
+                break;
+            }
+        }
+        assert_eq!(observed, [0; 3]);
+        assert_eq!(
+            ledger.report.nodes[0].iter().map(|c| c.failed).sum::<u64>(),
+            3
+        );
+    }
+}
+
+#[test]
+fn singleton_orders_preserve_zero_weight_and_deferred_exhaustion_without_scratch() {
+    use crate::stats::choice::{Ledger, Trial};
+    for order in [
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::RoundRobin,
+        UnionSelectionOrder::RotatingRoundRobin,
+        UnionSelectionOrder::Random,
+        UnionSelectionOrder::StratifiedRandom,
+    ] {
+        let build =
+            |weight| UnionScheduler::new(1, order, MoveStreamContext::default(), vec![weight]);
+        let weighted = matches!(
+            order,
+            UnionSelectionOrder::Random | UnionSelectionOrder::StratifiedRandom
+        );
+        if weighted {
+            assert!(build(0)
+                .next_child(1, |_| panic!("disabled branch"))
+                .is_none());
+        }
+        let mut scheduler = build(if weighted { 7 } else { 1 });
+        let mut ledger = Ledger::new(vec![vec![0]], 2);
+        ledger.protect_effects = true;
+        ledger.slot(1);
+        assert!(scheduler
+            .next_observed(1, 0, &mut ledger, |_, w| {
+                assert!(w.defer_effect());
+                None
+            })
+            .is_none());
+        ledger.close_window(false);
+        let id = CandidateId::new(4);
+        assert_eq!(
+            scheduler.next_observed(1, 0, &mut ledger, |_, _| Some(id)),
+            Some((0, id))
+        );
+        ledger.consume(0, Trial::Unscored);
+        assert!(scheduler
+            .next_observed(1, 0, &mut ledger, |_, _| None)
+            .is_none());
+        assert!(scheduler
+            .next_child(1, |_| panic!("retired branch"))
+            .is_none());
+        ledger.close_window(true);
+        assert_eq!(ledger.report.nodes[0][0].failed, 1);
+        assert_eq!(scheduler.scratch_capacity(), 0);
+    }
 }

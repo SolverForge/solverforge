@@ -25,6 +25,13 @@ impl<S> GroupedScalarSelector<S> {
         }
     }
 
+    pub(crate) fn family_count(&self) -> usize {
+        match self.group.kind {
+            crate::builder::ScalarGroupBindingKind::Assignment(_) => crate::phase::construction::grouped_scalar::FAMILY_COUNT,
+            _ => 0,
+        }
+    }
+
     fn effective_max_moves_per_step(&self, solution: &S) -> usize {
         if let Some(max_moves_per_step) = self.max_moves_per_step {
             return max_moves_per_step;
@@ -69,8 +76,8 @@ where
 {
     store: CandidateStore<S, CompoundScalarMove<S>>,
     next_index: usize,
-    group: &'a crate::builder::context::ScalarGroupBinding<S>,
-    activation: Option<GroupedScalarActivation<'a, S>>,
+    selector: &'a GroupedScalarSelector<S>,
+    activation: Option<GroupedScalarActivation>,
     assignment_cursor:
         Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
     /* The solve-owned assignment base, kept boxed until activation moves it
@@ -78,59 +85,24 @@ where
     it instead of the whole state. */
     pooled_assignment:
         Option<Box<crate::phase::construction::grouped_scalar::ScalarAssignmentState>>,
-    require_hard_improvement: bool,
 }
 
-struct GroupedScalarActivation<'a, S> {
-    group: &'a crate::builder::context::ScalarGroupBinding<S>,
-    limits: crate::builder::context::ScalarGroupLimits,
+struct GroupedScalarActivation {
     max_moves_per_step: usize,
     context: MoveStreamContext,
-    require_hard_improvement: bool,
 }
 
-impl<'a, S> GroupedScalarCursor<'a, S>
-where
-    S: PlanningSolution + 'static,
-{
-    fn new(
-        group: &'a crate::builder::context::ScalarGroupBinding<S>,
-        store: CandidateStore<S, CompoundScalarMove<S>>,
-    ) -> Self {
-        Self {
-            store,
-            group,
-            next_index: 0,
-            activation: None,
-            assignment_cursor: None,
-            pooled_assignment: None,
-            require_hard_improvement: false,
-        }
-    }
-
-    fn deferred(activation: GroupedScalarActivation<'a, S>) -> Self {
-        Self {
-            store: CandidateStore::with_capacity(activation.max_moves_per_step),
-            group: activation.group,
-            next_index: 0,
-            activation: Some(activation),
-            assignment_cursor: None,
-            pooled_assignment: None,
-            require_hard_improvement: false,
-        }
-    }
-
-    fn activate(&mut self, solution: &S) {
+impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
+    fn activate(&mut self, solution: &S, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
         let Some(activation) = self.activation.take() else {
             return;
         };
         let GroupedScalarActivation {
-            group,
-            limits,
             max_moves_per_step,
             context,
-            require_hard_improvement,
         } = activation;
+        let group = &self.selector.group;
+        let require_hard_improvement = self.selector.require_hard_improvement;
 
         match &group.kind {
             crate::builder::ScalarGroupBindingKind::Assignment(assignment) => {
@@ -145,49 +117,56 @@ where
                 };
                 let options = crate::phase::construction::grouped_scalar::ScalarAssignmentMoveOptions::for_selector(
                     group.limits,
-                    limits.value_candidate_limit,
+                    self.selector.value_candidate_limit,
                     max_moves_per_step,
                     entity_offset,
                 );
-                // Solve-owned pool: the retained base is handed into the step
-                // cursor (owned there during enumeration) and re-returned to
-                // the slot when the step closes. Rows whose committed value
-                // moved since the last pull are re-derived in place by the
-                // maintenance kernel (departures before arrivals, keys read
-                // from the committed base). A missing pool builds once here.
-                self.assignment_cursor = Some(
-                    match self.pooled_assignment.take() {
-                        Some(mut pooled)
-                            if pooled.row_count() == assignment.entity_count(solution) =>
-                        {
-                            let changed = (0..pooled.row_count())
-                                .filter(|&entity| {
-                                    pooled.current_value(entity)
-                                        != assignment.current_value(solution, entity)
-                                })
-                                .collect::<Vec<_>>();
-                            if !changed.is_empty() {
-                                let rows = changed.into_iter().map(|entity| {
-                                    (entity, assignment.current_value(solution, entity))
-                                });
-                                pooled.refresh_rows(assignment, solution, rows, false);
+                // Only plain scalar membership is row-local. Metadata callbacks
+                // can read unrelated facts or shadows, even for an unchanged value.
+                let generation = context.committed_generation;
+                let mut visits=0;
+                let mut state = match self.pooled_assignment.take() {
+                    Some(mut pooled) if pooled.row_count() == assignment.entity_count(solution) => {
+                        if generation.is_none() || pooled.committed_generation != generation {
+                            let touched=work.ledger().filter(|w|w.protect_effects && !assignment.has_membership_hooks())
+                                .and_then(|w|w.membership.rows(pooled.committed_generation,generation));
+                            let read=|i| {visits+=1; (i,assignment.current_value(solution,i))};
+                            if let Some(rows)=touched {
+                                let local=rows.iter().filter_map(|&(d,i)| (d==assignment.target.descriptor_index).then_some(i));
+                                pooled.refresh_rows(assignment,solution,local.map(read),false);
+                            } else {
+                                pooled.refresh_rows(assignment,solution,(0..pooled.row_count()).map(read),false);
                             }
-                            crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(
-                                assignment, solution, options, *pooled,
-                            )
                         }
-                        // Structural change (entity count moved): the sparse
-                        // row keys may shift globally, so rebuild from the
-                        // committed solution.
-                        _ => crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::new(
-                            assignment, solution, options,
-                        ),
-                    },
-                );
-                self.require_hard_improvement = require_hard_improvement;
+                        *pooled
+                    }
+                    _ => {
+                        let fresh=ScalarAssignmentState::new(assignment, solution);
+                        visits=fresh.row_count();
+                        fresh
+                    }
+                };
+                if let Some(w)=work.ledger(){w.meter.index_rows+=visits as u128;}
+                state.committed_generation = generation;
+                state.guide_penalties = false;
+                state.sequence_target = None;
+                // Preview and static cursors never consult attribution. Leave alternate
+                // committed steps entirely to the ordinary rotating traversal.
+                if let Some(current) = generation.filter(|g| g.get() % 2 == 1) {
+                    if let Some(w) = work.ledger().filter(|w| w.protect_effects && w.learn_family) {
+                        w.meter.index_rows += w.penalties.refresh(current, assignment.target.descriptor_index, penalties) as u128;
+                        state.guide_penalties = true;
+                        if assignment.has_sequence_metadata() {
+                            w.sequences.clear();
+                            w.meter.index_rows += sequences(assignment.target.descriptor_index, &mut w.sequences) as u128;
+                            state.target_sequence(&mut w.sequences);
+                        }
+                    }
+                }
+                self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
             }
             crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {
-                let mut candidates = candidate_provider(solution, limits);
+                let mut candidates = candidate_provider(solution, self.selector.limits(max_moves_per_step));
                 context.apply_selection_order(
                     &mut candidates,
                     0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64,
@@ -235,6 +214,37 @@ where
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
+    pub(crate) fn pull_group(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) -> Option<CandidateId> {
+        if should_stop() {
+            return None;
+        }
+        if self.activation.is_some() {
+            if let Some(w) = work.ledger() {
+                if matches!(self.selector.group.kind, crate::builder::ScalarGroupBindingKind::Candidates { .. }) && w.defer_effect() {
+                    return None;
+                }
+                w.meter.opens += 1;
+            }
+        }
+        self.activate(solution, work, penalties, sequences);
+        if self.next_index < self.store.len() {
+            let id = CandidateId::new(self.next_index);
+            self.next_index += 1;
+            return Some(id);
+        }
+        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.selector.group.kind else {
+            return None;
+        };
+        let assignment_cursor = self.assignment_cursor.as_mut()?;
+        let mov = assignment_cursor
+            .pull_family(assignment, solution, should_stop, work)?
+            .with_require_hard_improvement(self.selector.require_hard_improvement);
+        let id = self.store.push(mov);
+        self.next_index = id.index() + 1;
+        Some(id)
+    }
+
     /// Hands the assignment base back to the solve-owned slot when the step
     /// closes. Steps that never activated keep the returned pool as retained
     /// state; steps after activation move the maintained base back.
@@ -266,25 +276,7 @@ where
     where
         ShouldStop: FnMut() -> bool,
     {
-        if should_stop() {
-            return None;
-        }
-        self.activate(solution);
-        if self.next_index < self.store.len() {
-            let id = CandidateId::new(self.next_index);
-            self.next_index += 1;
-            return Some(id);
-        }
-        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.group.kind else {
-            return None;
-        };
-        let assignment_cursor = self.assignment_cursor.as_mut()?;
-        let mov = assignment_cursor
-            .next_move_with_control(assignment, solution, should_stop)?
-            .with_require_hard_improvement(self.require_hard_improvement);
-        let id = self.store.push(mov);
-        self.next_index = id.index() + 1;
-        Some(id)
+        self.pull_group(solution, should_stop, &mut (), |_, _, _| 0, |_, _| 0)
     }
 
     fn candidate(
@@ -326,16 +318,17 @@ where
     ) -> Self::Cursor<'a> {
         let solution = score_director.working_solution();
         let max_moves_per_step = self.effective_max_moves_per_step(solution);
-        if max_moves_per_step == 0 {
-            return GroupedScalarCursor::new(&self.group, CandidateStore::new());
+        GroupedScalarCursor {
+            selector: self,
+            store: CandidateStore::with_capacity(max_moves_per_step),
+            next_index: 0,
+            activation: (max_moves_per_step != 0).then_some(GroupedScalarActivation {
+                max_moves_per_step,
+                context,
+            }),
+            assignment_cursor: None,
+            pooled_assignment: None,
         }
-        GroupedScalarCursor::deferred(GroupedScalarActivation {
-            group: &self.group,
-            limits: self.limits(max_moves_per_step),
-            max_moves_per_step,
-            context,
-            require_hard_improvement: self.require_hard_improvement,
-        })
     }
 
     fn size<D: solverforge_scoring::Director<S>>(&self, score_director: &D) -> usize {

@@ -16,6 +16,15 @@ use crate::heuristic::r#move::Move;
 pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     type Move: Move<S>;
 
+    fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
+        None
+    }
+
+    /// Optional whole-owner draw in an adaptive default neighborhood.
+    fn eliminate(&self, _entity: usize, _len: usize, _widen: bool) -> Option<Self::Move> {
+        None
+    }
+
     /// `solution` is the working solution the cursor draws from, before the
     /// ruin removes anything.
     fn emit_ruin(&self, solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move;

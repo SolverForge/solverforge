@@ -51,6 +51,7 @@ pub(crate) struct ScalarGroupPlacer<S> {
     heuristic: ConstructionHeuristicType,
     construction_obligation: ConstructionObligation,
     required_only: bool,
+    pub(super) rank_support: bool,
     _phantom: PhantomData<fn() -> S>,
 }
 
@@ -64,6 +65,7 @@ impl<S> Clone for ScalarGroupPlacer<S> {
             heuristic: self.heuristic,
             construction_obligation: self.construction_obligation,
             required_only: self.required_only,
+            rank_support: self.rank_support,
             _phantom: PhantomData,
         }
     }
@@ -87,6 +89,7 @@ impl<S> ScalarGroupPlacer<S> {
             heuristic,
             construction_obligation,
             required_only,
+            rank_support: false,
             _phantom: PhantomData,
         }
     }
@@ -336,13 +339,14 @@ where
         score_director: &D,
         assignment: &ScalarAssignmentBinding<S>,
         retained_required: Vec<bool>,
-    ) -> Option<AssignmentPlacementGenerator<S>>
+    ) -> Option<Box<AssignmentPlacementGenerator<S>>>
     where
         D: Director<S>,
     {
         let solution = score_director.working_solution();
         let _ = assignment.target().construction_binding_index();
-        let options = ScalarAssignmentMoveOptions::for_construction(self.limits);
+        let mut options = ScalarAssignmentMoveOptions::for_construction(self.limits);
+        options.rank_support = self.rank_support;
         if options.max_moves == 0 {
             return None;
         }
@@ -371,7 +375,7 @@ where
             )
         };
 
-        Some(AssignmentPlacementGenerator {
+        Some(Box::new(AssignmentPlacementGenerator {
             group_index: self.group_index,
             assignment: assignment.clone(),
             cursor,
@@ -380,6 +384,6 @@ where
             accepted: 0,
             completion_rows: None,
             pools: PlacementPools::default(),
-        })
+        }))
     }
 }

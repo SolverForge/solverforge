@@ -122,7 +122,8 @@ fn assert_later_optional_row_reached(group_candidate_limit: Option<usize>) {
         group_candidate_limit,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, false);
+    let mut phase =
+        build_scalar_group_construction(Some(&config), 0, group, bindings, false, false);
 
     phase.solve(&mut scope);
 
@@ -140,6 +141,75 @@ fn tracked_optional_candidates(plan: &AssignmentPlan, entity: usize, _: usize) -
         COMPLETED_ROW_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
     &plan.candidates[entity]
+}
+
+#[test]
+fn completion_probe_stops_on_fresh_and_recycled_placements() {
+    use crate::phase::construction::{EntityPlacer, EntityPlacerCursor};
+    use std::cell::Cell;
+    let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;
+    let n = 4 * chunk;
+    let descriptor = descriptor();
+    let limits = ScalarGroupLimits::new();
+    let group = optional_group(&descriptor, limits, candidates);
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None; n],
+        candidates: (0..n).map(|row| vec![row]).collect(),
+        pinned_assignment: None,
+    };
+    let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
+    let placer = super::super::placer::ScalarGroupPlacer::new(
+        0,
+        group,
+        Vec::new(),
+        limits,
+        ConstructionHeuristicType::CheapestInsertion,
+        ConstructionObligation::PreserveUnassigned,
+        false,
+    );
+    for recycled in [false, true] {
+        let mut cursor = placer.open_cursor(&director);
+        let probes = Cell::new(0);
+        if recycled {
+            let placement = cursor
+                .next_placement(
+                    &director,
+                    |p| {
+                        probes.set(probes.get() + 1);
+                        p.construction_target()
+                            .scalar_slots()
+                            .iter()
+                            .any(|slot| slot.entity_index() < n - 1)
+                    },
+                    || false,
+                )
+                .unwrap();
+            assert_eq!(
+                probes.get(),
+                n + 1,
+                "one probe per row plus final placement"
+            );
+            cursor.recycle(placement);
+            probes.set(0);
+        }
+        assert!(cursor
+            .next_placement(
+                &director,
+                |_| {
+                    probes.set(probes.get() + 1);
+                    true
+                },
+                || probes.get() > 0
+            )
+            .is_none());
+        assert_eq!(probes.get(), chunk, "recycled={recycled}");
+        assert!(director
+            .working_solution()
+            .assignments
+            .iter()
+            .all(Option::is_none));
+    }
 }
 
 #[test]
@@ -201,4 +271,39 @@ fn completed_optional_prefix_is_not_regenerated() {
         0,
         "completed roots must be excluded before reading domains or generating moves"
     );
+}
+
+#[test]
+fn optional_path_cannot_evict_an_optional_capacity_owner() {
+    let binding = super::augmenting_overlay::mixed_binding();
+    // Row 0 holds the slot. The rule also conflicts with required row 2,
+    // but rematching it cannot free the capacity held by row 0.
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![Some(0), None, Some(0)],
+        candidates: vec![vec![0], vec![0], vec![0, 1]],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let before = state.index_snapshot();
+    let mut probes = |depth| {
+        let mut polls = 0;
+        let candidate = assignment_move_for_entity_value(
+            &binding,
+            &plan,
+            &mut state,
+            AssignmentRequest::root(1, 0, depth),
+            ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
+            AssignmentMoveIntent::optional(),
+            &mut Vec::new(),
+            &mut || {
+                polls += 1;
+                false
+            },
+        );
+        assert!(candidate.is_none());
+        assert_eq!(state.index_snapshot(), before);
+        polls
+    };
+    assert_eq!(probes(3), probes(0), "must stop before probing rematches");
 }

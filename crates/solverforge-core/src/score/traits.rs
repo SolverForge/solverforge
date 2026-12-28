@@ -179,6 +179,13 @@ pub trait Score:
     /// Panics if `index >= levels_count()`.
     fn level_label(index: usize) -> ScoreLevel;
 
+    /// Whether the first unequal indexed level always decides `compare`,
+    /// with a larger value winning. Adaptive search credits only the comparison
+    /// unless this guarantee holds. This never changes the ordering itself.
+    fn has_lexicographic_levels() -> bool {
+        false
+    }
+
     /// Compares two scores, returning the ordering.
     ///
     /// Default implementation uses the Ord trait.

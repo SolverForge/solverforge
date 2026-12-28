@@ -22,8 +22,13 @@ mod adaptive;
 mod candidates;
 mod decision;
 mod evaluator;
+mod feedback;
 mod sequential;
 mod step;
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static REPAIR_PICKED: std::cell::Cell<Option<fn(u64)>> = const { std::cell::Cell::new(None) };
+}
 
 pub(in crate::phase::localsearch) use decision::WindowSlot;
 
@@ -294,11 +299,11 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
     }
 }
 
-/// Runs one phase with an explicit evaluator, so tests can drive the `auto`
-/// evaluator with a fixed policy.
 #[cfg(test)]
+pub(crate) use run_local_search as solve_local_search_with_evaluator;
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn solve_local_search_with_evaluator<S, D, BestCb, M, Source, A, Fo, E>(
+pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     move_source: &mut Source,
     resources: &mut Source::Resources,
     acceptor: &mut A,
@@ -316,19 +321,45 @@ pub(crate) fn solve_local_search_with_evaluator<S, D, BestCb, M, Source, A, Fo, 
     Fo: LocalSearchForager<S, M>,
     E: StepEvaluator<S, D, M>,
 {
-    run_local_search(
-        move_source,
-        resources,
-        acceptor,
-        forager,
-        step_limit,
-        evaluator,
-        solver_scope,
-    );
+    let adaptive = move_source.adaptive_search();
+    if adaptive || solver_scope.stats().tracing_choices() {
+        let mut work = feedback::History::new(
+            move_source.choice_layout(),
+            super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
+        );
+        work.ledger.trace_turns = adaptive && solver_scope.stats().tracing_choices();
+        work.ledger.protect_effects = adaptive;
+        run_observed(
+            move_source,
+            resources,
+            acceptor,
+            forager,
+            step_limit,
+            evaluator,
+            solver_scope,
+            &mut work,
+        );
+        if solver_scope.stats().tracing_choices() {
+            solver_scope
+                .stats_mut()
+                .record_choices(work.ledger.into_report());
+        }
+    } else {
+        run_observed(
+            move_source,
+            resources,
+            acceptor,
+            forager,
+            step_limit,
+            evaluator,
+            solver_scope,
+            &mut (),
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
+fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
     move_source: &mut Source,
     resources: &mut Source::Resources,
     acceptor: &mut A,
@@ -336,6 +367,7 @@ fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     step_limit: Option<u64>,
     evaluator: &mut E,
     solver_scope: &mut SolverScope<S, D, BestCb>,
+    work: &mut impl feedback::Feedback<S::Score>,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -367,7 +399,7 @@ fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             break;
         }
 
-        match execute_step(
+        let outcome = execute_step(
             move_source,
             resources,
             acceptor,
@@ -375,7 +407,12 @@ fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
             &mut phase_scope,
             &mut last_step_score,
             evaluator,
-        ) {
+            work,
+        );
+        if let Some(progress) = work.finish_step() {
+            acceptor.search_window(progress);
+        }
+        match outcome {
             StepOutcome::Continue | StepOutcome::Restart => continue,
             StepOutcome::Terminate => break,
         }

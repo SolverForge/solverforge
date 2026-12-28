@@ -4,10 +4,7 @@ use solverforge::stream::ConstraintFactory;
 
 use super::{Route, Visit};
 
-#[planning_solution(
-    constraints = "define_constraints",
-    solver_toml = "../../solver.toml"
-)]
+#[planning_solution(constraints = "define_constraints", solver_toml = "../../solver.toml")]
 pub struct TourPlan {
     #[problem_fact_collection]
     pub visits: Vec<Visit>,
@@ -34,10 +31,21 @@ fn define_constraints() -> impl ConstraintSet<TourPlan, HardSoftScore> {
         .penalize(HardSoftScore::ONE_HARD)
         .named("All visits assigned");
 
-    let compact_route = ConstraintFactory::<TourPlan, HardSoftScore>::new()
+    let tour_distance = ConstraintFactory::<TourPlan, HardSoftScore>::new()
         .for_each(TourPlan::routes())
-        .penalize(|route: &Route| HardSoftScore::of_soft(route.visits.len() as i64))
-        .named("Route length");
+        .penalize(|route: &Route| {
+            // Stop zero is the depot. Each leg follows the street grid.
+            const STOPS: [(i64, i64); 5] = [(0, 0), (5, 4), (0, 3), (6, 0), (2, 6)];
+            let mut previous = STOPS[0];
+            let mut distance = 0;
+            for id in route.visits.iter().copied().chain([0]) {
+                let next = STOPS[id];
+                distance += (next.0 - previous.0).abs() + (next.1 - previous.1).abs();
+                previous = next;
+            }
+            HardSoftScore::of_soft(distance)
+        })
+        .named("Round trip distance");
 
-    (all_visits_assigned, compact_route)
+    (all_visits_assigned, tour_distance)
 }

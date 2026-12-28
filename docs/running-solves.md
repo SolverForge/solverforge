@@ -151,6 +151,13 @@ Run the public examples from the workspace root:
 | Grouped shift assignments | `cargo run -p minimal-shift-scheduling` |
 | Ordered tour | `cargo run -p list-tsp` |
 
+The [tour example](../examples/list-tsp/src/main.rs) prints `search_policy = adaptive`
+and `search_policy_reason = solver_request` from the completed job. Its
+[configuration](../examples/list-tsp/solver.toml) sets late acceptance explicitly
+and leaves the forager at its default. Change `search_policy` to `"static"` and
+rerun to compare the resolved settings. Both modes minimize the round trip from
+the depot through four stops and back. The shortest distance is 24.
+
 
 ## [Console output](https://solverforge.org/docs/solverforge/solver/console-and-logs/)
 

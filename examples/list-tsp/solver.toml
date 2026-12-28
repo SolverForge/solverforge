@@ -1,3 +1,25 @@
+random_seed = 7
+move_thread_count = "none"
+search_policy = "adaptive"
+
 [[phases]]
 type = "construction_heuristic"
 construction_heuristic_type = "first_fit"
+
+[[phases]]
+type = "local_search"
+
+[phases.termination]
+step_count_limit = 20
+
+[phases.acceptor]
+type = "late_acceptance"
+
+[phases.move_selector]
+type = "union_move_selector"
+
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"

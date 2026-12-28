@@ -4,11 +4,11 @@ use solverforge::stream::ConstraintFactory;
 use crate::{Route, Visit};
 
 /// Routes and visits for the variable-order test.
-#[planning_solution(
-    constraints = "constraints",
-    solver_toml = "../fixtures/mixed_variable_order_runtime_solver.toml"
-)]
+#[planning_solution(constraints = "constraints", config = "solver_config")]
 pub struct Plan {
+    /// Configuration for this solve.
+    pub solver_toml: String,
+
     /// Routes the solver plans.
     #[planning_entity_collection]
     pub routes: Vec<Route>,
@@ -20,6 +20,10 @@ pub struct Plan {
     /// The plan's score.
     #[planning_score]
     pub score: Option<HardSoftScore>,
+}
+
+fn solver_config(plan: &Plan, _: solverforge::SolverConfig) -> solverforge::SolverConfig {
+    solverforge::SolverConfig::from_toml_str(&plan.solver_toml).unwrap()
 }
 
 fn constraints() -> impl ConstraintSet<Plan, HardSoftScore> {

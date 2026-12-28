@@ -144,6 +144,20 @@ where
         pool
     }
 
+    pub(crate) fn pull_slot<W: crate::stats::choice::Observe>(
+        &mut self,
+        work: &mut W,
+        mut pull: impl FnMut(&mut C, &mut W) -> Option<CandidateId>,
+    ) -> Option<CandidateId> {
+        let (slot, id) = self.scheduler.next_observed(
+            self.cursors.len(),
+            0,
+            &mut crate::stats::choice::ControlOnly(work),
+            |index, control| pull(&mut self.cursors[index], control.0),
+        )?;
+        Some(self.push_discovered(slot, id))
+    }
+
     fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
         let global_id = self.discovered.push(cursor_index, child_index);
         debug_assert!(

@@ -172,24 +172,25 @@ where
                 .emit_permute(block.entity, start, start + size, permutation),
         )
     }
-}
 
-impl<S, E> MoveCursor<S, E::Move> for PrecedenceCursor<S, E>
-where
-    S: PlanningSolution,
-    E: PrecedenceEmitter<S>,
-{
-    fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        if !self.priority_checked {
-            self.priority_checked = true;
-            if let Some((index, offset)) = self.priority {
-                let block = self.blocks[index];
-                if !move_introduces_route_cycle(block, offset, &mut self.route_graph) {
-                    return Some(self.push_move(block, offset));
+    pub(crate) fn pull(
+        &mut self,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        loop {
+            if work.stopped() {
+                return None;
+            }
+            if !self.priority_checked {
+                self.priority_checked = true;
+                if let Some((index, offset)) = self.priority {
+                    let block = self.blocks[index];
+                    if !move_introduces_route_cycle(block, offset, &mut self.route_graph) {
+                        return Some(self.push_move(block, offset));
+                    }
+                    continue;
                 }
             }
-        }
-        loop {
             if self.multi_swap_index < self.support.len() {
                 let move_index = crate::heuristic::selector::list_support::ordered_index(
                     self.multi_swap_index,
@@ -254,6 +255,16 @@ where
             self.block_index += 1;
             self.move_index = 0;
         }
+    }
+}
+
+impl<S, E> MoveCursor<S, E::Move> for PrecedenceCursor<S, E>
+where
+    S: PlanningSolution,
+    E: PrecedenceEmitter<S>,
+{
+    fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
+        self.pull(&mut ())
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {

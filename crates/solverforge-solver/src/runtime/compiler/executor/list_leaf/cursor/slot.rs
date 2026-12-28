@@ -102,6 +102,17 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    pub(super) fn pull(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        match self {
+            Self::Precedence(cursor) => cursor.pull(work),
+            _ => self.next_candidate(solution),
+        }
+    }
+
     pub(super) fn next_move(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         match self {
             Self::Change(cursor) => cursor.next_owned_candidate(solution),

@@ -327,6 +327,26 @@ where
     >,
 }
 
+impl<'a, S, V, DM, IDM> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    pub(crate) fn pull_move(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
+        let id = self
+            .inner
+            .pull_slot(work, |slot, work| slot.pull(solution, work))?;
+        Some(self.inner.take_candidate(id))
+    }
+}
+
 impl<'a, S, V, DM, IDM> MoveCursor<S, RuntimeListMove<'a, S, V, DM, IDM>>
     for RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM>
 where

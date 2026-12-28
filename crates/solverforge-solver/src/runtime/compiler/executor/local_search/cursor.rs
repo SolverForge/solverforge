@@ -24,16 +24,6 @@ use super::super::RuntimeListNeighborhoodCursor;
 use super::leaf::{ProviderExecutionResources, RuntimeProviderNeighborhoodCursor};
 use super::r#move::RuntimeNeighborhoodMove;
 
-// Ranking visits candidates before consumption. Forward cancellation without
-// charging the scheduling ledger for every candidate in the sorted stream.
-struct Ranking<'a, W>(&'a mut W);
-
-impl<W: crate::stats::choice::Observe> crate::stats::choice::Observe for Ranking<'_, W> {
-    fn stopped(&mut self) -> bool {
-        self.0.stopped()
-    }
-}
-
 #[allow(clippy::large_enum_variant)]
 enum RuntimeNeighborhoodLeafCursorInner<'a, S, V, DM, IDM>
 where
@@ -125,7 +115,7 @@ where
                 Some(store.push(RuntimeNeighborhoodMove::Scalar(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
-                let mov = cursor.next_owned_candidate(solution)?;
+                let mov = cursor.pull_move(solution, work)?;
                 Some(store.push(RuntimeNeighborhoodMove::List(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {
@@ -312,10 +302,11 @@ where
             if work.stopped() {
                 return None;
             }
-            let Some(candidate_id) =
-                self.inner
-                    .pull_observed(director, resources, &mut Ranking(work))
-            else {
+            let Some(candidate_id) = self.inner.pull_observed(
+                director,
+                resources,
+                &mut crate::stats::choice::ControlOnly(work),
+            ) else {
                 break;
             };
             if work.stopped() {

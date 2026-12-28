@@ -49,6 +49,14 @@ pub trait Observe {
         None
     }
 }
+// Ranking and internal slot selection are not additional policy decisions.
+pub(crate) struct ControlOnly<'a, W>(pub(crate) &'a mut W);
+impl<W: Observe> Observe for ControlOnly<'_, W> {
+    fn stopped(&mut self) -> bool {
+        self.0.stopped()
+    }
+}
+
 impl Observe for () {}
 impl Observe for Ledger {
     fn ledger(&mut self) -> Option<&mut Ledger> {

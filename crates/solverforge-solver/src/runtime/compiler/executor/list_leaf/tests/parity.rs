@@ -42,75 +42,7 @@ fn signatures(
         selector.open_cursor_with_stream_state(&mut stream_state, &score_director, context);
     let mut signatures = Vec::new();
     while let Some(move_) = cursor.next_owned_candidate(score_director.working_solution()) {
-        let signature = match move_.into_recipe() {
-            RuntimeListRecipe::Change { coordinates, .. } => RecipeSignature::Change(
-                coordinates.source_entity,
-                coordinates.source_position,
-                coordinates.destination_entity,
-                coordinates.destination_position,
-            ),
-            RuntimeListRecipe::Swap { coordinates, .. } => RecipeSignature::Swap(
-                coordinates.first_entity,
-                coordinates.first_position,
-                coordinates.second_entity,
-                coordinates.second_position,
-            ),
-            RuntimeListRecipe::Permute {
-                coordinates,
-                permutation,
-                ..
-            } => RecipeSignature::Permute(
-                coordinates.entity,
-                coordinates.start,
-                coordinates.end,
-                permutation.into_vec(),
-            ),
-            RuntimeListRecipe::Reverse { coordinates, .. } => {
-                RecipeSignature::Reverse(coordinates.entity, coordinates.start, coordinates.end)
-            }
-            RuntimeListRecipe::SublistChange { coordinates, .. } => RecipeSignature::SublistChange(
-                coordinates.source_entity_index,
-                coordinates.source_range.start,
-                coordinates.source_range.end,
-                coordinates.dest_entity_index,
-                coordinates.dest_position,
-            ),
-            RuntimeListRecipe::SublistSwap { coordinates, .. } => RecipeSignature::SublistSwap(
-                coordinates.first_entity_index,
-                coordinates.first_range.start,
-                coordinates.first_range.end,
-                coordinates.second_entity_index,
-                coordinates.second_range.start,
-                coordinates.second_range.end,
-            ),
-            RuntimeListRecipe::KOpt {
-                entity,
-                cuts,
-                reconnection,
-                ..
-            } => RecipeSignature::KOpt(
-                entity,
-                cuts.into_iter()
-                    .map(|cut| (cut.entity_index(), cut.position()))
-                    .collect(),
-                reconnection,
-            ),
-            RuntimeListRecipe::Ruin { sources, .. } => RecipeSignature::Ruin(
-                sources
-                    .iter()
-                    .map(|(entity, positions)| (entity, positions.to_vec()))
-                    .collect(),
-            ),
-            RuntimeListRecipe::MultiSwap { coordinates, .. } => {
-                RecipeSignature::MultiSwap(coordinates.into_vec())
-            }
-            RuntimeListRecipe::GroupChange { .. }
-            | RuntimeListRecipe::GroupSwap { .. }
-            | RuntimeListRecipe::GroupRuin { .. } => {
-                unreachable!("parity fixtures declare no element groups")
-            }
-        };
-        signatures.push(signature);
+        signatures.push(signature(move_.into_recipe()));
     }
     assert!(matches!(kind, ListLeafKind::Change | ListLeafKind::Ruin) || !signatures.is_empty());
     signatures
@@ -325,4 +257,107 @@ fn permute_keeps_native_entity_order_for_noncanonical_context() {
         config(ListLeafKind::Permute),
         solverforge_config::MoveSelectorConfig::ListPermuteMoveSelector(_)
     ));
+}
+
+#[test]
+fn precedence_retry_after_rejected_swaps_preserves_the_first_legal_move() {
+    struct Cut(usize);
+    impl crate::stats::choice::Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            self.0 += 1;
+            self.0 >= 3
+        }
+    }
+    let mut plan = initial_plan();
+    // The first three adjacent swaps violate fixed arcs, but 3 and 4 are independent.
+    plan.routes = vec![(0..8).collect()];
+    let d = director(plan);
+    let kind = ListLeafKind::Precedence;
+    let selector = selector(kind, static_slot_for(kind), None);
+    let mut cursor = selector.open_cursor(&d);
+    let solution = d.working_solution();
+    assert!(cursor.pull_move(solution, &mut Cut(0)).is_none());
+    let mut uninterrupted = selector.open_cursor(&d);
+    let mut count = 0;
+    while let Some(expected) = uninterrupted.next_owned_candidate(solution) {
+        let actual = cursor.pull_move(solution, &mut ()).unwrap();
+        assert_eq!(
+            signature(actual.into_recipe()),
+            signature(expected.into_recipe())
+        );
+        count += 1;
+    }
+    assert!(count > 0);
+    assert!(cursor.pull_move(solution, &mut ()).is_none());
+}
+
+fn signature(recipe: RuntimeListRecipe<'_, ListPlan, usize>) -> RecipeSignature {
+    match recipe {
+        RuntimeListRecipe::Change { coordinates, .. } => RecipeSignature::Change(
+            coordinates.source_entity,
+            coordinates.source_position,
+            coordinates.destination_entity,
+            coordinates.destination_position,
+        ),
+        RuntimeListRecipe::Swap { coordinates, .. } => RecipeSignature::Swap(
+            coordinates.first_entity,
+            coordinates.first_position,
+            coordinates.second_entity,
+            coordinates.second_position,
+        ),
+        RuntimeListRecipe::Permute {
+            coordinates,
+            permutation,
+            ..
+        } => RecipeSignature::Permute(
+            coordinates.entity,
+            coordinates.start,
+            coordinates.end,
+            permutation.into_vec(),
+        ),
+        RuntimeListRecipe::Reverse { coordinates, .. } => {
+            RecipeSignature::Reverse(coordinates.entity, coordinates.start, coordinates.end)
+        }
+        RuntimeListRecipe::SublistChange { coordinates, .. } => RecipeSignature::SublistChange(
+            coordinates.source_entity_index,
+            coordinates.source_range.start,
+            coordinates.source_range.end,
+            coordinates.dest_entity_index,
+            coordinates.dest_position,
+        ),
+        RuntimeListRecipe::SublistSwap { coordinates, .. } => RecipeSignature::SublistSwap(
+            coordinates.first_entity_index,
+            coordinates.first_range.start,
+            coordinates.first_range.end,
+            coordinates.second_entity_index,
+            coordinates.second_range.start,
+            coordinates.second_range.end,
+        ),
+        RuntimeListRecipe::KOpt {
+            entity,
+            cuts,
+            reconnection,
+            ..
+        } => RecipeSignature::KOpt(
+            entity,
+            cuts.into_iter()
+                .map(|cut| (cut.entity_index(), cut.position()))
+                .collect(),
+            reconnection,
+        ),
+        RuntimeListRecipe::Ruin { sources, .. } => RecipeSignature::Ruin(
+            sources
+                .iter()
+                .map(|(entity, positions)| (entity, positions.to_vec()))
+                .collect(),
+        ),
+        RuntimeListRecipe::MultiSwap { coordinates, .. } => {
+            RecipeSignature::MultiSwap(coordinates.into_vec())
+        }
+        RuntimeListRecipe::GroupChange { .. }
+        | RuntimeListRecipe::GroupSwap { .. }
+        | RuntimeListRecipe::GroupRuin { .. } => {
+            unreachable!("parity fixtures declare no element groups")
+        }
+    }
 }

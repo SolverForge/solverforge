@@ -486,5 +486,6 @@ pub(crate) struct TurnTrace {
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static FREEZE_SHARES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static TURN_TRACE: std::cell::RefCell<Option<TurnTrace>> = const { std::cell::RefCell::new(None) };
 }

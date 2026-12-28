@@ -244,6 +244,10 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                     .report
                     .updates
                     .push((i, policy.weights().to_vec()));
+                #[cfg(test)]
+                if crate::stats::choice::FREEZE_SHARES.get() {
+                    policy.freeze_shares();
+                }
                 if i < self.maxima.len() {
                     self.maxima[i].fill(None);
                 } else {

@@ -331,6 +331,13 @@ impl Productivity {
         self.comparison.as_mut()?.event.take()
     }
     #[cfg(test)]
+    pub(crate) fn freeze_shares(&mut self) {
+        self.weights.copy_from_slice(&self.base);
+        if let Some(c) = &mut self.comparison {
+            c.active = false;
+        }
+    }
+    #[cfg(test)]
     pub(crate) fn finish(&mut self) -> bool {
         self.finish_observed(false)
     }

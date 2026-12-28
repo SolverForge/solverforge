@@ -175,49 +175,8 @@ step_count_limit = 80
         serial = Some((report.updates, report.consumed));
     }
 }
-#[test]
-fn learned_turn_reaches_commit() {
-    let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
-    cfg.search_policy = Some(SearchPolicy::Adaptive);
-    cfg.move_thread_count = MoveThreadCount::None;
-    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-        unreachable!()
-    };
-    let Some(MoveSelectorConfig::UnionMoveSelector(u)) = &mut phase.move_selector else {
-        unreachable!()
-    };
-    u.selectors[1] = MoveSelectorConfig::ChangeMoveSelector(solverforge_config::ChangeMoveConfig {
-        selection_order: Some(SelectionOrder::Original),
-        ..Default::default()
-    });
-    u.weights = vec![2, 1];
-    u.weighting = Some(solverforge_config::UnionWeighting::Fixed);
-    phase.termination.as_mut().unwrap().step_count_limit = Some(14);
-    let before = run_observed(cfg.clone()).1;
-    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-        unreachable!()
-    };
-    phase.termination.as_mut().unwrap().step_count_limit = Some(15);
-    let (report, after) = run_observed(cfg);
-    let changed: Vec<_> = before
-        .iter()
-        .zip(&after)
-        .enumerate()
-        .filter(|(_, (a, b))| a != b)
-        .collect();
-    assert_eq!(changed, vec![(46, (&Some(1), &Some(2)))]);
-    let winners: Vec<_> = report
-        .consumed
-        .iter()
-        .filter(|e| e.0 == 2 && matches!(e.4, crate::stats::choice::Trial::Retain(_)))
-        .map(|e| e.1)
-        .collect();
-    // With feedback disconnected the same update is recorded, but the
-    // ordered branch wins step 15 and changes row zero instead.
-    assert_eq!(report.updates.first(), Some(&(2, vec![3, 1])));
-    assert_eq!(winners, [0; 15]);
-    assert_eq!(winners.len() as u64, report.commits);
-}
+#[path = "productivity/link.rs"]
+mod link;
 fn policy_of(plan: &crate::stats::CandidateTracePhasePlan) -> Option<(&str, &str)> {
     let attr = |key: &str| {
         plan.attributes

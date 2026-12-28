@@ -339,9 +339,24 @@ where
                     max_routes,
                 ));
             }
+            let grouped = runtime_grouped_ruin_emitter(
+                slot,
+                move_access,
+                solution,
+                skip_empty_destinations,
+                bounds,
+            );
             let chain = context
                 .adaptive_defaults
-                .then(|| chain_sources(slot, solution, &is_pinned, context.step_index()))
+                .then(|| {
+                    chain_sources(
+                        slot,
+                        solution,
+                        &is_pinned,
+                        context.step_index(),
+                        grouped.as_ref(),
+                    )
+                })
                 .flatten();
             let elimination = if context.adaptive_defaults {
                 elimination_source(
@@ -355,13 +370,7 @@ where
             } else {
                 None
             };
-            if let Some(emitter) = runtime_grouped_ruin_emitter(
-                slot,
-                move_access,
-                solution,
-                skip_empty_destinations,
-                bounds,
-            ) {
+            if let Some(emitter) = grouped {
                 return RuntimeListSlotCursor::GroupRuin(
                     RuinCursor::new(
                         emitter,

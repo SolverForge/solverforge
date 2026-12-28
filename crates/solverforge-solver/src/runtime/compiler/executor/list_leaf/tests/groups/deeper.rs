@@ -194,3 +194,45 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
         }
     }
 }
+
+#[test]
+fn mixed_owners_offer_only_complete_movable_chain_units() {
+    for grouped in [false, true] {
+        let mut initial = initial_plan();
+        initial.routes = vec![vec![0, 1, 6], vec![2, 3, 7], vec![4, 5]];
+        let mut slot = native_slot().with_element_owner_fn(Some(|_, &value| match value {
+            1 => Some(0),
+            3 => Some(1),
+            _ => None,
+        }));
+        if grouped {
+            slot = slot.with_element_group_fn(Some(three_pairs));
+        }
+        let selector = whole(Slot::from_static(slot, 0));
+        let mut d = director(initial.clone());
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut state,
+            &d,
+            MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(m.telemetry_label(), "runtime_list_chain");
+        assert!(m.is_doable(&d));
+        let mut budget = RepairBudget::new(&|| false, None);
+        let undo = m.trial(&mut d, &mut budget);
+        assert!(!budget.interrupted && budget.record.scores > 0);
+        let routes = &d.working_solution().routes;
+        let (first, second) = if grouped { (6, 7) } else { (0, 2) };
+        assert!(routes[0].contains(&1) && routes[1].contains(&3));
+        assert!(routes[1].contains(&first) && routes[2].contains(&second));
+        if grouped {
+            assert_pairs_together(routes, 3);
+        }
+        let mut replica = director(initial.clone());
+        m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+        assert_eq!(&replica.working_solution().routes, routes);
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial.routes);
+    }
+}

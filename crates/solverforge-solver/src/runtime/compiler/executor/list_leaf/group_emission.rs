@@ -112,6 +112,26 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    pub(super) fn chain_unit_allowed(
+        &self,
+        owner: usize,
+        pos: usize,
+        allowed: impl Fn(usize) -> bool,
+    ) -> bool {
+        let group = self.group_at[owner][pos];
+        if group == u32::MAX {
+            return allowed(pos);
+        }
+        let group = group as usize;
+        let len = self.groups.members(group).len();
+        len <= 4
+            && (0..len).all(|i| {
+                self.placement
+                    .member_position(&self.groups, group, i)
+                    .is_some_and(|(e, p)| e == owner && allowed(p))
+            })
+    }
+
     /// One ruin unit per ungrouped position and per distinct group, in source
     /// order with positions ascending per list.
     fn group_ruin_plan(
@@ -169,22 +189,11 @@ where
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
     fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
-        for &(owner, pos) in &sources {
-            let group = self.group_at[owner][pos];
-            if group == u32::MAX {
-                continue;
-            }
-            let group = group as usize;
-            let len = self.groups.members(group).len();
-            if len > 4
-                || !(0..len).all(|i| {
-                    self.placement
-                        .member_position(&self.groups, group, i)
-                        .is_some_and(|(e, _)| e == owner)
-                })
-            {
-                return None;
-            }
+        if !sources
+            .iter()
+            .all(|&(owner, pos)| self.chain_unit_allowed(owner, pos, |_| true))
+        {
+            return None;
         }
         let mut plan = self.group_ruin_plan(
             sources

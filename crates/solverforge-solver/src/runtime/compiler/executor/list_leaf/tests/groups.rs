@@ -420,6 +420,30 @@ fn closed_cycle_terminates_and_owner_hook_is_authoritative() {
     let selector = whole(slot);
     let mut initial = initial_plan();
     initial.routes.push(Vec::new());
+    let mut d = director(initial.clone());
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_chain");
+    let undo = m.do_move(&mut d);
+    assert!(d.working_solution().routes[0].contains(&1));
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
+fn fully_fixed_source_cannot_start_a_chain() {
+    let slot = Slot::from_static(
+        native_slot().with_element_owner_fn(Some(|_, &e| (e < 4).then_some(0))),
+        0,
+    );
+    let selector = whole(slot);
+    let mut initial = initial_plan();
+    initial.routes.push(Vec::new());
     let d = director(initial);
     let mut state = selector.new_stream_state();
     let mut cursor = selector.open_cursor_with_stream_state(

@@ -157,6 +157,7 @@ pub(super) fn chain_sources<S, V, DM, IDM>(
     solution: &S,
     pinned: impl Fn(usize) -> bool,
     step: u64,
+    grouped: Option<&GroupedRuinEmitter<'_, S, V, DM, IDM>>,
 ) -> Option<smallvec::SmallVec<[(usize, usize); 4]>>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -182,16 +183,20 @@ where
         if len == 0 || pinned(owner) {
             return None;
         }
-        // A grouped draw can expand to any other position of this owner.
-        if explicit
-            && !(0..len).all(|pos| {
-                runtime_owner_at(slot, solution, n, owner, pos, true, None)
-                    == Some(OwnerRestriction::Unrestricted)
-            })
-        {
-            return None;
+        let first = ((draw / n as u64) % len as u64) as usize;
+        if !explicit {
+            return Some((owner, first));
         }
-        Some((owner, ((draw / n as u64) % len as u64) as usize))
+        // A fixed member protects its own unit, not unrelated units on the route.
+        let movable = |pos| {
+            runtime_owner_at(slot, solution, n, owner, pos, true, None)
+                == Some(OwnerRestriction::Unrestricted)
+        };
+        let pos = (first..len).chain(0..first).find(|&pos| match grouped {
+            Some(emitter) => emitter.chain_unit_allowed(owner, pos, movable),
+            None => movable(pos),
+        })?;
+        Some((owner, pos))
     });
     let sources: smallvec::SmallVec<[_; 4]> = owners.take(available - 1).collect();
     (sources.len() >= 2).then_some(sources)

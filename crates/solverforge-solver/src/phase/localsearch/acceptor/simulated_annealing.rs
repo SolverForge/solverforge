@@ -51,17 +51,6 @@ struct CalibrationState {
 }
 
 impl CalibrationState {
-    fn new(level_count: usize, config: SimulatedAnnealingCalibration) -> Self {
-        let reserve_per_level = (config.sample_size / level_count.max(1)).max(1);
-        Self {
-            config,
-            samples_by_level: (0..level_count)
-                .map(|_| Vec::with_capacity(reserve_per_level))
-                .collect(),
-            samples_seen: 0,
-        }
-    }
-
     fn record(&mut self, level: usize, delta_abs: u64) -> bool {
         self.samples_by_level[level].push(delta_abs);
         self.samples_seen += 1;
@@ -410,7 +399,6 @@ where
 
     fn phase_started(&mut self, _initial_score: &S::Score) {
         self.level_count = S::Score::levels_count();
-        self.calibration_state = None;
         match self.temperature_seed.clone() {
             TemperatureSeed::PerLevel(temperatures) => {
                 assert_simulated_annealing_parameters(
@@ -420,6 +408,7 @@ where
                     self.hill_climbing_temperature,
                     None,
                 );
+                self.calibration_state = None;
                 self.install_temperatures(temperatures);
             }
             TemperatureSeed::Calibrated(calibration) => {
@@ -430,14 +419,34 @@ where
                     self.hill_climbing_temperature,
                     Some(calibration),
                 );
-                self.install_temperatures(vec![0.0; self.level_count]);
-                let mut state = CalibrationState::new(self.level_count, calibration);
-                if self.adaptive {
-                    for samples in &mut state.samples_by_level {
-                        samples.reserve_exact(calibration.sample_size);
-                    }
+                for temperatures in [
+                    &mut self.starting_temperatures,
+                    &mut self.current_temperatures,
+                ] {
+                    temperatures.clear();
+                    temperatures.resize(self.level_count, 0.0);
                 }
-                self.calibration_state = Some(state);
+                // A restart forgets observations, not the storage reserved for them.
+                let state = self
+                    .calibration_state
+                    .get_or_insert_with(|| CalibrationState {
+                        config: calibration,
+                        samples_by_level: Vec::with_capacity(self.level_count),
+                        samples_seen: 0,
+                    });
+                state.samples_seen = 0;
+                state
+                    .samples_by_level
+                    .resize_with(self.level_count, Vec::new);
+                let capacity = if self.adaptive {
+                    calibration.sample_size
+                } else {
+                    (calibration.sample_size / self.level_count.max(1)).max(1)
+                };
+                for samples in &mut state.samples_by_level {
+                    samples.clear();
+                    samples.reserve_exact(capacity);
+                }
             }
         }
     }

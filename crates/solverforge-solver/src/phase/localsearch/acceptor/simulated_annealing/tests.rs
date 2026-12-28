@@ -416,6 +416,12 @@ fn sparse_levels_calibrate_independently_across_rejected_steps() {
     let soft = HardSoftScore::of(0, -2);
     Acceptor::<HardSoftSol>::enable_adaptive_history(&mut a);
     Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    let buffers = |a: &SimulatedAnnealingAcceptor| {
+        let levels = &a.calibration_state.as_ref().unwrap().samples_by_level;
+        assert!(levels.iter().all(|v| v.capacity() >= 4));
+        [levels[0].as_ptr(), levels[1].as_ptr()]
+    };
+    let original = buffers(&a);
     for _ in 0..3 {
         for score in [hard, soft] {
             assert!(!Acceptor::<HardSoftSol>::is_accepted(
@@ -445,7 +451,10 @@ fn sparse_levels_calibrate_independently_across_rejected_steps() {
         a.current_temperature_for_level(0),
         7.0 / std::f64::consts::LN_2
     );
+    Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &soft, None);
     Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
+    assert!(a.calibration_state.as_ref().unwrap().samples_by_level[1].is_empty());
+    assert_eq!(buffers(&a), original);
     assert_eq!(a.current_temperatures, [0.0, 0.0]);
     assert!(!Acceptor::<HardSoftSol>::is_accepted(
         &mut a, &start, &hard, None

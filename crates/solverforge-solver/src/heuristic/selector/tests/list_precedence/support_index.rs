@@ -69,3 +69,64 @@ fn support_index_matches_nested_order_with_exclusions_and_repeated_owners() {
         assert_eq!(offset, count);
     }
 }
+
+#[test]
+fn ruin_index_preserves_pair_then_position_order_for_arbitrary_pulls() {
+    let all = [
+        CriticalBlock::new(1, 2, 4, 9),
+        CriticalBlock::new(0, 0, 0, 1),
+        CriticalBlock::new(1, 7, 8, 9),
+        CriticalBlock::new(3, 1, 5, 6),
+        CriticalBlock::new(2, 1, 1, 2),
+    ];
+    for len in 0..=all.len() {
+        let blocks = &all[..len];
+        let mut expected = Vec::new();
+        for (i, first) in blocks.iter().enumerate() {
+            for second in &blocks[i + 1..] {
+                for x in first.start..=first.end {
+                    for y in second.start..=second.end {
+                        let mut sources = RuinSources::new();
+                        sources.push(first.entity, [x]);
+                        sources.push(second.entity, [y]);
+                        expected.push(sources);
+                    }
+                }
+            }
+        }
+        let index = RuinIndex::new(blocks);
+        assert_eq!(index.len(), expected.len());
+        for (ordinal, sources) in expected.into_iter().enumerate().rev() {
+            assert_eq!(index.sources(blocks, ordinal), sources);
+        }
+    }
+}
+
+#[test]
+fn support_edges_keep_first_discovery_order_across_both_directions() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    let routes = [vec![0, 1], vec![], vec![2, 3, 4, 5], vec![6, 7]];
+    let graph = build_precedence_route_graph(
+        &routes,
+        &(0..9).collect::<Vec<usize>>(),
+        |_, node, out| match node {
+            0 => out.extend([4, 8, 3]),
+            1 => out.extend([2, 5]),
+            6 => out.push(0),
+            7 => out.push(1),
+            _ => {}
+        },
+        |_| routes.len(),
+        |r, i| r[i].len(),
+        |r, i, j| r[i].get(j).copied(),
+    );
+    let block = CriticalBlock::new(0, 0, 1, 2);
+    let swaps = support_adjacent_swaps(&[block, block], &graph);
+    assert_eq!(
+        swaps
+            .into_iter()
+            .map(AdjacentSwap::as_tuple)
+            .collect::<Vec<_>>(),
+        [(2, 1, 2), (2, 2, 3), (2, 0, 1), (3, 0, 1)]
+    );
+}

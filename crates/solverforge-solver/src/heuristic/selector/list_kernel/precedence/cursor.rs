@@ -14,9 +14,7 @@ use super::coordinates::{
     tiered_precedence_move_index, CriticalBlock,
 };
 use super::emission::PrecedenceEmitter;
-use super::support::{
-    multi_critical_ruin_count, multi_critical_ruin_sources, support_adjacent_swaps, SupportIndex,
-};
+use super::support::{support_adjacent_swaps, RuinIndex, SupportIndex};
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
 
 pub(crate) struct PrecedenceCursor<S, E>
@@ -34,7 +32,7 @@ where
     move_index: usize,
     multi_swap_index: usize,
     multi_ruin_index: usize,
-    multi_ruin_count: usize,
+    ruins: Option<RuinIndex>,
     support: SupportIndex,
     emitter: E,
     descriptor_index: usize,
@@ -57,7 +55,6 @@ where
             priority,
         } = analysis;
         let support = SupportIndex::new(&blocks, support_adjacent_swaps(&blocks, &route_graph));
-        let multi_ruin_count = multi_critical_ruin_count(&blocks);
         Self {
             store: CandidateStore::new(),
             blocks,
@@ -69,7 +66,7 @@ where
             move_index: 0,
             multi_swap_index: 0,
             multi_ruin_index: 0,
-            multi_ruin_count,
+            ruins: None,
             support,
             emitter,
             descriptor_index,
@@ -210,15 +207,18 @@ where
                 }
                 return Some(self.store.push(self.emitter.emit_multi_swap(swaps)));
             }
-            if self.multi_ruin_index < self.multi_ruin_count {
+            let ruins = self
+                .ruins
+                .get_or_insert_with(|| RuinIndex::new(&self.blocks));
+            if self.multi_ruin_index < ruins.len() {
                 let move_index = crate::heuristic::selector::list_support::ordered_index(
                     self.multi_ruin_index,
-                    self.multi_ruin_count,
+                    ruins.len(),
                     self.context,
                     0xC917_1EAF_5EED_0003 ^ self.descriptor_index as u64,
                 );
                 self.multi_ruin_index += 1;
-                let sources = multi_critical_ruin_sources(&self.blocks, move_index);
+                let sources = ruins.sources(&self.blocks, move_index);
                 return Some(self.store.push(self.emitter.emit_ruin(sources)));
             }
             if self.block_index >= self.blocks.len() {

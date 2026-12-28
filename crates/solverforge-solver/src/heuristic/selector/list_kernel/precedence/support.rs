@@ -125,17 +125,49 @@ pub(super) fn support_adjacent_swaps(
     route_graph: &PrecedenceRouteGraph,
 ) -> Vec<AdjacentSwap> {
     let mut swaps = Vec::new();
-    for block in blocks {
-        let Some(route) = route_graph.route(block.entity) else {
+    let neighbors = blocks
+        .iter()
+        .flat_map(|block| {
+            route_graph
+                .route(block.entity)
+                .into_iter()
+                .flat_map(move |route| &route[block.start..=block.end])
+        })
+        .flat_map(|&node| {
+            route_graph
+                .fixed_successors(node)
+                .iter()
+                .chain(route_graph.fixed_predecessors(node))
+        });
+    let mut neighbors = neighbors.peekable();
+    if neighbors.peek().is_none() {
+        return swaps;
+    }
+    // Index only for this scan. Mark the left slot of each emitted swap so
+    // two neighboring nodes can discover the same edge in either order.
+    let mut positions = vec![None; route_graph.successors().len()];
+    let mut slots = 0;
+    for (entity, route) in route_graph.routes().iter().enumerate() {
+        for (position, &node) in route.iter().enumerate() {
+            positions[node].get_or_insert((entity, position, slots + position));
+        }
+        slots += route.len();
+    }
+    let mut seen = vec![false; slots];
+    for &node in neighbors {
+        let Some((entity, position, slot)) = positions[node] else {
             continue;
         };
-        for &node in &route[block.start..=block.end] {
-            for &successor in route_graph.fixed_successors(node) {
-                push_support_adjacent_swaps(route_graph, successor, &mut swaps);
-            }
-            for &predecessor in route_graph.fixed_predecessors(node) {
-                push_support_adjacent_swaps(route_graph, predecessor, &mut swaps);
-            }
+        if position > 0 && !std::mem::replace(&mut seen[slot - 1], true) {
+            swaps.push(AdjacentSwap {
+                entity,
+                position: position - 1,
+            });
+        }
+        if position + 1 < route_graph.routes()[entity].len()
+            && !std::mem::replace(&mut seen[slot], true)
+        {
+            swaps.push(AdjacentSwap { entity, position });
         }
     }
     swaps
@@ -154,73 +186,60 @@ pub(crate) fn filtered_multi_support_swap_count(
         .count()
 }
 
+#[cfg(test)]
 pub(crate) fn multi_critical_ruin_count(blocks: &[CriticalBlock]) -> usize {
-    let mut count = 0;
-    for first_index in 0..blocks.len() {
-        let first_count = blocks[first_index].len();
-        if first_count == 0 {
-            continue;
-        }
-        for second in &blocks[first_index + 1..] {
-            count += first_count * second.len();
-        }
-    }
-    count
+    RuinIndex::new(blocks).len()
 }
 
-pub(super) fn multi_critical_ruin_sources(
-    blocks: &[CriticalBlock],
-    mut offset: usize,
-) -> RuinSources {
-    for first_index in 0..blocks.len() {
-        let first = blocks[first_index];
-        let first_count = first.len();
-        if first_count == 0 {
-            continue;
-        }
-        for second in &blocks[first_index + 1..] {
-            let second_count = second.len();
-            let pair_count = first_count * second_count;
-            if offset >= pair_count {
-                offset -= pair_count;
-                continue;
-            }
-            let mut sources = RuinSources::new();
-            sources.push(first.entity, [first.start + offset / second_count]);
-            sources.push(second.entity, [second.start + offset % second_count]);
-            return sources;
-        }
-    }
-    RuinSources::new()
+struct RuinRow {
+    positions_end: usize,
+    pairs_end: usize,
 }
 
-fn push_support_adjacent_swaps(
-    route_graph: &PrecedenceRouteGraph,
-    node: usize,
-    swaps: &mut Vec<AdjacentSwap>,
-) {
-    let Some((entity, position)) = route_graph.node_route_position(node) else {
-        return;
-    };
-    let Some(route) = route_graph.route(entity) else {
-        return;
-    };
-    if position > 0 {
-        push_unique(
-            &mut *swaps,
-            AdjacentSwap {
-                entity,
-                position: position - 1,
-            },
-        );
-    }
-    if position + 1 < route.len() {
-        push_unique(swaps, AdjacentSwap { entity, position });
-    }
-}
+/// Prefixes over blocks, built only when the cursor reaches two-block ruins.
+pub(super) struct RuinIndex(Box<[RuinRow]>);
 
-fn push_unique(swaps: &mut Vec<AdjacentSwap>, swap: AdjacentSwap) {
-    if !swaps.contains(&swap) {
-        swaps.push(swap);
+impl RuinIndex {
+    pub(super) fn new(blocks: &[CriticalBlock]) -> Self {
+        if blocks.len() < 2 {
+            return Self(Box::default());
+        }
+        let total: usize = blocks.iter().map(|b| b.len()).sum();
+        let (mut positions_end, mut pairs_end) = (0, 0);
+        Self(
+            blocks
+                .iter()
+                .map(|block| {
+                    positions_end += block.len();
+                    pairs_end += block.len() * (total - positions_end);
+                    RuinRow {
+                        positions_end,
+                        pairs_end,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.last().map_or(0, |row| row.pairs_end)
+    }
+
+    pub(super) fn sources(&self, blocks: &[CriticalBlock], offset: usize) -> RuinSources {
+        let rows = &self.0;
+        let i = rows.partition_point(|row| row.pairs_end <= offset);
+        let first = blocks[i];
+        let relative = offset - if i == 0 { 0 } else { rows[i - 1].pairs_end };
+        // Each later block contributes its length times the first block's length.
+        // Divide only to find that block; inside the pair the second index runs fastest.
+        let base = rows[i].positions_end;
+        let target = base + relative / first.len();
+        let j = rows.partition_point(|row| row.positions_end <= target);
+        let second = blocks[j];
+        let local = relative - (rows[j - 1].positions_end - base) * first.len();
+        let mut sources = RuinSources::new();
+        sources.push(first.entity, [first.start + local / second.len()]);
+        sources.push(second.entity, [second.start + local % second.len()]);
+        sources
     }
 }

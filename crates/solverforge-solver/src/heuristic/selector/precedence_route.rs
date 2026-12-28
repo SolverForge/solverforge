@@ -184,16 +184,8 @@ impl PrecedenceRouteGraph {
             .unwrap_or(&[])
     }
 
-    pub(crate) fn node_route_position(&self, node: usize) -> Option<(usize, usize)> {
-        self.route_nodes
-            .iter()
-            .enumerate()
-            .find_map(|(entity, route)| {
-                route
-                    .iter()
-                    .position(|&candidate| candidate == node)
-                    .map(|position| (entity, position))
-            })
+    pub(crate) fn routes(&self) -> &[Vec<usize>] {
+        &self.route_nodes
     }
 
     pub(crate) fn intra_list_change_introduces_cycle(

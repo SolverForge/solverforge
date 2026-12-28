@@ -266,12 +266,12 @@ fn mixed_owners_offer_only_complete_movable_chain_units() {
 }
 
 #[test]
-fn oversized_and_short_destinations_compete_in_either_order() {
-    for long_first in [false, true] {
-        for target in [1, 600] {
+fn destinations_compete_in_either_order_when_their_combined_gaps_exceed_budget() {
+    for (split, long_first) in [(2, false), (2, true), (301, false), (301, true)] {
+        for target in [split - 1, 602 - split] {
             let mut initial = initial_plan();
             initial.elements = (0..602).collect();
-            initial.routes = vec![vec![0], vec![1], (2..602).collect()];
+            initial.routes = vec![vec![0], (1..split).collect(), (split..602).collect()];
             if long_first {
                 initial.routes.swap(1, 2);
             }

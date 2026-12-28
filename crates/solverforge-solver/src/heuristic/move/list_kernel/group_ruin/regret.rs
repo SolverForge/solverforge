@@ -26,39 +26,29 @@ fn owner_window(
     } else {
         (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
     };
+    if lengths.iter().map(|&len| len + 1).sum::<usize>() <= gaps {
+        return (window, None);
+    }
+    // Reserve endpoints before sampling interiors, even when each route
+    // fits individually. Short routes return their unused share.
     let start = owners.partition_point(|&e| e < plan.removed[0].0) + placed;
-    if lengths.iter().any(|&len| len >= gaps) {
-        // Share the probe across destinations. A long first route must not
-        // hide a better short route (or vice versa). Give short routes their
-        // full cost, then divide the remainder among longer routes.
-        let count = owners.len().min((gaps / 2).max(1));
-        window.extend((0..count).map(|offset| (start + offset) % owners.len()));
-        window.sort_unstable_by_key(|&i| lengths[i]);
-        let mut limit = None;
-        for (rank, &i) in window.iter().enumerate() {
-            let share = gaps / (count - rank);
-            if lengths[i] >= share {
-                limit = Some(share);
-                break;
-            }
-            gaps -= lengths[i] + 1;
+    let count = owners.len().min((gaps / 2).max(1));
+    window.extend((0..count).map(|offset| (start + offset) % owners.len()));
+    window.sort_unstable_by_key(|&i| lengths[i]);
+    let mut limit = None;
+    for (rank, &i) in window.iter().enumerate() {
+        let share = gaps / (count - rank);
+        if lengths[i] >= share {
+            limit = Some(share);
+            break;
         }
-        for i in &mut window {
-            *i = owners[*i];
-        }
-        window.sort_unstable();
-        return (window, limit);
+        gaps -= lengths[i] + 1;
     }
-    for offset in 0..owners.len() {
-        let i = (start + offset) % owners.len();
-        if lengths[i] < gaps {
-            window.push(owners[i]);
-            gaps -= lengths[i] + 1;
-        }
+    for i in &mut window {
+        *i = owners[*i];
     }
-    // Keep canonical ordering on ties.
     window.sort_unstable();
-    (window, None)
+    (window, limit)
 }
 
 pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(

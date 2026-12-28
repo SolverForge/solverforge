@@ -7,7 +7,6 @@ use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
-use solverforge_core::fast_hash::FastSet;
 
 pub(super) struct ValueWindowCursor {
     pairs: ValuePairCoordinates,
@@ -78,15 +77,19 @@ impl ValueLongWindowCursor {
                     let (left_value, right_value) = pair;
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + len];
-                    self.start_pos += 1;
-                    let edits = value_window_edits(
+                    let edits = window_edits(
                         group,
                         solution,
                         state,
-                        left_value,
-                        right_value,
-                        sequence_window,
-                    );
+                        sequence_window.iter().flat_map(|&key| {
+                            [
+                                (key, left_value, Some(right_value)),
+                                (key, right_value, Some(left_value)),
+                            ]
+                        }),
+                        stop_scan,
+                    )?;
+                    self.start_pos += 1;
                     if edits.len() < 2
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -165,15 +168,19 @@ impl ValueWindowCursor {
                     let (left_value, right_value) = pair;
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
-                    self.len += 1;
-                    let edits = value_window_edits(
+                    let edits = window_edits(
                         group,
                         solution,
                         state,
-                        left_value,
-                        right_value,
-                        sequence_window,
-                    );
+                        sequence_window.iter().flat_map(|&key| {
+                            [
+                                (key, left_value, Some(right_value)),
+                                (key, right_value, Some(left_value)),
+                            ]
+                        }),
+                        stop_scan,
+                    )?;
+                    self.len += 1;
                     if edits.len() < 2
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -250,15 +257,16 @@ impl ValueBlockReassignmentCursor {
                     let (source_value, target_value) = pair;
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
-                    self.len += 1;
-                    let edits = self.window_edits(
+                    let edits = window_edits(
                         group,
                         solution,
                         state,
-                        source_value,
-                        target_value,
-                        sequence_window,
-                    );
+                        sequence_window
+                            .iter()
+                            .map(|&key| (key, source_value, Some(target_value))),
+                        stop,
+                    )?;
+                    self.len += 1;
                     if edits.len() < 2 {
                         continue;
                     }
@@ -300,71 +308,44 @@ impl ValueBlockReassignmentCursor {
         }
         None
     }
-
-    #[allow(clippy::too_many_arguments)]
-    fn window_edits<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        state: &ScalarAssignmentState,
-        source_value: usize,
-        target_value: usize,
-        sequence_window: &[usize],
-    ) -> Vec<(usize, Option<usize>)>
-    where
-        S: PlanningSolution,
-    {
-        let mut edits = Vec::new();
-        for sequence_key in sequence_window {
-            if let Some(source_entities) = state.sequence_rows(source_value, *sequence_key) {
-                for entity_index in source_entities {
-                    if state.current_value(*entity_index) != Some(target_value)
-                        && group.value_is_legal(solution, *entity_index, Some(target_value))
-                    {
-                        edits.push((*entity_index, Some(target_value)));
-                    }
-                }
-            }
-        }
-        edits
-    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn value_window_edits<S>(
+// A sequence key is not a bound on the number of rows. A single value can
+// cover an entire bucket. Count missing buckets too, for sparse windows.
+// Each row belongs to exactly one (value, key) and each source is visited
+// once, so the index itself supplies uniqueness in traversal order.
+pub(super) fn window_edits<S: PlanningSolution>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
-    left_value: usize,
-    right_value: usize,
-    sequence_window: &[usize],
-) -> Vec<(usize, Option<usize>)>
-where
-    S: PlanningSolution,
-{
+    steps: impl IntoIterator<Item = (usize, usize, Option<usize>)>,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<Vec<(usize, Option<usize>)>> {
     let mut edits = Vec::new();
-    let mut touched = FastSet::default();
-    for sequence_key in sequence_window {
-        if let Some(left_entities) = state.sequence_rows(left_value, *sequence_key) {
-            for entity_index in left_entities {
-                if touched.insert(*entity_index)
-                    && state.current_value(*entity_index) != Some(right_value)
-                    && group.value_is_legal(solution, *entity_index, Some(right_value))
-                {
-                    edits.push((*entity_index, Some(right_value)));
-                }
-            }
+    let mut scanned = 0;
+    let mut advance = || {
+        scanned += 1;
+        super::assignment_candidate::check_chunk(scanned, stop)
+    };
+    for (key, from, to) in steps {
+        let rows = state.sequence_rows(from, key).unwrap_or_default();
+        if rows.is_empty() && to.is_none() {
+            // Release requires a continuous run.
+            return Some(Vec::new());
         }
-        if let Some(right_entities) = state.sequence_rows(right_value, *sequence_key) {
-            for entity_index in right_entities {
-                if touched.insert(*entity_index)
-                    && state.current_value(*entity_index) != Some(left_value)
-                    && group.value_is_legal(solution, *entity_index, Some(left_value))
-                {
-                    edits.push((*entity_index, Some(left_value)));
-                }
+        for &row in rows {
+            let legal = match to {
+                Some(_) => group.value_is_legal(solution, row, to),
+                None => !state.is_required(row),
+            };
+            if legal {
+                edits.push((row, to));
             }
+            advance()?;
+        }
+        if rows.is_empty() {
+            advance()?;
         }
     }
-    edits
+    Some(edits)
 }

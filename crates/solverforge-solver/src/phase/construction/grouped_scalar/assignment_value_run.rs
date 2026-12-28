@@ -1,3 +1,4 @@
+use super::assignment_block::window_edits;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -14,21 +15,6 @@ pub(super) struct ValueRunGapSwapCursor {
     release_pos: usize,
     fill_sequences: Vec<usize>,
     release_sequences: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct RunGapWindow {
-    target_value: usize,
-    source_value: usize,
-    fill_sequence: usize,
-    release_sequence: usize,
-}
-
-#[derive(Clone, Copy)]
-struct ValueStep {
-    from_value: usize,
-    to_value: usize,
-    sequence: usize,
 }
 
 impl ValueRunGapSwapCursor {
@@ -82,18 +68,17 @@ impl ValueRunGapSwapCursor {
                     }
                     let fill_sequence = self.fill_sequences[self.fill_pos];
                     let release_sequence = self.release_sequences[self.release_pos];
-                    self.release_pos += 1;
-                    let edits = self.swap_edits(
+                    let edits = window_edits(
                         group,
                         solution,
                         state,
-                        RunGapWindow {
-                            target_value,
-                            source_value,
-                            fill_sequence,
-                            release_sequence,
-                        },
-                    );
+                        [
+                            (fill_sequence, source_value, Some(target_value)),
+                            (release_sequence, target_value, Some(source_value)),
+                        ],
+                        stop_scan,
+                    )?;
+                    self.release_pos += 1;
                     if edits.len() < 2
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -155,63 +140,6 @@ impl ValueRunGapSwapCursor {
         self.release_pos = 0;
         self.fill_sequences.clear();
         self.release_sequences.clear();
-    }
-
-    fn swap_edits<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        state: &ScalarAssignmentState,
-        window: RunGapWindow,
-    ) -> Vec<(usize, Option<usize>)>
-    where
-        S: PlanningSolution,
-    {
-        let mut edits = Vec::new();
-        push_reassign_edits(
-            group,
-            solution,
-            state,
-            ValueStep {
-                from_value: window.source_value,
-                to_value: window.target_value,
-                sequence: window.fill_sequence,
-            },
-            &mut edits,
-        );
-        push_reassign_edits(
-            group,
-            solution,
-            state,
-            ValueStep {
-                from_value: window.target_value,
-                to_value: window.source_value,
-                sequence: window.release_sequence,
-            },
-            &mut edits,
-        );
-        edits
-    }
-}
-
-fn push_reassign_edits<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &ScalarAssignmentState,
-    step: ValueStep,
-    edits: &mut Vec<(usize, Option<usize>)>,
-) where
-    S: PlanningSolution,
-{
-    let Some(entities) = state.sequence_rows(step.from_value, step.sequence) else {
-        return;
-    };
-    for entity_index in entities {
-        if state.current_value(*entity_index) != Some(step.to_value)
-            && group.value_is_legal(solution, *entity_index, Some(step.to_value))
-        {
-            edits.push((*entity_index, Some(step.to_value)));
-        }
     }
 }
 

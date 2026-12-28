@@ -291,3 +291,64 @@ fn nominated_line_leads_each_window_without_changing_coverage() {
         }
     }
 }
+
+#[test]
+fn dense_window_stop_preserves_the_next_candidate() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_block::{ValueLongWindowCursor, ValueWindowCursor},
+        assignment_value_cycle::ValueWindowCycleCursor,
+        assignment_value_release::ValueRunReleaseCursor,
+        assignment_value_run::ValueRunGapSwapCursor,
+    };
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    let group = binding();
+    let width = GENERATION_POLL_INTERVAL * 2 + 1;
+    let mut plan = ValuePlan {
+        assignments: vec![Some(0); width],
+        sequences: vec![0; width],
+        score: None,
+    };
+    plan.assignments.extend([Some(0), Some(1), Some(2)]);
+    plan.sequences.extend([1, 1, 1]);
+    let mut opts = options(0);
+    opts.max_depth = 2;
+    opts.max_rematch_size = 2;
+    macro_rules! interrupted {
+        ($cursor:ident, $initial_polls:expr, $size:expr) => {{
+            let mut state = ScalarAssignmentState::new(&group, &plan);
+            let before = state.index_snapshot();
+            let index = assigned_value_sequence_index(&state, opts);
+            let mut cursor = $cursor::new(opts, &index);
+            let mut polls = 0;
+            let stopped = cursor.next(&index, &group, &plan, &mut state, &mut || {
+                polls += 1;
+                polls > $initial_polls
+            });
+            assert!(stopped.is_none(), "{} ignored stop", stringify!($cursor));
+            assert_eq!(polls, $initial_polls + 1);
+            assert_eq!(before, state.index_snapshot());
+            let mut first = $cursor::new(opts, &index);
+            let mut pull = |c: &mut $cursor| {
+                c.next(&index, &group, &plan, &mut state, &mut || false)
+                    .unwrap()
+                    .edits()
+                    .iter()
+                    .map(|edit| (edit.entity_index, edit.to_value))
+                    .collect::<Vec<_>>()
+            };
+            let retried = pull(&mut cursor);
+            assert_eq!(retried.len(), $size);
+            assert_eq!(retried, pull(&mut first));
+            assert_eq!(before, state.index_snapshot());
+        }};
+    }
+    interrupted!(ValueWindowCursor, 1, width + 2);
+    interrupted!(ValueLongWindowCursor, 1, width + 2);
+    interrupted!(ValueBlockReassignmentCursor, 1, width + 1);
+    interrupted!(ValueWindowCycleCursor, 1, width + 3);
+    interrupted!(ValueRunReleaseCursor, 1, width + 1);
+    // Put the second zero across the gap at key 1. Scan three keys to load
+    // the pair and enter the first release before stopping in its dense bucket.
+    plan.sequences[width] = 2;
+    interrupted!(ValueRunGapSwapCursor, 4, width + 1);
+}

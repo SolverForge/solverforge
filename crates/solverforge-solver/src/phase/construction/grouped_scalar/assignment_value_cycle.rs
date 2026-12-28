@@ -1,3 +1,4 @@
+use super::assignment_block::window_edits;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -7,20 +8,12 @@ use super::assignment_value_coordinates::ValueCycleCoordinates;
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
-use solverforge_core::fast_hash::FastSet;
 
 pub(super) struct ValueWindowCycleCursor {
     triples: ValueCycleCoordinates,
     start_pos: usize,
     len: usize,
     max_len: usize,
-}
-
-#[derive(Clone, Copy)]
-struct CycleStep {
-    from_value: usize,
-    to_value: usize,
-    sequence_key: usize,
 }
 
 impl ValueWindowCycleCursor {
@@ -65,14 +58,20 @@ impl ValueWindowCycleCursor {
                     }
                     let sequence_window =
                         &index.sequence_keys[self.start_pos..self.start_pos + self.len];
-                    self.len += 1;
-                    let edits = self.window_edits(
+                    let edits = window_edits(
                         group,
                         solution,
                         state,
-                        (first, second, third),
-                        sequence_window,
-                    );
+                        sequence_window.iter().flat_map(|&key| {
+                            [
+                                (key, first, Some(second)),
+                                (key, second, Some(third)),
+                                (key, third, Some(first)),
+                            ]
+                        }),
+                        stop_scan,
+                    )?;
+                    self.len += 1;
                     if edits.len() < 3
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -99,85 +98,5 @@ impl ValueWindowCycleCursor {
             self.len = 2;
         }
         None
-    }
-
-    fn window_edits<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        state: &ScalarAssignmentState,
-        cycle: (usize, usize, usize),
-        sequence_window: &[usize],
-    ) -> Vec<(usize, Option<usize>)>
-    where
-        S: PlanningSolution,
-    {
-        let mut edits = Vec::new();
-        let mut touched = FastSet::default();
-        let (first, second, third) = cycle;
-        for sequence_key in sequence_window {
-            self.push_cycle_edits(
-                &mut touched,
-                &mut edits,
-                group,
-                solution,
-                state,
-                CycleStep {
-                    from_value: first,
-                    to_value: second,
-                    sequence_key: *sequence_key,
-                },
-            );
-            self.push_cycle_edits(
-                &mut touched,
-                &mut edits,
-                group,
-                solution,
-                state,
-                CycleStep {
-                    from_value: second,
-                    to_value: third,
-                    sequence_key: *sequence_key,
-                },
-            );
-            self.push_cycle_edits(
-                &mut touched,
-                &mut edits,
-                group,
-                solution,
-                state,
-                CycleStep {
-                    from_value: third,
-                    to_value: first,
-                    sequence_key: *sequence_key,
-                },
-            );
-        }
-        edits
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_cycle_edits<S>(
-        &self,
-        touched: &mut FastSet<usize>,
-        edits: &mut Vec<(usize, Option<usize>)>,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        state: &ScalarAssignmentState,
-        step: CycleStep,
-    ) where
-        S: PlanningSolution,
-    {
-        let Some(entities) = state.sequence_rows(step.from_value, step.sequence_key) else {
-            return;
-        };
-        for entity_index in entities {
-            if touched.insert(*entity_index)
-                && state.current_value(*entity_index) != Some(step.to_value)
-                && group.value_is_legal(solution, *entity_index, Some(step.to_value))
-            {
-                edits.push((*entity_index, Some(step.to_value)));
-            }
-        }
     }
 }

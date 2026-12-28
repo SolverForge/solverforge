@@ -32,6 +32,7 @@ where
 
     fn solution(&self) -> &S;
     fn owner_is_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool;
+    fn setup_should_stop(&self) -> bool;
     fn should_interrupt_construction(&mut self) -> bool;
     /// Evaluates one insertion trial by transferring the element in and
     /// receiving the removed element back: the caller keeps cycling the same
@@ -76,9 +77,13 @@ pub(crate) fn run_cheapest<S, A, O>(
         observer.finish_without_work();
         return;
     }
-    if let Some(downstream) =
-        precedence_downstream(access, source_index, observer.solution(), &elements)
-    {
+    if let Some(downstream) = super::super::graph::ranked_durations(
+        access,
+        observer.solution(),
+        source_index,
+        &elements,
+        || observer.setup_should_stop(),
+    ) {
         let mut ranked = elements.into_iter().zip(downstream).collect::<Vec<_>>();
         ranked.sort_by_key(|(_, downstream)| Reverse(*downstream));
         elements = ranked.into_iter().map(|(entry, _)| entry).collect();
@@ -171,75 +176,6 @@ where
         )
     });
     elements
-}
-
-fn precedence_downstream<S, A>(
-    access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
-    solution: &S,
-    elements: &[SourceElement<A::Element>],
-) -> Option<Vec<usize>>
-where
-    S: PlanningSolution,
-    A: ScoredListConstructionAccess<S>,
-{
-    let mut position_by_source = vec![None; source_index.source_count()];
-    for (position, entry) in elements.iter().enumerate() {
-        *position_by_source.get_mut(entry.source_index)? = Some(position);
-    }
-    let durations = elements
-        .iter()
-        .map(|entry| access.precedence_duration(solution, &entry.element))
-        .collect::<Option<Vec<_>>>()?;
-    let mut successors = vec![Vec::new(); elements.len()];
-    let mut predecessor_counts = vec![0usize; elements.len()];
-    let mut scratch = Vec::new();
-    for (from, entry) in elements.iter().enumerate() {
-        scratch.clear();
-        if !access.extend_precedence_successor_source_indices(
-            solution,
-            &entry.element,
-            source_index,
-            &mut scratch,
-        ) {
-            return None;
-        }
-        for successor_source in &scratch {
-            let Some(Some(to)) = position_by_source.get(*successor_source) else {
-                continue;
-            };
-            successors[from].push(*to);
-            predecessor_counts[*to] = predecessor_counts[*to].saturating_add(1);
-        }
-    }
-    let mut ready = predecessor_counts
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &count)| (count == 0).then_some(index))
-        .collect::<Vec<_>>();
-    let mut topo = Vec::with_capacity(elements.len());
-    while let Some(index) = ready.pop() {
-        topo.push(index);
-        for &successor in &successors[index] {
-            predecessor_counts[successor] = predecessor_counts[successor].saturating_sub(1);
-            if predecessor_counts[successor] == 0 {
-                ready.push(successor);
-            }
-        }
-    }
-    if topo.len() != elements.len() {
-        return None;
-    }
-    let mut downstream = durations.clone();
-    for &index in topo.iter().rev() {
-        let tail = successors[index]
-            .iter()
-            .map(|&successor| downstream[successor])
-            .max()
-            .unwrap_or(0);
-        downstream[index] = durations[index].saturating_add(tail);
-    }
-    Some(downstream)
 }
 
 fn legal_entities<S, A>(

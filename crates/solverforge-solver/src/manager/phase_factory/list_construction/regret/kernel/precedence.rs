@@ -16,8 +16,10 @@ use crate::phase::control::GENERATION_POLL_INTERVAL;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken};
 
-mod graph;
-use graph::{build_precedence_graph, downstream_durations, topological_order, PrecedenceGraph};
+use super::super::super::graph::{
+    build_precedence_graph, downstream_durations, ranked_durations, topological_order,
+    PrecedenceGraph,
+};
 
 pub(super) fn precedence_downstream_by_source<S, A>(
     access: &A,
@@ -30,9 +32,7 @@ where
     S: PlanningSolution,
     A: RegretAccess<S>,
 {
-    let graph = build_precedence_graph(access, solution, source_index, entries, &stopped)?;
-    let order = topological_order(&graph.successors, &graph.predecessor_counts, &stopped)?;
-    let downstream = downstream_durations(&graph.successors, &graph.durations, &order, &stopped)?;
+    let downstream = ranked_durations(access, solution, source_index, entries, &stopped)?;
     let mut by_source = vec![0usize; source_index.source_count()];
     for (position, entry) in entries.iter().enumerate() {
         if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
@@ -160,9 +160,11 @@ where
     else {
         return PrecedenceOutcome::Unsupported;
     };
-    let Some(topological) =
-        topological_order(&graph.successors, &graph.predecessor_counts, stopped)
-    else {
+    let Some(topological) = topological_order(
+        &graph.successors,
+        graph.predecessor_counts.to_vec(),
+        stopped,
+    ) else {
         return PrecedenceOutcome::Unsupported;
     };
     let entity_count = slots.len();

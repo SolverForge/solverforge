@@ -203,6 +203,10 @@ impl CheapestInsertionObserver<Plan, Slot> for NoCandidateObserver {
         false
     }
 
+    fn setup_should_stop(&self) -> bool {
+        false
+    }
+
     fn should_interrupt_construction(&mut self) -> bool {
         self.candidate_callbacks += 1;
         false

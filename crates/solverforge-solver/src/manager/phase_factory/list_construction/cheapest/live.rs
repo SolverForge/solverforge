@@ -64,6 +64,10 @@ where
         )
     }
 
+    fn setup_should_stop(&self) -> bool {
+        self.phase_scope.solver_scope().work_should_stop()
+    }
+
     fn should_interrupt_construction(&mut self) -> bool {
         self.control_policy
             .should_terminate_construction(self.phase_scope.solver_scope_mut())

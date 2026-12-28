@@ -2,6 +2,7 @@
 
 mod access;
 pub(crate) mod cheapest;
+mod graph;
 mod groups;
 pub(crate) mod regret;
 pub(crate) mod round_robin;

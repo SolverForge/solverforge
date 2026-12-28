@@ -363,3 +363,40 @@ fn cheapest_requires_only_the_explicit_source_key_not_payload_equality_or_hashin
         vec![3, 2, 1]
     );
 }
+
+#[test]
+fn cheapest_stops_during_precedence_setup_before_scoring() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let plan = Plan {
+        elements: (0..GENERATION_POLL_INTERVAL * 3).collect(),
+        routes: vec![vec![]],
+        pinned_element: None,
+        score: None,
+    };
+    CANCEL.store(false, Ordering::SeqCst);
+    READS.set(0);
+    let mut scope = SolverScope::new(director(plan, zero_score)).with_terminate(Some(&CANCEL));
+    scope.start_solving();
+    phase()
+        .with_precedence_hooks(
+            Some(unit_duration),
+            Some(|_, _, _| {
+                READS.set(READS.get() + 1);
+                CANCEL.store(true, Ordering::SeqCst);
+            }),
+        )
+        .solve(&mut scope);
+    assert_eq!(scope.terminal_reason(), SolverTerminalReason::Cancelled);
+    assert_eq!(scope.stats().moves_evaluated(), 0);
+    assert!(scope.working_solution().routes[0].is_empty());
+    assert!(
+        (1..=GENERATION_POLL_INTERVAL).contains(&READS.get()),
+        "{} callbacks",
+        READS.get()
+    );
+}

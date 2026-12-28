@@ -2,7 +2,9 @@
 
 use solverforge_core::domain::PlanningSolution;
 
-use super::{RegretAccess, RuntimeListSourceIndex, SourceElement, GENERATION_POLL_INTERVAL};
+use super::ScoredListConstructionAccess;
+use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::phase::control::GENERATION_POLL_INTERVAL;
 
 pub(super) struct PrecedenceGraph {
     pub(super) successors: Vec<Vec<usize>>,
@@ -31,7 +33,7 @@ pub(super) fn build_precedence_graph<S, A>(
 ) -> Option<PrecedenceGraph>
 where
     S: PlanningSolution,
-    A: RegretAccess<S>,
+    A: ScoredListConstructionAccess<S>,
 {
     let mut positions = vec![None; source_index.source_count()];
     let mut durations = Vec::with_capacity(entries.len());
@@ -80,10 +82,9 @@ where
 
 pub(super) fn topological_order(
     successors: &[Vec<usize>],
-    predecessor_counts: &[usize],
+    mut remaining: Vec<usize>,
     stopped: impl FnMut() -> bool,
 ) -> Option<Vec<usize>> {
-    let mut remaining = predecessor_counts.to_vec();
     let mut check = scan_guard(stopped);
     let mut ready = Vec::new();
     for (index, &count) in remaining.iter().enumerate() {
@@ -125,4 +126,22 @@ pub(super) fn downstream_durations(
         downstream[index] = durations[index].saturating_add(tail);
     }
     Some(downstream)
+}
+
+// Ranking alone consumes the counts. Only frontier construction needs to
+// retain the original graph for a second walk after sorting.
+pub(super) fn ranked_durations<S, A>(
+    access: &A,
+    solution: &S,
+    source_index: &RuntimeListSourceIndex<A::Element>,
+    entries: &[SourceElement<A::Element>],
+    stopped: impl Fn() -> bool,
+) -> Option<Vec<usize>>
+where
+    S: PlanningSolution,
+    A: ScoredListConstructionAccess<S>,
+{
+    let graph = build_precedence_graph(access, solution, source_index, entries, &stopped)?;
+    let order = topological_order(&graph.successors, graph.predecessor_counts, &stopped)?;
+    downstream_durations(&graph.successors, &graph.durations, &order, stopped)
 }

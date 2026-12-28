@@ -15,8 +15,10 @@ fn frontier_budget_matches_explicit_ready_slot_counts() {
                 graph.predecessor_counts[b] += 1;
             }
         }
-        let order =
-            topological_order(&graph.successors, &graph.predecessor_counts, || false).unwrap();
+        let order = topological_order(&graph.successors, graph.predecessor_counts.to_vec(), || {
+            false
+        })
+        .unwrap();
         for assignment in 0..16usize {
             let owners = [0, 1, 2, 3].map(|i| (assignment >> i) & 1usize);
             for initial in [[0, 0], [3, 7], [11, 0]] {
@@ -126,12 +128,12 @@ fn dense_precedence_edges_poll_even_with_two_vertices() {
     let successors = vec![vec![1; edges], vec![]];
     let counts = [0, edges];
     let mut polls = 0;
-    assert!(topological_order(&successors, &counts, || {
+    assert!(topological_order(&successors, counts.to_vec(), || {
         polls += 1;
         polls == 2
     })
     .is_none());
-    let order = topological_order(&successors, &counts, || false).unwrap();
+    let order = topological_order(&successors, counts.to_vec(), || false).unwrap();
     assert_eq!(order, [0, 1]);
     let mut polls = 0;
     assert!(downstream_durations(&successors, &[3, 5], &order, || {

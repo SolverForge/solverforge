@@ -109,6 +109,7 @@ where
     ) -> Option<CandidateId> {
         match self {
             Self::Precedence(cursor) => cursor.pull(work),
+            Self::Ruin(cursor) => cursor.pull(solution, work),
             _ => self.next_candidate(solution),
         }
     }

@@ -16,6 +16,18 @@ use crate::heuristic::r#move::Move;
 pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
     type Move: Move<S>;
 
+    /// Probe a single legal owner for the next handoff. The cursor chooses
+    /// among owners and retains the original draw when no metric is finite.
+    fn chain_neighbor(
+        &self,
+        _solution: &S,
+        _from: (usize, usize),
+        _target: (usize, usize),
+        _work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<(f64, usize)> {
+        None
+    }
+
     fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
         None
     }

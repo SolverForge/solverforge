@@ -92,3 +92,40 @@ where
             .chain(nearest.iter().map(|&(_, owner)| owner)),
     )
 }
+
+/// Inspect at most eight consecutive positions from the rotating draw.
+/// Invalid distances leave the seeded coordinate available to the cursor.
+pub(super) fn neighbor<S, V, DM, IDM>(
+    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    solution: &S,
+    (owner, position): (usize, usize),
+    (target, start): (usize, usize),
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<(f64, usize)>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let len = ListAccess::list_len(slot, solution, target);
+    let mut best = f64::INFINITY;
+    let mut nearest = None;
+    for pos in (start..len).chain(0..start).take(8) {
+        if work.stopped() {
+            return None;
+        }
+        if let Some(ledger) = work.ledger() {
+            ledger.meter.probes += 1;
+        }
+        if let Ok(distance) =
+            ListAccess::cross_position_distance(slot, solution, owner, position, target, pos)
+        {
+            if distance.is_finite() && distance < best {
+                best = distance;
+                nearest = Some((distance, pos));
+            }
+        }
+    }
+    nearest
+}

@@ -6,7 +6,8 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
 use crate::heuristic::r#move::list_kernel::MemberCoordinates;
-use crate::heuristic::selector::list_kernel::GroupSnapshot;
+use crate::heuristic::selector::list_kernel::{ChainDraw, GroupSnapshot};
+use crate::heuristic::selector::move_selector::{MoveStreamContext, SearchBias};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::list_groups::{JointBounds, ListElementGroups, ListGroupPlacement};
 use crate::list_placement::OwnerRestriction;
@@ -118,7 +119,6 @@ where
     if count < 2 || !step.is_multiple_of(2) || slot.precedence_policy().has_successors() {
         return None;
     }
-    use crate::heuristic::selector::move_selector::SearchBias;
     let start = match bias {
         SearchBias::Focus(descriptor, row)
             if descriptor == slot.descriptor_index() && row < count =>
@@ -156,9 +156,9 @@ pub(super) fn chain_sources<S, V, DM, IDM>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     solution: &S,
     pinned: impl Fn(usize) -> bool,
-    step: u64,
+    context: MoveStreamContext,
     grouped: Option<&GroupedRuinEmitter<'_, S, V, DM, IDM>>,
-) -> Option<smallvec::SmallVec<[(usize, usize); 4]>>
+) -> Option<ChainDraw>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -166,6 +166,7 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     let n = ListAccess::entity_count(slot, solution);
+    let step = context.step_index();
     if n < 3 || step % 4 != 1 || slot.precedence_policy().has_successors() {
         return None;
     }
@@ -216,7 +217,8 @@ where
     let rest = (pivot..n)
         .chain(offsets.start..pivot)
         .filter_map(|i| candidate(i, displaced_seed).map(|(position, _)| position));
-    let sources: smallvec::SmallVec<[_; 4]> =
-        std::iter::once(first).chain(rest).take(requested).collect();
-    (sources.len() >= 2).then_some(sources)
+    let nearby = matches!(context.bias, SearchBias::Broaden | SearchBias::Escape)
+        && grouped.is_none()
+        && super::super::recreate_scope::recreates_nearby(slot);
+    ChainDraw::new(std::iter::once(first).chain(rest), requested, nearby)
 }

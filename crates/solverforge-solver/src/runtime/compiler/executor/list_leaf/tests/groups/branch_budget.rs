@@ -205,3 +205,56 @@ fn a_single_remaining_trial_can_fill_an_interior_vacancy() {
     assert_eq!(d.working_solution().routes, initial.routes);
     assert_eq!(d.calculate_score(), SoftScore::of(-3));
 }
+
+#[test]
+fn widened_chain_ranks_each_handoff_and_charges_only_consumed_probes() {
+    use crate::heuristic::selector::move_selector::SearchBias::{Broaden, Escape, Ordinary};
+    use crate::stats::choice::{Ledger, Observe};
+    struct Cut(Ledger, u128);
+    impl Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            self.0.meter.probes >= self.1
+        }
+        fn ledger(&mut self) -> Option<&mut Ledger> {
+            Some(&mut self.0)
+        }
+    }
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]];
+    for slot in [
+        Slot::from_static(native_slot(), 0),
+        super::super::support::dynamic_slot_for(ListLeafKind::Ruin),
+    ] {
+        let selector = whole(slot);
+        let d = director(initial.clone());
+        for bias in [Ordinary, Broaden, Escape] {
+            let mut context = MoveStreamContext::new(65, 3, None).with_adaptive_defaults(true);
+            context.bias = bias;
+            let mut state = selector.new_stream_state();
+            let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+            let mut work = Cut(Ledger::new(vec![], 1), u128::MAX);
+            if bias != Ordinary {
+                work.1 = 3;
+                assert!(cursor.pull_move(d.working_solution(), &mut work).is_none());
+                assert_eq!(work.0.meter.probes, 3);
+                work.1 = u128::MAX;
+                work.0.meter.probes = 0;
+            }
+            let m = cursor
+                .pull_move(d.working_solution(), &mut work)
+                .expect("chain after retry");
+            let RuntimeListRecipe::GroupRuin { plan, .. } = m.into_recipe() else {
+                panic!("expected a chain")
+            };
+            assert!(plan.chain);
+            if bias == Ordinary {
+                assert_eq!(&plan.removed[..], &[(0, 0), (2, 1), (3, 1)]);
+                assert_eq!(work.0.meter.probes, 0);
+            } else {
+                assert_eq!(&plan.removed[..], &[(0, 0), (1, 0), (2, 0)]);
+                assert_eq!(work.0.meter.probes, 10);
+            }
+            assert_eq!(d.working_solution().routes, initial.routes);
+        }
+    }
+}

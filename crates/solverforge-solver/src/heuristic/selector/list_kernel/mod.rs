@@ -66,7 +66,7 @@ pub(crate) use precedence::{
     critical_analysis_from_graph, CriticalAnalysis, PrecedenceCursor, PrecedenceEmitter,
 };
 pub(crate) use reverse::{ReverseCursor, STATIC_REVERSE_ENTITY_SALT};
-pub(crate) use ruin::{RuinCursor, RuinSourcePool};
+pub(crate) use ruin::{ChainDraw, RuinCursor, RuinSourcePool};
 pub(crate) use ruin_emission::{MultiRuinEmitter, RuinEmitter};
 pub(crate) use sublist_change::{SublistChangeCursor, STATIC_SUBLIST_CHANGE_SALTS};
 pub(crate) use sublist_swap::{SublistSwapCursor, STATIC_SUBLIST_SWAP_ENTITY_SALT};

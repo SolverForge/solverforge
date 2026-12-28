@@ -348,15 +348,7 @@ where
             );
             let chain = context
                 .adaptive_defaults
-                .then(|| {
-                    chain_sources(
-                        slot,
-                        solution,
-                        &is_pinned,
-                        context.step_index(),
-                        grouped.as_ref(),
-                    )
-                })
+                .then(|| chain_sources(slot, solution, &is_pinned, context, grouped.as_ref()))
                 .flatten();
             let elimination = if context.adaptive_defaults {
                 elimination_source(

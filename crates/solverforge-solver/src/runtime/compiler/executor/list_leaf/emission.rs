@@ -323,6 +323,16 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
+    fn chain_neighbor(
+        &self,
+        solution: &S,
+        from: (usize, usize),
+        target: (usize, usize),
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<(f64, usize)> {
+        super::recreate_scope::neighbor(self.recreate_scope?, solution, from, target, work)
+    }
+
     fn chain(&self, sources: SmallVec<[(usize, usize); 4]>) -> Option<Self::Move> {
         let plan = crate::heuristic::r#move::list_kernel::GroupRuinPlan {
             removed: SmallVec::from_slice(&sources),

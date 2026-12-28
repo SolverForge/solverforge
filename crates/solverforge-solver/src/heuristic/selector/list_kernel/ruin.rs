@@ -85,6 +85,65 @@ impl RuinSourcePool {
     }
 }
 
+/// Frozen legal coordinates. Only widened draws carry extra owners, and
+/// only a consumed draw invokes the distance meter.
+pub(crate) struct ChainDraw {
+    sources: SmallVec<[(usize, usize); 4]>,
+    depth: usize,
+    nearby: bool,
+}
+
+impl ChainDraw {
+    pub(crate) fn new(
+        sources: impl Iterator<Item = (usize, usize)>,
+        depth: usize,
+        nearby: bool,
+    ) -> Option<Self> {
+        let sources: SmallVec<[_; 4]> = sources.take(if nearby { 12 } else { depth }).collect();
+        (sources.len() >= 2).then_some(Self {
+            sources,
+            depth,
+            nearby,
+        })
+    }
+
+    fn select<S: PlanningSolution>(
+        &self,
+        emitter: &impl RuinEmitter<S>,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<SmallVec<[(usize, usize); 4]>> {
+        if !self.nearby {
+            return Some(SmallVec::from_slice(&self.sources));
+        }
+        let mut path = SmallVec::<[(usize, usize); 4]>::new();
+        path.push(self.sources[0]);
+        while path.len() < self.depth.min(self.sources.len()) {
+            let from = path[path.len() - 1];
+            let mut best = f64::INFINITY;
+            let mut next = None;
+            for &target in &self.sources[1..] {
+                if path.iter().any(|p| p.0 == target.0) {
+                    continue;
+                }
+                next.get_or_insert(target);
+                if let Some((distance, pos)) = emitter.chain_neighbor(solution, from, target, work)
+                {
+                    if distance < best {
+                        best = distance;
+                        next = Some((target.0, pos));
+                    }
+                }
+                if work.stopped() {
+                    return None;
+                }
+            }
+            path.push(next?);
+        }
+        Some(path)
+    }
+}
+
 /// Canonical random ruin coordinate cursor.
 pub(crate) struct RuinCursor<S, E>
 where
@@ -94,7 +153,7 @@ where
     pub(crate) store: CandidateStore<S, E::Move>,
     elimination: Option<(usize, usize, bool)>,
     escape: bool,
-    chain: Option<SmallVec<[(usize, usize); 4]>>,
+    chain: Option<ChainDraw>,
     emitter: E,
     rng: SmallRng,
     source_pool: RuinSourcePool,
@@ -135,7 +194,7 @@ where
         self
     }
 
-    pub(crate) fn with_chain(mut self, sources: Option<SmallVec<[(usize, usize); 4]>>) -> Self {
+    pub(crate) fn with_chain(mut self, sources: Option<ChainDraw>) -> Self {
         self.chain = sources;
         self
     }
@@ -158,13 +217,31 @@ where
         }
     }
 
-    fn next_ruin_move(&mut self, solution: &S) -> Option<E::Move> {
+    pub(crate) fn pull(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CandidateId> {
+        if self.remaining_moves == 0 || self.source_pool.is_empty() {
+            return None;
+        }
+        let move_value = self.next_ruin_move(solution, work)?;
+        Some(self.store.push(move_value))
+    }
+
+    fn next_ruin_move(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<E::Move> {
         if let Some((owner, len, widen)) = self.elimination.take() {
             if let Some(candidate) = self.emitter.eliminate(owner, len, widen) {
                 return Some(candidate);
             }
         }
-        if let Some(sources) = self.chain.take() {
+        if let Some(draw) = &self.chain {
+            let sources = draw.select(&self.emitter, solution, work)?;
+            self.chain = None;
             if let Some(candidate) = self.emitter.chain(sources) {
                 return Some(candidate);
             }
@@ -224,11 +301,7 @@ where
     E: RuinEmitter<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        if self.remaining_moves == 0 || self.source_pool.is_empty() {
-            return None;
-        }
-        let move_value = self.next_ruin_move(solution)?;
-        Some(self.store.push(move_value))
+        self.pull(solution, &mut ())
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {

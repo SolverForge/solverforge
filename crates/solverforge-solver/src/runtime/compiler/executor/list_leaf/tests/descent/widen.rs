@@ -4,10 +4,21 @@ use super::*;
 fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
     use crate::heuristic::selector::move_selector::SearchBias;
     let mut initial = initial_plan();
-    for (end, extra) in [(4, 0), (70, 0), (4, 40), (70, 40), (23, 20)] {
+    for (end, extra, split) in [
+        (4, 0, false),
+        (70, 0, false),
+        (4, 40, false),
+        (70, 40, false),
+        (23, 20, false),
+        (4, 40, true),
+    ] {
         initial.elements = (0..end + extra).collect();
         initial.routes = vec![vec![0, 1], vec![2], (3..end).collect()];
-        if extra != 0 {
+        if split {
+            initial
+                .routes
+                .splice(2..2, (end..end + extra).map(|id| vec![id]));
+        } else if extra != 0 {
             initial.routes.insert(2, (end..end + extra).collect());
         }
         let penalty = IncrementalUniConstraint::new(
@@ -21,6 +32,7 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
             move |r: &Vec<usize>| {
                 SoftScore::of(match r.as_slice() {
                     [] | [2] | [1, 0, 3] => 0,
+                    [id] if split && *id >= end => 0,
                     r if r.iter().copied().eq(3..end) || r.iter().copied().eq(end..end + extra) => {
                         0
                     }

@@ -126,14 +126,26 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         let len = lengths[i];
         // Reuse the legal, occupied owner set collected before regret repair.
         // Freeze the target lengths for this boundary before any probe.
-        let targets: SmallVec<[(usize, usize); 8]> = destinations
-            .iter()
-            .copied()
-            .filter(|&e| e != owner)
-            .take(if plan.widen { quota } else { 0 })
-            .take_while(|_| control.poll())
-            .map(|e| (e, access.list_len(d.working_solution(), e)))
-            .collect();
+        let mut targets = SmallVec::<[(usize, usize); 8]>::new();
+        if plan.widen {
+            // Pair exchanges run first. Spread the remaining probes across
+            // the sorted legal owners instead of always taking a prefix.
+            let current = destinations.binary_search(&owner).expect("repaired owner");
+            let others = destinations.len() - 1;
+            let samples = others.min(quota.saturating_sub(partners().count()));
+            for rank in 0..samples {
+                if !control.poll() {
+                    return;
+                }
+                let index = if samples == 1 {
+                    i % others
+                } else {
+                    rank * (others - 1) / (samples - 1)
+                };
+                let e = destinations[index + usize::from(index >= current)];
+                targets.push((e, access.list_len(d.working_solution(), e)));
+            }
+        }
         let alternate_ends = targets.iter().map(|&(_, length)| length + 1).sum::<usize>()
             > quota.saturating_sub(partners().count());
         let mut attempt = |mut next: RuinUndo| -> Option<Probe> {

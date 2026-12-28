@@ -10,7 +10,12 @@ fn print_policy(phase: &CandidateTracePhasePlan) {
     for attribute in &phase.attributes {
         if matches!(
             attribute.key.as_str(),
-            "search_policy" | "search_policy_reason" | "acceptor" | "selection_order" | "forager"
+            "search_policy"
+                | "search_policy_reason"
+                | "acceptor"
+                | "selection_order"
+                | "weighting"
+                | "forager"
         ) {
             println!("{}: {} = {}", phase.kind, attribute.key, attribute.value);
         }

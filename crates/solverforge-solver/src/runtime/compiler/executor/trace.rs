@@ -7,7 +7,9 @@
 use solverforge_config::{ConstructionHeuristicConfig, LocalSearchConfig};
 use solverforge_core::domain::PlanningSolution;
 
-use crate::runtime::compiler::default_local_search::slot_signature;
+use crate::runtime::compiler::default_local_search::{
+    selection_order_label, slot_signature, DefaultLocalSearchPlan,
+};
 use crate::runtime::compiler::{
     DefaultConstructionStage, DefaultConstructionStepKind, DefaultLocalSearchComponents,
 };
@@ -106,11 +108,48 @@ pub(super) fn phase_with_outcome(
 pub(super) fn local_search_config_plan(
     config: &LocalSearchConfig,
     components: DefaultLocalSearchComponents,
-    children: Vec<CandidateTracePhasePlan>,
+    omitted: Option<&DefaultLocalSearchPlan>,
 ) -> CandidateTracePhasePlan {
+    use solverforge_config::{LocalSearchType, MoveSelectorConfig, UnionWeighting};
+    if config.local_search_type == LocalSearchType::VariableNeighborhoodDescent {
+        return CandidateTracePhasePlan::known(
+            "solverforge.runtime.local_search.variable_neighborhood_descent",
+            [
+                ("config", format!("{config:?}")),
+                ("selector_count", config.neighborhoods.len().to_string()),
+            ],
+            Vec::new(),
+        );
+    }
+    let mut attributes = local_search_attributes(config, components);
+    let children = if let Some(plan) = omitted {
+        attributes.extend(plan.selector_attributes());
+        plan.candidate_trace_selector_children()
+    } else {
+        match &config.move_selector {
+            Some(MoveSelectorConfig::UnionMoveSelector(union)) => {
+                let weighting = match union.weighting.unwrap_or_default() {
+                    UnionWeighting::Equal => "equal".to_string(),
+                    UnionWeighting::Fixed => format!("fixed:{:?}", union.weights),
+                    UnionWeighting::CandidateCount => "candidate_count".to_string(),
+                };
+                attributes.extend([
+                    ("selector_count", union.selectors.len().to_string()),
+                    (
+                        "selection_order",
+                        selection_order_label(union.selection_order.unwrap_or_default())
+                            .to_string(),
+                    ),
+                    ("weighting", weighting),
+                ]);
+            }
+            _ => attributes.push(("selector_count", "1".to_string())),
+        }
+        Vec::new()
+    };
     CandidateTracePhasePlan::known(
         "solverforge.runtime.local_search.acceptor_forager",
-        local_search_attributes(config, components, children.len()),
+        attributes,
         children,
     )
 }
@@ -206,19 +245,18 @@ fn default_step_plan(step: &ResolvedConstructionExecutionStep) -> CandidateTrace
 fn local_search_attributes(
     config: &LocalSearchConfig,
     components: DefaultLocalSearchComponents,
-    selector_count: usize,
-) -> Vec<(String, String)> {
+) -> Vec<(&'static str, String)> {
     vec![
-        ("config".to_string(), format!("{config:?}")),
+        ("config", format!("{config:?}")),
         (
-            "acceptor".to_string(),
+            "acceptor",
             config.acceptor.as_ref().map_or_else(
                 || format!("default:{:?}", components.acceptor),
                 |acceptor| format!("configured:{acceptor:?}"),
             ),
         ),
         (
-            "forager".to_string(),
+            "forager",
             config.forager.as_ref().map_or_else(
                 || {
                     if config.acceptor.as_ref().is_some_and(|acceptor| {
@@ -232,7 +270,6 @@ fn local_search_attributes(
                 |forager| format!("configured:{forager:?}"),
             ),
         ),
-        ("selector_count".to_string(), selector_count.to_string()),
     ]
 }
 

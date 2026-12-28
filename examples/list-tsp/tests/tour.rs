@@ -16,6 +16,8 @@ fn tour_reports_the_requested_policy_and_a_shortest_round_trip() {
         "search_policy_reason = solver_request",
         "acceptor = configured:LateAcceptance",
         "forager = default:",
+        "selection_order = stratified_random",
+        "weighting = equal",
         "score: 0hard/-24soft",
     ] {
         assert!(output.contains(expected), "missing {expected} in {output}");

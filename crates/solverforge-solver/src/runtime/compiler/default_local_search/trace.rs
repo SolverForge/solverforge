@@ -16,20 +16,8 @@ impl DefaultLocalSearchPlan {
                 self.components.acceptor.trace_label().to_string(),
             ),
             ("forager", self.components.forager.trace_label().to_string()),
-            (
-                "selection_order",
-                selection_order_label(self.selection_order).to_string(),
-            ),
-            ("selector_count", self.selectors.len().to_string()),
-            (
-                "weighting",
-                self.family_weights().map_or_else(
-                    || "equal".to_string(),
-                    |weights| format!("fixed:{weights:?}"),
-                ),
-            ),
-            ("excluded_families", self.excluded_families_signature()),
         ];
+        attributes.extend(self.selector_attributes());
         match self.components.acceptor {
             super::DefaultLocalSearchAcceptorPolicy::LateAcceptance { history_size }
             | super::DefaultLocalSearchAcceptorPolicy::DiversifiedLateAcceptance { history_size } => {
@@ -66,11 +54,26 @@ impl DefaultLocalSearchPlan {
         CandidateTracePhasePlan::known(
             "solverforge.runtime.default_local_search",
             attributes,
-            self.selectors
-                .iter()
-                .map(DefaultLocalSearchSelectorDeclaration::candidate_trace_plan)
-                .collect(),
+            self.candidate_trace_selector_children(),
         )
+    }
+
+    pub(in crate::runtime::compiler) fn selector_attributes(&self) -> [(&'static str, String); 4] {
+        [
+            (
+                "selection_order",
+                selection_order_label(self.selection_order).to_string(),
+            ),
+            ("selector_count", self.selectors.len().to_string()),
+            (
+                "weighting",
+                self.family_weights().map_or_else(
+                    || "equal".to_string(),
+                    |weights| format!("fixed:{weights:?}"),
+                ),
+            ),
+            ("excluded_families", self.excluded_families_signature()),
+        ]
     }
 
     fn excluded_families_signature(&self) -> String {

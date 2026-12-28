@@ -166,13 +166,8 @@ where
                     )
                 }
             };
-            let omitted_selector_children =
-                omitted_plan.map_or_else(Vec::new, |plan| plan.candidate_trace_selector_children());
-            let declaration = local_search_config_plan(
-                &config,
-                mandatory.local_search_components,
-                omitted_selector_children,
-            );
+            let declaration =
+                local_search_config_plan(&config, mandatory.local_search_components, omitted_plan);
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,
@@ -204,7 +199,7 @@ where
                 })
                 .collect::<RuntimeBuildResult<Vec<_>>>()?;
             let declaration =
-                local_search_config_plan(&config, mandatory.local_search_components, Vec::new());
+                local_search_config_plan(&config, mandatory.local_search_components, None);
             Ok((
                 RuntimeLocalSearch::VariableNeighborhoodDescent {
                     phase_termination: config.termination,

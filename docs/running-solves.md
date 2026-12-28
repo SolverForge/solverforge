@@ -154,7 +154,8 @@ Run the public examples from the workspace root:
 The [tour example](../examples/list-tsp/src/main.rs) prints `search_policy = adaptive`
 and `search_policy_reason = solver_request` from the completed job. Its
 [configuration](../examples/list-tsp/solver.toml) sets late acceptance explicitly
-and leaves the forager at its default. Change `search_policy` to `"static"` and
+and leaves the forager at its default. The two selectors start with equal weights
+and use stratified random order. Change `search_policy` to `"static"` and
 rerun to compare the resolved settings. Both modes minimize the round trip from
 the depot through four stops and back. The shortest distance is 24.
 

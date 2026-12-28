@@ -201,15 +201,72 @@ fn an_implicit_tabu_forager_has_no_accepted_count_horizon() {
 
 #[test]
 fn variable_neighborhood_descent_has_no_accepted_count_horizon() {
-    let local_search = explicit_local_search_plan(
+    let local_search = completed_telemetry(explicit_local_search(
         "local_search_type = \"variable_neighborhood_descent\"\n\n\
          [[phases.neighborhoods]]\ntype = \"list_change_move_selector\"\n",
-    );
+    ))
+    .resolved_phase_plan
+    .unwrap();
+    let local_search = find(
+        &local_search,
+        "solverforge.runtime.local_search.variable_neighborhood_descent",
+    )
+    .unwrap();
+    assert_eq!(attribute(local_search, "selector_count"), "1");
+    assert!(local_search
+        .attributes
+        .iter()
+        .all(|a| !matches!(a.key.as_str(), "acceptor" | "forager")));
     assert_eq!(
-        attribute(&local_search, "forager_accepted_count_limit"),
+        attribute(local_search, "forager_accepted_count_limit"),
         "none"
     );
 }
+
+#[test]
+fn explicit_phase_reports_resolved_union_settings() {
+    let default = explicit_local_search_plan("");
+    assert_eq!(attribute(&default, "selection_order"), "stratified_random");
+    assert_eq!(
+        attribute(&default, "weighting"),
+        "fixed:[4, 4, 4, 4, 4, 4, 1]"
+    );
+    assert_eq!(attribute(&default, "selector_count"), "7");
+    for (settings, order, weighting) in [
+        ("", "stratified_random", "equal"),
+        (
+            r#"weighting = "candidate_count""#,
+            "stratified_random",
+            "candidate_count",
+        ),
+        (
+            r#"selection_order = "rotating_round_robin""#,
+            "rotating_round_robin",
+            "equal",
+        ),
+        (
+            "weighting = \"fixed\"\nweights = [2, 1]",
+            "stratified_random",
+            "fixed:[2, 1]",
+        ),
+    ] {
+        let plan = explicit_local_search_plan(&format!(
+            r#"
+[phases.move_selector]
+type = "union_move_selector"
+{settings}
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"
+"#
+        ));
+        assert_eq!(attribute(&plan, "selector_count"), "2");
+        assert_eq!(attribute(&plan, "selection_order"), order);
+        assert_eq!(attribute(&plan, "weighting"), weighting);
+    }
+}
+
 fn sibling_config(cap: usize) -> &'static str {
     Box::leak(
         format!(

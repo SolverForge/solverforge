@@ -985,11 +985,14 @@ the share of the time limit it was allowed, in milliseconds.
 The default local-search node carries acceptor, forager,
 `forager_accepted_count_limit`, `selection_order`, `weighting` (`equal`, or
 `fixed:[...]` with one cost weight per selector) and
-`excluded_families` (`family@slot:missing=capability+...`, or `none`); an
-explicit local-search node carries the configured or inherited acceptor and
-forager plus the effective `forager_accepted_count_limit` (`none` for variable
-neighborhood descent). The explicit node's limit is resolved from the lowered
-phase when the plan is published, so compiling a runner allocates nothing for it.
+`excluded_families` (`family@slot:missing=capability+...`, or `none`).
+An explicit acceptor/forager phase reports the configured or inherited components
+and the effective `forager_accepted_count_limit`. An omitted selector retains the
+default selector attributes. A configured root union reports `selection_order`,
+initial `weighting` (`equal`, `fixed:[...]` or `candidate_count`) and
+`selector_count` including disabled children. Other explicit roots count as one.
+Variable neighborhood descent reports its own phase kind, the number of ordered
+neighborhoods and a limit of `none`, without an acceptor or forager.
 
 ### Candidate Trace Diagnostics — `stats`
 

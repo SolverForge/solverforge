@@ -179,15 +179,21 @@ where
     }
     let start = (draw % n as u64) as usize;
     let explicit = slot.ownership_policy().is_explicit();
-    let candidate = |offset: usize| {
+    // One sweep visits every partner at each depth. Within a fixed pair,
+    // advance the source position each sweep, then shift the displacement
+    // after a full source list. Equal-length lists must not move in lockstep.
+    let sweep = round / 3 / (n - 1) as u64;
+    let partner = (round / 3 % (n - 1) as u64) as usize;
+    let source_seed = round % 3 + partner as u64 + sweep;
+    let candidate = |offset: usize, seed: u64| {
         let owner = (start + offset) % n;
         let len = ListAccess::list_len(slot, solution, owner);
         if len == 0 || pinned(owner) {
             return None;
         }
-        let first = (round % len as u64) as usize;
+        let first = (seed % len as u64) as usize;
         if !explicit && grouped.is_none() {
-            return Some((owner, first));
+            return Some(((owner, first), len));
         }
         // A fixed or oversized unit does not exclude other units on its route.
         let movable = |pos| {
@@ -199,17 +205,20 @@ where
             Some(emitter) => emitter.chain_unit_allowed(owner, pos, movable),
             None => movable(pos),
         })?;
-        Some((owner, pos))
+        Some(((owner, pos), len))
     };
     let mut offsets = 0..n;
-    let first = offsets.find_map(&candidate)?;
+    let (first, source_len) = offsets.find_map(|i| candidate(i, source_seed))?;
     if offsets.is_empty() {
         return None;
     }
     // Rotate the first displacement after each depth cycle. Keep the
     // source fixed and visit each remaining owner at most once.
-    let pivot = offsets.start + ((round / 3) % offsets.len() as u64) as usize;
-    let rest = (pivot..n).chain(offsets.start..pivot).filter_map(candidate);
+    let pivot = offsets.start + partner % offsets.len();
+    let displaced_seed = first.1 as u64 + partner as u64 + sweep / source_len as u64;
+    let rest = (pivot..n)
+        .chain(offsets.start..pivot)
+        .filter_map(|i| candidate(i, displaced_seed).map(|(position, _)| position));
     let sources: smallvec::SmallVec<[_; 4]> = std::iter::once(first)
         .chain(rest)
         .take(available - 1)

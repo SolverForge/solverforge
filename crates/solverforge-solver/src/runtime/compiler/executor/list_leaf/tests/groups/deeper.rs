@@ -419,3 +419,37 @@ fn two_link_rounds_reach_every_ordered_owner_pair() {
         }
     }
 }
+
+#[test]
+fn displacement_positions_do_not_advance_in_lockstep() {
+    let selector = whole(Slot::from_static(native_slot(), 0));
+    for (a, b) in [(2, 2), (3, 3), (3, 4), (4, 2)] {
+        let mut initial = initial_plan();
+        initial.elements = (0..a + b + 1).collect();
+        initial.routes = vec![(0..a).collect(), (a..a + b).collect(), vec![a + b]];
+        let d = director(initial);
+        let mut seen = vec![false; a * b];
+        // Same source, displacement owner and depth after each full rotation.
+        for epoch in 0..a * b {
+            let step = 1 + 4 * 3 * 3 * 2 * epoch as u64;
+            let mut state = selector.new_stream_state();
+            let mut cursor = selector.open_cursor_with_stream_state(
+                &mut state,
+                &d,
+                MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
+            );
+            let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+            let RuntimeListRecipe::GroupRuin { plan, .. } = m.into_recipe() else {
+                panic!("expected a chain")
+            };
+            assert!(plan.chain);
+            let path = plan.removed;
+            let &[(0, from), (1, displaced)] = path.as_slice() else {
+                panic!("{path:?}")
+            };
+            assert!(!seen[from * b + displaced], "{a}x{b} repeated {path:?}");
+            seen[from * b + displaced] = true;
+        }
+        assert!(seen.into_iter().all(|hit| hit));
+    }
+}

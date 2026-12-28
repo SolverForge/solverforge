@@ -3,9 +3,8 @@ use std::marker::PhantomData;
 
 mod delta;
 use delta::{
-    added_edges_introduce_cycle, append_route_changes, route_after_list_change_into,
-    route_after_permutation_into, route_after_sublist_change_into, route_after_sublist_swap_into,
-    route_delta_has_cycle_into,
+    added_edges_introduce_cycle, append_edge_diff, append_route_changes, exchange_edges,
+    route_after_permutation_into, route_delta_has_cycle_into,
 };
 
 #[cfg(test)]
@@ -151,6 +150,14 @@ pub(crate) struct PrecedenceRouteGraph {
 }
 
 impl PrecedenceRouteGraph {
+    #[cfg(test)]
+    pub(crate) fn probed_edges(&self) -> (usize, usize) {
+        (
+            self.scratch_before_edges.len(),
+            self.scratch_after_edges.len(),
+        )
+    }
+
     pub(crate) fn successors(&self) -> &[Vec<usize>] {
         &self.successors
     }
@@ -195,11 +202,8 @@ impl PrecedenceRouteGraph {
         source: usize,
         dest: usize,
     ) -> bool {
-        let Some(route) = self.route_nodes.get(entity) else {
-            return false;
-        };
-        route_after_list_change_into(route, source, dest, &mut self.scratch_after_route);
-        self.route_move_introduces_cycle(entity)
+        let insert = if dest > source { dest - 1 } else { dest };
+        self.intra_sublist_change_introduces_cycle(entity, source, source + 1, insert)
     }
 
     pub(crate) fn intra_list_swap_introduces_cycle(
@@ -208,13 +212,7 @@ impl PrecedenceRouteGraph {
         first: usize,
         second: usize,
     ) -> bool {
-        let Some(route) = self.route_nodes.get(entity) else {
-            return false;
-        };
-        self.scratch_after_route.clear();
-        self.scratch_after_route.extend_from_slice(route);
-        self.scratch_after_route.swap(first, second);
-        self.route_move_introduces_cycle(entity)
+        self.intra_sublist_swap_introduces_cycle(entity, first, first + 1, second, second + 1)
     }
 
     pub(crate) fn intra_list_reverse_introduces_cycle(
@@ -226,10 +224,12 @@ impl PrecedenceRouteGraph {
         let Some(route) = self.route_nodes.get(entity) else {
             return false;
         };
+        let lo = start.saturating_sub(1);
+        let hi = (end + 1).min(route.len());
         self.scratch_after_route.clear();
-        self.scratch_after_route.extend_from_slice(route);
-        self.scratch_after_route[start..end].reverse();
-        self.route_move_introduces_cycle(entity)
+        self.scratch_after_route.extend_from_slice(&route[lo..hi]);
+        self.scratch_after_route[start - lo..end - lo].reverse();
+        self.route_move_introduces_cycle(entity, lo..hi)
     }
 
     pub(crate) fn intra_sublist_change_introduces_cycle(
@@ -239,17 +239,17 @@ impl PrecedenceRouteGraph {
         source_end: usize,
         dest: usize,
     ) -> bool {
-        let Some(route) = self.route_nodes.get(entity) else {
+        // Destination is measured after removal. Exchange the moved block
+        // with the intervening gap, leaving the interior of both intact.
+        if dest == source_start {
             return false;
+        }
+        let (a, b, d) = if dest < source_start {
+            (dest, source_start, source_end)
+        } else {
+            (source_start, source_end, dest + (source_end - source_start))
         };
-        route_after_sublist_change_into(
-            route,
-            source_start,
-            source_end,
-            dest,
-            &mut self.scratch_after_route,
-        );
-        self.route_move_introduces_cycle(entity)
+        self.intra_sublist_swap_introduces_cycle(entity, a, b, b, d)
     }
 
     pub(crate) fn intra_sublist_swap_introduces_cycle(
@@ -263,17 +263,29 @@ impl PrecedenceRouteGraph {
         let Some(route) = self.route_nodes.get(entity) else {
             return false;
         };
-        if !route_after_sublist_swap_into(
-            route,
-            first_start,
-            first_end,
-            second_start,
-            second_end,
-            &mut self.scratch_after_route,
-        ) {
+        let cuts = if first_start <= second_start {
+            [first_start, first_end, second_start, second_end]
+        } else {
+            [second_start, second_end, first_start, first_end]
+        };
+        if cuts[1] > cuts[2] || cuts[3] > route.len() {
             return false;
         }
-        self.route_move_introduces_cycle(entity)
+        exchange_edges(
+            route,
+            cuts,
+            &mut self.scratch_before_edges,
+            &mut self.scratch_after_edges,
+        );
+        self.scratch_removed.clear();
+        self.scratch_added.clear();
+        append_edge_diff(
+            &self.scratch_before_edges,
+            &self.scratch_after_edges,
+            &mut self.scratch_removed,
+            &mut self.scratch_added,
+        );
+        self.delta_introduces_cycle()
     }
 
     pub(crate) fn intra_list_permutation_introduces_cycle(
@@ -286,14 +298,16 @@ impl PrecedenceRouteGraph {
         let Some(route) = self.route_nodes.get(entity) else {
             return false;
         };
+        let lo = start.saturating_sub(1);
+        let hi = (end + 1).min(route.len());
         route_after_permutation_into(
-            route,
-            start,
-            end,
+            &route[lo..hi],
+            start - lo,
+            end - lo,
             permutation,
             &mut self.scratch_after_route,
         );
-        self.route_move_introduces_cycle(entity)
+        self.route_move_introduces_cycle(entity, lo..hi)
     }
 
     pub(crate) fn multi_intra_list_swaps_introduce_cycle(
@@ -373,17 +387,21 @@ impl PrecedenceRouteGraph {
     }
 
     /// `after` must have been staged in `scratch_after_route` by the caller.
-    fn route_move_introduces_cycle(&mut self, entity: usize) -> bool {
+    fn route_move_introduces_cycle(&mut self, entity: usize, span: std::ops::Range<usize>) -> bool {
         self.scratch_removed.clear();
         self.scratch_added.clear();
         append_route_changes(
-            &self.route_nodes[entity],
+            &self.route_nodes[entity][span],
             &self.scratch_after_route,
             &mut self.scratch_before_edges,
             &mut self.scratch_after_edges,
             &mut self.scratch_removed,
             &mut self.scratch_added,
         );
+        self.delta_introduces_cycle()
+    }
+
+    fn delta_introduces_cycle(&mut self) -> bool {
         added_edges_introduce_cycle(
             &self.fixed_successors,
             &self.successors,
@@ -396,11 +414,6 @@ impl PrecedenceRouteGraph {
     }
 }
 
-/* Hypothetical route mutation writers: each stages the post-move route into
-the caller-owned scratch (no per-candidate allocation), keeping the same
-arithmetic as the value-returning forms they replace.
-
-`in_place` scratch may alias `route`'s contents — they are copied first. */
 pub(crate) fn node_index<V: PartialEq>(elements: &[V], needle: &V) -> Option<usize> {
     elements.iter().position(|element| element == needle)
 }

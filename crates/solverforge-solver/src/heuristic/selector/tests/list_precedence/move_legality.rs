@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn splice_probes_inspect_only_boundary_arcs() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    let route: Vec<usize> = (0..512).collect();
+    let mut graph = build_precedence_route_graph(
+        &route,
+        &route,
+        |_, _, _| {},
+        |_| 1,
+        |r, _| r.len(),
+        |r, _, i| r.get(i).copied(),
+    );
+    assert!(!graph.intra_sublist_change_introduces_cycle(0, 7, 120, 350));
+    assert_eq!(graph.probed_edges(), (3, 3));
+    assert!(!graph.intra_list_swap_introduces_cycle(0, 1, 510));
+    assert_eq!(graph.probed_edges(), (4, 4));
+    assert!(!graph.intra_sublist_swap_introduces_cycle(0, 350, 512, 0, 350));
+    assert_eq!(graph.probed_edges(), (1, 1));
+    assert!(!graph.intra_list_change_introduces_cycle(0, 10, 11));
+    assert!(!graph.intra_list_reverse_introduces_cycle(0, 10, 14));
+    assert_eq!(graph.probed_edges(), (5, 5));
+    assert!(!graph.intra_list_permutation_introduces_cycle(0, 509, 512, &[2, 0, 1]));
+    assert_eq!(graph.probed_edges(), (3, 3));
+}
+
+#[test]
+fn separated_blocks_match_full_rebuild_with_fixed_edges() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    let route: Vec<usize> = (0..7).collect();
+    for from in 0..route.len() {
+        for to in from + 1..route.len() {
+            let mut graph = build_precedence_route_graph(
+                &route,
+                &route,
+                |_, task, out| {
+                    if task == from {
+                        out.push(to);
+                    }
+                },
+                |_| 1,
+                |r, _| r.len(),
+                |r, _, i| r.get(i).copied(),
+            );
+            for a in 0..route.len() {
+                for b in a + 1..route.len() {
+                    for c in b..route.len() {
+                        for d in c + 1..=route.len() {
+                            let mut after = route.to_vec();
+                            after[a..d].reverse();
+                            after[a..a + d - c].reverse();
+                            after[a + d - c..d - (b - a)].reverse();
+                            after[d - (b - a)..d].reverse();
+                            let pos = |i| after.iter().position(|&t| t == i).unwrap();
+                            let cycle = pos(from) > pos(to);
+                            let forward = graph.intra_sublist_swap_introduces_cycle(0, a, b, c, d);
+                            assert_eq!(forward, cycle);
+                            let reverse = graph.intra_sublist_swap_introduces_cycle(0, c, d, a, b);
+                            assert_eq!(reverse, cycle);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn support_swaps_check_the_joint_cycle_in_each_owner_rotation() {
     use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
     // Reversing all three routes closes 1→0→3→2→5→4→1. Every

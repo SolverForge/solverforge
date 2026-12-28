@@ -1,60 +1,30 @@
-pub(super) fn route_after_list_change_into(
+/// Only joins between nonempty pieces change when intact blocks trade places.
+pub(super) fn exchange_edges(
     route: &[usize],
-    source: usize,
-    dest: usize,
-    scratch: &mut Vec<usize>,
+    [a, b, c, d]: [usize; 4],
+    before: &mut Vec<(usize, usize)>,
+    after: &mut Vec<(usize, usize)>,
 ) {
-    scratch.clear();
-    scratch.extend_from_slice(route);
-    let node = scratch.remove(source);
-    let insert_pos = if dest > source { dest - 1 } else { dest };
-    scratch.insert(insert_pos, node);
-}
-
-pub(super) fn route_after_sublist_change_into(
-    route: &[usize],
-    source_start: usize,
-    source_end: usize,
-    dest: usize,
-    scratch: &mut Vec<usize>,
-) {
-    scratch.clear();
-    scratch.extend_from_slice(route);
-    // The destination is measured after removal. Rotate the moved block
-    // and the intervening gap together, without allocating a temporary list.
-    let width = source_end - source_start;
-    if dest < source_start {
-        scratch[dest..source_end].rotate_right(width);
-    } else if dest > source_start {
-        scratch[source_start..dest + width].rotate_left(width);
-    }
-}
-
-pub(super) fn route_after_sublist_swap_into(
-    route: &[usize],
-    first_start: usize,
-    first_end: usize,
-    second_start: usize,
-    second_end: usize,
-    scratch: &mut Vec<usize>,
-) -> bool {
-    let (left_start, left_end, right_start, right_end) = if first_start <= second_start {
-        (first_start, first_end, second_start, second_end)
-    } else {
-        (second_start, second_end, first_start, first_end)
+    let left = &route[a..b];
+    let gap = &route[b..c];
+    let right = &route[c..d];
+    let joins = |pieces: [&[usize]; 3], edges: &mut Vec<(usize, usize)>| {
+        edges.clear();
+        let mut previous = route[..a].last().copied();
+        for piece in pieces {
+            if let Some(&first) = piece.first() {
+                if let Some(node) = previous {
+                    edges.push((node, first));
+                }
+                previous = piece.last().copied();
+            }
+        }
+        if let (Some(node), Some(&next)) = (previous, route.get(d)) {
+            edges.push((node, next));
+        }
     };
-    if left_end > right_start || right_end > route.len() {
-        return false;
-    }
-
-    scratch.clear();
-    scratch.reserve(route.len());
-    scratch.extend_from_slice(&route[..left_start]);
-    scratch.extend_from_slice(&route[right_start..right_end]);
-    scratch.extend_from_slice(&route[left_end..right_start]);
-    scratch.extend_from_slice(&route[left_start..left_end]);
-    scratch.extend_from_slice(&route[right_end..]);
-    true
+    joins([left, gap, right], before);
+    joins([right, gap, left], after);
 }
 
 pub(super) fn route_after_permutation_into(
@@ -90,6 +60,15 @@ pub(super) fn append_route_changes(
 ) {
     route_edges_into(before, before_edges);
     route_edges_into(after, after_edges);
+    append_edge_diff(before_edges, after_edges, removed, added);
+}
+
+pub(super) fn append_edge_diff(
+    before_edges: &[(usize, usize)],
+    after_edges: &[(usize, usize)],
+    removed: &mut Vec<(usize, usize)>,
+    added: &mut Vec<(usize, usize)>,
+) {
     for edge in before_edges.iter().copied() {
         if !after_edges.contains(&edge) {
             removed.push(edge);

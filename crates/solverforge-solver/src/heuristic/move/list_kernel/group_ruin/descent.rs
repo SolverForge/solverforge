@@ -71,6 +71,11 @@ fn exchange(rows: &mut RuinUndo, i: usize, j: usize) {
     rows[j].1 = p;
 }
 
+enum Probe {
+    KeepSearching,
+    NextBoundary,
+}
+
 pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     access: &A,
     destinations: &[usize],
@@ -90,7 +95,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
     // partners without queuing every untouched route or probing a pair twice.
     let mut compared_score = best;
     let mut compared: SmallVec<[bool; 8]> = smallvec::smallvec![false; steps.len()];
-    'boundary: while !pending.is_empty() {
+    'boundary: while remaining > 0 && !pending.is_empty() {
         let rows = final_rows(steps);
         if plan.widen && (pending.len() == steps.len() || best > compared_score) {
             // Process each repaired run from its head. A late insertion can
@@ -104,6 +109,13 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             compared_score = best;
         }
         compared[i] = true;
+        // Widening adds cross-route gaps. Share the remaining trials among
+        // pending boundaries so one long scan cannot crowd out later moves.
+        let mut quota = if plan.widen {
+            remaining.div_ceil(pending.len() + 1)
+        } else {
+            remaining
+        };
         let count = steps.len();
         let partners = || (0..count).filter(|&j| !compared[j]);
         let (owner, from, _) = rows[i];
@@ -118,19 +130,23 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             .iter()
             .copied()
             .filter(|&e| e != owner)
-            .take(if plan.widen { remaining } else { 0 })
+            .take(if plan.widen { quota } else { 0 })
             .take_while(|_| control.poll())
             .map(|e| (e, access.list_len(d.working_solution(), e)))
             .collect();
         let alternate_ends = targets.iter().map(|&(_, length)| length + 1).sum::<usize>()
-            > remaining.saturating_sub(partners().count());
-        let mut attempt = |mut next: RuinUndo| -> Option<bool> {
-            if remaining == 0 || !control.poll() {
+            > quota.saturating_sub(partners().count());
+        let mut attempt = |mut next: RuinUndo| -> Option<Probe> {
+            if quota == 0 {
+                return Some(Probe::NextBoundary);
+            }
+            if !control.poll() {
                 return None;
             }
+            quota -= 1;
             remaining -= 1;
             if !lower(&mut next, plan) || next == *steps {
-                return Some(false);
+                return Some(Probe::KeepSearching);
             }
             if !control.edit() {
                 return None;
@@ -147,19 +163,19 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                         }
                     }
                     *steps = next;
-                    return Some(true);
+                    return Some(Probe::NextBoundary);
                 }
             }
             take_back_placements(access, &next, values, d);
             insert_members(access, &plan.unit_ends, steps, d, values);
-            Some(false)
+            Some(Probe::KeepSearching)
         };
         for j in partners() {
             let mut next = RuinUndo::from_slice(&rows);
             exchange(&mut next, i, j);
             match attempt(next) {
                 None => return,
-                Some(true) => continue 'boundary,
+                Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
             }
         }
@@ -221,7 +237,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 }
                 match attempt(next) {
                     None => return,
-                    Some(true) => continue 'boundary,
+                    Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
                 }
             }
@@ -233,7 +249,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             }
             match attempt(next) {
                 None => return,
-                Some(true) => continue 'boundary,
+                Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
             }
         }
@@ -252,7 +268,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 }
                 match attempt(next) {
                     None => return,
-                    Some(true) => continue 'boundary,
+                    Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
                 }
             }
@@ -272,7 +288,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 }
                 match attempt(next) {
                     None => return,
-                    Some(true) => continue 'boundary,
+                    Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
                 }
             }
@@ -289,7 +305,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 relocate(&mut next, i, to);
                 match attempt(next) {
                     None => return,
-                    Some(true) => continue 'boundary,
+                    Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
                 }
             }

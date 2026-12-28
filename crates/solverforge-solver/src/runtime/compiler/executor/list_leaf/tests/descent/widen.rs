@@ -82,3 +82,70 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
         }
     }
 }
+
+#[test]
+fn a_long_destination_cannot_starve_the_next_repaired_boundary() {
+    use crate::heuristic::selector::move_selector::SearchBias;
+    let mut initial = initial_plan();
+    initial.elements = (0..44).collect();
+    initial.routes = vec![vec![0, 1], vec![2], vec![3], (4..44).collect()];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "late consolidation"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, _: &Vec<usize>| true,
+        |r: &Vec<usize>| {
+            SoftScore::of(match r.as_slice() {
+                // High regret places 0 on [3] first. Only after 1 lands on [2]
+                // does moving 0 again allow both deliveries on the same route.
+                [] | [2] | [3] | [0, 1, 2] => 0,
+                r if r.iter().copied().eq(4..44) => 0,
+                [0, 3] => 1,
+                [1, 2] => 2,
+                [2, 1] => 3,
+                _ => 10,
+            })
+        },
+        false,
+    );
+    let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-10));
+    let slot = Slot::from_static(native_slot(), 0);
+    let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
+    let selector = RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            ListLeafKind::Ruin,
+            &config,
+            vec![slot],
+            Some(7),
+        )
+        .unwrap(),
+    );
+    for bias in [SearchBias::Broaden, SearchBias::Escape] {
+        let mut context = MoveStreamContext::default().with_adaptive_defaults(true);
+        context.bias = bias;
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        let mut budget = RepairBudget::new(&|| false, None);
+        let undo = m.trial(&mut d, &mut budget);
+        assert_eq!(d.calculate_score(), SoftScore::of(0));
+        assert_eq!(
+            d.working_solution().routes,
+            [vec![], vec![0, 1, 2], vec![3], (4..44).collect()]
+        );
+        assert!(budget.record.scores <= 512);
+        let mut replica = super::super::support::director(initial.clone());
+        m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+        assert_eq!(
+            replica.working_solution().routes,
+            d.working_solution().routes
+        );
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial.routes);
+        assert_eq!(d.calculate_score(), SoftScore::of(-10));
+    }
+}

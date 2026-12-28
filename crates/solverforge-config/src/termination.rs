@@ -15,7 +15,8 @@ pub struct TerminationConfig {
     /// Maximum minutes to spend solving; added to `seconds_spent_limit`.
     pub minutes_spent_limit: Option<u64>,
 
-    /// Target best score to achieve (as string, e.g., "0hard/0soft").
+    /// Target best score to achieve (as string, e.g., "0hard/0soft"). Only a
+    /// solution with all required work assigned can achieve it.
     pub best_score_limit: Option<String>,
 
     /// Maximum number of steps.

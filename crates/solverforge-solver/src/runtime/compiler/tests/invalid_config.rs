@@ -70,6 +70,42 @@ fn invalid_acceptor_and_forager_values_fail_compilation_with_the_key_path() {
 }
 
 #[test]
+fn partitioned_search_cannot_rely_on_a_solve_score_to_stop_child_search() {
+    use super::super::score_limits::validate_best_score_limits;
+    use solverforge_core::score::HardSoftScore;
+
+    let check = |solve: &str, phase: &str, child: &str| {
+        let config = SolverConfig::from_toml_str(&format!(
+            r#"[termination]
+best_score_limit = "0hard/-16soft"
+{solve}
+[[phases]]
+type = "partitioned_search"
+partitioner = "by_task"
+{phase}
+[[phases.child_phases]]
+type = "partitioned_search"
+partitioner = "by_task"
+[[phases.child_phases.child_phases]]
+type = "local_search"
+{child}
+"#
+        ))
+        .unwrap();
+        validate_best_score_limits::<HardSoftScore>(&config)
+    };
+    let error = check("", "", "termination = {}").unwrap_err();
+    assert_eq!(
+        error.path,
+        "phases[0].partitioned_search.child_phases[0].partitioned_search.child_phases[0].local_search.termination"
+    );
+    check("minutes_spent_limit = 1", "", "").unwrap();
+    check("", "termination = { step_count_limit = 12 }", "").unwrap();
+    check("", "", "termination = { unimproved_step_count_limit = 3 }").unwrap();
+    check("", "", r#"acceptor = { type = "hill_climbing" }"#).unwrap();
+}
+
+#[test]
 fn unparsable_best_score_limits_fail_compilation_with_the_key_path() {
     use super::super::score_limits::validate_best_score_limits;
     use solverforge_config::{

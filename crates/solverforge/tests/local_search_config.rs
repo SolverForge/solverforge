@@ -66,6 +66,44 @@ fn first_fit_recreate_puts_ruined_tasks_back_on_the_first_worker() {
 }
 
 #[test]
+fn a_best_score_limit_is_not_met_by_unassigned_tasks() {
+    // The unassigned plan costs nothing, less than any complete plan, so its
+    // score is above the limit. First fit reaches -16, the search -5 or
+    // better.
+    let limit = r#"best_score_limit = "-5""#;
+    for (solve_limit, construction_limit) in [(limit, ""), ("", limit)] {
+        let solved = solve(
+            Plan::new(&[1, 1], &[3, 2, 1]),
+            &format!(
+                r#"random_seed = 7
+
+[termination]
+seconds_spent_limit = 20
+{solve_limit}
+
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "first_fit"
+[phases.termination]
+{construction_limit}
+
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 40
+[phases.acceptor]
+type = "hill_climbing"
+[phases.move_selector]
+type = "change_move_selector"
+"#
+            ),
+        );
+        assert!(solved.workers_by_task().iter().all(Option::is_some));
+        assert!(solved.score >= Some(SoftScore::of(-5)));
+    }
+}
+
+#[test]
 fn swap_moves_exchange_two_tasks_workers() {
     // Task 0 (weight 5) on worker 1 (cost 3) and task 1 (weight 1) on
     // worker 0 (cost 1) cost 16; exchanging their workers costs 8. Only swap

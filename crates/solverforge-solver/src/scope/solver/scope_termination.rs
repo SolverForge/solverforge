@@ -284,10 +284,17 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
             .is_some_and(|phase_budget| phase_budget.limit_reached())
     }
 
+    /// Whether the best solution is complete and scores at least `target`.
+    /// While required work is unassigned, publication is deferred and the
+    /// recorded best is a partial solution, whose score can be better than
+    /// that of any complete one.
+    pub(crate) fn best_score_reaches(&self, target: S::Score) -> bool {
+        self.best_solution_publication_enabled && self.best_score.is_some_and(|best| best >= target)
+    }
+
     fn inphase_best_score_limit_reached(&self) -> bool {
         self.inphase_best_score_limit
-            .zip(self.best_score)
-            .is_some_and(|(target, best)| best >= target)
+            .is_some_and(|target| self.best_score_reaches(target))
     }
 
     fn inphase_step_count_limit_reached(&self) -> bool {

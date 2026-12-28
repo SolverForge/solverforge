@@ -481,6 +481,7 @@ fn working_solution_generation_is_monotonic_across_commits_and_replacement() {
     assert_eq!(scope.working_solution_generation(), after_commits + 1);
 }
 
+mod best_score_limit;
 mod environment_mode;
 mod partition_bound;
 mod problem_change;

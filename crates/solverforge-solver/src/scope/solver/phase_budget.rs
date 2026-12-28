@@ -142,10 +142,13 @@ where
         self.time_limit.is_some() || self.unimproved_time_limit.is_some()
     }
 
+    /// `best_is_complete`: whether required work is assigned, so that a score
+    /// can meet `best_score_limit`.
     fn is_reached(
         &self,
         total_step_count: u64,
         elapsed: Duration,
+        best_is_complete: bool,
     ) -> bool {
         let phase_steps = total_step_count.saturating_sub(self.start_step_count);
         let phase_elapsed = elapsed.saturating_sub(self.start_elapsed);
@@ -153,7 +156,9 @@ where
             || self.step_count_limit.is_some_and(|limit| phase_steps >= limit)
             || self
                 .best_score_limit
-                .is_some_and(|limit| self.best_score.is_some_and(|score| score >= limit))
+                .is_some_and(|limit| {
+                    best_is_complete && self.best_score.is_some_and(|score| score >= limit)
+                })
             || self.unimproved_step_count_limit.is_some_and(|limit| {
                 total_step_count.saturating_sub(self.last_improvement_step_count) >= limit
             })

@@ -319,6 +319,11 @@ where
             let identity = candidate
                 .candidate_trace_identity()
                 .expect("compiled runtime candidate must expose a logical identity");
+            // The enclosing choice pays for the complete scan on first use,
+            // including candidates that receive zero probability.
+            if let Some(w) = work.ledger() {
+                w.meter.probes += 1;
+            }
             let value = metric.measure(director.working_solution(), &identity);
             assert!(
                 value.is_finite(),
@@ -329,9 +334,7 @@ where
         }
 
         match self.candidate_order {
-            SelectionOrder::Sorted => {
-                candidates.sort_by(|(_, left), (_, right)| left.total_cmp(right));
-            }
+            SelectionOrder::Sorted => {}
             SelectionOrder::Probabilistic => {
                 let mut rng = StdRng::seed_from_u64(self.candidate_seed);
                 let mut weighted = Vec::with_capacity(candidates.len());
@@ -351,13 +354,18 @@ where
                     let draw = rng.random::<f64>().max(f64::MIN_POSITIVE);
                     weighted.push((candidate_id, -draw.ln() / weight));
                 }
-                weighted.sort_by(|(_, left), (_, right)| left.total_cmp(right));
                 candidates = weighted;
             }
             SelectionOrder::Original | SelectionOrder::Random | SelectionOrder::Shuffled => {
                 unreachable!("only metric-backed candidate orders materialize a stream")
             }
         }
+        candidates.sort_by(|(_, left), (_, right)| {
+            if let Some(w) = work.ledger() {
+                w.meter.comparisons += 1;
+            }
+            left.total_cmp(right)
+        });
         if work.stopped() {
             return None;
         }

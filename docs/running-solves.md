@@ -150,6 +150,9 @@ For a provider, `work.opens` counts cursor activations, even when the provider
 returns nothing. `work.probes` includes every row submitted for normalization,
 including invalid and duplicate rows. Later pulls from the same prepared cursor
 do not pay that setup cost again.
+For sorted and probabilistic selectors, the enclosing union pays for ranking
+on the first pull. `work.probes` counts metric calls, including zero-weight
+candidates, and `work.comparisons` counts comparisons during sorting.
 
 The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
 exercises this path and compares every static pull with omission.

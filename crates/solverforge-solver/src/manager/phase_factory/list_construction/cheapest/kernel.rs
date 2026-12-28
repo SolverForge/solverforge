@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 
+use super::super::order::ordered_elements;
 use solverforge_core::domain::PlanningSolution;
 
 use super::super::ScoredListConstructionAccess;
@@ -71,12 +72,19 @@ pub(crate) fn run_cheapest<S, A, O>(
     O: CheapestInsertionObserver<S, A>,
 {
     let entity_count = access.entity_count(observer.solution());
-    let mut elements =
-        order_unassigned_elements(access, observer.solution(), bound_unassigned.to_vec());
-    if elements.is_empty() || entity_count == 0 {
+    if bound_unassigned.is_empty() || entity_count == 0 {
         observer.finish_without_work();
         return;
     }
+    let Some(mut elements) = ordered_elements(
+        bound_unassigned,
+        |element| access.construction_order_key(observer.solution(), element),
+        || observer.setup_should_stop(),
+    ) else {
+        observer.should_interrupt_construction();
+        observer.finish_construction();
+        return;
+    };
     if let Some(downstream) = super::super::graph::ranked_durations(
         access,
         observer.solution(),
@@ -158,24 +166,6 @@ pub(crate) fn run_cheapest<S, A, O>(
         }
     }
     observer.finish_construction();
-}
-
-fn order_unassigned_elements<S, A>(
-    access: &A,
-    solution: &S,
-    mut elements: Vec<SourceElement<A::Element>>,
-) -> Vec<SourceElement<A::Element>>
-where
-    S: PlanningSolution,
-    A: ScoredListConstructionAccess<S>,
-{
-    elements.sort_by_key(|entry| {
-        (
-            access.construction_order_key(solution, &entry.element),
-            entry.source_index,
-        )
-    });
-    elements
 }
 
 fn legal_entities<S, A>(

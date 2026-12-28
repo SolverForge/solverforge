@@ -94,6 +94,11 @@ where
         self
     }
 
+    pub(crate) fn with_order_key(mut self, key: fn(&S, E) -> i64) -> Self {
+        self.element_order_key = Some(key);
+        self
+    }
+
     pub(crate) fn with_precedence_hooks(
         mut self,
         duration_fn: Option<fn(&S, E) -> usize>,

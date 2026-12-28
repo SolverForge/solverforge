@@ -1,5 +1,6 @@
 //! Canonical source-indexed round-robin list construction.
 
+use super::super::order::order_for_phase;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -97,14 +98,14 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         return;
     }
 
-    let mut elements = bound_unassigned.to_vec();
-    let solution = phase_scope.score_director().working_solution();
-    elements.sort_by_key(|entry| {
-        (
-            access.construction_order_key(solution, &entry.element),
-            entry.source_index,
-        )
-    });
+    let Some(elements) = order_for_phase(
+        bound_unassigned,
+        phase_scope,
+        control_policy,
+        |solution, element| access.construction_order_key(solution, element),
+    ) else {
+        return;
+    };
 
     let mut entity_idx = 0;
     for entry in elements {

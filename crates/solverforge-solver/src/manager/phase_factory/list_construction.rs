@@ -4,6 +4,7 @@ mod access;
 pub(crate) mod cheapest;
 mod graph;
 mod groups;
+mod order;
 pub(crate) mod regret;
 pub(crate) mod round_robin;
 

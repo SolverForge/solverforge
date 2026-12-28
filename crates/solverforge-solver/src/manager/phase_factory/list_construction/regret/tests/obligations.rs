@@ -237,3 +237,49 @@ fn cancellation_during_precedence_setup_stops_before_scoring_or_dispatch() {
         }
     }
 }
+
+#[test]
+fn construction_keys_are_read_once_and_stop_before_insertion() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    for cancel in [false, true] {
+        let count = if cancel {
+            GENERATION_POLL_INTERVAL * 3
+        } else {
+            6
+        };
+        let plan = Plan {
+            elements: (0..count).rev().collect(),
+            routes: vec![vec![]],
+            pinned_element: None,
+            score: None,
+        };
+        CANCEL.store(false, Ordering::SeqCst);
+        READS.set(0);
+        let mut scope = SolverScope::new(director(plan, zero_score)).with_terminate(Some(&CANCEL));
+        scope.start_solving();
+        scope.inphase_step_count_limit = Some(1);
+        phase()
+            .with_order_key(|plan, value| {
+                READS.set(READS.get() + 1);
+                if plan.elements.len() > GENERATION_POLL_INTERVAL {
+                    CANCEL.store(true, Ordering::SeqCst);
+                }
+                (value % 2) as i64
+            })
+            .solve(&mut scope);
+        if cancel {
+            assert_eq!(scope.terminal_reason(), SolverTerminalReason::Cancelled);
+            assert_eq!(scope.stats().moves_evaluated(), 0);
+            assert!((1..=GENERATION_POLL_INTERVAL).contains(&READS.get()));
+        } else {
+            // Of the even elements 4, 2, 0, the first declared wins ties.
+            assert_eq!(scope.working_solution().routes[0], [4]);
+            assert_eq!(READS.get(), count);
+        }
+    }
+}

@@ -1,5 +1,6 @@
 //! Main canonical regret-insertion loop.
 
+use super::super::super::order::order_for_phase;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -72,14 +73,14 @@ fn run_regret_in_phase<S, A, D, BestCb>(
         return;
     }
 
-    let mut unassigned = bound_unassigned.to_vec();
-    let solution = phase_scope.score_director().working_solution();
-    unassigned.sort_by_key(|entry| {
-        (
-            access.construction_order_key(solution, &entry.element),
-            entry.source_index,
-        )
-    });
+    let Some(mut unassigned) = order_for_phase(
+        bound_unassigned,
+        phase_scope,
+        control_policy,
+        |solution, element| access.construction_order_key(solution, element),
+    ) else {
+        return;
+    };
 
     if solve_oversized_owner_restricted(
         access,

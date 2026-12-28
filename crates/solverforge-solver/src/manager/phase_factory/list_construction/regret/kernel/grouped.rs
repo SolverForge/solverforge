@@ -4,6 +4,7 @@
 //! commits the unit whose best placement beats its runner-up by the most, so
 //! a group's members are always placed together.
 
+use super::super::super::order::order_for_phase;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -51,14 +52,15 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
         0,
         "Regret-Insertion Construction",
         |phase_scope| {
+            let Some(ordered) = order_for_phase(
+                bound_unassigned,
+                phase_scope,
+                control_policy,
+                |solution, element| access.construction_order_key(solution, element),
+            ) else {
+                return;
+            };
             let solution = phase_scope.score_director().working_solution();
-            let mut ordered = bound_unassigned.to_vec();
-            ordered.sort_by_key(|entry| {
-                (
-                    access.construction_order_key(solution, &entry.element),
-                    entry.source_index,
-                )
-            });
             let mut units =
                 construction_units(access, solution, source_index, &ordered, groups, placement);
             if access.entity_count(solution) == 0 {

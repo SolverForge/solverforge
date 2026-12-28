@@ -158,19 +158,36 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             count
         };
         let mut placements = JointPlacements::new(width, len, gaps);
+        // Preserve the displacement gap even when deeper handoffs get
+        // only one trial. Otherwise a long route can exclude every cycle
+        // that keeps the surrounding stops in their original positions.
+        let vacancy = self.plan.removed[end].1.min(len);
+        let mut covered = false;
         for rank in 0..count {
             if !control.edit() {
                 return false;
             }
             // Include the far endpoint even if the group has more legal
             // placements than the closure budget can accommodate.
-            let last;
-            let positions = if rank > 0 && rank + 1 == count {
-                last = (len..len + width).collect::<SmallVec<[usize; 4]>>();
-                last.as_slice()
+            let reserved = if rank > 0 && rank + 1 == count {
+                Some(len)
+            } else if self.plan.unit_ends.len() >= 3
+                && !covered
+                && rank == count.saturating_sub(2)
+                && (vacancy < len || count == 1)
+            {
+                Some(vacancy)
+            } else {
+                None
+            };
+            let contiguous;
+            let positions = if let Some(start) = reserved {
+                contiguous = (start..start + width).collect::<SmallVec<[usize; 4]>>();
+                contiguous.as_slice()
             } else {
                 placements.next().expect("counted intermediate placement")
             };
+            covered |= positions.iter().copied().eq(vacancy..vacancy + width);
             let share = self.remaining.div_ceil(count - rank);
             let reserve = self.remaining - share;
             self.remaining = share;

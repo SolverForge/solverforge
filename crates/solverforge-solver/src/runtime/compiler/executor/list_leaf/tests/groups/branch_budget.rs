@@ -162,3 +162,46 @@ fn full_owners_can_rotate_without_a_spare_slot() {
         }
     }
 }
+
+#[test]
+fn a_single_remaining_trial_can_fill_an_interior_vacancy() {
+    let mut initial = initial_plan();
+    initial.elements = (0..256).collect();
+    initial.routes = (0..4).map(|i| (64 * i..64 * i + 64).collect()).collect();
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "interior rotation"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, r: &Vec<usize>| {
+            r.len() != 64 || !matches!((r[0], r[1]), (0, 129) | (64, 1) | (128, 65) | (192, 193))
+        },
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+    let selector = whole(Slot::from_static(native_slot(), 0));
+    let mut state = selector.new_stream_state();
+    let mut cursor = selector.open_cursor_with_stream_state(
+        &mut state,
+        &d,
+        MoveStreamContext::new(17, 3, None).with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    let mut budget = RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut budget);
+    assert_eq!(budget.record.scores, 64);
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    let mut replica = director(initial.clone());
+    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    assert_eq!(
+        replica.working_solution().routes,
+        d.working_solution().routes
+    );
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+    assert_eq!(d.calculate_score(), SoftScore::of(-3));
+}

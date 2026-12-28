@@ -25,7 +25,7 @@ pub(crate) struct CriticalBlock {
 
 impl CriticalBlock {
     pub(super) fn endpoint_shift_index(self, destination: usize) -> usize {
-        debug_assert!((self.start..self.end - 1).contains(&destination));
+        debug_assert!(self.len() >= 2 && destination < self.end - 1);
         // Adjacent tier, then first boundary (three destinations excluded).
         self.adjacent_change_move_count() + (self.route_len - 2) + destination
     }

@@ -190,3 +190,39 @@ fn shared_prefix_outranks_a_larger_gain_on_only_one_branch() {
     promoted.sort();
     assert_eq!(baseline, promoted);
 }
+
+#[test]
+fn endpoint_can_cross_idle_time_without_delaying_the_next_release() {
+    // Task 1 waits for 4. Inserting task 2 before 0 uses that idle time;
+    // an outgoing edge from 0 to a long tail can instead forbid the delay
+    // from paying off, even though the same insertion remains legal.
+    for (tail, expected, span) in [(0, [2, 0, 1], 11), (15, [0, 2, 1], 20)] {
+        let tasks = [5, 2, 1, 10, 8, tail]
+            .into_iter()
+            .enumerate()
+            .map(|(i, duration)| Task {
+                duration,
+                next: match i {
+                    0 => Some(5),
+                    2 => Some(3),
+                    4 => Some(1),
+                    _ => None,
+                },
+            })
+            .collect();
+        let mut d = create_director(tasks, vec![vec![0, 1, 2], vec![3], vec![4], vec![5]]);
+        let ordinary = order(&d, false);
+        let guided = order(&d, true);
+        assert_eq!(makespan(d.working_solution()), Some(21));
+        let undo = guided[0].do_move(&mut d);
+        assert_eq!(d.working_solution().machines[0].tasks, expected);
+        assert_eq!(makespan(d.working_solution()), Some(span));
+        guided[0].undo_move(&mut d, undo);
+        assert_eq!(makespan(d.working_solution()), Some(21));
+        let mut baseline = move_debug_order(ordinary);
+        let mut promoted = move_debug_order(guided);
+        baseline.sort();
+        promoted.sort();
+        assert_eq!(baseline, promoted);
+    }
+}

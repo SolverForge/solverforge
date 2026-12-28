@@ -310,12 +310,11 @@ fn best_critical_change(
                 choice = Some((index, pos - block.start));
             }
         }
-        if block.len() < 3 {
+        if block.end < 2 || block.len() < 2 {
             continue;
         }
-        // A tight block has no idle gaps. Delaying the first displaced
-        // operation delays every later displaced operation by the same amount.
-        // Keep their longest outgoing path as we extend the suffix leftward.
+        // Scan the block and its preceding slack only. A previous critical
+        // node starts a different run, so no prefix is scanned twice.
         let last = route[block.end];
         let fixed_ready = graph
             .fixed_predecessors(last)
@@ -336,18 +335,24 @@ fn best_critical_change(
         let last_tail = branch(last);
         let penultimate = route[block.end - 1];
         let successor = route.get(block.end + 1).copied().map(tail).unwrap_or(0);
-        let mut suffix = finish(penultimate).saturating_add(successor.max(branch(penultimate)));
-        for pos in (block.start..block.end - 1).rev() {
+        let exit = successor.max(branch(penultimate));
+        let mut suffix = finish(penultimate).saturating_add(exit);
+        let mut span = durations[penultimate].saturating_add(exit);
+        for pos in (0..block.end - 1).rev() {
             let n = route[pos];
-            suffix = suffix.max(finish(n).saturating_add(branch(n)));
+            if pos < block.start && is_critical_node(n, timing) {
+                break;
+            }
+            // Fixed releases impose a floor on the suffix finish. The
+            // incoming machine edge only matters if it exceeds that floor.
+            let exit = span.max(branch(n));
+            suffix = suffix.max(finish(n).saturating_add(exit));
+            span = durations[n].saturating_add(exit);
             let machine_ready = pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0);
             let end = fixed_ready
                 .max(machine_ready)
                 .saturating_add(durations[last]);
-            let delay = end.saturating_sub(timing.earliest[n]).max(0);
-            let estimate = end
-                .saturating_add(last_tail)
-                .max(suffix.saturating_add(delay));
+            let estimate = suffix.max(end.saturating_add(last_tail.max(span)));
             let rank = (timing.shared[last] == 0, estimate);
             if estimate < timing.makespan && rank < best {
                 best = rank;

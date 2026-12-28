@@ -32,6 +32,15 @@ fn constraints(_: &Plan) -> ListPrecedenceMakespanConstraint<Plan> {
     .with_expected_owner(Some(owner))
 }
 fn solve(policy: &str, workers: usize, seed: u64) -> Vec<usize> {
+    solve_with_tasks(policy, workers, seed, [1, 1, 1, 1, 10], None)
+}
+fn solve_with_tasks(
+    policy: &str,
+    workers: usize,
+    seed: u64,
+    durations: [usize; 5],
+    predecessor: Option<usize>,
+) -> Vec<usize> {
     let mut cfg = SolverConfig::from_toml_str(&format!(
         r#"
 random_seed = {seed}
@@ -93,12 +102,16 @@ type = "first_accepted"
     let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
     let descriptor = descriptor();
     let plan = Plan {
-        tasks: [1, 1, 1, 1, 10]
+        tasks: durations
             .into_iter()
             .enumerate()
             .map(|(i, duration)| Task {
                 duration,
-                next: (i == 3).then_some(4),
+                next: if predecessor == Some(i) {
+                    Some(3)
+                } else {
+                    (i == 3).then_some(4)
+                },
             })
             .collect(),
         machines: vec![
@@ -141,6 +154,25 @@ fn compiled_priority_preserves_ownership_and_advances_the_critical_successor() {
             promoted += 1;
         }
         assert_eq!(guided, solve("adaptive", 4, seed));
+    }
+    assert!(promoted > 0);
+}
+
+#[test]
+fn compiled_priority_moves_a_block_endpoint_after_its_predecessor() {
+    let mut promoted = 0;
+    for seed in 0..32 {
+        let run = |workers| solve_with_tasks("adaptive", workers, seed, [5, 2, 2, 1, 10], Some(0));
+        let guided = run(1);
+        assert_eq!(guided, run(4));
+        use crate::heuristic::selector::list_kernel::FREEZE_PRIORITY;
+        FREEZE_PRIORITY.set(true);
+        let ordinary = run(1);
+        FREEZE_PRIORITY.set(false);
+        if guided != ordinary {
+            assert_eq!(guided, [0, 3, 1, 2]);
+            promoted += 1;
+        }
     }
     assert!(promoted > 0);
 }

@@ -24,10 +24,10 @@ pub(crate) struct CriticalBlock {
 }
 
 impl CriticalBlock {
-    pub(super) fn endpoint_shift_index(self) -> usize {
-        debug_assert!(self.len() >= 3);
+    pub(super) fn endpoint_shift_index(self, destination: usize) -> usize {
+        debug_assert!((self.start..self.end - 1).contains(&destination));
         // Adjacent tier, then first boundary (three destinations excluded).
-        self.adjacent_change_move_count() + (self.route_len - 2) + self.start
+        self.adjacent_change_move_count() + (self.route_len - 2) + destination
     }
 
     pub(super) const fn new(entity: usize, start: usize, end: usize, route_len: usize) -> Self {

@@ -271,18 +271,17 @@ fn best_critical_change(
         if block.len() < 3 {
             continue;
         }
-        // Move the endpoint before the block. Propagate its delay through
-        // displaced tasks and include each fixed branch, not just the tail.
+        // A tight block has no idle gaps. Delaying the first displaced
+        // operation delays every later displaced operation by the same amount.
+        // Keep their longest outgoing path as we extend the suffix leftward.
         let last = route[block.end];
-        let mut end = graph
+        let fixed_ready = graph
             .fixed_predecessors(last)
             .iter()
             .copied()
-            .chain(block.start.checked_sub(1).map(|p| route[p]))
             .map(finish)
             .max()
-            .unwrap_or(0)
-            .saturating_add(durations[last]);
+            .unwrap_or(0);
         let branch = |n: usize| {
             graph
                 .fixed_successors(n)
@@ -292,16 +291,29 @@ fn best_critical_change(
                 .max()
                 .unwrap_or(0)
         };
-        let mut estimate = end.saturating_add(branch(last));
-        for &n in &route[block.start..block.end] {
-            end = end.max(timing.earliest[n]).saturating_add(durations[n]);
-            estimate = estimate.max(end.saturating_add(branch(n)));
-        }
-        estimate = estimate
-            .max(end.saturating_add(route.get(block.end + 1).copied().map(tail).unwrap_or(0)));
-        if estimate < best {
-            best = estimate;
-            choice = Some((index, block.endpoint_shift_index()));
+        let last_tail = branch(last);
+        let penultimate = route[block.end - 1];
+        let successor = route.get(block.end + 1).copied().map(tail).unwrap_or(0);
+        let mut suffix = finish(penultimate).saturating_add(successor.max(branch(penultimate)));
+        for pos in (block.start..block.end - 1).rev() {
+            let n = route[pos];
+            suffix = suffix.max(finish(n).saturating_add(branch(n)));
+            let machine_ready = pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0);
+            let end = fixed_ready
+                .max(machine_ready)
+                .saturating_add(durations[last]);
+            let delay = end.saturating_sub(timing.earliest[n]).max(0);
+            let estimate = end
+                .saturating_add(last_tail)
+                .max(suffix.saturating_add(delay));
+            if estimate < best {
+                best = estimate;
+                choice = Some((index, block.endpoint_shift_index(pos)));
+            }
+            // Earlier insertions cannot advance the endpoint further.
+            if machine_ready <= fixed_ready {
+                break;
+            }
         }
     }
     choice

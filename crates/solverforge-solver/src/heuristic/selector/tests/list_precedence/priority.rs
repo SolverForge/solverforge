@@ -125,3 +125,35 @@ fn cycle_rejected_before_commit() {
     assert_eq!(moves.len(), 1);
     assert!(matches!(moves[0], ListMoveUnion::ListRuin(_)));
 }
+
+#[test]
+fn endpoint_waiting_for_a_fixed_predecessor_moves_inside_the_block() {
+    // Moving task 3 to the front would violate 0 -> 3. Swapping it with
+    // task 2 alone leaves task 1 on the path to the long final operation.
+    let tasks = [5, 2, 2, 1, 10]
+        .into_iter()
+        .enumerate()
+        .map(|(i, duration)| Task {
+            duration,
+            next: match i {
+                0 => Some(3),
+                3 => Some(4),
+                _ => None,
+            },
+        })
+        .collect();
+    let mut d = create_director(tasks, vec![vec![0, 1, 2, 3], vec![4]]);
+    let ordinary = order(&d, false);
+    let guided = order(&d, true);
+    assert_eq!(makespan(d.working_solution()), Some(20));
+    let undo = guided[0].do_move(&mut d);
+    assert_eq!(d.working_solution().machines[0].tasks, [0, 3, 1, 2]);
+    assert_eq!(makespan(d.working_solution()), Some(16));
+    guided[0].undo_move(&mut d, undo);
+    assert_eq!(makespan(d.working_solution()), Some(20));
+    let mut baseline = move_debug_order(ordinary);
+    let mut promoted = move_debug_order(guided);
+    baseline.sort();
+    promoted.sort();
+    assert_eq!(baseline, promoted);
+}

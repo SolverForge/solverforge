@@ -3,6 +3,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_candidate::{
     order_candidates, ordered_entities, AssignmentMoveIntent, ScalarAssignmentMoveOptions,
 };
+use super::assignment_family::AssignmentPass;
 use super::assignment_path::{
     assignment_move_for_entity_value, move_from_edits, AssignmentRequest,
 };
@@ -21,15 +22,9 @@ pub(super) struct EntityValueCursor {
     pub(super) value_degrees: FastMap<usize, usize>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) kind: AssignmentMoveKind,
-    /* Required rows are placed in two passes over the scarcity order. The
-    direct pass gives each row its first value that is free (search depth
-    0), with the value degrees of every row the pass started with; the
-    augmenting pass then places the rows left over with rematches, its
-    degrees counting only the rows that still need a value. A row with a
-    free value never pays for a rematch search, and one row's rematch never
-    takes the value a later row would have had free. False during the direct
-    pass. */
-    pub(super) augmenting: bool,
+    // Place free values before any rematches. The direct pass uses opening
+    // degrees; the augmenting pass counts only unassigned demand.
+    pub(super) pass: AssignmentPass,
 }
 
 impl EntityValueCursor {
@@ -45,6 +40,18 @@ impl EntityValueCursor {
         S: PlanningSolution,
         ShouldStop: FnMut() -> bool,
     {
+        if self.pass == AssignmentPass::RefreshSupport {
+            self.entities = super::assignment_scarcity::required_entities_by_scarcity(
+                group,
+                solution,
+                state,
+                self.options,
+                None,
+                should_stop,
+            )?;
+            order_candidates(&mut self.entities, self.options);
+            self.pass = AssignmentPass::Direct;
+        }
         let intent = self.kind.intent();
         loop {
             if self.entity_pos == self.entities.len() {
@@ -131,7 +138,7 @@ impl EntityValueCursor {
         ShouldStop: FnMut() -> bool,
     {
         if self.kind != AssignmentMoveKind::Required
-            || self.augmenting
+            || self.pass == AssignmentPass::Augmenting
             || self.options.max_depth == 0
         {
             return Some(false);
@@ -150,7 +157,7 @@ impl EntityValueCursor {
                 should_stop,
             )?;
         }
-        self.augmenting = true;
+        self.pass = AssignmentPass::Augmenting;
         self.entity_pos = 0;
         self.values.clear();
         self.value_pos = 0;
@@ -158,7 +165,7 @@ impl EntityValueCursor {
     }
 
     fn request_depth(&self) -> usize {
-        if self.kind == AssignmentMoveKind::Required && !self.augmenting {
+        if self.kind == AssignmentMoveKind::Required && self.pass != AssignmentPass::Augmenting {
             0
         } else {
             self.options.max_depth
@@ -186,9 +193,12 @@ impl EntityValueCursor {
         entity_index: usize,
         values: &mut Vec<usize>,
     ) {
-        // Adaptive construction discards this ranking on every commit.
+        // Adaptive construction reopens after each augmenting commit.
         // Its old degrees cannot be retired from a post-commit domain.
-        if self.options.rank_support || !self.augmenting || self.value_degrees.is_empty() {
+        if self.options.rank_support
+            || self.pass != AssignmentPass::Augmenting
+            || self.value_degrees.is_empty()
+        {
             return;
         }
         values.clear();
@@ -319,7 +329,7 @@ impl CapacityCursor {
                 value_degrees: FastMap::default(),
                 options: self.options,
                 kind: AssignmentMoveKind::CapacityRepair,
-                augmenting: false,
+                pass: AssignmentPass::Direct,
             });
         }
     }

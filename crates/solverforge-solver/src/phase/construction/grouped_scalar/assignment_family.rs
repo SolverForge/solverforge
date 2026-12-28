@@ -17,6 +17,13 @@ use super::assignment_value_run::ValueRunGapSwapCursor;
 use crate::builder::ScalarAssignmentBinding;
 use solverforge_core::fast_hash::FastMap;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AssignmentPass {
+    Direct,
+    RefreshSupport,
+    Augmenting,
+}
+
 pub(super) enum AssignmentFamilyCursor {
     EntityValues(EntityValueCursor),
     Capacity(CapacityCursor),
@@ -82,7 +89,7 @@ impl AssignmentFamilyCursor {
                 solution,
                 state,
                 options,
-                &mut value_degrees,
+                Some(&mut value_degrees),
                 should_stop,
             )?
         } else {
@@ -107,8 +114,23 @@ impl AssignmentFamilyCursor {
             value_degrees,
             options,
             kind: AssignmentMoveKind::Required,
-            augmenting: false,
+            pass: AssignmentPass::Direct,
         }))
+    }
+
+    pub(super) fn invalidate_required(&mut self, new_obligation: bool) {
+        if let Self::EntityValues(cursor) = self {
+            // Direct-pass degrees describe the opening demand, not remaining
+            // demand. Only the live support order depends on this placement.
+            if !new_obligation && cursor.pass == AssignmentPass::Direct {
+                cursor.pass = AssignmentPass::RefreshSupport;
+                cursor.entity_pos = 0;
+                cursor.values.clear();
+                cursor.value_pos = 0;
+                return;
+            }
+        }
+        *self = Self::Empty;
     }
 
     /* Carries an entity-value cursor past a finished placement; any other
@@ -176,7 +198,7 @@ impl AssignmentFamilyCursor {
             value_degrees,
             options,
             kind,
-            augmenting: false,
+            pass: AssignmentPass::Direct,
         })
     }
 }

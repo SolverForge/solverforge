@@ -1,5 +1,6 @@
 use super::super::assignment_cycle::CycleWindowCursor;
 use super::super::assignment_entity::{AssignmentMoveKind, EntityValueCursor};
+use super::super::assignment_family::AssignmentPass;
 use super::super::assignment_pair::PairWindowCursor;
 use super::*;
 use solverforge_core::fast_hash::FastMap;
@@ -159,7 +160,7 @@ fn reassignment_preserves_required_blocker_rematching() {
         value_degrees: FastMap::default(),
         options: options(),
         kind: AssignmentMoveKind::Reassignment,
-        augmenting: false,
+        pass: AssignmentPass::Direct,
     };
     let candidate = cursor
         .next(

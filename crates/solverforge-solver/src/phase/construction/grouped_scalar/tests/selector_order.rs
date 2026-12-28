@@ -67,6 +67,7 @@ fn numeric_order_sorts_only_the_requested_prefix_and_preserves_duplicates() {
 #[test]
 fn degree_counts_skip_order_hooks_and_rank_ties_keep_binding_order() {
     use super::super::assignment_entity::{AssignmentMoveKind, EntityValueCursor};
+    use super::super::assignment_family::AssignmentPass;
 
     thread_local! {
         static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -115,7 +116,7 @@ fn degree_counts_skip_order_hooks_and_rank_ties_keep_binding_order() {
             value_degrees: degrees,
             options,
             kind: AssignmentMoveKind::Required,
-            augmenting: true,
+            pass: AssignmentPass::Augmenting,
         };
         cursor
             .next(&group, &plan, &mut state, &mut Vec::new(), &mut || false)

@@ -40,6 +40,15 @@ fn construct_with(
     group: ScalarGroupBinding<AssignmentPlan>,
     input: AssignmentPlan,
 ) -> AssignmentPlan {
+    construct_ranked(config, group, input, false)
+}
+
+fn construct_ranked(
+    config: &ConstructionHeuristicConfig,
+    group: ScalarGroupBinding<AssignmentPlan>,
+    input: AssignmentPlan,
+    rank_support: bool,
+) -> AssignmentPlan {
     let descriptor = descriptor();
     let bindings = collect_bindings(&descriptor)
         .into_iter()
@@ -47,7 +56,8 @@ fn construct_with(
         .collect();
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
-    let mut phase = build_scalar_group_construction(Some(config), 0, group, bindings, true, false);
+    let mut phase =
+        build_scalar_group_construction(Some(config), 0, group, bindings, true, rank_support);
     phase.solve(&mut scope);
     scope.working_solution().clone()
 }
@@ -98,22 +108,26 @@ fn required_rows_take_a_free_value_before_a_rematch() {
 
 #[test]
 fn direct_pass_orders_values_by_the_degrees_it_started_with() {
-    let group = assignment_group(&descriptor(), ScalarGroupLimits::new());
-    let solved = construct(
-        group,
-        AssignmentPlan {
-            score: None,
-            // Values 0 and 1 are listed once, value 2 three times and values
-            // 3 and 4 twice. Rows 0 and 1 take their scarcer value, so row 2
-            // ranks value 3 (two rows) before value 2 (three rows) and row 3
-            // then takes value 4. Recounting value 2 once rows 0 and 1 hold
-            // values would hand row 2 value 2 and row 3 value 3.
-            assignments: vec![None; 4],
-            candidates: vec![vec![0, 2], vec![1, 2], vec![2, 3], vec![3, 4]],
-            pinned_assignment: None,
-        },
-    );
-    assert_eq!(solved.assignments, vec![Some(0), Some(1), Some(3), Some(4)]);
+    for adaptive in [false, true] {
+        let group = assignment_group(&descriptor(), ScalarGroupLimits::new());
+        let solved = construct_ranked(
+            &first_fit(),
+            group,
+            AssignmentPlan {
+                score: None,
+                // Values 0 and 1 are listed once, value 2 three times and values
+                // 3 and 4 twice. Rows 0 and 1 take their scarcer value, so row 2
+                // ranks value 3 (two rows) before value 2 (three rows) and row 3
+                // then takes value 4. Recounting value 2 once rows 0 and 1 hold
+                // values would hand row 2 value 2 and row 3 value 3.
+                assignments: vec![None; 4],
+                candidates: vec![vec![0, 2], vec![1, 2], vec![2, 3], vec![3, 4]],
+                pinned_assignment: None,
+            },
+            adaptive,
+        );
+        assert_eq!(solved.assignments, vec![Some(0), Some(1), Some(3), Some(4)]);
+    }
 }
 
 /* Required while unassigned: the predicate reads the row's own value, so a
@@ -363,4 +377,27 @@ fn rematch_does_not_read_a_retired_domain_before_adaptive_reranking() {
             .next_move_with_control(&binding, &input, &mut || false)
             .is_none());
     }
+}
+
+#[test]
+fn flexible_rows_keep_domain_order_until_support_is_forced() {
+    let binding = assignment_binding(&descriptor(), ScalarGroupLimits::new());
+    let input = AssignmentPlan {
+        score: None,
+        assignments: vec![None, None, Some(5), Some(6)],
+        candidates: vec![vec![0, 1, 2], vec![3, 4, 5, 6], vec![5], vec![6]],
+        pinned_assignment: None,
+    };
+    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+    options.rank_support = true;
+    let mut cursor = super::super::assignment_stream::ScalarAssignmentMoveCursor::required(
+        &binding,
+        &input,
+        options,
+        Vec::new(),
+    );
+    let first = cursor
+        .next_move_with_control(&binding, &input, &mut || false)
+        .unwrap();
+    assert_eq!(first.edits()[0].entity_index, 0);
 }

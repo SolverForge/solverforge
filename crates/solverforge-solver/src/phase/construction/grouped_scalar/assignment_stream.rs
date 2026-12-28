@@ -226,7 +226,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         let rerank = any_changed && self.options.rank_support;
         for slot in &mut self.family_slots {
             if (new_obligation || rerank) && slot.family == AssignmentMoveFamily::Required {
-                slot.cursor = AssignmentFamilyCursor::Empty;
+                slot.cursor.invalidate_required(new_obligation);
                 slot.exhausted = false;
             } else {
                 slot.cursor.resume_after_placement(placed);

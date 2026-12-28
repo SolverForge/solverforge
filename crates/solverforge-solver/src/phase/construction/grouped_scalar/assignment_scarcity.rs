@@ -10,7 +10,7 @@ pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
     solution: &S,
     state: &ScalarAssignmentState,
     options: super::assignment_candidate::ScalarAssignmentMoveOptions,
-    degrees: &mut FastMap<usize, usize>,
+    mut degrees: Option<&mut FastMap<usize, usize>>,
     should_stop: &mut ShouldStop,
 ) -> Option<Vec<usize>>
 where
@@ -33,11 +33,13 @@ where
             options.value_candidate_limit,
             &mut values,
         );
-        for (i, &v) in values.iter().enumerate() {
-            if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
-                return None;
+        if let Some(degrees) = degrees.as_deref_mut() {
+            for (i, &v) in values.iter().enumerate() {
+                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                    return None;
+                }
+                *degrees.entry(v).or_default() += 1;
             }
-            *degrees.entry(v).or_default() += 1;
         }
         let candidate_count = if options.rank_support {
             // Degrees count the original edges; direct support counts distinct values.
@@ -64,10 +66,12 @@ where
                     count += 1;
                 }
             }
-            if count == 0 {
-                usize::MAX
-            } else {
-                count
+            // Only a forced move should displace the declared scarcity order.
+            // Blocked rows wait for rematching; flexible rows keep their domain rank.
+            match count {
+                0 => usize::MAX,
+                1 => 1,
+                _ => values.len(),
             }
         } else {
             values.len()

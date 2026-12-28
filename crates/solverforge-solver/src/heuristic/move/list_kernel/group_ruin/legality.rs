@@ -57,7 +57,7 @@ where
                 restriction.allows(owner)
             } else {
                 (0..entity_count).any(|e| {
-                    !owners.contains(&e)
+                    (!owners.contains(&e) || (owners.len() >= 3 && e == removed[0].0))
                         && restriction.allows(e)
                         && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
                 })

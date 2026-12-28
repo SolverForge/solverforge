@@ -72,6 +72,11 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
         restrictions,
         remaining: MAX_CLOSURES,
         next_terminal: 0,
+        no_spare: plan.unit_ends.len() >= 3
+            && (0..access.entity_count(d.working_solution()))
+                .filter(|&e| !crate::pinning::entity_is_pinned(d, access.descriptor_index(), e))
+                .nth(plan.unit_ends.len())
+                .is_none(),
         best: None,
         winner: RuinUndo::new(),
     };
@@ -103,12 +108,14 @@ struct Search<'a, Sc> {
     restrictions: &'a [OwnerRestriction],
     remaining: usize,
     next_terminal: usize,
+    no_spare: bool,
     best: Option<Sc>,
     winner: RuinUndo,
 }
 impl<Sc: Copy + Ord> Search<'_, Sc> {
     // Intermediate links displace the next frozen unit. The last link
-    // closes on an unused owner. Every return restores its caller's mark.
+    // closes on an unused owner or fills the original vacancy. Every
+    // return restores its caller's mark.
     fn visit<S: PlanningSolution<Score = Sc>, A: ListRuinAccess<S>, D: Director<S>>(
         &mut self,
         access: &A,
@@ -191,6 +198,21 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
     ) -> bool {
         let mark = trail.placed.len();
         let width = self.plan.removed.len() - mark;
+        let (source, gap) = self.plan.removed[0];
+        // Two links returning to the source duplicate an ordinary swap.
+        // Longer rotations can preserve every load when no spare route
+        // can accept an extra unit. With a single trial left, reserve it
+        // for the rotation only along the original vacancy path.
+        let rotate = depth >= 2
+            && self.restrictions[depth].allows(source)
+            && !crate::pinning::entity_is_pinned(d, access.descriptor_index(), source)
+            && (self.no_spare
+                || self.remaining > 1
+                || self.plan.units().skip(1).zip(self.plan.units()).all(
+                    |(destination, incoming)| {
+                        trail.placed[incoming.start].1 == self.plan.removed[destination.start].1
+                    },
+                ));
         let mut score = |d: &mut D, control: &mut C, owner, positions: &[usize]| {
             if !control.edit() {
                 return false;
@@ -199,11 +221,14 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             let allowed = control.score();
             if allowed {
                 let score = d.calculate_score();
-                // Preserve canonical ties even though endpoints run first.
-                if self
-                    .best
-                    .is_none_or(|old| score > old || (score == old && trail.placed < self.winner))
-                {
+                // Prefer the original open transfer on a tie, then the
+                // canonical insertion trail within each kind of closure.
+                if self.best.is_none_or(|old| {
+                    score > old
+                        || (score == old
+                            && (owner == source, &trail.placed)
+                                < (self.winner[mark].0 == source, &self.winner))
+                }) {
                     self.best = Some(score);
                     self.winner.clear();
                     self.winner.extend_from_slice(&trail.placed);
@@ -217,6 +242,16 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         // destination a contiguous insertion at both ends before its interior.
         let mut interiors: SmallVec<[(usize, usize); 8]> = SmallVec::new();
         let mut positions = SmallVec::<[usize; 4]>::new();
+        if rotate {
+            let start = gap.min(access.list_len(d.working_solution(), source));
+            positions.extend(start..start + width);
+            if !score(d, control, source, &positions) {
+                return false;
+            }
+            if self.no_spare {
+                return true;
+            }
+        }
         // A branch may have only one closure. Resume after the last legal
         // terminal rather than spending every sibling's share on owner zero.
         let count = access.entity_count(d.working_solution());

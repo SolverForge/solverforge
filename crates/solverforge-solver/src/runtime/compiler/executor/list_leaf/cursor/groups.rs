@@ -170,13 +170,10 @@ where
         return None;
     }
     let draw = step / 4;
-    // Rotate depth after each complete source round. Leave one free terminal.
+    // Three or more links can also close on the original vacancy.
     let round = draw / n as u64;
     let requested = 2 + (round % 3) as usize;
-    let available = (0..n).filter(|&e| !pinned(e)).take(requested + 1).count();
-    if available < 3 {
-        return None;
-    }
+    (0..n).filter(|&e| !pinned(e)).nth(2)?;
     let start = (draw % n as u64) as usize;
     let explicit = slot.ownership_policy().is_explicit();
     // One sweep visits every partner at each depth. Within a fixed pair,
@@ -219,9 +216,7 @@ where
     let rest = (pivot..n)
         .chain(offsets.start..pivot)
         .filter_map(|i| candidate(i, displaced_seed).map(|(position, _)| position));
-    let sources: smallvec::SmallVec<[_; 4]> = std::iter::once(first)
-        .chain(rest)
-        .take(available - 1)
-        .collect();
+    let sources: smallvec::SmallVec<[_; 4]> =
+        std::iter::once(first).chain(rest).take(requested).collect();
     (sources.len() >= 2).then_some(sources)
 }

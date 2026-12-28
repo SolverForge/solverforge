@@ -1,6 +1,10 @@
 //! Critical-block coordinate arithmetic and route-cycle filtering.
 
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
+
+#[cfg(test)]
+#[path = "../../tests/list_precedence/coordinate_index.rs"]
+mod tests;
 
 use crate::heuristic::r#move::MAX_LIST_PERMUTE_WINDOW_SIZE;
 use crate::heuristic::selector::list_support::ordered_index;
@@ -48,7 +52,11 @@ impl CriticalBlock {
     }
 
     fn boundary_change_move_count(self) -> usize {
-        count_boundary_change_moves(self)
+        if self.len() == 1 {
+            self.route_len - 1
+        } else {
+            (self.route_len - 2) + (self.route_len - 1)
+        }
     }
 
     pub(super) fn permute_move_count(self) -> usize {
@@ -127,39 +135,48 @@ pub(super) fn tiered_precedence_move_index(
 }
 
 pub(super) fn non_adjacent_change(block: CriticalBlock, offset: usize) -> (usize, usize) {
-    let boundary_count = block.boundary_change_move_count();
-    if offset < boundary_count {
-        return boundary_change(block, offset)
-            .expect("critical block boundary change offset should map to a valid move");
-    }
-    if let Some(change) = interior_change(block, offset - boundary_count) {
-        return change;
-    }
-    panic!("critical block non-adjacent change offset should map to a valid move")
+    // First and last rows precede the interior. Only the last row still
+    // contains the rightward adjacent move (there is no next block element).
+    let width = block.route_len.saturating_sub(2);
+    let (source, column) = if block.len() == 1 || offset < width {
+        (block.start, offset)
+    } else if offset < block.boundary_change_move_count() {
+        (block.end, offset - width)
+    } else {
+        let interior = offset - block.boundary_change_move_count();
+        (block.start + 1 + interior / width, interior % width)
+    };
+    let skip = 2 + usize::from(source != block.end);
+    (
+        source,
+        if column < source {
+            column
+        } else {
+            column + skip
+        },
+    )
 }
 
-pub(super) fn critical_swap(block: CriticalBlock, mut offset: usize) -> (usize, usize) {
-    for first_offset in 0..block.len() {
-        for second_offset in first_offset + 1..block.len() {
-            if offset == 0 {
-                return (block.start + first_offset, block.start + second_offset);
-            }
-            offset -= 1;
+pub(super) fn critical_swap(block: CriticalBlock, offset: usize) -> (usize, usize) {
+    // Search from the end: the last k positions contain k*(k-1)/2 pairs.
+    let remaining = block.swap_move_count() - offset;
+    let mut low = 2;
+    let mut high = block.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if mid * (mid - 1) / 2 < remaining {
+            low = mid + 1;
+        } else {
+            high = mid;
         }
     }
-    panic!("critical block swap offset should map to a valid move")
+    let first = block.end + 1 - low;
+    (first, first + 1 + (low * (low - 1) / 2 - remaining))
 }
 
-pub(super) fn critical_reverse(block: CriticalBlock, mut offset: usize) -> (usize, usize) {
-    for start_offset in 0..block.len() {
-        for end_offset in start_offset + 1..block.len() {
-            if offset == 0 {
-                return (block.start + start_offset, block.start + end_offset + 1);
-            }
-            offset -= 1;
-        }
-    }
-    panic!("critical block reverse offset should map to a valid move")
+pub(super) fn critical_reverse(block: CriticalBlock, offset: usize) -> (usize, usize) {
+    let (first, last) = critical_swap(block, offset);
+    (first, last + 1)
 }
 
 pub(super) fn critical_adjacent_sublist_swap(
@@ -167,7 +184,12 @@ pub(super) fn critical_adjacent_sublist_swap(
     mut offset: usize,
 ) -> (usize, usize, usize, usize) {
     let max_size = CRITICAL_SUBLIST_MAX_SIZE.min(block.len());
-    for start_offset in 0..block.len() {
+    // Every start with space for two maximum-size blocks has the same width.
+    let full = block.len().saturating_sub(2 * max_size - 1);
+    let width = max_size * max_size - 1;
+    let skip = (offset / width).min(full);
+    offset -= skip * width;
+    for start_offset in skip..block.len() {
         for first_size in 1..=max_size {
             let second_start_offset = start_offset + first_size;
             if second_start_offset >= block.len() {
@@ -216,17 +238,18 @@ pub(super) fn critical_sublist_change(
 ) -> (usize, usize, usize) {
     let max_size = CRITICAL_SUBLIST_MAX_SIZE.min(block_len).min(route_len);
     for size in 2..=max_size {
-        for source_start in 0..=block_len - size {
-            for destination in 0..=route_len - size {
-                if destination == block_start + source_start {
-                    continue;
-                }
-                if offset == 0 {
-                    return (source_start, size, destination);
-                }
-                offset -= 1;
-            }
+        let width = route_len - size;
+        let count = (block_len - size + 1) * width;
+        if offset < count {
+            let start = offset / width;
+            let column = offset % width;
+            return (
+                start,
+                size,
+                column + usize::from(column >= block_start + start),
+            );
         }
+        offset -= count;
     }
     panic!("critical sublist-change offset should map to a valid move")
 }
@@ -242,7 +265,10 @@ pub(super) fn critical_permutation(
     let max_window = CRITICAL_PERMUTE_MAX_WINDOW_SIZE
         .min(MAX_LIST_PERMUTE_WINDOW_SIZE)
         .min(block_len);
-    for start in 0..block_len {
+    let width: usize = (2..=max_window).map(|size| factorial(size) - 1).sum();
+    let skip = (offset / width).min(block_len - max_window + 1);
+    offset -= skip * width;
+    for start in skip..block_len {
         let max_valid = max_window.min(block_len - start);
         for size in 2..=max_valid {
             let count = factorial(size).saturating_sub(1);
@@ -359,94 +385,12 @@ pub(super) fn move_introduces_route_cycle(
     )
 }
 
-fn count_boundary_change_moves(block: CriticalBlock) -> usize {
-    boundary_change_offsets(block)
-        .into_iter()
-        .map(|source_offset| {
-            let source = block.start + source_offset;
-            (0..=block.route_len)
-                .filter(|&destination| {
-                    is_valid_non_adjacent_dest(source, source_offset, destination, block.len())
-                })
-                .count()
-        })
-        .sum()
-}
-
-fn boundary_change_offsets(block: CriticalBlock) -> SmallVec<[usize; 2]> {
-    if block.len() == 0 {
-        return SmallVec::new();
-    }
-    let mut offsets = smallvec![0];
-    let last = block.len() - 1;
-    if last != 0 {
-        offsets.push(last);
-    }
-    offsets
-}
-
-fn boundary_change(block: CriticalBlock, mut offset: usize) -> Option<(usize, usize)> {
-    for source_offset in boundary_change_offsets(block) {
-        let source = block.start + source_offset;
-        for destination in 0..=block.route_len {
-            if !is_valid_non_adjacent_dest(source, source_offset, destination, block.len()) {
-                continue;
-            }
-            if offset == 0 {
-                return Some((source, destination));
-            }
-            offset -= 1;
-        }
-    }
-    None
-}
-
-fn interior_change(block: CriticalBlock, mut offset: usize) -> Option<(usize, usize)> {
-    for source_offset in 0..block.len() {
-        if source_offset == 0 || source_offset + 1 == block.len() {
-            continue;
-        }
-        let source = block.start + source_offset;
-        for destination in 0..=block.route_len {
-            if !is_valid_non_adjacent_dest(source, source_offset, destination, block.len()) {
-                continue;
-            }
-            if offset == 0 {
-                return Some((source, destination));
-            }
-            offset -= 1;
-        }
-    }
-    None
-}
-
-fn is_valid_non_adjacent_dest(
-    source: usize,
-    source_offset: usize,
-    destination: usize,
-    block_len: usize,
-) -> bool {
-    destination != source
-        && destination != source + 1
-        && !(source_offset + 1 < block_len && destination == source + 2)
-}
-
 fn count_adjacent_sublist_swap_moves_for_len(block_len: usize, max_size: usize) -> usize {
-    if block_len < 3 {
-        return 0;
-    }
-    let max_size = max_size.min(block_len);
     let mut count = 0;
-    for start in 0..block_len {
-        for first_size in 1..=max_size {
-            let second_start = start + first_size;
-            if second_start >= block_len {
-                break;
-            }
-            for second_size in 1..=max_size {
-                if first_size != 1 || second_size != 1 {
-                    count += usize::from(second_start + second_size <= block_len);
-                }
+    for first in 1..=max_size {
+        for second in 1..=max_size {
+            if first + second > 2 {
+                count += block_len.saturating_sub(first + second - 1);
             }
         }
     }
@@ -454,16 +398,9 @@ fn count_adjacent_sublist_swap_moves_for_len(block_len: usize, max_size: usize) 
 }
 
 fn count_permute_moves_for_len(block_len: usize, max_window: usize) -> usize {
-    if block_len < 2 {
-        return 0;
-    }
     let max_window = max_window.min(MAX_LIST_PERMUTE_WINDOW_SIZE).min(block_len);
-    (0..block_len)
-        .map(|start| {
-            (2..=max_window.min(block_len - start))
-                .map(|size| factorial(size).saturating_sub(1))
-                .sum::<usize>()
-        })
+    (2..=max_window)
+        .map(|size| (block_len - size + 1) * (factorial(size) - 1))
         .sum()
 }
 

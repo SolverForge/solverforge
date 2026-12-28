@@ -322,3 +322,45 @@ fn a_committed_assignment_can_make_an_untouched_row_urgent() {
         assert_eq!(rows[2], adaptive.then_some(1));
     }
 }
+
+#[test]
+fn rematch_does_not_read_a_retired_domain_before_adaptive_reranking() {
+    use super::super::assignment_stream::{ResumeScratch, ScalarAssignmentMoveCursor};
+    let binding = assignment_binding_with_candidate_values(
+        &descriptor(),
+        ScalarGroupLimits::new(),
+        counted_candidates,
+    );
+    for adaptive in [false, true] {
+        let mut input = AssignmentPlan {
+            score: None,
+            assignments: vec![Some(0), None],
+            candidates: vec![vec![0, 1], vec![0]],
+            pinned_assignment: None,
+        };
+        let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+        options.rank_support = adaptive;
+        let mut cursor =
+            ScalarAssignmentMoveCursor::required(&binding, &input, options, Vec::new());
+        let rematch = cursor
+            .next_move_with_control(&binding, &input, &mut || false)
+            .unwrap();
+        assert_eq!(rematch.edits().len(), 2);
+        for edit in rematch.edits() {
+            input.assignments[edit.entity_index] = edit.to_value;
+        }
+        assert_eq!(input.assignments, [Some(1), Some(0)]);
+        DOMAIN_READS.set(0);
+        assert!(cursor.resume_after_placement(
+            &binding,
+            &input,
+            &[0, 1],
+            1,
+            &mut ResumeScratch::default()
+        ));
+        assert_eq!(DOMAIN_READS.get(), usize::from(!adaptive));
+        assert!(cursor
+            .next_move_with_control(&binding, &input, &mut || false)
+            .is_none());
+    }
+}

@@ -186,7 +186,9 @@ impl EntityValueCursor {
         entity_index: usize,
         values: &mut Vec<usize>,
     ) {
-        if !self.augmenting || self.value_degrees.is_empty() {
+        // Adaptive construction discards this ranking on every commit.
+        // Its old degrees cannot be retired from a post-commit domain.
+        if self.options.rank_support || !self.augmenting || self.value_degrees.is_empty() {
             return;
         }
         values.clear();

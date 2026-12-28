@@ -18,30 +18,39 @@ fn frontier_budget_matches_explicit_ready_slot_counts() {
         let order = topological_order(&graph.successors, &graph.predecessor_counts).unwrap();
         for assignment in 0..16usize {
             let owners = [0, 1, 2, 3].map(|i| (assignment >> i) & 1usize);
-            let mut placed = [false; 4];
-            let mut lengths = [0; 2];
-            let mut trials = 0;
-            for &next in &order {
-                for node in 0..4 {
-                    if !placed[node]
-                        && graph
-                            .successors
-                            .iter()
-                            .enumerate()
-                            .all(|(i, targets)| placed[i] || !targets.contains(&node))
-                    {
-                        trials += lengths[owners[node]] + 1;
+            for initial in [[0, 0], [3, 7], [11, 0]] {
+                let mut placed = [false; 4];
+                let mut lengths = initial;
+                let mut trials = 0;
+                for &next in &order {
+                    for node in 0..4 {
+                        if !placed[node]
+                            && graph
+                                .successors
+                                .iter()
+                                .enumerate()
+                                .all(|(i, targets)| placed[i] || !targets.contains(&node))
+                        {
+                            trials += lengths[owners[node]] + 1;
+                        }
                     }
+                    placed[next] = true;
+                    lengths[owners[next]] += 1;
                 }
-                placed[next] = true;
-                lengths[owners[next]] += 1;
-            }
-            for budget in [trials - 1, trials] {
-                assert_eq!(
-                    frontier_fits_budget(&graph, &order, &owners, 2, budget, || false),
-                    Some(budget == trials),
-                    "graph {mask} owners {owners:?}"
-                );
+                for budget in [trials - 1, trials] {
+                    assert_eq!(
+                        frontier_fits_budget(
+                            &graph,
+                            &order,
+                            &owners,
+                            initial.map(|n| n + 1).to_vec(),
+                            budget,
+                            || false
+                        ),
+                        Some(budget == trials),
+                        "graph {mask} owners {owners:?} lengths {initial:?}"
+                    );
+                }
             }
         }
     }
@@ -56,7 +65,7 @@ fn frontier_cancellation_does_not_select_a_fallback() {
     };
     let mut polls = 0;
     assert_eq!(
-        frontier_fits_budget(&graph, &[2, 1, 0], &[0; 3], 1, 3, || {
+        frontier_fits_budget(&graph, &[2, 1, 0], &[0; 3], vec![1], 3, || {
             polls += 1;
             polls == 2
         }),

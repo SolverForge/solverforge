@@ -79,3 +79,43 @@ fn stale_runner_up_is_refreshed() {
     });
     assert_eq!(routes, [vec![1], vec![2]]);
 }
+
+#[test]
+fn populated_owner_charges_existing_positions_at_both_work_cutoffs() {
+    // One extra existing element crosses the full-regret trial budget
+    // (15,580 -> 16,400), then the best-insertion work budget
+    // (39,900 -> 40,100 trials multiplied by 200 pending elements).
+    for (existing, pending, trials) in [
+        (5, 40, 15_580),
+        (6, 40, 1_060),
+        (99, 200, 39_900),
+        (100, 200, 200),
+    ] {
+        let count = existing + pending;
+        let plan = Plan {
+            elements: (0..count).collect(),
+            routes: vec![(0..existing).collect()],
+            pinned_element: None,
+            score: None,
+        };
+        let mut scope = SolverScope::new(director(plan, zero_score));
+        scope.start_solving();
+        phase()
+            .with_element_owner_fn(Some(single_owner))
+            .solve(&mut scope);
+        assert_eq!(
+            scope.stats().moves_evaluated(),
+            trials,
+            "existing={existing}"
+        );
+        let route = &scope.working_solution().routes[0];
+        assert!(route
+            .iter()
+            .copied()
+            .filter(|&v| v < existing)
+            .eq(0..existing));
+        let mut placed = assigned(scope.working_solution());
+        placed.sort_unstable();
+        assert!(placed.into_iter().eq(0..count));
+    }
+}

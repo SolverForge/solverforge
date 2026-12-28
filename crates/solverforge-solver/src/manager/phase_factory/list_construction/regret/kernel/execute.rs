@@ -80,8 +80,6 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             entry.source_index,
         )
     });
-    let downstream_by_source =
-        precedence_downstream_by_source(access, solution, source_index, &unassigned);
 
     if solve_oversized_owner_restricted(
         access,
@@ -95,6 +93,12 @@ fn run_regret_in_phase<S, A, D, BestCb>(
         return;
     }
 
+    let downstream_by_source = precedence_downstream_by_source(
+        access,
+        phase_scope.score_director().working_solution(),
+        source_index,
+        &unassigned,
+    );
     while !unassigned.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             break;

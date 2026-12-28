@@ -164,18 +164,17 @@ fn frontier_fits_budget(
     graph: &PrecedenceGraph,
     order: &[usize],
     owners: &[usize],
-    owner_count: usize,
+    mut slots: Vec<usize>,
     mut budget: usize,
     mut stopped: impl FnMut() -> bool,
 ) -> Option<bool> {
     let mut remaining = graph.predecessor_counts.to_vec();
-    let mut ready = vec![0usize; owner_count];
-    let mut slots = vec![1usize; owner_count];
-    let mut width = 0;
+    let mut ready = vec![0usize; slots.len()];
+    let mut width = 0usize;
     for (index, &count) in remaining.iter().enumerate() {
         if count == 0 {
             ready[owners[index]] += 1;
-            width += 1;
+            width = width.saturating_add(slots[owners[index]]);
         }
     }
     for &index in order {
@@ -196,7 +195,7 @@ fn frontier_fits_budget(
             if remaining[successor] == 0 {
                 let next = owners[successor];
                 ready[next] += 1;
-                width += slots[next];
+                width = width.saturating_add(slots[next]);
             }
         }
     }
@@ -208,7 +207,7 @@ pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     source_index: &RuntimeListSourceIndex<A::Element>,
     entries: &[SourceElement<A::Element>],
-    entity_count: usize,
+    slots: Vec<usize>,
     control_policy: StepControlPolicy,
 ) -> bool
 where
@@ -221,7 +220,7 @@ where
         return true;
     }
     let solution = phase_scope.score_director().working_solution();
-    let Some(owners) = fixed_owners(access, solution, entries, entity_count) else {
+    let Some(owners) = fixed_owners(access, solution, entries, slots.len()) else {
         return false;
     };
     let Some(graph) = build_precedence_graph(access, solution, source_index, entries) else {
@@ -234,7 +233,7 @@ where
         &graph,
         &topological,
         &owners,
-        entity_count,
+        slots,
         OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET / entries.len(),
         || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
     ) {

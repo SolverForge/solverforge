@@ -11,51 +11,11 @@ use super::{
 use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
 use crate::list_placement::OwnerRestriction;
 use crate::phase::construction::record_construction_candidate;
+use crate::phase::control::GENERATION_POLL_INTERVAL;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
 use crate::stats::{
     CandidateTraceConstructionTarget, CandidateTraceDisposition, CandidateTraceSource,
 };
-
-pub(super) fn owner_restricted_regret_trial_count(bucket_sizes: &[usize]) -> usize {
-    bucket_sizes.iter().fold(0usize, |total, &len| {
-        let owner_trials = len
-            .saturating_mul(len.saturating_add(1))
-            .saturating_mul(len.saturating_add(2))
-            / 6;
-        total.saturating_add(owner_trials)
-    })
-}
-
-pub(super) fn owner_restricted_best_insertion_trial_count(bucket_sizes: &[usize]) -> usize {
-    bucket_sizes.iter().fold(0usize, |total, &len| {
-        total.saturating_add(len.saturating_mul(len.saturating_add(1)) / 2)
-    })
-}
-
-fn owner_restricted_bucket_sizes<S, A>(
-    access: &A,
-    solution: &S,
-    entries: &[SourceElement<A::Element>],
-    entity_count: usize,
-) -> Option<Vec<usize>>
-where
-    S: PlanningSolution,
-    A: RegretAccess<S>,
-{
-    let mut buckets = vec![0usize; entity_count];
-    for entry in entries {
-        let OwnerRestriction::Fixed(owner) =
-            access.owner_restriction(solution, entity_count, &entry.element)
-        else {
-            return None;
-        };
-        if owner >= entity_count {
-            return None;
-        }
-        buckets[owner] += 1;
-    }
-    Some(buckets)
-}
 
 pub(super) fn solve_oversized_owner_restricted<S, A, D, BestCb>(
     access: &A,
@@ -71,15 +31,51 @@ where
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
-    let Some(buckets) = owner_restricted_bucket_sizes(
-        access,
-        phase_scope.score_director().working_solution(),
-        entries,
-        entity_count,
-    ) else {
-        return false;
-    };
-    if owner_restricted_regret_trial_count(&buckets) <= OWNER_RESTRICTED_REGRET_TRIAL_BUDGET {
+    let mut slots = vec![0usize; entity_count];
+    for (index, entry) in entries.iter().enumerate() {
+        if index.is_multiple_of(GENERATION_POLL_INTERVAL)
+            && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+        {
+            return true;
+        }
+        let OwnerRestriction::Fixed(owner) = access.owner_restriction(
+            phase_scope.score_director().working_solution(),
+            entity_count,
+            &entry.element,
+        ) else {
+            return false;
+        };
+        let Some(bucket) = slots.get_mut(owner) else {
+            return false;
+        };
+        *bucket += 1;
+    }
+    // Reuse the pending counts as initial insertion widths for the frontier.
+    // Each existing element adds one position per trial of each pending row.
+    let mut regret_trials = 0usize;
+    let mut best_trials = 0usize;
+    for (owner, bucket) in slots.iter_mut().enumerate() {
+        if owner.is_multiple_of(GENERATION_POLL_INTERVAL)
+            && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+        {
+            return true;
+        }
+        let pending = *bucket;
+        if pending == 0 {
+            continue;
+        }
+        let existing = access.list_len(phase_scope.score_director().working_solution(), owner);
+        *bucket = existing.saturating_add(1);
+        let pairs = pending.saturating_mul(pending.saturating_add(1)) / 2;
+        let empty_trials = pairs.saturating_mul(pending.saturating_add(2)) / 3;
+        regret_trials = regret_trials
+            .saturating_add(empty_trials)
+            .saturating_add(pairs.saturating_mul(existing));
+        best_trials = best_trials
+            .saturating_add(pairs)
+            .saturating_add(pending.saturating_mul(existing));
+    }
+    if regret_trials <= OWNER_RESTRICTED_REGRET_TRIAL_BUDGET {
         return false;
     }
     if solve_precedence_frontier_regret(
@@ -87,7 +83,7 @@ where
         phase_scope,
         source_index,
         entries,
-        entity_count,
+        slots,
         control_policy,
     ) {
         return true;
@@ -102,8 +98,7 @@ where
         apply_owner_ordered_append(access, phase_scope, entries, &order, control_policy);
         return true;
     }
-    let estimated_work =
-        owner_restricted_best_insertion_trial_count(&buckets).saturating_mul(entries.len());
+    let estimated_work = best_trials.saturating_mul(entries.len());
     if estimated_work <= OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET {
         solve_owner_ordered_best_insertion(
             access,

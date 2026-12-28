@@ -315,3 +315,58 @@ fn oversized_and_short_destinations_compete_in_either_order() {
         }
     }
 }
+
+#[test]
+fn long_terminal_does_not_hide_later_closures_or_change_tie_order() {
+    for tie in [false, true] {
+        let mut initial = initial_plan();
+        initial.elements = (0..83).collect();
+        initial.routes = vec![vec![0], vec![1], (2..82).collect(), vec![82]];
+        let penalty = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "transfer destination"),
+            ImpactType::Penalty,
+            source(
+                (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+                ChangeSource::Descriptor(0),
+            ),
+            move |_: &ListPlan, row: &Vec<usize>| {
+                row.contains(&1) && row.as_slice() != [82, 1] && !(tie && row.starts_with(&[2, 1]))
+            },
+            |_: &Vec<usize>| SoftScore::of(1),
+            false,
+        );
+        let mut d = ScoreDirector::new(initial.clone(), (penalty,));
+        assert_eq!(d.calculate_score(), SoftScore::of(-1));
+        let selector = whole(Slot::from_static(native_slot(), 0));
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(
+            &mut state,
+            &d,
+            MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        assert_eq!(m.telemetry_label(), "runtime_list_chain");
+        let mut expected = initial.routes.clone();
+        expected[0].clear();
+        expected[1][0] = 0;
+        expected[if tie { 2 } else { 3 }].insert(1, 1);
+        for limit in [1, 2, 3, 4, 63, 64] {
+            let mut budget = RepairBudget::new(&|| false, Some(limit));
+            let undo = m.trial(&mut d, &mut budget);
+            assert_eq!(budget.record.scores, limit);
+            if limit < 64 {
+                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert_eq!(d.working_solution().routes, initial.routes);
+            } else {
+                assert_eq!(d.calculate_score(), SoftScore::of(0));
+                assert_eq!(d.working_solution().routes, expected);
+                let mut replica = director(initial.clone());
+                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                assert_eq!(replica.working_solution().routes, expected);
+            }
+            m.undo_move(&mut d, undo);
+            assert_eq!(d.working_solution().routes, initial.routes);
+            assert_eq!(d.calculate_score(), SoftScore::of(-1));
+        }
+    }
+}

@@ -145,6 +145,9 @@ impl EntityValueCursor {
         }
         self.entities
             .retain(|entity_index| state.current_value(*entity_index).is_none());
+        // Compaction moves the end of the direct pass. A cancelled recount
+        // must retry at that boundary, not at the old length.
+        self.entity_pos = self.entities.len();
         if self.entities.is_empty() {
             return Some(false);
         }

@@ -153,47 +153,54 @@ where
         .collect()
 }
 
-pub(super) fn precedence_frontier_regret_trial_count(
-    successors: &[Vec<usize>],
-    predecessor_counts: &[usize],
+#[cfg(test)]
+#[path = "../tests/frontier.rs"]
+mod tests;
+
+// Track the number of insertion slots across the entire ready frontier.
+// A placement lengthens only its owner's route. The order is the same
+// deterministic topological walk used to calculate downstream durations.
+fn frontier_fits_budget(
+    graph: &PrecedenceGraph,
+    order: &[usize],
     owners: &[usize],
     owner_count: usize,
-) -> Option<usize> {
-    if successors.len() != predecessor_counts.len() || successors.len() != owners.len() {
-        return None;
-    }
-    let mut remaining = predecessor_counts.to_vec();
-    let mut ready = remaining
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &count)| (count == 0).then_some(index))
-        .collect::<Vec<_>>();
-    let mut owner_lengths = vec![0usize; owner_count];
-    let mut processed = 0usize;
-    let mut trials = 0usize;
-    while let Some(index) = ready.pop() {
-        for &ready_index in &ready {
-            let owner = *owners.get(ready_index)?;
-            if owner >= owner_count {
-                return None;
-            }
-            trials = trials.saturating_add(owner_lengths[owner].saturating_add(1));
+    mut budget: usize,
+    mut stopped: impl FnMut() -> bool,
+) -> Option<bool> {
+    let mut remaining = graph.predecessor_counts.to_vec();
+    let mut ready = vec![0usize; owner_count];
+    let mut slots = vec![1usize; owner_count];
+    let mut width = 0;
+    for (index, &count) in remaining.iter().enumerate() {
+        if count == 0 {
+            ready[owners[index]] += 1;
+            width += 1;
         }
-        let owner = *owners.get(index)?;
-        if owner >= owner_count {
+    }
+    for &index in order {
+        if stopped() {
             return None;
         }
-        trials = trials.saturating_add(owner_lengths[owner].saturating_add(1));
-        owner_lengths[owner] = owner_lengths[owner].saturating_add(1);
-        processed += 1;
-        for &successor in &successors[index] {
+        if width > budget {
+            return Some(false);
+        }
+        budget -= width;
+        let owner = owners[index];
+        ready[owner] -= 1;
+        width -= slots[owner];
+        slots[owner] += 1;
+        width += ready[owner];
+        for &successor in &graph.successors[index] {
             remaining[successor] -= 1;
             if remaining[successor] == 0 {
-                ready.push(successor);
+                let next = owners[successor];
+                ready[next] += 1;
+                width += slots[next];
             }
         }
     }
-    (processed == successors.len()).then_some(trials)
+    Some(true)
 }
 
 pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
@@ -220,20 +227,21 @@ where
     let Some(graph) = build_precedence_graph(access, solution, source_index, entries) else {
         return false;
     };
-    let Some(trials) = precedence_frontier_regret_trial_count(
-        &graph.successors,
-        &graph.predecessor_counts,
-        &owners,
-        entity_count,
-    ) else {
-        return false;
-    };
-    if trials.saturating_mul(entries.len()) > OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET {
-        return false;
-    }
     let Some(topological) = topological_order(&graph.successors, &graph.predecessor_counts) else {
         return false;
     };
+    match frontier_fits_budget(
+        &graph,
+        &topological,
+        &owners,
+        entity_count,
+        OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET / entries.len(),
+        || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
+    ) {
+        None => return true,
+        Some(false) => return false,
+        Some(true) => {}
+    }
     let downstream = downstream_durations(&graph.successors, &graph.durations, &topological);
     let mut remaining = graph.predecessor_counts;
     let mut ready = topological

@@ -207,6 +207,7 @@ where
                 unit.clone(),
                 &gaps,
                 &owners,
+                None,
                 |entity| lens[entity],
             );
             let JointSearch::Done {

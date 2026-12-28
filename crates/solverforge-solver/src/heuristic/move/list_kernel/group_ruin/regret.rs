@@ -7,33 +7,42 @@ use std::ops::Range;
 
 const MAX_SCORES: usize = 512;
 
-// A singleton probes every gap. Reserve room for all subsequent regret
+// Reserve room for all subsequent singleton regret
 // rounds and descent before spending the allowance on the first stop.
 fn owner_window(
     plan: &GroupRuinPlan,
     owners: &[usize],
     lengths: &[usize],
     placed: usize,
-) -> SmallVec<[usize; 16]> {
+) -> (SmallVec<[usize; 16]>, Option<usize>) {
     let mut window = SmallVec::new();
     let n = plan.removed.len();
-    if n < 2 || n != plan.unit_ends.len() || owners.len() < 2 {
-        return window;
+    if n != plan.unit_ends.len() || owners.is_empty() {
+        return (window, None);
     }
     let probes = n.saturating_mul(n + 1) / 2;
-    let mut gaps = (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes;
+    let mut gaps = if n == 1 {
+        MAX_SCORES
+    } else {
+        (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
+    };
     let start = owners.partition_point(|&e| e < plan.removed[0].0) + placed;
     for offset in 0..owners.len() {
         let i = (start + offset) % owners.len();
+        // The rotating first owner must get a turn even when its full
+        // route exceeds the round budget. Sample across it, including both ends.
+        if offset == 0 && lengths[i] >= gaps {
+            window.push(owners[i]);
+            return (window, Some(gaps));
+        }
         if lengths[i] < gaps {
             window.push(owners[i]);
             gaps -= lengths[i] + 1;
         }
     }
-    // Keep canonical ordering on ties. If no whole owner fits, the
-    // existing allowance still guards the unrestricted search.
+    // Keep canonical ordering on ties.
     window.sort_unstable();
-    window
+    (window, None)
 }
 
 pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
@@ -53,7 +62,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     if lengths.len() != owners.len() {
         return None;
     }
-    let window = owner_window(
+    let (window, sample) = owner_window(
         plan,
         owners,
         &lengths,
@@ -81,6 +90,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             unit.clone(),
             gaps,
             targets,
+            sample,
             |owner| lengths[owners.binary_search(&owner).unwrap()],
         )
         else {

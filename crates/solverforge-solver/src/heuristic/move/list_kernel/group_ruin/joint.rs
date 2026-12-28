@@ -45,6 +45,7 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     unit: std::ops::Range<usize>,
     gaps: &PlacedGaps,
     owners: &[usize],
+    sample: Option<usize>,
     lens: impl Fn(usize) -> usize,
 ) -> JointSearch<S::Score> {
     let mut trial = JointTrial {
@@ -58,6 +59,7 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         unit.len(),
         lens,
         plan.bounds,
+        sample,
         |entity, positions| {
             if !control.edit() {
                 return Placement::Stop;

@@ -182,6 +182,7 @@ pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
         member_count,
         list_len,
         bounds,
+        None,
         |owner, positions| eval(owner, positions).map_or(Placement::Stop, Placement::Scored),
     )
 }
@@ -198,6 +199,7 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
     member_count: usize,
     mut list_len: impl FnMut(usize) -> usize,
     bounds: JointBounds,
+    singleton_limit: Option<usize>,
     mut eval: impl FnMut(usize, &[usize]) -> Placement<Sc>,
 ) -> JointSearch<Sc> {
     let mut tracker = Tracker {
@@ -209,8 +211,20 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
         .filter(|&max_owners| member_count > 1 && max_owners < owners.len());
     let Some(max_owners) = shortlist else {
         for &entity in owners {
-            let mut placements =
-                JointPlacements::new(member_count, list_len(entity), bounds.max_member_gap());
+            let len = list_len(entity);
+            if let Some(count) = singleton_limit.filter(|&count| member_count == 1 && count <= len)
+            {
+                for i in 0..count {
+                    let position = (i as u128 * len as u128 / (count - 1).max(1) as u128) as usize;
+                    match eval(entity, &[position]) {
+                        Placement::Scored(score) => tracker.record(entity, &[position], score),
+                        Placement::Excluded => continue,
+                        Placement::Stop => return JointSearch::Interrupted,
+                    }
+                }
+                continue;
+            }
+            let mut placements = JointPlacements::new(member_count, len, bounds.max_member_gap());
             while let Some(positions) = placements.next() {
                 let score = match eval(entity, positions) {
                     Placement::Scored(score) => score,

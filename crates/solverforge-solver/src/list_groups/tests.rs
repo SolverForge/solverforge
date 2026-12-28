@@ -153,6 +153,7 @@ fn excluded_placements_neither_stop_nor_enter_regret() {
             2,
             |_| 2,
             JointBounds::from_config(None, shortlist),
+            None,
             |owner, pos| match (owner, pos) {
                 (1, [1, 2]) => Placement::Scored(3),
                 (1, [0, 3]) => Placement::Scored(7),
@@ -169,4 +170,31 @@ fn excluded_placements_neither_stop_nor_enter_regret() {
         assert_eq!((best.entity, best.score, second), (1, 7, Some(3)));
         assert_eq!(best.positions.as_slice(), &[0, 3]);
     }
+}
+
+#[test]
+fn sampled_gaps_score_actual_coordinates_and_retain_the_runner_up() {
+    let mut seen = Vec::new();
+    let result = search_eligible_placement(
+        &[3],
+        1,
+        |_| 201,
+        JointBounds::default(),
+        Some(5),
+        |owner, pos| {
+            assert_eq!(owner, 3);
+            seen.push(pos[0]);
+            Placement::Scored(pos[0])
+        },
+    );
+    assert_eq!(seen, [0, 50, 100, 150, 201]);
+    let JointSearch::Done {
+        best: Some(choice),
+        second,
+    } = result
+    else {
+        panic!()
+    };
+    assert_eq!(choice.positions.as_slice(), &[201]);
+    assert_eq!(second, Some(150));
 }

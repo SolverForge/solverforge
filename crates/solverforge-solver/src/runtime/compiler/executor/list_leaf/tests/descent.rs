@@ -188,6 +188,23 @@ fn many_occupied_routes_leave_budget_for_complete_redistribution() {
     let mut initial = initial_plan();
     initial.elements = (0..100).collect();
     initial.routes = (0..25).map(|i| (4 * i..4 * i + 4).collect()).collect();
+    verify_redistribution(initial);
+}
+
+#[test]
+fn oversized_destinations_leave_room_for_every_regret_round() {
+    for count in [1, 2] {
+        let mut initial = initial_plan();
+        initial.elements = (0..5 + 200 * count).collect();
+        initial.routes = vec![(0..5).collect()];
+        initial
+            .routes
+            .extend((0..count).map(|i| (5 + 200 * i..205 + 200 * i).collect::<Vec<_>>()));
+        verify_redistribution(initial);
+    }
+}
+
+fn verify_redistribution(initial: ListPlan) {
     let mut d = super::support::director(initial.clone());
     let slot: Slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
@@ -228,7 +245,15 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
     initial.elements = (0..205).collect();
     initial.routes = vec![(0..5).collect(), (5..205).collect()];
     let mut d = super::support::director(initial.clone());
-    let slot: Slot = Slot::from_static(native_slot(), 0);
+    // A joint pair still requires the complete bounded placement search.
+    let slot: Slot = Slot::from_static(
+        native_slot().with_element_group_fn(Some(|_, e, out| {
+            if e < 2 {
+                out.extend([0, 1]);
+            }
+        })),
+        0,
+    );
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
     let selector = RuntimeListNeighborhoodSelector::new(
         RuntimeListNeighborhoodPlan::from_compiled(
@@ -259,7 +284,7 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
             .next_owned_candidate(d.working_solution())
             .unwrap()
             .telemetry_label(),
-        "runtime_list_ruin"
+        "runtime_list_group_ruin"
     );
 }
 

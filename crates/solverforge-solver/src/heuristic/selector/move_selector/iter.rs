@@ -226,19 +226,45 @@ impl MoveStreamContext {
     }
 
     pub(crate) fn apply_selection_order<T: Clone>(self, values: &mut [T], salt: u64) {
-        if self.is_canonical() {
+        let len = values.len();
+        if self.is_canonical() || len < 2 {
             return;
         }
-        let canonical = values.to_vec();
         if matches!(self.selection_order, SelectionOrder::Shuffled) {
-            let permutation = self.source_permutation(canonical.len(), salt);
-            for (offset, value) in values.iter_mut().enumerate() {
-                *value = canonical[permutation.index(offset)].clone();
-            }
+            self.apply_selection_order_without_replacement(values, salt);
             return;
         }
-        for (offset, value) in values.iter_mut().enumerate() {
-            *value = canonical[self.selection_index(offset, canonical.len(), salt)].clone();
+        // Random draws may repeat. Fill destinations whose original payload is
+        // no longer needed, moving the last use and cloning only extra draws.
+        let mut draws = vec![(0usize, 0usize); len];
+        for dst in 0..len {
+            let src = self.selection_index(dst, len, salt);
+            draws[dst].0 = src;
+            draws[src].1 += 1;
+        }
+        for start in 0..len {
+            let mut dst = start;
+            while draws[dst].1 == 0 && draws[dst].0 != dst {
+                let src = draws[dst].0;
+                draws[dst].0 = dst;
+                draws[src].1 -= 1;
+                if draws[src].1 != 0 {
+                    values[dst] = values[src].clone();
+                    break;
+                }
+                values.swap(dst, src);
+                dst = src;
+            }
+        }
+        // Remaining draws form disjoint permutation cycles.
+        for start in 0..len {
+            let mut dst = start;
+            while draws[dst].0 != start {
+                let src = std::mem::replace(&mut draws[dst].0, dst);
+                values.swap(dst, src);
+                dst = src;
+            }
+            draws[dst].0 = dst;
         }
     }
 
@@ -290,18 +316,26 @@ impl MoveStreamContext {
         }
     }
 
-    pub(crate) fn apply_selection_order_without_replacement<T: Clone>(
-        self,
-        values: &mut [T],
-        salt: u64,
-    ) {
-        if self.is_canonical() {
+    pub(crate) fn apply_selection_order_without_replacement<T>(self, values: &mut [T], salt: u64) {
+        if self.is_canonical() || values.len() < 2 {
             return;
         }
-        let canonical = values.to_vec();
-        let permutation = self.source_permutation(canonical.len(), salt);
-        for (offset, value) in values.iter_mut().enumerate() {
-            *value = canonical[permutation.index(offset)].clone();
+        let permutation = self.source_permutation(values.len(), salt);
+        let mut visited = vec![false; values.len()];
+        for start in 0..values.len() {
+            if visited[start] {
+                continue;
+            }
+            let mut dst = start;
+            loop {
+                visited[dst] = true;
+                let src = permutation.index(dst);
+                if src == start {
+                    break;
+                }
+                values.swap(dst, src);
+                dst = src;
+            }
         }
     }
 

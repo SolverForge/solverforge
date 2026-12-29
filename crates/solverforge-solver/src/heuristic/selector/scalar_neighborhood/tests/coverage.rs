@@ -60,7 +60,13 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
         MoveStreamContext::default().with_selection_order(SelectionOrder::Random),
         MoveStreamContext::default().with_selection_order(SelectionOrder::Shuffled),
     ];
-    let mut reference = 0u64;
+    struct Counted<'a>(usize, &'a std::cell::Cell<usize>);
+    impl Clone for Counted<'_> {
+        fn clone(&self) -> Self {
+            self.1.set(self.1.get() + 1);
+            Self(self.0, self.1)
+        }
+    }
     for (index, context) in contexts.iter().enumerate() {
         for len in [2usize, 3, 8, 17, 64] {
             let canonical: Vec<usize> = (0..len)
@@ -74,7 +80,19 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
                 actual, expected,
                 "in-place gather must equal the canonical rotation (order {index}, len {len})"
             );
-            let _ = &mut reference;
+            for salt in 0..32 {
+                let calls = std::cell::Cell::new(0);
+                let mut payloads: Vec<_> = (0..len).map(|i| Counted(i, &calls)).collect();
+                let sources: Vec<_> = (0..len)
+                    .map(|i| context.selection_index(i, len, salt))
+                    .collect();
+                context.apply_selection_order(&mut payloads, salt);
+                assert!(payloads.iter().map(|p| p.0).eq(sources.iter().copied()));
+                let unique = sources
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert_eq!(calls.get(), len - unique.len());
+            }
         }
     }
 }

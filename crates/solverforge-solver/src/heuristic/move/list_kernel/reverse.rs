@@ -2,7 +2,7 @@
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
-use solverforge_scoring::Director;
+use solverforge_scoring::{Director, ListSplice};
 
 use crate::heuristic::r#move::metadata::{
     encode_usize, scoped_move_identity, MoveTabuScope, ScopedValueTabuToken, TABU_OP_LIST_REVERSE,
@@ -68,7 +68,16 @@ pub(crate) fn reverse_do_move<S, A, D>(
             coordinates.end,
         )
         .expect("validated list reverse access should reverse the requested range");
-    score_director.after_variable_changed(descriptor_index, coordinates.entity);
+    let len = coordinates.end - coordinates.start;
+    score_director.after_list_splices(
+        descriptor_index,
+        &[ListSplice {
+            owner: coordinates.entity,
+            start: coordinates.start,
+            removed: len,
+            inserted: len,
+        }],
+    );
 }
 
 pub(crate) fn reverse_tabu_signature<S, A, D>(

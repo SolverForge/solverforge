@@ -101,10 +101,11 @@ pub(crate) fn swap_do_move<S, A, D>(
             first_value,
         )
         .expect("validated list swap access should set the second value");
-    score_director.after_variable_changed(descriptor_index, coordinates.first_entity);
-    if !coordinates.is_intra_list() {
-        score_director.after_variable_changed(descriptor_index, coordinates.second_entity);
-    }
+    let cuts = super::splices::exchange(
+        (coordinates.first_entity, coordinates.first_position, 1),
+        (coordinates.second_entity, coordinates.second_position, 1),
+    );
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn swap_tabu_signature<S, A, D>(

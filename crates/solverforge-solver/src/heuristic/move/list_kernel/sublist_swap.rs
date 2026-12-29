@@ -165,10 +165,19 @@ where
             .expect("validated list window access should insert the first segment");
     }
 
-    score_director.after_variable_changed(descriptor_index, coordinates.first_entity_index);
-    if !coordinates.is_intra_list() {
-        score_director.after_variable_changed(descriptor_index, coordinates.second_entity_index);
-    }
+    let cuts = super::splices::exchange(
+        (
+            coordinates.first_entity_index,
+            coordinates.first_range.start,
+            coordinates.first_range.len(),
+        ),
+        (
+            coordinates.second_entity_index,
+            coordinates.second_range.start,
+            coordinates.second_range.len(),
+        ),
+    );
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn sublist_swap_tabu_signature<S, A, D>(

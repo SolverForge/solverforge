@@ -25,6 +25,7 @@ mod ruin;
 mod ruin_access;
 mod ruin_recreate;
 mod ruin_sources;
+mod splices;
 mod sublist_change;
 mod sublist_swap;
 mod swap;

@@ -2,7 +2,7 @@
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
-use solverforge_scoring::Director;
+use solverforge_scoring::{Director, ListSplice};
 
 use crate::heuristic::r#move::metadata::{
     encode_usize, scoped_move_identity, MoveTabuScope, ScopedEntityTabuToken, ScopedValueTabuToken,
@@ -107,9 +107,15 @@ pub(crate) fn multi_swap_do_move<S, A, D>(
             .expect("multi-swap requires a validated direct list-set capability");
     }
 
-    for &entity in entity_indices {
-        score_director.after_variable_changed(descriptor_index, entity);
+    // Validated multi-swaps have one pair per owner, in entity_indices order.
+    let mut cuts = SmallVec::<[ListSplice; 8]>::with_capacity(coordinates.len() * 2);
+    for &(entity, first, second) in coordinates {
+        cuts.extend(super::splices::exchange(
+            (entity, first, 1),
+            (entity, second, 1),
+        ));
     }
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn multi_swap_undo_move<S, A, D>(

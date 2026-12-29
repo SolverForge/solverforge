@@ -119,10 +119,14 @@ fn apply_sublist_change<S, A, D>(
         )
         .expect("validated list window access should insert the requested segment");
 
-    score_director.after_variable_changed(descriptor_index, coordinates.source_entity_index);
-    if coordinates.source_entity_index != coordinates.dest_entity_index {
-        score_director.after_variable_changed(descriptor_index, coordinates.dest_entity_index);
-    }
+    let cuts = super::splices::relocate(
+        coordinates.source_entity_index,
+        coordinates.source_range.start,
+        coordinates.source_range.len(),
+        coordinates.dest_entity_index,
+        coordinates.dest_position,
+    );
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn sublist_change_tabu_signature<S, A, D>(

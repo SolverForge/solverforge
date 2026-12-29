@@ -95,10 +95,14 @@ pub(crate) fn change_do_move<S, A, D>(
         value,
     );
 
-    score_director.after_variable_changed(descriptor_index, coordinates.source_entity);
-    if !coordinates.is_intra_list() {
-        score_director.after_variable_changed(descriptor_index, coordinates.destination_entity);
-    }
+    let cuts = super::splices::relocate(
+        coordinates.source_entity,
+        coordinates.source_position,
+        1,
+        coordinates.destination_entity,
+        destination,
+    );
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn change_undo_move<S, A, D>(
@@ -128,10 +132,14 @@ pub(crate) fn change_undo_move<S, A, D>(
         coordinates.source_position,
         removed,
     );
-    score_director.after_variable_changed(descriptor_index, coordinates.destination_entity);
-    if !coordinates.is_intra_list() {
-        score_director.after_variable_changed(descriptor_index, coordinates.source_entity);
-    }
+    let cuts = super::splices::relocate(
+        coordinates.destination_entity,
+        coordinates.adjusted_destination(),
+        1,
+        coordinates.source_entity,
+        coordinates.source_position,
+    );
+    score_director.after_list_splices(descriptor_index, &cuts);
 }
 
 pub(crate) fn change_tabu_signature<S, A, D>(

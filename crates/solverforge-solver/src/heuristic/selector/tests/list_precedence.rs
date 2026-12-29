@@ -16,6 +16,7 @@ use solverforge_scoring::ScoreDirector;
 mod compiled;
 mod move_legality;
 mod priority;
+mod splice;
 
 #[derive(Clone, Debug)]
 struct Task {

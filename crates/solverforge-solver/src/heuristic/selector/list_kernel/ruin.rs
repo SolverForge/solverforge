@@ -15,6 +15,8 @@ use crate::heuristic::selector::move_selector::{
 
 use super::RuinEmitter;
 
+mod regional;
+
 /// Frozen source positions eligible for one ruin cursor.
 ///
 /// A restricted pool stores only positions whose owner restriction admits at
@@ -88,7 +90,7 @@ impl RuinSourcePool {
 /// Frozen legal coordinates. Only widened draws carry extra owners, and
 /// only a consumed draw invokes the distance meter.
 pub(crate) struct ChainDraw {
-    sources: SmallVec<[(usize, usize); 4]>,
+    sources: SmallVec<[(usize, usize); 8]>,
     depth: usize,
     nearby: bool,
 }
@@ -99,7 +101,7 @@ impl ChainDraw {
         depth: usize,
         nearby: bool,
     ) -> Option<Self> {
-        let sources: SmallVec<[_; 4]> = sources.take(if nearby { 12 } else { depth }).collect();
+        let sources: SmallVec<[_; 8]> = sources.take(if nearby { 12 } else { depth }).collect();
         (sources.len() >= 2).then_some(Self {
             sources,
             depth,
@@ -108,15 +110,15 @@ impl ChainDraw {
     }
 
     fn select<S: PlanningSolution>(
-        &self,
+        &mut self,
         emitter: &impl RuinEmitter<S>,
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<SmallVec<[(usize, usize); 4]>> {
+    ) -> Option<SmallVec<[(usize, usize); 8]>> {
         if !self.nearby {
-            return Some(SmallVec::from_slice(&self.sources));
+            return Some(std::mem::take(&mut self.sources));
         }
-        let mut path = SmallVec::<[(usize, usize); 4]>::new();
+        let mut path = SmallVec::<[(usize, usize); 8]>::new();
         path.push(self.sources[0]);
         while path.len() < self.depth.min(self.sources.len()) {
             let from = path[path.len() - 1];
@@ -127,8 +129,7 @@ impl ChainDraw {
                     continue;
                 }
                 next.get_or_insert(target);
-                if let Some((distance, pos)) = emitter.chain_neighbor(solution, from, target, work)
-                {
+                if let Some((distance, pos)) = emitter.neighbor(solution, from, target, 8, work) {
                     if distance < best {
                         best = distance;
                         next = Some((target.0, pos));
@@ -153,6 +154,8 @@ where
     pub(crate) store: CandidateStore<S, E::Move>,
     elimination: Option<(usize, usize, bool)>,
     escape: bool,
+    regional: Option<(u64, bool)>,
+    repartition: bool,
     chain: Option<ChainDraw>,
     emitter: E,
     rng: SmallRng,
@@ -180,6 +183,8 @@ where
             elimination: None,
             chain: None,
             escape: false,
+            regional: None,
+            repartition: false,
             emitter,
             rng,
             source_pool,
@@ -187,6 +192,16 @@ where
             min_ruin_count,
             max_ruin_count,
         }
+    }
+
+    pub(crate) fn with_repartition(mut self, enabled: bool) -> Self {
+        self.repartition = enabled;
+        self
+    }
+
+    pub(crate) fn with_regional(mut self, seed: Option<u64>) -> Self {
+        self.regional = seed.map(|seed| (seed, true));
+        self
     }
 
     pub(crate) fn with_escape(mut self, enabled: bool) -> Self {
@@ -239,12 +254,49 @@ where
                 return Some(candidate);
             }
         }
-        if let Some(draw) = &self.chain {
+        if let Some(draw) = &mut self.chain {
             let sources = draw.select(&self.emitter, solution, work)?;
             let widen = draw.nearby && sources.len() == 2;
             self.chain = None;
             if let Some(candidate) = self.emitter.chain(sources, widen) {
                 return Some(candidate);
+            }
+        }
+        if let Some((seed, turn)) = &mut self.regional {
+            if *turn {
+                if self.repartition {
+                    if let RuinSourcePool::Unrestricted(routes) = &self.source_pool {
+                        let proposal = self.emitter.repartition(solution, routes, *seed, work);
+                        if work.stopped() {
+                            return None;
+                        }
+                        if proposal.is_some() {
+                            self.repartition = false;
+                            *turn = false;
+                            self.remaining_moves -= 1;
+                            return proposal;
+                        }
+                    }
+                }
+                let candidate = regional::draw(
+                    &self.emitter,
+                    solution,
+                    &self.source_pool,
+                    self.min_ruin_count..=self.max_ruin_count,
+                    *seed ^ self.remaining_moves as u64,
+                    work,
+                );
+                if work.stopped() {
+                    return None;
+                }
+                self.repartition = false;
+                *turn = false;
+                if candidate.is_some() {
+                    self.remaining_moves -= 1;
+                    return candidate;
+                }
+            } else {
+                *turn = true;
             }
         }
         self.remaining_moves -= 1;

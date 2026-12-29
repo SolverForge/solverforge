@@ -28,15 +28,29 @@ where
     let solution = score_director.working_solution();
     let descriptor_index = access.descriptor_index();
     let removed = &plan.removed;
+    let owners = plan.entities();
     if super::super::group::has_duplicate(removed)
         || removed
             .iter()
             .any(|&(entity, position)| position >= access.list_len(solution, entity))
-        || plan.entities().iter().any(|&entity| {
+        || owners.iter().any(|&entity| {
             crate::pinning::entity_is_pinned(score_director, descriptor_index, entity)
         })
     {
         return false;
+    }
+    if plan.regional {
+        return !plan.eliminate
+            && !plan.chain
+            && !access.has_owner_binding()
+            && removed.len() <= 8
+            && (3..=5).contains(&owners.len())
+            && plan.unit_ends.len() == removed.len()
+            && plan
+                .unit_ends
+                .iter()
+                .enumerate()
+                .all(|(i, &end)| usize::from(end) == i + 1);
     }
     if plan.eliminate
         && (removed.len() != access.list_len(solution, removed[0].0)
@@ -46,7 +60,6 @@ where
     }
     let entity_count = access.entity_count(solution);
     if plan.chain {
-        let owners = plan.entities();
         if !(2..=4).contains(&plan.unit_ends.len()) || owners.len() != plan.unit_ends.len() {
             return false;
         }

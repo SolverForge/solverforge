@@ -93,13 +93,14 @@ where
     )
 }
 
-/// Inspect at most eight consecutive positions from the rotating draw.
+/// Inspect at most `limit` consecutive positions from the rotating draw.
 /// Invalid distances leave the seeded coordinate available to the cursor.
 pub(super) fn neighbor<S, V, DM, IDM>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     solution: &S,
     (owner, position): (usize, usize),
     (target, start): (usize, usize),
+    limit: usize,
     work: &mut impl crate::stats::choice::Observe,
 ) -> Option<(f64, usize)>
 where
@@ -111,12 +112,12 @@ where
     let len = ListAccess::list_len(slot, solution, target);
     let mut best = f64::INFINITY;
     let mut nearest = None;
-    for pos in (start..len).chain(0..start).take(8) {
+    for pos in (start..len).chain(0..start).take(limit) {
         if work.stopped() {
             return None;
         }
-        if let Some(ledger) = work.ledger() {
-            ledger.meter.probes += 1;
+        if let Some(cost) = work.meter() {
+            cost.probes += 1;
         }
         if let Ok(distance) =
             ListAccess::cross_position_distance(slot, solution, owner, position, target, pos)

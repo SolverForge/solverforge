@@ -87,6 +87,7 @@ where
                 score_director,
             ),
         },
+        (RuntimeListRecipe::Repartition { plan, .. }, RuntimeListMoveUndo::None) => plan.reversed(),
         (RuntimeListRecipe::GroupRuin { access, plan }, RuntimeListMoveUndo::Ruin(placements)) => {
             match *access {
                 RuntimeListMoveAccess::Static(access) => {

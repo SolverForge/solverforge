@@ -12,10 +12,11 @@ use crate::heuristic::r#move::list_kernel::{
     group_change_is_doable, group_change_undo_move, group_ruin_do_move, group_ruin_is_doable,
     group_ruin_undo_move, group_swap_do_move, group_swap_is_doable, group_swap_undo_move,
     k_opt_do_move, k_opt_is_doable, k_opt_undo_move, multi_swap_do_move, multi_swap_is_doable,
-    multi_swap_undo_move, permute_do_move, permute_is_doable, reverse_do_move, reverse_is_doable,
-    ruin_do_move, ruin_is_doable, ruin_undo_move, sublist_change_do_move, sublist_change_is_doable,
-    sublist_change_undo_move, sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move,
-    swap_do_move, swap_is_doable,
+    multi_swap_undo_move, permute_do_move, permute_is_doable, repartition_apply,
+    repartition_is_doable, reverse_do_move, reverse_is_doable, ruin_do_move, ruin_is_doable,
+    ruin_undo_move, sublist_change_do_move, sublist_change_is_doable, sublist_change_undo_move,
+    sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move, swap_do_move,
+    swap_is_doable,
 };
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -176,6 +177,9 @@ where
                 access,
                 coordinates,
             } => element_move!(*access, group_swap_is_doable, coordinates, score_director),
+            RuntimeListRecipe::Repartition { access, plan } => {
+                ruin_move!(*access, repartition_is_doable, plan, score_director)
+            }
             RuntimeListRecipe::GroupRuin { access, plan } => {
                 ruin_move!(*access, group_ruin_is_doable, plan, score_director)
             }
@@ -294,6 +298,10 @@ where
                 element_move!(*access, group_swap_do_move, coordinates, score_director);
                 RuntimeListMoveUndo::None
             }
+            RuntimeListRecipe::Repartition { access, plan } => {
+                ruin_move!(*access, repartition_apply, plan, score_director, false);
+                RuntimeListMoveUndo::None
+            }
             RuntimeListRecipe::GroupRuin { access, plan } => RuntimeListMoveUndo::Ruin(ruin_move!(
                 *access,
                 group_ruin_do_move,
@@ -402,6 +410,9 @@ where
                 },
                 RuntimeListMoveUndo::None,
             ) => element_move!(*access, group_swap_undo_move, coordinates, score_director),
+            (RuntimeListRecipe::Repartition { access, plan }, RuntimeListMoveUndo::None) => {
+                ruin_move!(*access, repartition_apply, plan, score_director, true)
+            }
             (RuntimeListRecipe::GroupRuin { access, plan }, RuntimeListMoveUndo::Ruin(undo)) => {
                 ruin_move!(*access, group_ruin_undo_move, plan, undo, score_director)
             }
@@ -434,6 +445,10 @@ where
             RuntimeListRecipe::MultiSwap { .. } => "runtime_list_multi_swap",
             RuntimeListRecipe::GroupChange { .. } => "runtime_list_group_change",
             RuntimeListRecipe::GroupSwap { .. } => "runtime_list_group_swap",
+            RuntimeListRecipe::Repartition { .. } => "runtime_list_repartition",
+            RuntimeListRecipe::GroupRuin { plan, .. } if plan.regional => {
+                "runtime_list_regional_repair"
+            }
             RuntimeListRecipe::GroupRuin { plan, .. } if plan.chain => "runtime_list_chain",
             RuntimeListRecipe::GroupRuin { plan, .. } if plan.eliminate => "runtime_list_eliminate",
             RuntimeListRecipe::GroupRuin { .. } => "runtime_list_group_ruin",

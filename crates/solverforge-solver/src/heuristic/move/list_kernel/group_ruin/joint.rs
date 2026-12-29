@@ -41,22 +41,21 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     plan: &GroupRuinPlan,
     score_director: &mut D,
     control: &mut impl super::super::Control,
-    values: &mut [Option<A::Element>],
-    unit: std::ops::Range<usize>,
+    members: &mut [Option<A::Element>],
     gaps: &PlacedGaps,
     owners: &[usize],
     sample: Option<usize>,
     lens: impl Fn(usize) -> usize,
 ) -> JointSearch<S::Score> {
     let mut trial = JointTrial {
-        members: &mut values[unit.clone()],
+        members,
         entity: None,
         positions: SmallVec::new(),
     };
     debug_assert!(trial.members.iter().all(Option::is_some));
     let search = search_eligible_placement(
         owners,
-        unit.len(),
+        trial.members.len(),
         lens,
         plan.bounds,
         sample,

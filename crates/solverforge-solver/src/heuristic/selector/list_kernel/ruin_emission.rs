@@ -18,17 +18,33 @@ pub(crate) trait RuinEmitter<S: PlanningSolution>: Send + Sync + Debug {
 
     /// Probe a single legal owner for the next handoff. The cursor chooses
     /// among owners and retains the original draw when no metric is finite.
-    fn chain_neighbor(
+    fn neighbor(
         &self,
         _solution: &S,
         _from: (usize, usize),
         _target: (usize, usize),
+        _limit: usize,
         _work: &mut impl crate::stats::choice::Observe,
     ) -> Option<(f64, usize)> {
         None
     }
 
-    fn chain(&self, _sources: SmallVec<[(usize, usize); 4]>, _widen: bool) -> Option<Self::Move> {
+    /// Independent coordinated proposal on an omitted adaptive reconstruction turn.
+    fn repartition(
+        &self,
+        _solution: &S,
+        _routes: &[(usize, usize)],
+        _seed: u64,
+        _work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<Self::Move> {
+        None
+    }
+
+    fn regional(&self, _removed: SmallVec<[(usize, usize); 8]>) -> Option<Self::Move> {
+        None
+    }
+
+    fn chain(&self, _sources: SmallVec<[(usize, usize); 8]>, _widen: bool) -> Option<Self::Move> {
         None
     }
 

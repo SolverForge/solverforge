@@ -29,6 +29,7 @@ pub(super) fn recipe_access<'a, S, V>(
         | RuntimeListRecipe::MultiSwap { access, .. }
         | RuntimeListRecipe::GroupChange { access, .. }
         | RuntimeListRecipe::GroupSwap { access, .. }
+        | RuntimeListRecipe::Repartition { access, .. }
         | RuntimeListRecipe::GroupRuin { access, .. } => access,
     }
 }
@@ -64,6 +65,7 @@ pub(super) fn recipe_entity_indices<S, V>(
         }
         RuntimeListRecipe::GroupChange { coordinates, .. } => coordinates.entities(),
         RuntimeListRecipe::GroupSwap { coordinates, .. } => coordinates.entities(),
+        RuntimeListRecipe::Repartition { plan, .. } => return SmallVec::from_slice(&plan.owners),
         RuntimeListRecipe::GroupRuin { plan, .. } => plan.entities(),
     };
     entities.sort_unstable();
@@ -84,6 +86,7 @@ pub(super) fn recipe_family<S, V>(recipe: &RuntimeListRecipe<'_, S, V>) -> &'sta
         RuntimeListRecipe::MultiSwap { .. } => "multi_swap",
         RuntimeListRecipe::GroupChange { .. } => "group_change",
         RuntimeListRecipe::GroupSwap { .. } => "group_swap",
+        RuntimeListRecipe::Repartition { .. } => "repartition",
         RuntimeListRecipe::GroupRuin { .. } => "group_ruin",
     }
 }

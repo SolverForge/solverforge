@@ -355,6 +355,8 @@ fn asymmetric_segment_cost_and_tight_windows_remain_feasible() {
     m.undo_move(&mut d, undo);
     assert_eq!(d.calculate_score(), SoftScore::of(-24));
 }
+mod regional;
+mod waiting;
 mod widen;
 
 #[test]

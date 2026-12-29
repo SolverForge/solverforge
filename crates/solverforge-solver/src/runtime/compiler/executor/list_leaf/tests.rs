@@ -11,6 +11,7 @@ mod moves;
 mod nearby_recreate;
 mod parity;
 mod partition;
+mod repartition;
 mod ruin_access;
 mod stream_pools;
 mod support;

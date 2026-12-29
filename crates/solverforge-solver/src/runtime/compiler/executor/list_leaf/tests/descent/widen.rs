@@ -4,13 +4,15 @@ use super::*;
 fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
     use crate::heuristic::selector::move_selector::SearchBias;
     let mut initial = initial_plan();
-    for (end, extra, split) in [
-        (4, 0, false),
-        (70, 0, false),
-        (4, 40, false),
-        (70, 40, false),
-        (23, 20, false),
-        (4, 40, true),
+    for (end, extra, split, reverse) in [
+        (4, 0, false, false),
+        (70, 0, false, false),
+        (4, 40, false, false),
+        (70, 40, false, false),
+        (23, 20, false, false),
+        (4, 40, true, false),
+        (4, 0, false, true),
+        (70, 40, false, true),
     ] {
         initial.elements = (0..end + extra).collect();
         initial.routes = vec![vec![0, 1], vec![2], (3..end).collect()];
@@ -21,6 +23,9 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
         } else if extra != 0 {
             initial.routes.insert(2, (end..end + extra).collect());
         }
+        // Regret places [1, 0] on [2]. Neither swapping the stops there nor
+        // transferring just one improves the score.
+        let run = if reverse { [0, 1] } else { [1, 0] };
         let penalty = IncrementalUniConstraint::new(
             ConstraintRef::new("", "handoff"),
             ImpactType::Penalty,
@@ -31,12 +36,14 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
             |_: &ListPlan, _: &Vec<usize>| true,
             move |r: &Vec<usize>| {
                 SoftScore::of(match r.as_slice() {
-                    [] | [2] | [1, 0, 3] => 0,
+                    [] | [2] => 0,
+                    [1, 0, 3] if !reverse => 0,
+                    [0, 1, 3] if reverse => 0,
                     [id] if split && *id >= end => 0,
                     r if r.iter().copied().eq(3..end) || r.iter().copied().eq(end..end + extra) => {
                         0
                     }
-                    r if end > 4 && r.iter().copied().eq((3..end).chain([1, 0])) => 0,
+                    r if end > 4 && r.iter().copied().eq((3..end).chain(run)) => 0,
                     [0, 2] | [1, 2] | [1, 0, 2] => 1,
                     _ => 10,
                 })
@@ -71,11 +78,12 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
             let mut budget = RepairBudget::new(&|| false, None);
             let undo = m.trial(&mut d, &mut budget);
             assert_eq!(d.calculate_score(), SoftScore::of(target), "{bias:?}");
+            assert!(budget.record.scores <= 512);
             if target == 0 {
                 let expected = if end == 4 {
-                    vec![1, 0, 3]
+                    vec![run[0], run[1], 3]
                 } else {
-                    (3..end).chain([1, 0]).collect()
+                    (3..end).chain(run).collect()
                 };
                 let mut routes = initial.routes.clone();
                 routes[0].clear();
@@ -91,6 +99,17 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
             m.undo_move(&mut d, undo);
             assert_eq!(d.working_solution().routes, initial.routes);
             assert_eq!(d.calculate_score(), SoftScore::of(-10));
+            if reverse && target == 0 && end == 4 {
+                for limit in 0..budget.record.scores {
+                    let mut cut = RepairBudget::new(&|| false, Some(limit));
+                    let undo = m.trial(&mut d, &mut cut);
+                    assert_eq!(cut.record.scores, limit);
+                    assert!(cut.interrupted && cut.record.placements.is_none());
+                    assert_eq!(d.working_solution().routes, initial.routes);
+                    m.undo_move(&mut d, undo);
+                    assert_eq!(d.calculate_score(), SoftScore::of(-10));
+                }
+            }
         }
     }
 }

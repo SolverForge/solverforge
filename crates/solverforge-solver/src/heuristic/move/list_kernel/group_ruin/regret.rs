@@ -84,21 +84,28 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         if values[unit.start].is_none() {
             continue;
         }
+        let mut probe = |destinations: &[usize]| {
+            super::probe(
+                access,
+                plan,
+                d,
+                control,
+                &mut values[unit.start..unit.end],
+                gaps,
+                destinations,
+                sample,
+                |owner| lengths[owners.binary_search(&owner).unwrap()],
+            )
+        };
+        let result = if plan.regional {
+            distinct_routes(targets, probe)
+        } else {
+            probe(targets)
+        };
         let JointSearch::Done {
             best: Some(choice),
             second,
-        } = super::probe(
-            access,
-            plan,
-            d,
-            control,
-            values,
-            unit.clone(),
-            gaps,
-            targets,
-            sample,
-            |owner| lengths[owners.binary_search(&owner).unwrap()],
-        )
+        } = result
         else {
             return None;
         };
@@ -110,6 +117,35 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     }
     winner
 }
+
+#[cfg(test)]
+mod tests;
+
+// Another gap in the same route cannot replace a lost capacity opportunity.
+// Compare each route's best gap, keeping the earliest on ties.
+fn distinct_routes<Sc: Copy + Ord>(
+    targets: &[usize],
+    mut probe: impl FnMut(&[usize]) -> JointSearch<Sc>,
+) -> JointSearch<Sc> {
+    let mut best: Option<JointChoice<Sc>> = None;
+    let mut second = None;
+    for owner in targets {
+        let JointSearch::Done {
+            best: candidate, ..
+        } = probe(std::slice::from_ref(owner))
+        else {
+            return JointSearch::Interrupted;
+        };
+        let Some(choice) = candidate else { continue };
+        if best.as_ref().is_none_or(|old| choice.score > old.score) {
+            second = best.replace(choice).map(|previous| previous.score);
+        } else {
+            second = second.max(Some(choice.score));
+        }
+    }
+    JointSearch::Done { best, second }
+}
+
 /// A local ceiling rejects this repair only. Parent exhaustion still stops
 /// the outer evaluator. Rollback never goes through these counters.
 pub(super) struct Allowance<'a, C> {

@@ -18,6 +18,7 @@ mod range_access;
 #[cfg(test)]
 mod range_static;
 mod recreate_destinations;
+mod repartition;
 mod replay;
 mod reverse;
 pub(crate) use replay::replay_placements;
@@ -66,6 +67,10 @@ pub(crate) use range_static::StaticListReverseAccess;
 #[cfg(test)]
 pub(crate) use range_static::StaticListWindowAccess;
 pub(crate) use recreate_destinations::{RecreateDestinations, RECREATE_NEARBY_OWNERS};
+pub(crate) use repartition::{
+    repartition_apply, repartition_candidate_trace_identity, repartition_is_doable,
+    repartition_tabu_signature, Repartition,
+};
 pub(crate) use reverse::{
     reverse_candidate_trace_identity, reverse_do_move, reverse_is_doable,
     reverse_left_list_reversed, reverse_tabu_signature, ReverseCoordinates,

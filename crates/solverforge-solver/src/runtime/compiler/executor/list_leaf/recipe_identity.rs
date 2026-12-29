@@ -11,6 +11,7 @@ use crate::heuristic::r#move::list_kernel::{
     group_change_tabu_signature, group_ruin_candidate_trace_identity, group_ruin_tabu_signature,
     group_swap_candidate_trace_identity, group_swap_tabu_signature, k_opt_tabu_signature,
     multi_swap_tabu_signature, permute_candidate_trace_identity, permute_tabu_signature,
+    repartition_candidate_trace_identity, repartition_tabu_signature,
     reverse_candidate_trace_identity, reverse_tabu_signature, ruin_tabu_signature,
     sublist_change_candidate_trace_identity, sublist_change_tabu_signature,
     sublist_swap_candidate_trace_identity, sublist_swap_tabu_signature,
@@ -44,6 +45,9 @@ where
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
     match recipe {
+        RuntimeListRecipe::Repartition { access, plan } => {
+            identity!(*access, repartition_tabu_signature, plan, score_director)
+        }
         RuntimeListRecipe::Change {
             access,
             coordinates,
@@ -160,6 +164,9 @@ where
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
 {
     let identity = match recipe {
+        RuntimeListRecipe::Repartition { access, plan } => {
+            identity!(*access, repartition_candidate_trace_identity, plan)
+        }
         RuntimeListRecipe::Change {
             access,
             coordinates,

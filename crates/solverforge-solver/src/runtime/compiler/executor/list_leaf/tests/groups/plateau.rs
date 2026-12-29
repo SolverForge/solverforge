@@ -158,7 +158,7 @@ fn sustained_plateau_promotes_reconstruction_without_starving_other_lanes() {
                 panic!("list identity required")
             };
             let lane = match op.operation.as_str() {
-                "list_eliminate" | "list_chain" => "list_ruin".to_owned(),
+                "list_eliminate" | "list_chain" | "list_regional_repair" => "list_ruin".to_owned(),
                 _ => op.operation,
             };
             *counts.entry(lane).or_insert(0usize) += 1;

@@ -421,6 +421,9 @@ fn signature(recipe: RuntimeListRecipe<'_, ListPlan, usize>) -> RecipeSignature 
         RuntimeListRecipe::MultiSwap { coordinates, .. } => {
             RecipeSignature::MultiSwap(coordinates.into_vec())
         }
+        RuntimeListRecipe::Repartition { .. } => {
+            unreachable!("parity fixtures use explicit selectors")
+        }
         RuntimeListRecipe::GroupChange { .. }
         | RuntimeListRecipe::GroupSwap { .. }
         | RuntimeListRecipe::GroupRuin { .. } => {

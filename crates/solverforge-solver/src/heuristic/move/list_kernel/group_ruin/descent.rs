@@ -71,6 +71,71 @@ fn exchange(rows: &mut RuinUndo, i: usize, j: usize) {
     rows[j].1 = p;
 }
 
+mod regional;
+
+type Run = SmallVec<[usize; 8]>;
+
+fn run(rows: &RuinUndo, i: usize) -> Run {
+    let (owner, start, _) = rows[i];
+    (start..)
+        .map_while(|p| rows.iter().position(|&(e, k, _)| (e, k) == (owner, p)))
+        .collect()
+}
+
+fn swap_tails(next: &mut RuinUndo, left: &[usize], right: &[usize]) {
+    let (owner, from, _) = next[left[0]];
+    let (other, pos, _) = next[right[0]];
+    for (offset, &idx) in left.iter().enumerate() {
+        next[idx].0 = other;
+        next[idx].1 = pos + offset;
+    }
+    for (offset, &idx) in right.iter().enumerate() {
+        next[idx].0 = owner;
+        next[idx].1 = from + offset;
+    }
+}
+
+fn transfer(next: &mut RuinUndo, run: &[usize], target: usize, position: usize, reverse: bool) {
+    let (owner, from, _) = next[run[0]];
+    let width = run.len();
+    for (e, p, _) in next.iter_mut() {
+        if *e == owner && *p >= from + width {
+            *p -= width;
+        }
+        if *e == target && *p >= position {
+            *p += width;
+        }
+    }
+    for (offset, &idx) in run.iter().enumerate() {
+        next[idx].0 = target;
+        next[idx].1 = position + if reverse { width - 1 - offset } else { offset };
+    }
+}
+
+fn trial<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
+    access: &A,
+    plan: &GroupRuinPlan,
+    d: &mut D,
+    control: &mut impl Control,
+    values: &mut SmallVec<[Option<A::Element>; 8]>,
+    (steps, next): (&RuinUndo, &RuinUndo),
+    best: &mut S::Score,
+) -> Option<bool> {
+    if !control.edit() {
+        return None;
+    }
+    take_back_placements(access, steps, values, d);
+    insert_members(access, &plan.unit_ends, next, d, values);
+    let score = control.score().then(|| d.calculate_score());
+    if let Some(gain) = score.filter(|&s| s > *best) {
+        *best = gain;
+        return Some(true);
+    }
+    take_back_placements(access, next, values, d);
+    insert_members(access, &plan.unit_ends, steps, d, values);
+    score.map(|_| false)
+}
+
 enum Probe {
     KeepSearching,
     NextBoundary,
@@ -89,14 +154,38 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         return;
     }
     let mut best = d.calculate_score();
+    if plan.regional {
+        let lengths: SmallVec<[usize; 5]> = destinations
+            .iter()
+            .map(|&e| access.list_len(d.working_solution(), e))
+            .collect();
+        regional::search(plan, destinations, &lengths, steps, |pair, steps, next| {
+            if !control.poll() || !control.edit() {
+                return None;
+            }
+            regional::replace(access, d, values, pair, steps, next);
+            let score = control.score().then(|| d.calculate_score());
+            if let Some(gain) = score.filter(|&s| s > best) {
+                best = gain;
+                return Some(true);
+            }
+            regional::replace(access, d, values, pair, next, steps);
+            score.map(|_| false)
+        });
+        return;
+    }
     let mut remaining = MAX_TRIALS;
+    let mut next = RuinUndo::with_capacity(steps.len());
     let mut pending: SmallVec<[usize; 8]> = (0..steps.len()).rev().collect();
     // A strict gain invalidates earlier pair comparisons. Revisit settled
     // partners without queuing every untouched route or probing a pair twice.
+    let mut rows = final_rows(steps);
     let mut compared_score = best;
     let mut compared: SmallVec<[bool; 8]> = smallvec::smallvec![false; steps.len()];
     'boundary: while remaining > 0 && !pending.is_empty() {
-        let rows = final_rows(steps);
+        if best > compared_score {
+            rows = final_rows(steps);
+        }
         if plan.widen && (pending.len() == steps.len() || best > compared_score) {
             // Process each repaired run from its head. A late insertion can
             // precede the first one, whose shorter suffix would otherwise
@@ -146,9 +235,15 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 targets.push((e, access.list_len(d.working_solution(), e)));
             }
         }
-        let alternate_ends = targets.iter().map(|&(_, length)| length + 1).sum::<usize>()
-            > quota.saturating_sub(partners().count());
-        let mut attempt = |mut next: RuinUndo| -> Option<Probe> {
+        let target_gaps = targets.iter().map(|&(_, length)| length + 1).sum::<usize>();
+        let transfer_quota = quota.saturating_sub(partners().count());
+        // Each candidate is lowered in place. Keep the final coordinates intact
+        // for its siblings and reuse the trial storage even for spilled rows.
+        let reset = |next: &mut RuinUndo| {
+            next.clear();
+            next.extend_from_slice(&rows);
+        };
+        let mut attempt = |next: &mut RuinUndo| -> Option<Probe> {
             if quota == 0 {
                 return Some(Probe::NextBoundary);
             }
@@ -157,35 +252,24 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             }
             quota -= 1;
             remaining -= 1;
-            if !lower(&mut next, plan) || next == *steps {
+            if !lower(next, plan) || next == steps {
                 return Some(Probe::KeepSearching);
             }
-            if !control.edit() {
-                return None;
-            }
-            take_back_placements(access, steps, values, d);
-            insert_members(access, &plan.unit_ends, &next, d, values);
-            if control.score() {
-                let score = d.calculate_score();
-                if score > best {
-                    best = score;
-                    for (idx, &(e, _, _)) in next.iter().enumerate() {
-                        if (e == owner || e == next[i].0) && !pending.contains(&idx) {
-                            pending.push(idx);
-                        }
+            if trial(access, plan, d, control, values, (steps, next), &mut best)? {
+                for (idx, &(e, _, _)) in next.iter().enumerate() {
+                    if (e == owner || e == next[i].0) && !pending.contains(&idx) {
+                        pending.push(idx);
                     }
-                    *steps = next;
-                    return Some(Probe::NextBoundary);
                 }
+                std::mem::swap(steps, next);
+                return Some(Probe::NextBoundary);
             }
-            take_back_placements(access, &next, values, d);
-            insert_members(access, &plan.unit_ends, steps, d, values);
             Some(Probe::KeepSearching)
         };
         for j in partners() {
-            let mut next = RuinUndo::from_slice(&rows);
+            reset(&mut next);
             exchange(&mut next, i, j);
-            match attempt(next) {
+            match attempt(&mut next) {
                 None => return,
                 Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
@@ -193,13 +277,7 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         }
         // Longer reversals are legal only inside a contiguous run of
         // inserted elements. Reversing the original list would not replay.
-        let block = |start: usize| {
-            let (e, p, _) = rows[start];
-            (p..)
-                .map_while(|pos| rows.iter().position(|&(o, k, _)| o == e && k == pos))
-                .collect::<SmallVec<[usize; 8]>>()
-        };
-        let left = block(i);
+        let left = run(&rows, i);
         // Move only repaired runs. The untouched subsequences on both
         // owners stay ordered, so the resulting insertion recipe is exact.
         // Remove the run before measuring the insertion coordinate, even
@@ -208,46 +286,45 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         // Interleave gaps so a single long route cannot spend all trials.
         let longest = targets.iter().map(|&(_, length)| length).max();
         for width in (1..=left.len()).rev() {
+            // Reversing in place may lose even when reversing on transfer wins.
+            // Sweep all destinations before changing orientation at a gap.
+            let orientations = if width > 1 && plan.unit_ends.len() == count {
+                2
+            } else {
+                1
+            };
+            let alternate_ends = target_gaps > transfer_quota / orientations;
             let cross = longest.into_iter().flat_map(|last| {
-                (0..=last).flat_map(|offset| {
-                    targets.iter().copied().filter_map(move |(target, length)| {
-                        if offset > length {
-                            return None;
-                        }
-                        let position = if !alternate_ends {
-                            offset
-                        } else if offset.is_multiple_of(2) {
-                            offset / 2
-                        } else {
-                            length - offset / 2
-                        };
-                        Some((target, position))
+                (0..=last)
+                    .flat_map(|offset| (0..orientations).map(move |order| (offset, order != 0)))
+                    .flat_map(|(offset, reverse)| {
+                        targets.iter().copied().filter_map(move |(target, length)| {
+                            if offset > length {
+                                return None;
+                            }
+                            let position = if !alternate_ends {
+                                offset
+                            } else if offset.is_multiple_of(2) {
+                                offset / 2
+                            } else {
+                                length - offset / 2
+                            };
+                            Some((target, position, reverse))
+                        })
                     })
-                })
             });
             let local = (width >= 2)
                 .then_some(owner)
                 .into_iter()
-                .flat_map(|e| (0..=len - width).map(move |position| (e, position)));
-            for (target, position) in cross.chain(local) {
+                .flat_map(|e| (0..=len - width).map(move |position| (e, position, false)));
+            for (target, position, reverse) in cross.chain(local) {
                 let same = target == owner;
                 if same && position == from {
                     continue;
                 }
-                let mut next = RuinUndo::from_slice(&rows);
-                for (e, p, _) in &mut next {
-                    if *e == owner && *p >= from + width {
-                        *p -= width;
-                    }
-                    if *e == target && *p >= position {
-                        *p += width;
-                    }
-                }
-                for (offset, &idx) in left[..width].iter().enumerate() {
-                    next[idx].0 = target;
-                    next[idx].1 = position + offset;
-                }
-                match attempt(next) {
+                reset(&mut next);
+                transfer(&mut next, &left[..width], target, position, reverse);
+                match attempt(&mut next) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
@@ -255,11 +332,11 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             }
         }
         for width in 4..=left.len() {
-            let mut next = RuinUndo::from_slice(&rows);
+            reset(&mut next);
             for k in 0..width / 2 {
                 exchange(&mut next, left[k], left[width - 1 - k]);
             }
-            match attempt(next) {
+            match attempt(&mut next) {
                 None => return,
                 Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
@@ -269,16 +346,16 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         // tails use the same insertion trail with translated endpoint offsets.
         for j in partners() {
             let (other, pos, _) = rows[j];
-            let right = block(j);
+            let right = run(&rows, j);
             for width in 2..=left.len().min(right.len()) {
                 if owner == other && from.abs_diff(pos) < width {
                     break;
                 }
-                let mut next = RuinUndo::from_slice(&rows);
+                reset(&mut next);
                 for k in 0..width {
                     exchange(&mut next, left[k], right[k]);
                 }
-                match attempt(next) {
+                match attempt(&mut next) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
@@ -289,16 +366,9 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
                 && from + left.len() == len
                 && pos + right.len() == lengths[j]
             {
-                let mut next = RuinUndo::from_slice(&rows);
-                for (offset, &idx) in left.iter().enumerate() {
-                    next[idx].0 = other;
-                    next[idx].1 = pos + offset;
-                }
-                for (offset, &idx) in right.iter().enumerate() {
-                    next[idx].0 = owner;
-                    next[idx].1 = from + offset;
-                }
-                match attempt(next) {
+                reset(&mut next);
+                swap_tails(&mut next, &left, &right);
+                match attempt(&mut next) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
@@ -313,9 +383,9 @@ pub(super) fn improve<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
             .into_iter()
             .flatten()
             {
-                let mut next = RuinUndo::from_slice(&rows);
+                reset(&mut next);
                 relocate(&mut next, i, to);
-                match attempt(next) {
+                match attempt(&mut next) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}

@@ -8,8 +8,8 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::r#move::list_kernel::{
     ChangeCoordinates, GroupChangeCoordinates, GroupRuinPlan, GroupSwapCoordinates,
-    MultiSwapCoordinates, PermuteCoordinates, RecreateDestinations, ReverseCoordinates,
-    RuinSources, SwapCoordinates,
+    MultiSwapCoordinates, PermuteCoordinates, RecreateDestinations, Repartition,
+    ReverseCoordinates, RuinSources, SwapCoordinates,
 };
 use crate::heuristic::r#move::{
     k_opt_reconnection::{enumerate_reconnections, KOptReconnection, THREE_OPT_RECONNECTIONS},
@@ -166,6 +166,10 @@ pub(crate) enum RuntimeListRecipe<'a, S, V> {
     GroupSwap {
         access: &'a RuntimeListMoveAccess<S, V>,
         coordinates: GroupSwapCoordinates,
+    },
+    Repartition {
+        access: &'a RuntimeListMoveAccess<S, V>,
+        plan: Box<Repartition>,
     },
     GroupRuin {
         access: &'a RuntimeListMoveAccess<S, V>,

@@ -30,6 +30,7 @@ pub(crate) struct GroupRuinPlan {
     /// End offset in `removed` of each unit.
     pub(crate) unit_ends: SmallVec<[u16; 8]>,
     pub(crate) bounds: JointBounds,
+    pub(crate) regional: bool,
     pub(crate) eliminate: bool,
     pub(crate) widen: bool,
     pub(crate) chain: bool,
@@ -86,7 +87,7 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    if plan.eliminate || plan.chain {
+    if plan.regional || plan.eliminate || plan.chain {
         return reconstruct::<true, _, _, _>(
             access,
             plan,
@@ -97,7 +98,7 @@ where
     reconstruct::<false, _, _, _>(access, plan, score_director, control)
 }
 
-// Only elimination and chain repairs use a local allowance. Specialize at
+// Regional, elimination and chain repairs use a local allowance. Specialize at
 // that boundary so ordinary repairs do not carry the regret and descent code.
 fn reconstruct<const BOUNDED: bool, S, A, D>(
     access: &A,
@@ -125,7 +126,7 @@ where
         .collect();
 
     if BOUNDED
-        && plan.eliminate
+        && (plan.regional || plan.eliminate)
         && restrictions
             .iter()
             .any(|r| *r != OwnerRestriction::Unrestricted)
@@ -147,7 +148,11 @@ where
             &restrictions,
         );
     }
-    let destinations: SmallVec<[usize; 16]> = if BOUNDED {
+    let destinations: SmallVec<[usize; 16]> = if BOUNDED && plan.regional {
+        // Every source was occupied and movable before removal. Include it
+        // even if its last stop is in the repair, but never open a new route.
+        plan.entities().into_iter().collect()
+    } else if BOUNDED {
         (0..entity_count)
             .take_while(|_| control.poll())
             .filter(|&e| {
@@ -203,8 +208,7 @@ where
                 plan,
                 score_director,
                 control,
-                &mut values,
-                unit.clone(),
+                &mut values[unit.start..unit.end],
                 &gaps,
                 &owners,
                 None,
@@ -383,6 +387,9 @@ where
         move_id.push(encode_usize(entity));
         move_id.push(encode_usize(position));
     }
+    if plan.regional {
+        move_id.push(hash_str("list_regional_repair"));
+    }
     if plan.chain {
         move_id.push(hash_str("list_chain"));
     }
@@ -409,7 +416,9 @@ where
     CandidateTraceIdentity::logical_move(
         access.descriptor_index(),
         access.variable_name(),
-        if plan.chain {
+        if plan.regional {
+            "list_regional_repair"
+        } else if plan.chain {
             "list_chain"
         } else if plan.eliminate {
             "list_eliminate"

@@ -20,11 +20,11 @@ impl<E> Trail<'_, E> {
         access: &A,
         d: &mut D,
         owner: usize,
-        positions: &[usize],
+        positions: impl Iterator<Item = usize>,
     ) {
         let descriptor = access.descriptor_index();
         d.before_variable_changed(descriptor, owner);
-        for &pos in positions {
+        for pos in positions {
             let index = self.placed.len();
             access.list_insert(
                 d.working_solution_mut(),
@@ -74,6 +74,7 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
         next_terminal: 0,
         no_spare: plan.unit_ends.len() >= 3
             && (0..access.entity_count(d.working_solution()))
+                .take_while(|_| control.poll())
                 .filter(|&e| !crate::pinning::entity_is_pinned(d, access.descriptor_index(), e))
                 .nth(plan.unit_ends.len())
                 .is_none(),
@@ -93,8 +94,8 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
             restore_unplaced(access, plan, &trail.placed, trail.values, d);
             return RuinUndo::new();
         }
-        let positions: SmallVec<[usize; 4]> = winner[unit.clone()].iter().map(|p| p.1).collect();
-        trail.push(access, d, winner[unit.start].0, &positions);
+        let members = &winner[unit];
+        trail.push(access, d, members[0].0, members.iter().map(|p| p.1));
         if !control.poll() {
             trail.rewind(access, d, 0);
             restore_unplaced(access, plan, &trail.placed, trail.values, d);
@@ -191,7 +192,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             let share = self.remaining.div_ceil(count - rank);
             let reserve = self.remaining - share;
             self.remaining = share;
-            trail.push(access, d, owner, positions);
+            trail.push(access, d, owner, positions.iter().copied());
             let more = self.visit(access, d, control, trail, depth + 1);
             trail.rewind(access, d, mark);
             // Only a local quota may end this branch without stopping its
@@ -244,7 +245,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             if !control.edit() {
                 return false;
             }
-            trail.push(access, d, owner, positions);
+            trail.push(access, d, owner, positions.iter().copied());
             let allowed = control.score();
             if allowed {
                 let score = d.calculate_score();

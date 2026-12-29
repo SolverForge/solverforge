@@ -162,6 +162,7 @@ where
         GroupRuinPlan {
             removed,
             unit_ends,
+            regional: false,
             eliminate: false,
             widen: false,
             chain: false,
@@ -188,7 +189,7 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn chain(&self, sources: SmallVec<[(usize, usize); 4]>, _widen: bool) -> Option<Self::Move> {
+    fn chain(&self, sources: SmallVec<[(usize, usize); 8]>, _widen: bool) -> Option<Self::Move> {
         if !sources
             .iter()
             .all(|&(owner, pos)| self.chain_unit_allowed(owner, pos, |_| true))

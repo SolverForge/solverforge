@@ -12,6 +12,8 @@ use super::super::spec::RuntimeListRecipe;
 use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
 use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetric, Slot};
 
+mod regional;
+
 type Selector = RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>;
 
 fn ruin_selector(min: usize, max: usize, slot: Slot) -> Selector {

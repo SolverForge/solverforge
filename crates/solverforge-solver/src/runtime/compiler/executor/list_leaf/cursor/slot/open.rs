@@ -1,4 +1,6 @@
+use super::super::super::recreate_scope::recreates_nearby;
 use super::*;
+use crate::heuristic::selector::move_selector::SearchBias;
 use crate::list_groups::member_gap;
 
 mod entities;
@@ -395,6 +397,13 @@ where
                     .with_escape(context.escape()),
                 ));
             }
+            let regional = context.adaptive_defaults
+                && context.step_index() % 4 == 3
+                && matches!(context.bias, SearchBias::Broaden | SearchBias::Escape)
+                && max_ruin_count >= 3
+                && recreates_nearby(slot)
+                && !slot.ownership_policy().is_explicit()
+                && !(0..ListAccess::entity_count(slot, solution)).any(is_pinned);
             RuntimeListSlotCursor::Ruin(
                 RuinCursor::new(
                     RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
@@ -406,6 +415,8 @@ where
                 )
                 .with_elimination(elimination)
                 .with_chain(chain)
+                .with_regional(regional.then_some(seed))
+                .with_repartition(regional && context.escape() && context.step_index() % 16 == 15)
                 .with_escape(context.escape()),
             )
         }

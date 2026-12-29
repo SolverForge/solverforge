@@ -8,8 +8,8 @@ mod tests {
     };
     use solverforge_core::score::SoftScore;
 
-    use crate::builder::context::list_access::{RouteAccess, SavingsAccess};
-    use crate::builder::context::{RuntimeListSlot, SavingsMetricClassPolicy};
+    use crate::builder::context::list_access::{RouteAccess, RouteSequenceAccess, SavingsAccess};
+    use crate::builder::context::{ListVariableSlot, RuntimeListSlot, SavingsMetricClassPolicy};
     use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
     #[derive(Clone, Debug)]
@@ -97,7 +97,7 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct Metadata;
+    struct Metadata(DynamicListMetadataCapabilities);
 
     impl DynamicListMetadata<Plan> for Metadata {
         fn entity_class(&self) -> EntityClassId {
@@ -109,11 +109,7 @@ mod tests {
         }
 
         fn capabilities(&self) -> DynamicListMetadataCapabilities {
-            DynamicListMetadataCapabilities {
-                route: true,
-                savings: true,
-                ..DynamicListMetadataCapabilities::default()
-            }
+            self.0
         }
 
         fn element_owner(&self, _solution: &Plan, _element: usize) -> Option<usize> {
@@ -209,7 +205,9 @@ mod tests {
         }
     }
 
-    fn slot() -> RuntimeListSlot<
+    fn dynamic_slot(
+        capabilities: DynamicListMetadataCapabilities,
+    ) -> RuntimeListSlot<
         Plan,
         usize,
         DefaultCrossEntityDistanceMeter,
@@ -222,15 +220,160 @@ mod tests {
                 "Vehicle",
                 "visits",
                 Arc::new(Access),
-                Arc::new(Metadata),
+                Arc::new(Metadata(capabilities)),
             )
             .expect("access and metadata identities match"),
         )
     }
 
     #[test]
+    fn dynamic_repartition_reads_nodes_and_requires_unrestricted_route_metadata() {
+        let plan = Plan {
+            score: None,
+            routes: vec![vec![], vec![81, 13]],
+        };
+        let caps = DynamicListMetadataCapabilities {
+            route: true,
+            ..Default::default()
+        };
+        let slot = dynamic_slot(caps);
+        assert!(slot.supports_repartition());
+        assert_eq!(slot.route_node(&plan, 1, 0), Some(81));
+        assert_eq!(slot.route_node(&plan, 0, 0), None);
+        assert_eq!(slot.route_node(&plan, 1, 2), None);
+        assert_eq!(slot.route_node(&plan, 2, 0), None);
+        for excluded in [
+            DynamicListMetadataCapabilities {
+                savings: true,
+                ..Default::default()
+            },
+            DynamicListMetadataCapabilities {
+                element_owner: true,
+                ..caps
+            },
+            DynamicListMetadataCapabilities {
+                precedence_successors: true,
+                ..caps
+            },
+        ] {
+            assert!(!dynamic_slot(excluded).supports_repartition());
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Payload;
+
+    impl Clone for Payload {
+        fn clone(&self) -> Self {
+            panic!("route probes must not clone payloads")
+        }
+    }
+
+    type Meter = DefaultCrossEntityDistanceMeter;
+    type Typed = ListVariableSlot<Plan, Payload, Meter, Meter>;
+
+    fn typed() -> Typed {
+        Typed::new(
+            "Vehicle",
+            |_| unreachable!(),
+            |_| unreachable!(),
+            |plan, owner| plan.routes[owner].len(),
+            |_, _, _| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _, _| panic!("route probes must not materialize payloads"),
+            |_, _, _, _| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _, _| unreachable!(),
+            |_, _, _, _| unreachable!(),
+            |_, _| unreachable!(),
+            |_, _| panic!("source keys are not route nodes"),
+            |plan| plan.routes.len(),
+            DefaultCrossEntityDistanceMeter,
+            DefaultCrossEntityDistanceMeter,
+            "visits",
+            0,
+            Some(|_, _| panic!("route probes must not snapshot routes")),
+            Some(|plan, owner, route| plan.routes[owner] = route),
+            Some(|_, owner| 90 + owner),
+            Some(|_, _, from, to| (from * 100 + to) as i64),
+            Some(|_, _, route| route.first() == Some(&81)),
+            None,
+            None,
+            None,
+            None,
+        )
+        .with_list_field(|plan, owner| &plan.routes[owner])
+    }
+
+    #[test]
+    fn static_route_probes_borrow_nodes_without_payload_conversion() {
+        let slot = RuntimeListSlot::from_static(typed(), 0);
+        let mut plan = Plan {
+            score: None,
+            routes: vec![vec![], vec![81, 13]],
+        };
+        assert!(slot.supports_repartition());
+        assert_eq!(slot.route_node(&plan, 1, 1), Some(13));
+        assert_eq!(slot.route_node(&plan, 0, 0), None);
+        assert_eq!(slot.route_node(&plan, 1, 2), None);
+        assert_eq!(slot.route_node(&plan, 2, 0), None);
+        assert_eq!(slot.route_depot(&plan, 1), Ok(91));
+        assert_eq!(slot.route_distance(&plan, 1, 81, 13), Ok(8113));
+        assert_eq!(slot.route_feasible(&plan, 1, &[81, 13]), Ok(true));
+        assert_eq!(slot.route_feasible(&plan, 1, &[13, 81]), Ok(false));
+        slot.replace_route(&mut plan, 1, vec![13, 81]).unwrap();
+        assert_eq!(slot.route_node(&plan, 1, 1), Some(81));
+    }
+
+    #[test]
+    fn static_repartition_requires_strict_hooks_and_independent_nodes() {
+        let mut implicit = typed();
+        implicit.route_feasible_fn = None;
+        let slot = RuntimeListSlot::from_static(implicit, 0);
+        assert!(slot.validate_route().is_ok());
+        assert!(!slot.supports_repartition());
+
+        let mut owned_only = typed();
+        owned_only.list_field = None;
+        let slot = RuntimeListSlot::from_static(owned_only, 0);
+        assert!(!slot.supports_repartition());
+        let plan = Plan {
+            score: None,
+            routes: vec![vec![81]],
+        };
+        assert_eq!(slot.route_node(&plan, 0, 0), None);
+
+        let mut no_distance = typed();
+        no_distance.route_distance_fn = None;
+        let mut no_depot = typed();
+        no_depot.route_depot_fn = None;
+        let mut no_read = typed();
+        no_read.route_get_fn = None;
+        let mut no_replace = typed();
+        no_replace.route_set_fn = None;
+        for excluded in [
+            no_distance,
+            no_depot,
+            no_read,
+            no_replace,
+            typed().with_element_owner_fn(Some(|_, _| None)),
+            typed().with_element_group_fn(Some(|_, _, _| {})),
+            typed().with_precedence_hooks(None, Some(|_, _, _| {})),
+            typed().with_precedence_hooks(Some(|_, _| 1), Some(|_, _, _| {})),
+        ] {
+            assert!(!RuntimeListSlot::from_static(excluded, 0).supports_repartition());
+        }
+    }
+
+    #[test]
     fn route_and_savings_bundles_remain_independent_for_runtime_slots() {
-        let slot = slot();
+        let slot = dynamic_slot(DynamicListMetadataCapabilities {
+            route: true,
+            savings: true,
+            ..Default::default()
+        });
         let plan = Plan {
             score: None,
             routes: vec![vec![4, 9]],

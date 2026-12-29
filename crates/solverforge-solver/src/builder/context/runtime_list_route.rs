@@ -13,7 +13,56 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use super::list_access::{
     ListAccessCapability, ListAccessError, RouteAccess, RouteSequenceAccess, SavingsAccess,
 };
-use super::{ListVariableSlot, RuntimeListSlot};
+use super::{ListVariableSlot, RouteFeasibilityPolicy, RuntimeListSlot};
+
+impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
+    /// Repartition needs a strict route gate and independently movable nodes.
+    pub(crate) fn supports_repartition(&self) -> bool {
+        self.supports(ListAccessCapability::Route)
+            && matches!(
+                self.route_feasibility_policy(),
+                RouteFeasibilityPolicy::ExplicitStaticProvider
+                    | RouteFeasibilityPolicy::ExplicitDynamicProvider
+            )
+            && !self.ownership_policy().is_explicit()
+            && !self.element_group_policy().is_explicit()
+            && !self.precedence_policy().has_successors()
+            && match self {
+                Self::Static { slot, .. } => slot.list_field.is_some(),
+                Self::Dynamic(_) => true,
+            }
+    }
+
+    /// Resolve the static distance provider once per bounded repair. Dynamic
+    /// providers continue through their fallible route-access adapter.
+    pub(crate) fn static_route_distance(&self) -> Option<fn(&S, usize, usize, usize) -> i64> {
+        match self {
+            Self::Static { route_bindings, .. } if route_bindings.supports_route() => {
+                Some(route_bindings.route_distance)
+            }
+            _ => None,
+        }
+    }
+
+    /// Reads the route metric's node, not a payload source key or list position.
+    pub(crate) fn route_node(&self, solution: &S, owner: usize, pos: usize) -> Option<usize> {
+        match self {
+            Self::Static { slot, .. } => {
+                let field = slot.list_field?;
+                if owner >= (slot.entity_count)(solution) {
+                    return None;
+                }
+                field(solution, owner).get(pos).copied()
+            }
+            Self::Dynamic(slot) => {
+                if owner >= slot.entity_count(solution) || pos >= slot.list_len(solution, owner) {
+                    return None;
+                }
+                slot.list_get(solution, owner, pos)
+            }
+        }
+    }
+}
 
 fn static_error<S, V, DM, IDM>(
     slot: &ListVariableSlot<S, V, DM, IDM>,
@@ -29,7 +78,7 @@ fn static_error<S, V, DM, IDM>(
 impl<S, V, DM, IDM> RouteSequenceAccess<S> for RuntimeListSlot<S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
@@ -94,7 +143,7 @@ where
 impl<S, V, DM, IDM> RouteAccess<S> for RuntimeListSlot<S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {

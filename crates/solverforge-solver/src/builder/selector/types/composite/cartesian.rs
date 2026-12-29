@@ -1,6 +1,6 @@
 //! Indexed owned-pair Cartesian cursor.
 
-use crate::stats::choice::{Ledger, Observe};
+use crate::stats::choice::{Cost, Ledger, Observe};
 use smallvec::SmallVec;
 
 // A Cartesian pair has one accounting identity. Its descendants inherit
@@ -10,11 +10,41 @@ pub(super) struct Scan<'a, W> {
     pub(super) preview: bool,
     pub(super) cancelled: bool,
 }
+impl<W: Observe> Scan<'_, W> {
+    fn probe(&mut self) {
+        if let Some(cost) = self.meter() {
+            cost.probes += 1;
+        }
+    }
+
+    pub(super) fn product(
+        &mut self,
+        node: usize,
+        pull: impl FnOnce(&mut Self) -> Option<CandidateId>,
+    ) -> Option<CandidateId> {
+        let start = self.ledger().map(|w| w.meter);
+        let outer = std::mem::replace(&mut self.preview, true);
+        let result = pull(self);
+        self.preview = outer;
+        if let Some(w) = self.ledger() {
+            w.attempt(node, 0, result.is_some(), false);
+            w.charge(node, 0, start.unwrap());
+        }
+        result
+    }
+}
+
 impl<W: Observe> Observe for Scan<'_, W> {
     fn stopped(&mut self) -> bool {
         self.cancelled = self.cancelled || self.work.stopped();
         self.cancelled
     }
+    // Descendants can add physical work, but only the outer product can
+    // publish an attempt. Ancestor unions observe the same meter delta.
+    fn meter(&mut self) -> Option<&mut Cost> {
+        self.work.meter()
+    }
+
     fn ledger(&mut self) -> Option<&mut Ledger> {
         if self.preview {
             None
@@ -292,6 +322,9 @@ where
                             return None;
                         }
                         if !active.right_open {
+                            if let Some(cost) = scan.meter() {
+                                cost.opens += 1;
+                            }
                             arena.open_node(
                                 self.right,
                                 resources,
@@ -304,6 +337,7 @@ where
                             if scan.stopped() {
                                 return None;
                             }
+                            scan.probe();
                             let Some(id) = arena.pull_at(self.right, director, resources, scan)
                             else {
                                 break None;
@@ -312,6 +346,7 @@ where
                                 let right = arena
                                     .candidate_at(self.right, id)
                                     .expect("right candidate must remain valid");
+                                scan.probe();
                                 if !right.is_doable_with_working_preview(director) {
                                     None
                                 } else {
@@ -337,6 +372,12 @@ where
                         }
                     },
                 );
+                // One applied prefix per inspection, even on exhaustion or
+                // interruption. Skipped right candidates share that preview.
+                if let Some(cost) = scan.meter() {
+                    cost.endpoints += row.left.entity_indices().len() as u128;
+                    cost.undos += 1;
+                }
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {
                     let right_id = row.right_moves.push(right);
                     let pair_id = CandidateId::new(self.pairs.len());
@@ -354,11 +395,13 @@ where
             if scan.stopped() {
                 return None;
             }
+            scan.probe();
             let left_id = arena.pull_at(self.left, director, resources, scan)?;
             let (left_is_doable, left_signature) = {
                 let left = arena
                     .candidate_at(self.left, left_id)
                     .expect("left cartesian candidate must remain valid");
+                scan.probe();
                 let doable = left.is_doable_with_working_preview(director);
                 let signature = (doable && self.context.requires_move_signatures())
                     .then(|| left.tabu_signature(director).into_owned());

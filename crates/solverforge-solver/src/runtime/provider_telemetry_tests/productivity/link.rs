@@ -1,6 +1,9 @@
 use super::*;
 use crate::stats::choice::{Trial, FREEZE_SHARES};
 
+#[path = "link/recovery.rs"]
+mod recovery;
+
 fn turns(r: &crate::stats::choice::WorkReport) -> Vec<(usize, usize, u64, bool, Trial)> {
     r.consumed.iter().filter(|t| t.0 == 2).copied().collect()
 }
@@ -93,7 +96,11 @@ fn learned_turn_reaches_commit() {
             .collect();
         // With feedback disconnected the same update is recorded, but the
         // ordered branch wins step 15 and changes row zero instead.
-        assert_eq!(report.updates.first(), Some(&(2, vec![3, 1])));
+        // Six steps: both lanes load six rows (five probes each). Lane 0
+        // pays two pulls plus endpoint, score and undo; lane 1 pays one pull.
+        // Work 60:36 and all gains on lane 0 give Q16 rates 87381:37449.
+        // Applying base weights 2:1 reduces 174762:37449 to 14:3.
+        assert_eq!(report.updates.first(), Some(&(2, vec![14, 3])));
         assert_eq!(winners, [0; 15]);
         assert_eq!(winners.len() as u64, report.commits);
     }
@@ -114,28 +121,33 @@ fn first_redirect_retains_the_winning_edit() {
             FREEZE_SHARES.set(false);
             result
         };
-        let (prefix, before) = run(7, false);
-        assert_eq!(before, run(7, true).1);
-        let (live, after) = run(8, false);
-        let (blind, _) = run(8, true);
+        let (prefix, before) = run(6, false);
+        assert_eq!(before, run(6, true).1);
+        let (live, after) = run(7, false);
+        let (blind, frozen_after) = run(7, true);
         let redirect = live.redirects[&(2, 0)];
+        // After six complete 2:1 cycles the debts are zero. With 14:3,
+        // lane 0 takes both pulls of step seven instead of yielding the
+        // second to lane 1. The frozen run needs a third pull to catch up.
         assert_eq!(
             (
                 redirect.updated_after,
                 redirect.attempt,
                 redirect.previous_lane
             ),
-            (18, 23, 1)
+            (18, 20, 1)
         );
-        assert_eq!((redirect.before, redirect.after), ((2, 3), (3, 4)));
+        assert_eq!((redirect.before, redirect.after), ((2, 3), (14, 17)));
         let actual = turns(&live);
         let frozen = turns(&blind);
-        assert_eq!(&actual[..22], &frozen[..22]);
-        assert_eq!(frozen[22].1, 1);
-        assert_eq!(actual.len(), 23);
+        assert_eq!(&actual[..19], &frozen[..19]);
+        assert_eq!(frozen[19], (2, 1, 1, true, Trial::NotDoable));
+        assert_eq!(frozen[20], (2, 0, 1, true, Trial::Retain(2)));
+        assert_eq!(after, frozen_after);
+        assert_eq!(actual.len(), 20);
         // FirstAccepted ends the step here. Ledger::commit checks this exact retained ID.
-        assert_eq!(actual[22], (2, 0, 1, true, Trial::Retain(1)));
-        assert_eq!(live.commits, 8);
+        assert_eq!(actual[19], (2, 0, 1, true, Trial::Retain(1)));
+        assert_eq!(live.commits, 7);
         assert_eq!(live.nodes[2][0].committed, prefix.nodes[2][0].committed + 1);
         let changed: Vec<_> = before
             .iter()
@@ -143,7 +155,14 @@ fn first_redirect_retains_the_winning_edit() {
             .enumerate()
             .filter(|(_, (a, b))| a != b)
             .collect();
-        assert_eq!(changed, vec![(47, (&Some(0), &Some(1)))]);
+        assert_eq!(changed, vec![(14, (&Some(0), &Some(1)))]);
+
+        // The earlier redirect does not displace the next seeded edit.
+        let (next, mut workers) = run(8, false);
+        assert_eq!(next.commits, 8);
+        assert_eq!(next.nodes[2][0].committed, live.nodes[2][0].committed + 1);
+        assert_eq!(workers[47].replace(0), Some(1));
+        assert_eq!(workers, after);
     }
 }
 

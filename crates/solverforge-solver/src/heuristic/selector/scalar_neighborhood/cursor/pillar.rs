@@ -1,3 +1,4 @@
+use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::RuntimeScalarSlot;
@@ -28,20 +29,24 @@ fn collect_groups<S>(
     solution: &S,
     minimum_size: usize,
     maximum_size: usize,
-) -> Vec<PillarGroup<usize>>
+    scan: &mut Scan<impl Observe>,
+) -> Option<Vec<PillarGroup<usize>>>
 where
     S: PlanningSolution,
 {
     let descriptor_index = slot.descriptor_index();
-    collect_pillar_groups(
-        (0..slot.entity_count(solution)).map(|entity_index| {
-            (
+    let groups = collect_pillar_groups(
+        (0..slot.entity_count(solution)).map_while(|entity_index| {
+            scan.probe()?;
+            Some((
                 EntityReference::new(descriptor_index, entity_index),
                 slot.current_value(solution, entity_index),
-            )
+            ))
         }),
         &sub_pillar_config(minimum_size, maximum_size),
-    )
+    );
+    scan.check()?;
+    Some(groups)
 }
 
 struct PillarChangeInput {
@@ -49,7 +54,7 @@ struct PillarChangeInput {
     shared_value: usize,
 }
 
-/// Streams pillar-change inputs. Cursor open collects the pure group
+/// Streams pillar-change inputs. The first pull collects the pure group
 /// snapshot and fixes the seeded input order; a reached input visits its
 /// legal values into reusable scratch at entry, shuffles them with the same
 /// salt schedule, and yields owned recipes. Enumerated inputs, values, and
@@ -77,14 +82,16 @@ where
         minimum_sub_pillar_size: usize,
         maximum_sub_pillar_size: usize,
         value_candidate_limit: Option<usize>,
-    ) -> Self {
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<Self> {
         let identity = super::slot_identity(slot);
         let inputs = collect_groups(
             slot,
             solution,
             minimum_sub_pillar_size,
             maximum_sub_pillar_size,
-        )
+            scan,
+        )?
         .into_iter()
         .map(|group| PillarChangeInput {
             entity_indices: group
@@ -95,7 +102,7 @@ where
             shared_value: group.shared_value,
         })
         .collect::<Vec<_>>();
-        Self {
+        Some(Self {
             slot,
             inputs,
             current_values: Vec::new(),
@@ -105,26 +112,40 @@ where
             identity,
             input_offset: 0,
             value_offset: 0,
-        }
+        })
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         while self.input_offset < self.inputs.len() {
             if self.value_offset == 0 && self.current_values.is_empty() {
                 let input = &self.inputs[self.input_offset];
                 intersect_legal_values_for_pillar(
                     &input.entity_indices,
                     |entity, values| {
-                        self.slot.visit_candidate_values(
-                            solution,
-                            entity,
-                            self.value_candidate_limit,
-                            &mut |value| values.push(value),
-                        );
+                        if scan
+                            .domain(
+                                self.slot,
+                                solution,
+                                entity,
+                                self.value_candidate_limit,
+                                |v| values.push(v),
+                            )
+                            .is_none()
+                        {
+                            values.clear();
+                        }
                     },
                     &mut self.current_values,
                     &mut self.legal_value_scratch,
                 );
+                if scan.check().is_none() {
+                    self.current_values.clear();
+                    return None;
+                }
                 self.current_values
                     .retain(|value| *value != input.shared_value);
                 let offset = self.input_offset;
@@ -156,7 +177,7 @@ where
     }
 }
 
-/// Streams compatible pillar pairs. Cursor open collects the pure group
+/// Streams compatible pillar pairs. The first pull collects the pure group
 /// snapshot, materializes the pair-order grid (small owned `(left, right)`
 /// index tuples), and applies the same seeded order shuffle to that grid;
 /// the compatibility callbacks then run at pull time in shuffled grid
@@ -179,35 +200,45 @@ where
         context: MoveStreamContext,
         minimum_sub_pillar_size: usize,
         maximum_sub_pillar_size: usize,
-    ) -> Self {
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<Self> {
         let identity = super::slot_identity(slot);
         let groups = collect_groups(
             slot,
             solution,
             minimum_sub_pillar_size,
             maximum_sub_pillar_size,
-        );
+            scan,
+        )?;
         let mut pair_grid = (0..groups.len())
             .flat_map(|left_offset| {
                 (left_offset + 1..groups.len()).map(move |right_offset| (left_offset, right_offset))
             })
-            .collect::<Vec<_>>();
+            .map(|pair| scan.read(|| pair))
+            .collect::<Option<Vec<_>>>()?;
         context.apply_selection_order(&mut pair_grid, 0x5CA1_A2C0_711A_0003 ^ identity);
-        Self {
+        Some(Self {
             slot,
             groups,
             pair_grid,
             grid_offset: 0,
-        }
+        })
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         while self.grid_offset < self.pair_grid.len() {
             let (left_offset, right_offset) = self.pair_grid[self.grid_offset];
-            self.grid_offset += 1;
+            scan.probe()?;
             let left = &self.groups[left_offset];
             let right = &self.groups[right_offset];
-            if !groups_are_swap_compatible(self.slot, solution, left, right) {
+            let compatible = groups_are_swap_compatible(self.slot, solution, left, right, scan)?;
+            scan.check()?;
+            self.grid_offset += 1;
+            if !compatible {
                 continue;
             }
             let left_indices = left
@@ -235,13 +266,19 @@ fn groups_are_swap_compatible<S>(
     solution: &S,
     left: &PillarGroup<usize>,
     right: &PillarGroup<usize>,
-) -> bool
+    scan: &mut Scan<impl Observe>,
+) -> Option<bool>
 where
     S: PlanningSolution,
 {
-    left.pillar.iter().all(|entity| {
-        slot.swap_destination_is_legal(solution, entity.entity_index, Some(right.shared_value))
-    }) && right.pillar.iter().all(|entity| {
-        slot.swap_destination_is_legal(solution, entity.entity_index, Some(left.shared_value))
-    })
+    for (group, value) in [(left, right.shared_value), (right, left.shared_value)] {
+        for entity in group.pillar.iter() {
+            if !scan.read(|| {
+                slot.swap_destination_is_legal(solution, entity.entity_index, Some(value))
+            })? {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
 }

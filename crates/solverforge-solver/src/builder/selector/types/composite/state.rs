@@ -117,7 +117,7 @@ where
             if let (Some(cursor), Some(leaf_state)) =
                 (cursor.as_mut(), this.stream_state.leaves[id].as_mut())
             {
-                Flat::reclaim_cursor_state(cursor, leaf_state);
+                Flat::reclaim_cursor_state::<false>(cursor, leaf_state);
             }
         }
         drop(this.flats);
@@ -225,7 +225,13 @@ where
             return;
         };
         match node {
-            CursorNode::Flat => self.flats[id.index()] = None,
+            CursorNode::Flat => {
+                let i = id.index();
+                let cursor = self.flats[i].as_mut().expect("open flat");
+                let state = self.stream_state.leaves[i].as_mut().expect("flat state");
+                Flat::reclaim_cursor_state::<true>(cursor, state);
+                self.flats[i] = None;
+            }
             CursorNode::Limited { child, .. } => self.close_node(child),
             CursorNode::Union(_) => {
                 let SelectorCompositionNode::Union { children, .. } =
@@ -332,15 +338,9 @@ where
                 })
             }
             CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
-            CursorNode::Cartesian(cursor) => {
-                let outer = std::mem::replace(&mut work.preview, true);
-                let result = cursor.next(self, director, resources, work);
-                work.preview = outer;
-                if let Some(w) = work.ledger() {
-                    w.attempt(node_id.index(), 0, result.is_some(), false);
-                }
-                result
-            }
+            CursorNode::Cartesian(cursor) => work.product(node_id.index(), |scan| {
+                cursor.next(self, director, resources, scan)
+            }),
         };
         self.nodes[node_id.index()] = Some(node);
         result

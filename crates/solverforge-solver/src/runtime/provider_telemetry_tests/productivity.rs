@@ -65,18 +65,54 @@ fn toml_adaptation_changes_consumed_choices() {
     assert_eq!(parsed.search_policy, Some(SearchPolicy::Adaptive));
     let learned = solve(parsed.clone());
     assert_eq!(learned.commits, 48);
-    // The empty provider pays for both opening and its failed pull. Only
-    // change earns gain. Discounted work is 30:12, then 4189:1222 at window 9.
+    // Each change row costs five probes (domain, three values, current).
+    // Six steps cost 6 * (5 + 2 pulls + endpoint + score + undo) vs
+    // 6 * (open + failed pull). Only change gains, so rates are 9/8 and 3/4.
+    assert_eq!(learned.nodes[2][0].work.probes, 48 * 5);
     let empty = &learned.nodes[2][1];
     assert_eq!(empty.work.opens, u128::from(empty.attempts));
     assert_eq!(empty.work.probes, 0);
-    assert_eq!(learned.updates[0], (2, vec![80956, 41705]));
-    assert_eq!(learned.updates[8], (2, vec![77152, 45145]));
+    assert_eq!(learned.updates[0], (2, vec![3, 2]));
+    // Weight windows by 1, 2, ..., 256: change costs 60,54,54,54,60,54,54,56,58
+    // vs 12,10,10,10,12,10,10,8,10. Discounted work ratio: 28976:4888.
+    assert_eq!(learned.updates[8], (2, vec![72514, 50855]));
     assert_ne!(learned.consumed, frozen.consumed);
     parsed.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
     let parallel = solve(parsed);
     assert_eq!(parallel.updates, learned.updates);
     assert_eq!(parallel.consumed, learned.consumed);
+}
+
+#[test]
+fn unsupported_combination_has_path_error() {
+    let mut cfg = union_config(UnionSelectionOrder::StratifiedRandom);
+    cfg.phases.push(
+        union_config(UnionSelectionOrder::RoundRobin)
+            .phases
+            .remove(0),
+    );
+    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[1] else {
+        unreachable!()
+    };
+    phase.search_policy = Some(SearchPolicy::Adaptive);
+    let compile = |cfg: &SolverConfig| {
+        CompiledRuntimeRunner::compile(
+            cfg,
+            with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
+        )
+    };
+    let Err(error) = compile(&cfg) else {
+        panic!("accepted adaptive scheduling for explicit round robin")
+    };
+    let message = error.to_string();
+    assert!(message.contains("phases[1].search_policy"), "{message}");
+    assert!(message.contains("stratified_random"), "{message}");
+    assert!(message.contains("use static"), "{message}");
+    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[1] else {
+        unreachable!()
+    };
+    phase.search_policy = Some(SearchPolicy::Static);
+    compile(&cfg).unwrap();
 }
 
 #[test]
@@ -86,20 +122,7 @@ fn explicit_round_robin_remains_exact() {
     // discarded speculative work, under the same dispatch policy.
     cfg.move_thread_count = MoveThreadCount::None;
     let baseline = solve(cfg.clone());
-    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-        unreachable!()
-    };
-    phase.search_policy = Some(SearchPolicy::Adaptive);
-    let result = CompiledRuntimeRunner::compile(
-        &cfg,
-        with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
-    );
-    assert!(result.is_err());
     cfg.search_policy = Some(SearchPolicy::Static);
-    let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-        unreachable!()
-    };
-    phase.search_policy = None;
     assert_eq!(baseline, solve(cfg.clone()));
     cfg.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
     let parallel = solve(cfg.clone());
@@ -122,7 +145,14 @@ fn both_live_branches_receive_fractional_credit() {
     };
     u.selectors[1] = u.selectors[0].clone();
     let report = solve(SolverConfig::from_toml_str(&cfg.canonical_toml()).unwrap());
-    assert_eq!(report.updates[8], (2, vec![67224, 63785]));
+    // Both lanes load a row each step. Count five probes per row, one per
+    // pull and three extra units per scored trial. With window weights 2^0
+    // through 2^8, work is 23628:24548 and wins are 1107:1337. The Q16
+    // rates 63054:67971 have a common factor of three.
+    for lane in &report.nodes[2] {
+        assert_eq!(lane.work.probes, 48 * 5);
+    }
+    assert_eq!(report.updates[8], (2, vec![21018, 22657]));
     cfg.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
     let parallel = solve(cfg);
     assert_eq!(parallel.updates, report.updates);

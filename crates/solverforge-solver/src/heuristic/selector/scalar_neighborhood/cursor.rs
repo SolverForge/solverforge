@@ -1,7 +1,10 @@
 mod change;
 mod pillar;
 mod ruin;
+mod scan;
 mod swap;
+use crate::stats::choice::Observe;
+use scan::Scan;
 
 use std::fmt;
 
@@ -26,7 +29,7 @@ use super::spec::{
 
 use change::{ChangeCursor, NearbyChangeCursor};
 use pillar::{PillarChangeCursor, PillarSwapCursor};
-use ruin::{generate_ruin_batches, RuinRecreateCursor};
+use ruin::{RuinRecreateCursor, Stream};
 use swap::{NearbySwapCursor, SwapCursor};
 
 /// One frozen scalar leaf. The generic composed tree owns composition and
@@ -35,6 +38,7 @@ pub(crate) struct ScalarNeighborhoodLeaf<S> {
     spec: ScalarNeighborhoodSpec,
     slot: RuntimeScalarSlot<S>,
     random_seed: Option<u64>,
+    automatic_plan: bool,
 }
 
 impl<S> ScalarNeighborhoodLeaf<S>
@@ -61,7 +65,13 @@ where
             spec,
             slot,
             random_seed,
+            automatic_plan: false,
         })
+    }
+
+    pub(crate) fn with_automatic_plan(mut self, automatic: bool) -> Self {
+        self.automatic_plan = automatic;
+        self
     }
 
     pub(crate) fn new_stream_state(&self) -> ScalarNeighborhoodStreamState {
@@ -73,9 +83,6 @@ where
         }
     }
 
-    /// The exact future generic-composer hook. The mutable state is consumed
-    /// only while an RRC batch is generated; the returned cursor owns all
-    /// batches and never borrows state.
     pub(crate) fn open_cursor_with_stream_state<D>(
         &self,
         state: &mut ScalarNeighborhoodStreamState,
@@ -88,84 +95,27 @@ where
     {
         let solution = director.working_solution();
         let state = match self.spec {
-            ScalarNeighborhoodSpec::Change {
-                value_candidate_limit,
-            } => RuntimeScalarCursorState::Change(ChangeCursor::new(
-                &self.slot,
-                solution,
-                context,
-                value_candidate_limit,
-            )),
-            ScalarNeighborhoodSpec::Swap => {
-                RuntimeScalarCursorState::Swap(SwapCursor::new(&self.slot, solution, context))
-            }
-            ScalarNeighborhoodSpec::NearbyChange {
-                max_nearby,
-                value_candidate_limit,
-            } => RuntimeScalarCursorState::NearbyChange(NearbyChangeCursor::new(
-                &self.slot,
-                solution,
-                context,
-                max_nearby,
-                value_candidate_limit.unwrap_or(usize::MAX),
-            )),
-            ScalarNeighborhoodSpec::NearbySwap { max_nearby } => {
-                RuntimeScalarCursorState::NearbySwap(NearbySwapCursor::new(
-                    &self.slot, solution, context, max_nearby,
-                ))
-            }
-            ScalarNeighborhoodSpec::PillarChange {
-                minimum_sub_pillar_size,
-                maximum_sub_pillar_size,
-                value_candidate_limit,
-            } => RuntimeScalarCursorState::PillarChange(PillarChangeCursor::new(
-                &self.slot,
-                solution,
-                context,
-                minimum_sub_pillar_size,
-                maximum_sub_pillar_size,
-                value_candidate_limit,
-            )),
-            ScalarNeighborhoodSpec::PillarSwap {
-                minimum_sub_pillar_size,
-                maximum_sub_pillar_size,
-            } => RuntimeScalarCursorState::PillarSwap(PillarSwapCursor::new(
-                &self.slot,
-                solution,
-                context,
-                minimum_sub_pillar_size,
-                maximum_sub_pillar_size,
-            )),
-            ScalarNeighborhoodSpec::RuinRecreate {
-                min_ruin_count,
-                max_ruin_count,
-                moves_per_step,
-                value_candidate_limit,
-                recreate_heuristic_type,
-            } => {
-                let ScalarNeighborhoodStreamState::Ruin(ruin_state) = state else {
+            ScalarNeighborhoodSpec::RuinRecreate { .. } => {
+                let ScalarNeighborhoodStreamState::Ruin(stream) = state else {
                     panic!("ruin/recreate scalar leaf requires its matching mutable stream state");
                 };
-                let mut batches = generate_ruin_batches(
-                    solution,
-                    &self.slot,
-                    min_ruin_count,
-                    max_ruin_count,
-                    moves_per_step,
-                    ruin_state.rng_mut(),
-                );
-                context.apply_selection_order(
-                    &mut batches,
-                    0x5CA1_A2C0_7A11_0001 ^ slot_identity(&self.slot),
-                );
                 RuntimeScalarCursorState::RuinRecreate(RuinRecreateCursor::new(
-                    &self.slot,
-                    solution,
-                    batches,
-                    value_candidate_limit,
-                    recreate_heuristic_type,
+                    self,
+                    stream,
+                    self.slot.entity_count(solution),
+                    context,
                 ))
             }
+            _ => RuntimeScalarCursorState::Pending(
+                self,
+                context,
+                match (&self.spec, &self.slot) {
+                    (ScalarNeighborhoodSpec::Swap, RuntimeScalarSlot::Static(slot)) => {
+                        Some(swap::StaticSwapLegality::of(&slot.value_source, solution))
+                    }
+                    _ => None,
+                },
+            ),
         };
         RuntimeScalarNeighborhoodCursor {
             store: CandidateStore::new(),
@@ -234,7 +184,7 @@ where
 
 /// Solve-owned random stream for exactly one ruin/recreate leaf.
 pub(crate) struct ScalarRuinStreamState {
-    rng: SmallRng,
+    stream: Option<Box<Stream>>,
 }
 
 impl ScalarRuinStreamState {
@@ -248,11 +198,9 @@ impl ScalarRuinStreamState {
             Some(seed) => SmallRng::seed_from_u64(seed),
             None => SmallRng::from_rng(&mut rand::rng()),
         };
-        Self { rng }
-    }
-
-    fn rng_mut(&mut self) -> &mut SmallRng {
-        &mut self.rng
+        Self {
+            stream: Some(Box::new(Stream::new(rng))),
+        }
     }
 }
 
@@ -295,6 +243,11 @@ enum RuntimeScalarCursorState<'a, S>
 where
     S: PlanningSolution,
 {
+    Pending(
+        &'a ScalarNeighborhoodLeaf<S>,
+        MoveStreamContext,
+        Option<swap::StaticSwapLegality>,
+    ),
     Change(ChangeCursor<'a, S>),
     Swap(SwapCursor<'a, S>),
     NearbyChange(NearbyChangeCursor<'a, S>),
@@ -308,15 +261,83 @@ impl<'a, S> RuntimeScalarCursorState<'a, S>
 where
     S: PlanningSolution,
 {
-    fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
+        scan.check()?;
+        // Prepare only a reached leaf. Publish a snapshot only once complete;
+        // the ruin stream position and counted swap bounds stay fixed at open.
+        if let Self::Pending(leaf, context, legality) = *self {
+            // Only a fully implicit plan unifies draws and read patterns across
+            // backends. Configured phases can also omit their selector.
+            let automatic = context.adaptive_defaults && leaf.automatic_plan;
+            *self = match leaf.spec {
+                ScalarNeighborhoodSpec::Change {
+                    value_candidate_limit,
+                } => RuntimeScalarCursorState::Change(ChangeCursor::new(
+                    &leaf.slot,
+                    solution,
+                    context,
+                    value_candidate_limit,
+                    automatic,
+                    scan,
+                )?),
+                ScalarNeighborhoodSpec::Swap => RuntimeScalarCursorState::Swap(SwapCursor::new(
+                    &leaf.slot, solution, context, legality, automatic, scan,
+                )?),
+                ScalarNeighborhoodSpec::NearbyChange {
+                    max_nearby,
+                    value_candidate_limit,
+                } => RuntimeScalarCursorState::NearbyChange(NearbyChangeCursor::new(
+                    &leaf.slot,
+                    solution,
+                    context,
+                    max_nearby,
+                    value_candidate_limit.unwrap_or(usize::MAX),
+                )),
+                ScalarNeighborhoodSpec::NearbySwap { max_nearby } => {
+                    RuntimeScalarCursorState::NearbySwap(NearbySwapCursor::new(
+                        &leaf.slot, solution, context, max_nearby,
+                    ))
+                }
+                ScalarNeighborhoodSpec::PillarChange {
+                    minimum_sub_pillar_size,
+                    maximum_sub_pillar_size,
+                    value_candidate_limit,
+                } => RuntimeScalarCursorState::PillarChange(PillarChangeCursor::new(
+                    &leaf.slot,
+                    solution,
+                    context,
+                    minimum_sub_pillar_size,
+                    maximum_sub_pillar_size,
+                    value_candidate_limit,
+                    scan,
+                )?),
+                ScalarNeighborhoodSpec::PillarSwap {
+                    minimum_sub_pillar_size,
+                    maximum_sub_pillar_size,
+                } => RuntimeScalarCursorState::PillarSwap(PillarSwapCursor::new(
+                    &leaf.slot,
+                    solution,
+                    context,
+                    minimum_sub_pillar_size,
+                    maximum_sub_pillar_size,
+                    scan,
+                )?),
+                ScalarNeighborhoodSpec::RuinRecreate { .. } => unreachable!(),
+            };
+        }
         match self {
-            Self::Change(cursor) => cursor.next_recipe(solution),
-            Self::Swap(cursor) => cursor.next_recipe(solution),
-            Self::NearbyChange(cursor) => cursor.next_recipe(solution),
-            Self::NearbySwap(cursor) => cursor.next_recipe(solution),
-            Self::PillarChange(cursor) => cursor.next_recipe(solution),
-            Self::PillarSwap(cursor) => cursor.next_recipe(solution),
-            Self::RuinRecreate(cursor) => cursor.next_recipe(),
+            Self::Pending(..) => unreachable!(),
+            Self::Change(cursor) => cursor.next_recipe(solution, scan),
+            Self::Swap(cursor) => cursor.next_recipe(solution, scan),
+            Self::NearbyChange(cursor) => cursor.next_recipe(solution, scan),
+            Self::NearbySwap(cursor) => cursor.next_recipe(solution, scan),
+            Self::PillarChange(cursor) => cursor.next_recipe(solution, scan),
+            Self::PillarSwap(cursor) => cursor.next_recipe(solution, scan),
+            Self::RuinRecreate(cursor) => cursor.next_recipe(solution, scan),
         }
     }
 }
@@ -326,9 +347,25 @@ where
     S: PlanningSolution,
     S::Score: Score,
 {
-    fn next_move(&mut self, solution: &S) -> Option<RuntimeScalarMove<'a, S>> {
+    pub(crate) fn reclaim_stream(&mut self, state: &mut ScalarNeighborhoodStreamState) {
+        if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
+            let ScalarNeighborhoodStreamState::Ruin(stream) = state else {
+                unreachable!("ruin cursor must return to its own stream");
+            };
+            cursor.reclaim(stream);
+        }
+    }
+
+    pub(crate) fn pull_move(
+        &mut self,
+        solution: &S,
+        work: &mut impl Observe,
+    ) -> Option<RuntimeScalarMove<'a, S>> {
+        if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
+            cursor.prepare(work)?;
+        }
         self.state
-            .next_recipe(solution)
+            .next_recipe(solution, &mut Scan::new(work))
             .map(RuntimeScalarMove::from_recipe)
     }
 }
@@ -339,7 +376,8 @@ where
     S::Score: Score,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.next_move(solution).map(|mov| self.store.push(mov))
+        self.pull_move(solution, &mut ())
+            .map(|mov| self.store.push(mov))
     }
 
     fn candidate(
@@ -354,7 +392,7 @@ where
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeScalarMove<'a, S>> {
-        self.next_move(solution)
+        self.pull_move(solution, &mut ())
     }
 
     fn release_candidate(&mut self, id: CandidateId) -> bool {

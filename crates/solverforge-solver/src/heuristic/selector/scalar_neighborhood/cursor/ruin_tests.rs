@@ -3,7 +3,15 @@
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
 
-use super::ruin_batches;
+use crate::builder::RuntimeScalarSlot;
+use crate::heuristic::selector::move_selector::MoveStreamContext;
+use crate::heuristic::selector::scalar_neighborhood::{
+    spec::{RuntimeScalarRecipe, ScalarNeighborhoodSpec},
+    tests::{scalar_director, slot, Plan},
+    ScalarNeighborhoodLeaf,
+};
+use crate::stats::choice::{Cost, Observe};
+use solverforge_config::{RecreateHeuristicType, SelectionOrder};
 
 /// The reference: resets the whole permutation to the identity before every
 /// batch.
@@ -44,19 +52,151 @@ fn ruin_batches_match_the_full_reset_reference() {
     for entity_count in 0..40 {
         for (min, max) in [(0, 0), (1, 1), (1, 3), (2, 8), (5, 5), (0, 40), (39, 60)] {
             for seed in 0..25u64 {
-                let mut fast = SmallRng::seed_from_u64(seed);
+                let leaf = leaf(min, max, 7);
+                let mut stream = super::ScalarRuinStreamState {
+                    stream: Some(Box::new(super::Stream::new(SmallRng::seed_from_u64(seed)))),
+                };
                 let mut reference = SmallRng::seed_from_u64(seed);
+                let mut cursor = super::RuinRecreateCursor::new(
+                    &leaf,
+                    &mut stream,
+                    entity_count,
+                    MoveStreamContext::default(),
+                );
+                let expected = full_reset_batches(entity_count, min, max, 7, &mut reference);
+                if entity_count == 0 {
+                    assert!(cursor.prepare(&mut ()).is_none());
+                    assert!(cursor.batches.is_empty());
+                    continue;
+                }
+                cursor.prepare(&mut ()).unwrap();
                 assert_eq!(
-                    ruin_batches(entity_count, min, max, 7, &mut fast),
-                    full_reset_batches(entity_count, min, max, 7, &mut reference),
+                    cursor.batches, expected,
                     "entity_count {entity_count}, ruin {min}..={max}, seed {seed}"
                 );
+                cursor.reclaim(&mut stream);
                 assert_eq!(
-                    fast.random::<u64>(),
-                    reference.random::<u64>(),
-                    "both consume the same random draws"
+                    stream.stream.as_mut().unwrap().draws.rng.random::<u64>(),
+                    reference.random::<u64>()
                 );
             }
+        }
+    }
+}
+
+fn leaf(min: usize, max: usize, batches: usize) -> ScalarNeighborhoodLeaf<Plan> {
+    ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::RuinRecreate {
+            min_ruin_count: min,
+            max_ruin_count: max,
+            moves_per_step: batches,
+            value_candidate_limit: None,
+            recreate_heuristic_type: RecreateHeuristicType::FirstFit,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        Some(17),
+    )
+    .unwrap()
+}
+
+#[derive(Default)]
+struct Control {
+    cost: Cost,
+    stop: Option<u128>,
+}
+impl Observe for Control {
+    fn stopped(&mut self) -> bool {
+        self.stop == Some(self.cost.index_rows)
+    }
+    fn meter(&mut self) -> Option<&mut Cost> {
+        Some(&mut self.cost)
+    }
+}
+
+#[test]
+fn rejected_ruin_opening_charges_draws_once_without_a_policy() {
+    let director = scalar_director(vec![Some(1); 5], vec![]);
+    let leaf = leaf(2, 2, 7);
+    let mut state = leaf.new_stream_state();
+    let mut cursor =
+        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut control = Control {
+        stop: Some(5),
+        ..Default::default()
+    };
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut control)
+        .is_none());
+    assert_eq!(control.cost.index_rows, 5);
+    assert_eq!(control.cost.probes, 0);
+    control.stop = None;
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut control)
+        .is_none());
+    assert_eq!(control.cost.index_rows, 14);
+    assert_eq!(control.cost.probes, 10 + 7 * 4);
+    let drained = control.cost;
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut control)
+        .is_none());
+    assert_eq!(control.cost, drained);
+}
+
+#[test]
+fn ruin_opening_retries_and_reopens_in_seed_order() {
+    let director = scalar_director(vec![Some(1); 6], vec![1]);
+    let leaf = leaf(1, 5, 9);
+    for order in [
+        SelectionOrder::Original,
+        SelectionOrder::Shuffled,
+        SelectionOrder::Random,
+    ] {
+        let context = MoveStreamContext::new(4, 321, None).with_selection_order(order);
+        let mut state = leaf.new_stream_state();
+        let mut rng = SmallRng::seed_from_u64(42);
+        let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &mut state else {
+            unreachable!()
+        };
+        stream.stream.as_mut().unwrap().draws.rng = SmallRng::seed_from_u64(42);
+        let address = std::ptr::from_ref(stream.stream.as_deref().unwrap());
+        for step in 0..5 {
+            let mut expected = full_reset_batches(6, 1, 5, 9, &mut rng);
+            context.apply_selection_order(&mut expected, 0x5CA1_A2C0_7A11_0001);
+            let mut cursor = leaf.open_cursor_with_stream_state(&mut state, &director, context);
+            if step == 0 {
+                cursor.reclaim_stream(&mut state);
+                continue;
+            }
+            let mut control = Control {
+                stop: Some(3),
+                ..Default::default()
+            };
+            assert!(cursor
+                .pull_move(director.working_solution(), &mut control)
+                .is_none());
+            assert_eq!(control.cost.index_rows, 3);
+            if step == 1 {
+                cursor.reclaim_stream(&mut state);
+                continue;
+            }
+            control.stop = None;
+            let mut actual = Vec::new();
+            while let Some(mov) = cursor.pull_move(director.working_solution(), &mut control) {
+                let RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } = mov.into_recipe()
+                else {
+                    unreachable!()
+                };
+                actual.push(entity_indices);
+            }
+            assert_eq!(actual, expected);
+            cursor.reclaim_stream(&mut state);
+            let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &state else {
+                unreachable!()
+            };
+            assert_eq!(
+                address,
+                std::ptr::from_ref(stream.stream.as_deref().unwrap())
+            );
         }
     }
 }

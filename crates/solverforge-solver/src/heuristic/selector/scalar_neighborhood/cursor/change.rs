@@ -1,3 +1,4 @@
+use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::RuntimeScalarSlot;
@@ -17,7 +18,7 @@ const NEARBY_CHANGE_VALUE_SALT: u64 = 0xC4A4_6E00_AAAA_0003;
 
 /// ORDINARY-CHANGE STREAM — one row in memory at a time.
 ///
-/// Cursor open computes only the seeded entity permutation (and its guided
+/// The first pull computes only the seeded entity permutation (and its guided
 /// stable sort); each row's candidate values are visited lazily when that
 /// row's turn arrives, into one reusable scratch vec. Enumerated recipes and
 /// their order are identical to the historical eager collection because the
@@ -51,18 +52,16 @@ where
         solution: &S,
         context: MoveStreamContext,
         value_candidate_limit: Option<usize>,
-    ) -> Self {
-        let dynamic = slot.is_dynamic();
+        automatic: bool,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<Self> {
         let identity = slot_identity(slot);
-        let value_salt = if dynamic {
-            DYNAMIC_CHANGE_VALUE_SALT
+        // Adaptive defaults draw from the logical slot, independent of its carrier.
+        // Static and explicitly configured selectors retain their seeded streams.
+        let (entity_salt, value_salt) = if slot.is_dynamic() && !automatic {
+            (DYNAMIC_CHANGE_ENTITY_SALT, DYNAMIC_CHANGE_VALUE_SALT)
         } else {
-            STATIC_CHANGE_VALUE_SALT
-        };
-        let entity_salt = if dynamic {
-            DYNAMIC_CHANGE_ENTITY_SALT
-        } else {
-            STATIC_CHANGE_ENTITY_SALT
+            (STATIC_CHANGE_ENTITY_SALT, STATIC_CHANGE_VALUE_SALT)
         };
         let entity_count = slot.entity_count(solution);
         let entity_guided =
@@ -72,23 +71,24 @@ where
         let entity_permutation = context.source_permutation(entity_count, entity_salt ^ identity);
         let mut entity_order = (0..entity_count)
             .map(|entity_offset| {
+                scan.check()?;
                 let entity_index = entity_permutation.index(entity_offset);
                 // Guided enumeration reuses the slot's search order key:
                 // entities with a lower key are tried first; equal keys keep
                 // the seeded-random order. Models without the key enumerate
                 // exactly the seeded-random permutation as before.
                 let order = if entity_guided {
-                    slot.search_entity_order_key(solution, entity_index)
+                    scan.read(|| slot.search_entity_order_key(solution, entity_index))?
                 } else {
                     None
                 };
-                (order.unwrap_or(i64::MAX), entity_offset, entity_index)
+                Some((order.unwrap_or(i64::MAX), entity_offset, entity_index))
             })
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()?;
         if entity_guided {
             entity_order.sort_by_key(|(order, entity_offset, _)| (*order, *entity_offset));
         }
-        Self {
+        Some(Self {
             slot,
             context,
             identity,
@@ -103,25 +103,25 @@ where
             row_offset: 0,
             value_offset: 0,
             unassigned_pending: false,
-        }
+        })
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         loop {
             if self.current_row.is_none() {
                 let entity_index = *self.entity_order.get(self.row_offset)?;
-                let mut values = self
-                    .current_row
-                    .take()
-                    .map(|row| row.values)
-                    .unwrap_or_default();
-                values.clear();
-                self.slot.visit_candidate_values(
+                let mut values = Vec::new();
+                scan.domain(
+                    self.slot,
                     solution,
                     entity_index,
                     self.value_candidate_limit,
-                    &mut |value| values.push(value),
-                );
+                    |v| values.push(v),
+                )?;
                 if self.value_guided {
                     let row_context = self.context;
                     let value_count = values.len();
@@ -132,21 +132,24 @@ where
                                 value_count,
                                 self.value_salt ^ entity_index as u64 ^ self.identity,
                             )];
+                            scan.probe()?;
                             let key =
                                 self.slot
                                     .search_value_order_key(solution, entity_index, value);
-                            (key.unwrap_or(i64::MAX), value_offset, value)
+                            Some((key.unwrap_or(i64::MAX), value_offset, value))
                         })
-                        .collect::<Vec<_>>();
+                        .collect::<Option<Vec<_>>>()?;
                     value_order.sort_by_key(|(order, value_offset, _)| (*order, *value_offset));
                     values = value_order.into_iter().map(|(_, _, value)| value).collect();
                 }
                 self.current_row = Some(ChangeRow {
                     entity_index,
                     values,
-                    current_assigned: self.slot.current_value(solution, entity_index).is_some(),
+                    current_assigned: scan
+                        .read(|| self.slot.current_value(solution, entity_index).is_some())?,
                 });
             }
+            scan.check()?;
             let row = self.current_row.as_ref()?;
             if let Some(&value) = row.values.get(self.value_offset) {
                 self.value_offset += 1;
@@ -217,7 +220,11 @@ where
         }
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         while self.entity_offset < self.entity_count {
             let entity_index = ordered_entity(
                 self.entity_count,
@@ -235,10 +242,12 @@ where
                     self.max_nearby,
                     self.source_limit,
                     self.context,
-                );
+                    scan,
+                )?;
                 self.value_offset = 0;
                 self.unassigned_pending = self.slot.allows_unassigned()
-                    && self.slot.current_value(solution, entity_index).is_some();
+                    && scan.read(|| self.slot.current_value(solution, entity_index).is_some())?;
+                scan.check()?;
                 self.source_loaded = true;
             }
             if let Some(&value) = self.values.get(self.value_offset) {
@@ -273,25 +282,29 @@ fn rank_nearby_values<S>(
     max_nearby: usize,
     source_limit: usize,
     context: MoveStreamContext,
-) -> Vec<usize>
+    scan: &mut Scan<impl Observe>,
+) -> Option<Vec<usize>>
 where
     S: PlanningSolution,
 {
     if max_nearby == 0 || source_limit == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let current = slot.current_value(solution, entity_index);
+    let current = scan.read(|| slot.current_value(solution, entity_index))?;
     let dynamic = slot.is_dynamic();
     let mut selected = NearbyTopK::new(max_nearby);
     let mut order = 0usize;
-    let mut visit = |value| {
+    let mut visit = |value, scan: &mut Scan<_>| {
+        scan.probe()?;
         let source_order = order;
         order += 1;
         if current == Some(value)
-            || (dynamic && !slot.value_is_legal(solution, entity_index, Some(value)))
+            || (dynamic
+                && !scan.read(|| slot.value_is_legal(solution, entity_index, Some(value)))?)
         {
-            return;
+            return Some(());
         }
+        scan.probe()?;
         selected.push(RankedNearbyCandidate {
             candidate: value,
             distance: slot
@@ -299,18 +312,26 @@ where
                 .unwrap_or(source_order as f64),
             order: source_order,
         });
+        Some(())
     };
+    scan.probe()?;
     let row_supplied =
-        slot.visit_nearby_value_candidates(solution, entity_index, source_limit, &mut visit);
+        slot.visit_nearby_value_candidates(solution, entity_index, source_limit, &mut |v| {
+            let _ = visit(v, scan);
+        });
     if !row_supplied {
-        slot.visit_candidate_values(solution, entity_index, Some(source_limit), &mut visit);
+        scan.probe()?;
+        slot.visit_candidate_values(solution, entity_index, Some(source_limit), &mut |v| {
+            let _ = visit(v, scan);
+        });
     }
+    scan.check()?;
     let mut values = selected.finish();
     context.apply_selection_order(
         &mut values,
         NEARBY_CHANGE_VALUE_SALT ^ entity_index as u64 ^ slot_identity(slot),
     );
-    values
+    Some(values)
 }
 
 fn ordered_entity(

@@ -11,7 +11,7 @@ mod r#move;
 pub(crate) mod spec;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 pub(crate) use adapter::{

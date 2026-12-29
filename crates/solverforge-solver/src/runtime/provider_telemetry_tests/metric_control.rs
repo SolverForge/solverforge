@@ -87,14 +87,18 @@ fn measure(
     if let Some(weight) = union_weight {
         let trace = scope.stats().snapshot().candidate_trace.unwrap();
         let lanes = &trace.choices[0].nodes[2];
-        assert!(calls > 1);
-        assert_eq!(lanes[0].work.probes, calls as u128);
+        // Each row reads its domain, three values and the current assignment.
+        // Only the ranked lane also measures each value and the unassigned edit.
+        let values = scope.working_solution().candidates.len();
+        let generation = (initial.len() * (values + 2)) as u128;
+        assert_eq!(calls, initial.len() * (values + 1));
+        assert_eq!(lanes[0].work.probes, generation + calls as u128);
         assert_eq!(lanes[0].work.comparisons > 0, weight > 0.0);
         assert_eq!(
             lanes[0].attempts,
             if weight == 0.0 { 1 } else { calls as u64 + 1 }
         );
-        assert_eq!(lanes[1].work.probes, 0);
+        assert_eq!(lanes[1].work.probes, generation);
         assert_eq!(lanes[1].work.comparisons, 0);
     }
     calls

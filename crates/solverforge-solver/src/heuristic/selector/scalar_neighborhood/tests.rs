@@ -29,7 +29,7 @@ thread_local! {
 }
 
 #[derive(Debug)]
-struct Plan {
+pub(crate) struct Plan {
     values: Vec<Option<usize>>,
     candidates: Vec<usize>,
     score: Option<SoftScore>,
@@ -166,7 +166,7 @@ fn descriptor() -> SolutionDescriptor {
     )
 }
 
-fn slot() -> DynamicScalarVariableSlot<Plan> {
+pub(crate) fn slot() -> DynamicScalarVariableSlot<Plan> {
     tracked_slot().0
 }
 
@@ -186,6 +186,17 @@ fn tracked_slot() -> (
     .resolved_against(&descriptor())
     .expect("dynamic test slot resolves");
     (slot, access)
+}
+
+pub(crate) fn scalar_director(
+    values: Vec<Option<usize>>,
+    candidates: Vec<usize>,
+) -> ScoreDirector<Plan, ()> {
+    director(Plan {
+        values,
+        candidates,
+        score: None,
+    })
 }
 
 fn director(plan: Plan) -> ScoreDirector<Plan, ()> {

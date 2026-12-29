@@ -1,3 +1,4 @@
+use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::{RuntimeScalarSlot, ValueSource};
@@ -16,33 +17,22 @@ const ENTITY_STRIDE_MIX: u64 = 0xD1B5_4A32_D192_ED03;
 
 /// Complete scalar exchange enumeration for one frozen slot.
 ///
-/// Native slots snapshot every entity's current value at open and test value
-/// legality against the slot's value source without materializing it: a
-/// counted or ranged source is a bounds check against the range read at open,
-/// and an entity-slice source is looked up in the borrowed slice. Opening the
-/// cursor is therefore linear in the entity count, independent of the value
-/// range. Dynamic slots retain their existing direct legality calls while
-/// traversing the same candidate ordering.
+/// Adaptive defaults read just the reached pairs on both carriers so the
+/// scheduler observes the same work. Other native streams snapshot all rows
+/// on first pull. Native range bounds remain frozen at open in either case.
 pub(super) struct SwapCursor<'a, S> {
     slot: &'a RuntimeScalarSlot<S>,
-    snapshot: SwapSnapshot,
+    current_values: Option<Vec<Option<usize>>>,
+    legality: Option<StaticSwapLegality>,
     context: MoveStreamContext,
     entity_order: Vec<usize>,
     left_offset: usize,
     right_offset: usize,
 }
 
-enum SwapSnapshot {
-    Static {
-        current_values: Vec<Option<usize>>,
-        legality: StaticSwapLegality,
-    },
-    Dynamic,
-}
-
 /// Value legality of a native slot, resolved once at cursor open.
 #[derive(Clone, Copy)]
-enum StaticSwapLegality {
+pub(super) enum StaticSwapLegality {
     /// An empty value source: any assigned value may be exchanged.
     AnyAssigned,
     /// A counted or ranged source: values `from..to`, read at open.
@@ -52,7 +42,7 @@ enum StaticSwapLegality {
 }
 
 impl StaticSwapLegality {
-    fn of<S>(value_source: &ValueSource<S>, solution: &S) -> Self {
+    pub(super) fn of<S>(value_source: &ValueSource<S>, solution: &S) -> Self {
         match *value_source {
             ValueSource::Empty => Self::AnyAssigned,
             ValueSource::CountableRange { from, to } => Self::Range { from, to },
@@ -76,36 +66,37 @@ where
         slot: &'a RuntimeScalarSlot<S>,
         solution: &S,
         context: MoveStreamContext,
-    ) -> Self {
-        let snapshot = match &slot {
-            RuntimeScalarSlot::Static(static_slot) => {
-                let entity_count = slot.entity_count(solution);
-                let current_values = (0..entity_count)
-                    .map(|entity_index| slot.current_value(solution, entity_index))
-                    .collect();
-                SwapSnapshot::Static {
-                    current_values,
-                    legality: StaticSwapLegality::of(&static_slot.value_source, solution),
-                }
-            }
-            RuntimeScalarSlot::Dynamic(_) => SwapSnapshot::Dynamic,
+        legality: Option<StaticSwapLegality>,
+        automatic: bool,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<Self> {
+        let current_values = if slot.is_dynamic() || automatic {
+            None
+        } else {
+            Some(
+                (0..slot.entity_count(solution))
+                    .map(|entity_index| scan.read(|| slot.current_value(solution, entity_index)))
+                    .collect::<Option<Vec<_>>>()?,
+            )
         };
-        let entity_order = Self::guided_entity_order(slot, solution, &context);
-        Self {
+        let entity_order = Self::guided_entity_order(slot, solution, &context, scan)?;
+        Some(Self {
             slot,
-            snapshot,
+            current_values,
+            legality,
             context,
             entity_order,
             left_offset: 0,
             right_offset: 0,
-        }
+        })
     }
 
     fn guided_entity_order(
         slot: &RuntimeScalarSlot<S>,
         solution: &S,
         context: &MoveStreamContext,
-    ) -> Vec<usize> {
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<Vec<usize>> {
         // Guided swap ordering: when the slot declares a search entity order
         // key, entities sort by ascending key with the seeded-random left
         // permutation as tie-break; the pair filters then run over this
@@ -114,32 +105,35 @@ where
         if !slot.has_capability(crate::builder::ScalarAccessCapability::SearchEntityOrder)
             || count <= 1
         {
-            return (0..count).collect();
+            return Some((0..count).collect());
         }
         let identity = slot_identity(slot);
         let permutation = context.source_permutation(count, SWAP_LEFT_SALT ^ identity);
         let mut order = (0..count)
             .map(|offset| {
                 let entity_index = permutation.index(offset);
-                (
+                scan.probe()?;
+                Some((
                     slot.search_entity_order_key(solution, entity_index)
                         .unwrap_or(i64::MAX),
                     offset,
                     entity_index,
-                )
+                ))
             })
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()?;
         order.sort_by_key(|(key, offset, _)| (*key, *offset));
-        order
-            .into_iter()
-            .map(|(_, _, entity_index)| entity_index)
-            .collect()
+        Some(
+            order
+                .into_iter()
+                .map(|(_, _, entity_index)| entity_index)
+                .collect(),
+        )
     }
 
     fn entity_count(&self, solution: &S) -> usize {
-        match &self.snapshot {
-            SwapSnapshot::Static { current_values, .. } => current_values.len(),
-            SwapSnapshot::Dynamic => self.slot.entity_count(solution),
+        match &self.current_values {
+            Some(values) => values.len(),
+            None => self.slot.entity_count(solution),
         }
     }
 
@@ -156,9 +150,9 @@ where
     }
 
     fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
-        match &self.snapshot {
-            SwapSnapshot::Static { current_values, .. } => current_values[entity_index],
-            SwapSnapshot::Dynamic => self.slot.current_value(solution, entity_index),
+        match &self.current_values {
+            Some(values) => values[entity_index],
+            None => self.slot.current_value(solution, entity_index),
         }
     }
 
@@ -168,26 +162,23 @@ where
         entity_index: usize,
         value: Option<usize>,
     ) -> bool {
-        match &self.snapshot {
-            SwapSnapshot::Static { legality, .. } => match (*legality, value) {
-                (StaticSwapLegality::AnyAssigned, value) => value.is_some(),
-                (StaticSwapLegality::Range { from, to }, Some(value)) => {
-                    from <= value && value < to
-                }
-                (StaticSwapLegality::Range { .. }, None) => self.slot.allows_unassigned(),
-                (StaticSwapLegality::EntitySlice, value) => {
-                    self.slot
-                        .swap_destination_is_legal(solution, entity_index, value)
-                }
-            },
-            SwapSnapshot::Dynamic => {
-                self.slot
-                    .swap_destination_is_legal(solution, entity_index, value)
+        match (self.legality, value) {
+            (Some(StaticSwapLegality::AnyAssigned), value) => value.is_some(),
+            (Some(StaticSwapLegality::Range { from, to }), Some(value)) => {
+                from <= value && value < to
             }
+            (Some(StaticSwapLegality::Range { .. }), None) => self.slot.allows_unassigned(),
+            (Some(StaticSwapLegality::EntitySlice) | None, value) => self
+                .slot
+                .swap_destination_is_legal(solution, entity_index, value),
         }
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let entity_count = self.entity_count(solution);
         while self.left_offset < entity_count {
             let left_entity_index = self.ordered_left_entity(self.left_offset);
@@ -197,16 +188,23 @@ where
                     self.right_offset,
                     SWAP_RIGHT_SALT ^ left_entity_index as u64 ^ self.slot.variable_index() as u64,
                 );
-                self.right_offset += 1;
+                scan.probe()?;
                 if left_entity_index >= right_entity_index {
+                    self.right_offset += 1;
                     continue;
                 }
-                let left_value = self.current_value(solution, left_entity_index);
-                let right_value = self.current_value(solution, right_entity_index);
-                if left_value == right_value
-                    || !self.destination_is_legal(solution, left_entity_index, right_value)
-                    || !self.destination_is_legal(solution, right_entity_index, left_value)
-                {
+                let left_value = scan.read(|| self.current_value(solution, left_entity_index))?;
+                let right_value = scan.read(|| self.current_value(solution, right_entity_index))?;
+                let legal = left_value != right_value
+                    && scan.read(|| {
+                        self.destination_is_legal(solution, left_entity_index, right_value)
+                    })?
+                    && scan.read(|| {
+                        self.destination_is_legal(solution, right_entity_index, left_value)
+                    })?;
+                scan.check()?;
+                self.right_offset += 1;
+                if !legal {
                     continue;
                 }
                 return Some(RuntimeScalarRecipe::Swap {
@@ -270,7 +268,11 @@ where
         }
     }
 
-    pub(super) fn next_recipe(&mut self, solution: &S) -> Option<RuntimeScalarRecipe<'a, S>> {
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         while self.left_offset < self.entity_count {
             let left_entity_index = ordered_entity(
                 self.entity_count,
@@ -281,15 +283,9 @@ where
                 slot_identity(self.slot),
             );
             if !self.source_loaded {
-                self.right_entities = rank_nearby_entities(
-                    self.slot,
-                    solution,
-                    left_entity_index,
-                    self.entity_count,
-                    self.max_nearby,
-                    self.orientation,
-                    self.context,
-                );
+                scan.check()?;
+                self.right_entities =
+                    rank_nearby_entities(solution, left_entity_index, self, scan)?;
                 self.right_offset = 0;
                 self.source_loaded = true;
             }
@@ -317,24 +313,30 @@ enum NearbyOrientation {
 }
 
 fn rank_nearby_entities<S>(
-    slot: &RuntimeScalarSlot<S>,
     solution: &S,
     left_entity_index: usize,
-    entity_count: usize,
-    max_nearby: usize,
-    orientation: NearbyOrientation,
-    context: MoveStreamContext,
-) -> Vec<usize>
+    cursor: &NearbySwapCursor<'_, S>,
+    scan: &mut Scan<impl Observe>,
+) -> Option<Vec<usize>>
 where
     S: PlanningSolution,
 {
+    let NearbySwapCursor {
+        slot,
+        entity_count,
+        max_nearby,
+        orientation,
+        context,
+        ..
+    } = *cursor;
     if max_nearby == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let left_value = slot.current_value(solution, left_entity_index);
+    let left_value = scan.read(|| slot.current_value(solution, left_entity_index))?;
     let mut selected = NearbyTopK::new(max_nearby);
     let mut order = 0usize;
-    let mut visit = |right_entity_index| {
+    let mut visit = |right_entity_index, scan: &mut Scan<_>| {
+        scan.probe()?;
         let source_order = order;
         order += 1;
         let allowed_orientation = match orientation {
@@ -342,15 +344,18 @@ where
             NearbyOrientation::DynamicDirectional => right_entity_index != left_entity_index,
         };
         if !allowed_orientation || right_entity_index >= entity_count {
-            return;
+            return Some(());
         }
-        let right_value = slot.current_value(solution, right_entity_index);
+        let right_value = scan.read(|| slot.current_value(solution, right_entity_index))?;
         if left_value == right_value
-            || !slot.swap_destination_is_legal(solution, left_entity_index, right_value)
-            || !slot.swap_destination_is_legal(solution, right_entity_index, left_value)
+            || !scan
+                .read(|| slot.swap_destination_is_legal(solution, left_entity_index, right_value))?
+            || !scan
+                .read(|| slot.swap_destination_is_legal(solution, right_entity_index, left_value))?
         {
-            return;
+            return Some(());
         }
+        scan.probe()?;
         selected.push(RankedNearbyCandidate {
             candidate: right_entity_index,
             distance: slot
@@ -358,20 +363,25 @@ where
                 .unwrap_or(source_order as f64),
             order: source_order,
         });
+        Some(())
     };
+    scan.probe()?;
     let row_supplied =
-        slot.visit_nearby_entity_candidates(solution, left_entity_index, entity_count, &mut visit);
+        slot.visit_nearby_entity_candidates(solution, left_entity_index, entity_count, &mut |v| {
+            let _ = visit(v, scan);
+        });
     if !row_supplied {
         for right_entity_index in 0..entity_count {
-            visit(right_entity_index);
+            visit(right_entity_index, scan)?;
         }
     }
+    scan.check()?;
     let mut entities = selected.finish();
     context.apply_selection_order(
         &mut entities,
         NEARBY_SWAP_TARGET_SALT ^ left_entity_index as u64 ^ slot_identity(slot),
     );
-    entities
+    Some(entities)
 }
 
 fn ordered_entity(

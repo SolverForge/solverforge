@@ -407,11 +407,11 @@ where
         )
     }
 
-    fn reclaim_cursor_state(
+    fn reclaim_cursor_state<const ROW_CLOSE: bool>(
         cursor: &mut Self::Cursor,
         stream_state: &mut RuntimeNeighborhoodFlatStreamState,
     ) {
-        cursor.reclaim_pooled(stream_state);
+        cursor.reclaim_pooled::<ROW_CLOSE>(stream_state);
     }
 }
 

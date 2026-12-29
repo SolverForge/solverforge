@@ -156,8 +156,8 @@ where
                 return;
             }
             let mut normalization = ProviderNormalizationState::default();
-            if let Some(w) = work.ledger() {
-                w.meter.probes += raw.len() as u128;
+            if let Some(cost) = work.meter() {
+                cost.probes += raw.len() as u128;
             }
             let mut candidates = self.normalize(
                 solution,
@@ -266,8 +266,8 @@ where
                     spec_rotation_seed_salt ^ binding.declared_schema_index as u64,
                 );
                 native.truncate(max_repairs_per_match);
-                if let Some(w) = work.ledger() {
-                    w.meter.probes += native.len() as u128;
+                if let Some(cost) = work.meter() {
+                    cost.probes += native.len() as u128;
                 }
                 for candidate in registry.normalize_static_repair(
                     solution,

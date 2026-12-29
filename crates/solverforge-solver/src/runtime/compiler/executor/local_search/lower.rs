@@ -197,7 +197,11 @@ where
                         slot,
                         solver_config.resolved_random_seed(),
                     )
-                    .map(RuntimeNeighborhoodLeaf::Scalar)
+                    .map(|leaf| {
+                        RuntimeNeighborhoodLeaf::Scalar(
+                            leaf.with_automatic_plan(solver_config.phases.is_empty()),
+                        )
+                    })
                     .map_err(|error| {
                         RuntimeLocalSearchLoweringError::new(format!(
                             "compiled scalar neighborhood leaf could not instantiate: {error}"

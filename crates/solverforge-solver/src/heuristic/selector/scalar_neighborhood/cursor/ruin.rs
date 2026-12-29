@@ -1,140 +1,309 @@
-use std::collections::HashMap;
-
+use super::super::spec::RuntimeScalarRecipe;
+use super::{
+    slot_identity, MoveStreamContext, Observe, ScalarNeighborhoodLeaf, ScalarNeighborhoodSpec,
+    ScalarRuinStreamState, Scan,
+};
+use crate::builder::RuntimeScalarSlot;
 use rand::rngs::SmallRng;
 use rand::RngExt;
-use solverforge_config::RecreateHeuristicType;
+use solverforge_config::{RecreateHeuristicType, SelectionOrder};
 use solverforge_core::domain::PlanningSolution;
-
-use crate::builder::RuntimeScalarSlot;
-
-use super::super::spec::RuntimeScalarRecipe;
-
-/// Generates the exact finite batch shape of the established scalar
-/// ruin/recreate selector. The caller owns the one mutable leaf stream state;
-/// this function only consumes it while creating cursor-owned batches.
-pub(super) fn generate_ruin_batches<S>(
-    solution: &S,
-    slot: &RuntimeScalarSlot<S>,
-    min_ruin_count: usize,
-    max_ruin_count: usize,
-    moves_per_step: usize,
-    rng: &mut SmallRng,
-) -> Vec<Vec<usize>>
-where
-    S: PlanningSolution,
-{
-    ruin_batches(
-        slot.entity_count(solution),
-        min_ruin_count,
-        max_ruin_count,
-        moves_per_step,
-        rng,
-    )
-}
-
-/// Draws `moves_per_step` batches of distinct entity indexes, each the prefix
-/// of a partial Fisher-Yates shuffle of the identity permutation.
-///
-/// The shuffle is simulated without the permutation: `displaced` records only
-/// the positions whose value a swap has changed, and every other position
-/// holds its own index. A batch therefore costs O(ruin count) time and memory,
-/// reads no entity-sized array, and yields exactly the batches and random
-/// draws of shuffling a full identity permutation.
-fn ruin_batches(
-    entity_count: usize,
-    min_ruin_count: usize,
-    max_ruin_count: usize,
-    moves_per_step: usize,
-    rng: &mut SmallRng,
-) -> Vec<Vec<usize>> {
-    let min = min_ruin_count.min(entity_count);
-    let max = max_ruin_count.min(entity_count);
-    let mut displaced: HashMap<usize, usize> = HashMap::with_capacity(max);
-    (0..moves_per_step)
-        .map(|_| {
-            if entity_count == 0 {
-                return Vec::new();
-            }
-            let ruin_count = if min == max {
-                min
-            } else {
-                rng.random_range(min..=max)
-            };
-            displaced.clear();
-            let mut batch = Vec::with_capacity(ruin_count);
-            for index in 0..ruin_count {
-                let swap_index = rng.random_range(index..entity_count);
-                let at_index = displaced.get(&index).copied().unwrap_or(index);
-                let at_swap = displaced.get(&swap_index).copied().unwrap_or(swap_index);
-                batch.push(at_swap);
-                // Position `index` is never read again: later swaps draw from
-                // later positions only.
-                displaced.insert(swap_index, at_index);
-            }
-            batch
-        })
-        .collect()
-}
+use std::collections::{HashMap, VecDeque};
 
 #[cfg(test)]
 #[path = "ruin_tests.rs"]
 mod tests;
+
+// Keep only the undrawn suffix when a step ends early. Consecutive skipped
+// openings on the same population share one run, not a vector of recipes.
+struct Draws {
+    rng: SmallRng,
+    runs: VecDeque<(usize, usize)>,
+    partial: Option<std::ops::Range<usize>>,
+}
+
+impl Draws {
+    fn new(rng: SmallRng) -> Self {
+        Self {
+            rng,
+            runs: VecDeque::new(),
+            partial: None,
+        }
+    }
+
+    fn reserve(&mut self, entities: usize, batches: usize) {
+        if entities == 0 || batches == 0 {
+            return;
+        }
+        if let Some((_, left)) = self.runs.back_mut().filter(|(count, _)| *count == entities) {
+            if let Some(total) = left.checked_add(batches) {
+                *left = total;
+                return;
+            }
+        }
+        self.runs.push_back((entities, batches));
+    }
+
+    // Only the current opening needs the partial Fisher-Yates permutation.
+    // Older runs advance the exact same ranges without materializing indexes.
+    fn next(
+        &mut self,
+        min: usize,
+        max: usize,
+        work: &mut impl Observe,
+        mut swap: impl FnMut(usize, usize),
+    ) -> Option<()> {
+        let (count, left) = self.runs.front_mut()?;
+        let entities = *count;
+        if self.partial.is_none() {
+            if work.stopped() {
+                return None;
+            }
+            let min = min.min(entities);
+            let max = max.min(entities);
+            let size = if min == max {
+                min
+            } else {
+                if let Some(cost) = work.meter() {
+                    cost.probes += 1;
+                }
+                self.rng.random_range(min..=max)
+            };
+            self.partial = Some(0..size);
+        }
+        let range = self.partial.as_mut()?;
+        while range.start < range.end {
+            if work.stopped() {
+                return None;
+            }
+            let index = range.next()?;
+            let other = self.rng.random_range(index..entities);
+            if let Some(cost) = work.meter() {
+                cost.index_rows += 1;
+            }
+            swap(index, other);
+        }
+        self.partial = None;
+        *left -= 1;
+        if *left == 0 {
+            self.runs.pop_front();
+        }
+        Some(())
+    }
+}
+
+// One allocation per leaf. Only the unfinished draw ranges survive a close;
+// the sparse permutation is meaningful only on retry of the same opening.
+pub(super) struct Stream {
+    draws: Draws,
+    displaced: HashMap<usize, usize>,
+    batch: Vec<usize>,
+}
+
+impl Stream {
+    pub(super) fn new(rng: SmallRng) -> Self {
+        Self {
+            draws: Draws::new(rng),
+            displaced: HashMap::new(),
+            batch: Vec::new(),
+        }
+    }
+}
 
 struct RuinSnapshot {
     assigned: Vec<bool>,
     recreatable: Vec<bool>,
 }
 
-/// Streams pre-generated subsets after snapshotting their eligibility. A
-/// selected move owns its recipe and performs score-aware recreation only
-/// when applied by the local-search engine.
 pub(super) struct RuinRecreateCursor<'a, S> {
     slot: &'a RuntimeScalarSlot<S>,
-    batches: std::vec::IntoIter<Vec<usize>>,
-    snapshot: RuinSnapshot,
+    opening: Option<Box<Stream>>,
+    context: MoveStreamContext,
+    min: usize,
+    max: usize,
+    len: usize,
+    offset: usize,
+    batches: Vec<Vec<usize>>,
+    last_use: Vec<usize>,
+    snapshot: Option<RuinSnapshot>,
     value_candidate_limit: Option<usize>,
     recreate_heuristic_type: RecreateHeuristicType,
 }
 
-impl<'a, S> RuinRecreateCursor<'a, S>
-where
-    S: PlanningSolution,
-{
+impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
-        solution: &S,
-        batches: Vec<Vec<usize>>,
-        value_candidate_limit: Option<usize>,
-        recreate_heuristic_type: RecreateHeuristicType,
+        leaf: &'a ScalarNeighborhoodLeaf<S>,
+        stream: &mut ScalarRuinStreamState,
+        entities: usize,
+        context: MoveStreamContext,
     ) -> Self {
-        let snapshot = snapshot_slot(slot, solution, value_candidate_limit);
+        let ScalarNeighborhoodSpec::RuinRecreate {
+            min_ruin_count,
+            max_ruin_count,
+            moves_per_step,
+            value_candidate_limit,
+            recreate_heuristic_type,
+        } = leaf.spec
+        else {
+            unreachable!()
+        };
+        let len = if entities == 0 { 0 } else { moves_per_step };
         Self {
-            slot,
-            batches: batches.into_iter(),
-            snapshot,
+            slot: &leaf.slot,
+            opening: (len != 0).then(|| {
+                let mut opening = stream
+                    .stream
+                    .take()
+                    .expect("one live cursor per scalar ruin stream");
+                opening.draws.reserve(entities, len);
+                opening
+            }),
+            context,
+            min: min_ruin_count,
+            max: max_ruin_count,
+            len,
+            offset: 0,
+            batches: Vec::new(),
+            last_use: Vec::new(),
+            snapshot: None,
             value_candidate_limit,
             recreate_heuristic_type,
         }
     }
 
-    pub(super) fn next_recipe(&mut self) -> Option<RuntimeScalarRecipe<'a, S>> {
-        while let Some(entity_indices) = self.batches.next() {
-            let has_assigned = entity_indices
-                .iter()
-                .any(|&entity| self.snapshot.assigned.get(entity).copied().unwrap_or(false));
-            let required_recreatable = self.slot.allows_unassigned()
-                || entity_indices.iter().all(|&entity| {
-                    !self.snapshot.assigned.get(entity).copied().unwrap_or(false)
-                        || self
-                            .snapshot
-                            .recreatable
-                            .get(entity)
-                            .copied()
-                            .unwrap_or(false)
-                });
-            if !has_assigned || !required_recreatable {
+    pub(super) fn reclaim(&mut self, stream: &mut ScalarRuinStreamState) {
+        if let Some(mut opening) = self.opening.take() {
+            opening.displaced.clear();
+            opening.batch.clear();
+            debug_assert!(stream.stream.is_none());
+            stream.stream = Some(opening);
+        }
+    }
+
+    fn source(&self, offset: usize) -> usize {
+        self.context.selection_index(
+            offset,
+            self.len,
+            0x5CA1_A2C0_7A11_0001 ^ slot_identity(self.slot),
+        )
+    }
+
+    pub(super) fn prepare(&mut self, work: &mut impl Observe) -> Option<()> {
+        if self.offset == self.len {
+            return None;
+        }
+        // A random order may omit some sources and repeat others. Keep the
+        // last destination so only repeated yields need a duplicate payload.
+        if self.context.selection_order() == SelectionOrder::Random && self.last_use.is_empty() {
+            let mut scan = Scan::new(&mut *work);
+            let mut last = Vec::new();
+            for _ in 0..self.len {
+                scan.check()?;
+                last.push(usize::MAX);
+            }
+            for offset in 0..self.len {
+                scan.probe()?;
+                last[self.source(offset)] = offset;
+            }
+            self.last_use = last;
+        }
+        if self.batches.len() == self.len {
+            return Some(());
+        }
+        let opening = self.opening.as_deref_mut()?;
+        let draws = &mut opening.draws;
+        while draws.runs.len() > 1 || draws.runs.front()?.1 > self.len {
+            draws.next(self.min, self.max, work, |_, _| {})?;
+        }
+        while self.batches.len() < self.len {
+            if self.last_use.get(self.batches.len()) == Some(&usize::MAX) {
+                draws.next(self.min, self.max, work, |_, _| {})?;
+                self.batches.push(Vec::new());
                 continue;
             }
+            draws.next(self.min, self.max, work, |index, other| {
+                let displaced = &mut opening.displaced;
+                let at_index = displaced.get(&index).copied().unwrap_or(index);
+                opening
+                    .batch
+                    .push(displaced.insert(other, at_index).unwrap_or(other));
+            })?;
+            opening.displaced.clear();
+            self.batches.push(std::mem::take(&mut opening.batch));
+        }
+        Some(())
+    }
+
+    pub(super) fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
+        if self.snapshot.is_none() {
+            let count = self.slot.entity_count(solution);
+            let mut assigned = Vec::with_capacity(count);
+            let mut recreatable = Vec::with_capacity(count);
+            for entity in 0..count {
+                assigned.push(scan.read(|| self.slot.current_value(solution, entity).is_some())?);
+            }
+            for entity in 0..count {
+                let mut found = false;
+                scan.domain(
+                    self.slot,
+                    solution,
+                    entity,
+                    self.value_candidate_limit,
+                    |_| found = true,
+                )?;
+                recreatable.push(found);
+            }
+            self.snapshot = Some(RuinSnapshot {
+                assigned,
+                recreatable,
+            });
+        }
+        let snapshot = self.snapshot.as_ref()?;
+        while self.offset < self.len {
+            let source = self.source(self.offset);
+            let batch = &self.batches[source];
+            // A rejected batch costs a repair probe, not another scheduler turn.
+            scan.probe()?;
+            let mut has_assigned = false;
+            for &entity in batch {
+                if scan.read(|| snapshot.assigned[entity])? {
+                    has_assigned = true;
+                    break;
+                }
+            }
+            let mut required_recreatable = true;
+            if !self.slot.allows_unassigned() {
+                for &entity in batch {
+                    if scan.read(|| snapshot.assigned[entity])?
+                        && !scan.read(|| snapshot.recreatable[entity])?
+                    {
+                        required_recreatable = false;
+                        break;
+                    }
+                }
+            }
+            let last = self.last_use.is_empty() || self.last_use[source] == self.offset;
+            if !has_assigned || !required_recreatable {
+                if last {
+                    self.batches[source] = Vec::new();
+                }
+                self.offset += 1;
+                continue;
+            }
+            let entity_indices = if last {
+                std::mem::take(&mut self.batches[source])
+            } else {
+                // Only repeated, emitted draws need a second owned payload.
+                batch
+                    .iter()
+                    .map(|&entity| scan.read(|| entity))
+                    .collect::<Option<Vec<_>>>()?
+            };
+            self.offset += 1;
             return Some(RuntimeScalarRecipe::RuinRecreate {
                 slot: self.slot,
                 entity_indices,
@@ -143,32 +312,5 @@ where
             });
         }
         None
-    }
-}
-
-fn snapshot_slot<S>(
-    slot: &RuntimeScalarSlot<S>,
-    solution: &S,
-    value_candidate_limit: Option<usize>,
-) -> RuinSnapshot
-where
-    S: PlanningSolution,
-{
-    let entity_count = slot.entity_count(solution);
-    let assigned = (0..entity_count)
-        .map(|entity| slot.current_value(solution, entity).is_some())
-        .collect();
-    let recreatable = (0..entity_count)
-        .map(|entity| {
-            let mut found = false;
-            slot.visit_candidate_values(solution, entity, value_candidate_limit, &mut |_| {
-                found = true
-            });
-            found
-        })
-        .collect();
-    RuinSnapshot {
-        assigned,
-        recreatable,
     }
 }

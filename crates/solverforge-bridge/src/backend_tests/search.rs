@@ -9,14 +9,29 @@ use solverforge_solver::{
 };
 use std::any::TypeId;
 
+fn preferred_score(values: &[Option<usize>]) -> DynamicScore {
+    DynamicScore::soft(values.iter().filter(|&&v| v == Some(3)).count() as i64)
+}
+
 impl Solvable for DynamicRows {
     fn solve(
         self,
         runtime: SolverRuntime<Self>,
         provenance: Option<QualifiedCandidateTraceRunProvenance>,
     ) -> RuntimeBuildResult<()> {
-        let mut config = SolverConfig::from_toml_str(
-            r#"
+        let mut config = if self.setup == SearchSetup::Automatic {
+            SolverConfig::from_toml_str(
+                r#"
+random_seed = 7
+[candidate_trace]
+max_entries = 512
+[termination]
+step_count_limit = 48
+"#,
+            )
+        } else {
+            SolverConfig::from_toml_str(
+                r#"
 random_seed = 7
 [candidate_trace]
 max_entries = 512
@@ -31,10 +46,17 @@ type = "change_move_selector"
 [[phases.move_selector.selectors]]
 type = "change_move_selector"
 "#,
-        )
+            )
+        }
         .unwrap();
         config.search_policy = self.policy;
-        if self.ordered {
+        if self.setup == SearchSetup::DefaultSelector {
+            let solverforge_config::PhaseConfig::LocalSearch(ls) = &mut config.phases[0] else {
+                unreachable!()
+            };
+            ls.move_selector = None;
+        }
+        if self.setup == SearchSetup::OrderedUnion {
             use solverforge_config::{MoveSelectorConfig, PhaseConfig, SelectionOrder};
             let PhaseConfig::LocalSearch(ls) = &mut config.phases[0] else {
                 unreachable!()
@@ -58,12 +80,24 @@ type = "change_move_selector"
                 ),
         );
         let count = |s: &Self, _: usize| s.task_values.len();
-        // A flat score isolates scheduling and accounting from constraint implementations.
+        // Only the scored fixture offers worker 3; other domains keep a flat score.
         let provider = DynamicConstraintProvider {
-            name: "flat",
-            constraints: |_: &Self| (),
-            analyze: |_| ScoreAnalysis {
-                score: DynamicScore::soft(0),
+            name: "preferred worker",
+            constraints: |_: &Self| {
+                use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+                use solverforge_scoring::stream::ConstraintFactory;
+                ConstraintFactory::<Self, DynamicScore>::new()
+                    .for_each(source(
+                        (|s: &Self| s.task_values.as_slice()) as fn(&Self) -> &[Option<usize>],
+                        ChangeSource::Descriptor(0),
+                    ))
+                    .reward(|worker: &Option<usize>| {
+                        DynamicScore::soft(i64::from(*worker == Some(3)))
+                    })
+                    .named("preferred worker")
+            },
+            analyze: |s| ScoreAnalysis {
+                score: preferred_score(&s.task_values),
                 constraints: vec![],
             },
         };
@@ -134,22 +168,46 @@ fn run_search(
     solverforge_solver::CandidateTraceTelemetry,
     Vec<Option<usize>>,
 ) {
+    let setup = if ordered {
+        SearchSetup::OrderedUnion
+    } else {
+        SearchSetup::Union
+    };
+    run_rows(native, setup, policy, vec![Some(0); 8], vec![0, 1, 2])
+}
+
+fn run_rows(
+    native: bool,
+    setup: SearchSetup,
+    policy: Option<solverforge_config::SearchPolicy>,
+    task_values: Vec<Option<usize>>,
+    candidates: Vec<usize>,
+) -> (
+    solverforge_solver::CandidateTraceTelemetry,
+    Vec<Option<usize>>,
+) {
     static MANAGER: SolverManager<DynamicRows> = SolverManager::new();
 
     let (id, mut events) = MANAGER
         .solve(DynamicRows {
             native,
-            ordered,
+            setup,
             policy,
-            task_values: vec![Some(0); 8],
-            candidates: vec![0, 1, 2],
+            task_values,
+            candidates,
             vehicle_routes: vec![],
             score: None,
         })
         .unwrap();
     let final_values = loop {
         match events.blocking_recv().unwrap() {
-            SolverEvent::Completed { solution, .. } => break solution.task_values.clone(),
+            SolverEvent::Completed { solution, .. } => {
+                assert_eq!(
+                    solution.score(),
+                    Some(preferred_score(&solution.task_values))
+                );
+                break solution.task_values.clone();
+            }
             SolverEvent::Failed { error, .. } => panic!("{error}"),
             SolverEvent::Cancelled { .. } => panic!("cancelled"),
             _ => {}
@@ -163,8 +221,21 @@ fn run_search(
     MANAGER.delete(id).unwrap();
     (trace, final_values)
 }
+
+mod defaults;
+
+fn attribute<'a>(
+    node: &'a solverforge_solver::CandidateTracePhasePlan,
+    key: &str,
+) -> Option<&'a str> {
+    node.attributes
+        .iter()
+        .find(|a| a.key == key)
+        .map(|a| a.value.as_str())
+}
+
 #[test]
-fn automatic_native_and_dynamic_agree() {
+fn explicit_union_static_replay() {
     use solverforge_config::SearchPolicy;
     use solverforge_solver::CandidateTraceDisposition::Applied;
     let run = |native, ordered, policy| {
@@ -174,11 +245,7 @@ fn automatic_native_and_dynamic_agree() {
             node: &'a solverforge_solver::CandidateTracePhasePlan,
             key: &str,
         ) -> Option<&'a str> {
-            node.attributes
-                .iter()
-                .find(|a| a.key == key)
-                .map(|a| a.value.as_str())
-                .or_else(|| node.children.iter().find_map(|c| find(c, key)))
+            attribute(node, key).or_else(|| node.children.iter().find_map(|c| find(c, key)))
         }
         let attr = |key: &str| find(&trace.header.resolved_phase_plan, key);
 
@@ -295,6 +362,16 @@ fn bridge_and_native_expose_the_same_adaptive_choices() {
                 })
                 .count() as u64;
             assert_eq!(row.attempts, row.evaluated + skipped);
+            // Each lane loads one domain per visited step (domain, three
+            // values, current assignment), even when its first pull is a no-op.
+            let loads = trace
+                .pulls
+                .iter()
+                .filter(|p| p.selector_index == Some(row.lane))
+                .map(|p| p.step_index)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            assert_eq!(row.work.probes, 5 * loads as u128);
             assert_eq!(
                 row.commits,
                 applied.iter().filter(|&&lane| lane == row.lane).count() as u64
@@ -313,7 +390,17 @@ fn bridge_and_native_expose_the_same_adaptive_choices() {
         (
             applied,
             rows.iter()
-                .map(|r| (r.evaluated, r.work, r.context_changes, r.final_share))
+                .map(|r| {
+                    (
+                        r.evaluated,
+                        solverforge_solver::SearchChoiceWork {
+                            probes: 0, // Checked against this backend's visited steps above.
+                            ..r.work
+                        },
+                        r.context_changes,
+                        r.final_share,
+                    )
+                })
                 .collect::<Vec<_>>(),
         )
     };

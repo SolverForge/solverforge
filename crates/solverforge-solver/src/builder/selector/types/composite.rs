@@ -95,10 +95,13 @@ where
         context: MoveStreamContext,
     ) -> Self::Cursor;
 
-    /// Returns retained pooled leaf state from a closing cursor before it
-    /// drops. The default keeps every flat stateless; flats with pooled state
-    /// move it back exactly once per open/close cycle.
-    fn reclaim_cursor_state(_cursor: &mut Self::Cursor, _stream_state: &mut FlatState) {}
+    /// Return persistent streams on every close. A finished Cartesian row
+    /// must not publish pools built against its temporary preview.
+    fn reclaim_cursor_state<const ROW_CLOSE: bool>(
+        _cursor: &mut Self::Cursor,
+        _stream_state: &mut FlatState,
+    ) {
+    }
 }
 
 /// Stable declaration and stream-state coordinate, never a candidate ID.

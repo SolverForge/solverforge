@@ -1,5 +1,8 @@
 //! Resource-aware cursors for the compiled local-search carrier.
 
+#[cfg(test)]
+mod scalar_neighborhood;
+
 use std::fmt::Debug;
 
 use rand::rngs::StdRng;
@@ -111,7 +114,7 @@ where
         let store = &mut self.store;
         match &mut self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
-                let mov = cursor.next_owned_candidate(solution)?;
+                let mov = cursor.pull_move(solution, work)?;
                 Some(store.push(RuntimeNeighborhoodMove::Scalar(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
@@ -251,11 +254,13 @@ where
     /// Pooled state moves back into the retained flat state on the
     /// step-close path: grouped assignment bases into their leaf slots, and
     /// the candidate-ID tables, so the next step reuses their capacity.
-    pub(super) fn reclaim_pooled(
+    pub(super) fn reclaim_pooled<const ROW_CLOSE: bool>(
         &mut self,
         stream_state: &mut super::leaf::RuntimeNeighborhoodFlatStreamState,
     ) {
-        stream_state.discovered = self.inner.take_discovered_pool();
+        if !ROW_CLOSE {
+            stream_state.discovered = self.inner.take_discovered_pool();
+        }
         for ((leaf_cursor, slot), positions) in self
             .inner
             .child_cursors_mut()
@@ -263,8 +268,15 @@ where
             .zip(stream_state.leaves.iter_mut())
             .zip(stream_state.positions.iter_mut())
         {
-            *positions = leaf_cursor.store.take_position_pool();
+            if !ROW_CLOSE {
+                *positions = leaf_cursor.store.take_position_pool();
+            }
             match (&mut leaf_cursor.inner, slot) {
+                (
+                    RuntimeNeighborhoodLeafCursorInner::Scalar(cursor),
+                    super::leaf::RuntimeNeighborhoodLeafStreamState::Scalar(state),
+                ) => cursor.reclaim_stream(state),
+                _ if ROW_CLOSE => {}
                 (
                     RuntimeNeighborhoodLeafCursorInner::Grouped(grouped),
                     super::leaf::RuntimeNeighborhoodLeafStreamState::Grouped(pooled),
@@ -321,8 +333,8 @@ where
                 .expect("compiled runtime candidate must expose a logical identity");
             // The enclosing choice pays for the complete scan on first use,
             // including candidates that receive zero probability.
-            if let Some(w) = work.ledger() {
-                w.meter.probes += 1;
+            if let Some(cost) = work.meter() {
+                cost.probes += 1;
             }
             let value = metric.measure(director.working_solution(), &identity);
             assert!(
@@ -361,8 +373,8 @@ where
             }
         }
         candidates.sort_by(|(_, left), (_, right)| {
-            if let Some(w) = work.ledger() {
-                w.meter.comparisons += 1;
+            if let Some(cost) = work.meter() {
+                cost.comparisons += 1;
             }
             left.total_cmp(right)
         });

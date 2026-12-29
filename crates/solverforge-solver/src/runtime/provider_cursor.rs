@@ -71,8 +71,8 @@ where
             return;
         }
         self.prepared = true;
-        if let Some(w) = work.ledger() {
-            w.meter.opens += 1;
+        if let Some(cost) = work.meter() {
+            cost.opens += 1;
         }
         match &self.plan.schedule {
             ProviderSchedule::Group {
@@ -152,8 +152,8 @@ where
                     if work.stopped() {
                         return;
                     }
-                    if let Some(w) = work.ledger() {
-                        w.meter.probes += raw.len() as u128;
+                    if let Some(cost) = work.meter() {
+                        cost.probes += raw.len() as u128;
                     }
                     let mut candidates = self.normalize(
                         solution,
@@ -192,8 +192,8 @@ where
                     // resolving typed edits through the shared semantic kernel.
                     self.context
                         .apply_selection_order(&mut native, rotation_seed_salt);
-                    if let Some(w) = work.ledger() {
-                        w.meter.probes += native.len() as u128;
+                    if let Some(cost) = work.meter() {
+                        cost.probes += native.len() as u128;
                     }
                     registry.normalize_static_group(
                         solution,

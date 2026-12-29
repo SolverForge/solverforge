@@ -1,13 +1,13 @@
 use super::*;
 
-pub(super) fn cheapest_iteration<S, V, DM, IDM, D, ProgressCb>(
+pub(super) fn cheapest_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
     scalar_slots: &[RuntimeScalarSlot<S>],
-    list_slots: &[FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
+    list_slots: &'a [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
     obligation: ConstructionObligation,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
-) -> Iteration<S, V, DM, IDM>
+) -> Iteration<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy,
@@ -118,10 +118,11 @@ where
                 let list = list_slots.get(list_index).expect("frozen global list slot");
                 let sources =
                     current_list_sources(list, phase_scope.score_director().working_solution());
-                for source in &sources {
+                for source_index in sources {
+                    let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
                         construction_slot_index,
-                        source.source_index,
+                        source_index,
                     );
                     if phase_scope
                         .solver_scope()
@@ -131,10 +132,9 @@ where
                     }
                     let mut best = None;
                     let mut candidate_index = 0;
-                    let owner_restriction = list.slot.element_owner(
-                        phase_scope.score_director().working_solution(),
-                        &source.element,
-                    );
+                    let owner_restriction = list
+                        .slot
+                        .element_owner(phase_scope.score_director().working_solution(), element);
                     let entity_count = list
                         .slot
                         .entity_count(phase_scope.score_director().working_solution());
@@ -153,9 +153,9 @@ where
                             );
                             for position in 0..=len {
                                 let move_ = RuntimeListInsertionMove::new(
-                                    list.slot.clone(),
-                                    source.element.clone(),
-                                    source.source_index,
+                                    &list.slot,
+                                    element,
+                                    source_index,
                                     entity_index,
                                     position,
                                 );
@@ -179,7 +179,7 @@ where
                                         score,
                                         order: [
                                             construction_slot_index,
-                                            source.source_index,
+                                            source_index,
                                             entity_index,
                                             position,
                                         ],

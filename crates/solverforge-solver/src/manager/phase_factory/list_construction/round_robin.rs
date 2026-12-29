@@ -31,6 +31,9 @@ where
     }
 
     fn construction_order_key(&self, solution: &S, element: &Self::Element) -> i64 {
+        if !self.construction_order_policy().is_explicit() {
+            return 0;
+        }
         ListAccess::construction_order_key(self, solution, element.clone())
             .expect("compiled round-robin construction order must be validated before execution")
     }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 /// adapter also implements it directly, which keeps its established function
 /// pointer constructor on the same source-key protocol as compiled slots.
 pub(crate) trait ListSourceAccess<S> {
-    type Element: Clone + Send + Sync + 'static;
+    type Element: Send + Sync + 'static;
 
     fn element_count(&self, solution: &S) -> usize;
     fn index_to_element(&self, solution: &S, source_index: usize) -> Option<Self::Element>;
@@ -29,7 +29,7 @@ pub(crate) trait ListSourceAccess<S> {
 /// after an earlier phase has committed work, without invoking `element_count`
 /// or `index_to_element` again.
 pub(crate) trait AssignedListSourceAccess<S> {
-    type Element: Clone + Send + Sync + 'static;
+    type Element: Send + Sync + 'static;
 
     fn element_source_key(&self, solution: &S, element: &Self::Element) -> usize;
     fn assigned_elements(&self, solution: &S) -> Vec<Self::Element>;
@@ -110,7 +110,7 @@ pub(crate) struct RuntimeListSourceIndex<E> {
 /// typed bind failure before it creates a `Phase` or publishes progress.
 pub(crate) struct RuntimeListSourceBinding<E> {
     source_index: RuntimeListSourceIndex<E>,
-    initial_unassigned: Vec<SourceElement<E>>,
+    initial_unassigned: Vec<usize>,
 }
 
 impl<E> RuntimeListSourceBinding<E> {
@@ -124,7 +124,7 @@ impl<E> RuntimeListSourceBinding<E> {
 
     /// Consumes the validation result without repeating current-assignment
     /// resolution at the first reached prepared boundary.
-    pub(crate) fn into_parts(self) -> (RuntimeListSourceIndex<E>, Vec<SourceElement<E>>) {
+    pub(crate) fn into_parts(self) -> (RuntimeListSourceIndex<E>, Vec<usize>) {
         (self.source_index, self.initial_unassigned)
     }
 }
@@ -133,7 +133,6 @@ impl<E> RuntimeListSourceIndex<E> {
     pub(crate) fn bind<S, A>(access: &A, solution: &S) -> Result<Self, ListConstructionKernelError>
     where
         A: ListSourceAccess<S, Element = E>,
-        E: Clone + Send + Sync + 'static,
     {
         let source_count = access.element_count(solution);
         let mut source_index_by_key = HashMap::with_capacity(source_count);
@@ -165,16 +164,25 @@ impl<E> RuntimeListSourceIndex<E> {
         self.elements.len()
     }
 
+    pub(crate) fn entries<'a>(
+        &'a self,
+        indices: &'a [usize],
+    ) -> impl ExactSizeIterator<Item = SourceElement<'a, E>> {
+        indices.iter().map(|&source_index| SourceElement {
+            source_index,
+            element: self.element(source_index),
+        })
+    }
+
     pub(crate) fn element(&self, source_index: usize) -> &E {
         &self.elements[source_index]
     }
 }
 
 /// One unassigned declaration, addressed solely by its frozen source index.
-#[derive(Clone)]
-pub(crate) struct SourceElement<E> {
+pub(crate) struct SourceElement<'a, E> {
     pub(crate) source_index: usize,
-    pub(crate) element: E,
+    pub(crate) element: &'a E,
 }
 
 /// Resolves current assignments against a frozen declaration binding.
@@ -187,7 +195,7 @@ pub(crate) fn unassigned_from_current_assignment<S, A>(
     access: &A,
     source_index: &RuntimeListSourceIndex<A::Element>,
     solution: &S,
-) -> Result<Vec<SourceElement<A::Element>>, ListConstructionKernelError>
+) -> Result<Vec<usize>, ListConstructionKernelError>
 where
     A: AssignedListSourceAccess<S>,
 {
@@ -201,11 +209,11 @@ where
         .map(|(sources, _)| sources)
 }
 
-impl<E: Clone> RuntimeListSourceIndex<E> {
+impl<E> RuntimeListSourceIndex<E> {
     pub(crate) fn unassigned_from_keys(
         &self,
         keys: impl IntoIterator<Item = usize>,
-    ) -> Result<(Vec<SourceElement<E>>, Vec<usize>), ListConstructionKernelError> {
+    ) -> Result<(Vec<usize>, Vec<usize>), ListConstructionKernelError> {
         let mut first_assigned_occurrence = vec![usize::MAX; self.source_count() + 1];
         for (assigned_occurrence, key) in keys.into_iter().enumerate() {
             let Some(resolved_source_index) = self.source_index_for_key(key) else {
@@ -229,10 +237,7 @@ impl<E: Clone> RuntimeListSourceIndex<E> {
             .enumerate()
         {
             if occurrence == usize::MAX {
-                elements.push(SourceElement {
-                    source_index: declared_source_index,
-                    element: self.element(declared_source_index).clone(),
-                });
+                elements.push(declared_source_index);
             }
         }
         Ok((elements, first_assigned_occurrence))

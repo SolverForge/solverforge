@@ -25,7 +25,7 @@ impl ListElementGroups {
         element_count: usize,
         mut element_at: impl FnMut(usize) -> Option<E>,
         mut key_of: impl FnMut(&E) -> usize,
-        mut members_of: impl FnMut(&E, &mut Vec<E>),
+        mut members_of: impl FnMut(E, &mut Vec<E>),
     ) -> Self {
         let mut groups = Self::default();
         let mut scratch = Vec::new();
@@ -36,7 +36,7 @@ impl ListElementGroups {
             };
             let key = key_of(&element);
             scratch.clear();
-            members_of(&element, &mut scratch);
+            members_of(element, &mut scratch);
             keys.clear();
             keys.extend(scratch.iter().map(&mut key_of));
             if let Some(&group) = groups.group_by_key.get(&key) {

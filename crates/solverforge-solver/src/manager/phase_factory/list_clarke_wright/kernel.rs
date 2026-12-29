@@ -14,7 +14,7 @@ use super::owner_assignment::{
 };
 use super::route_state::{route_elements_into, route_values, route_values_into, ConstructedRoute};
 use super::savings::{generate_savings, sort_savings};
-use super::{element_restriction, ClarkeWrightAccess, RuntimeListSourceIndex, SourceElement};
+use super::{element_restriction, ClarkeWrightAccess, RuntimeListSourceIndex};
 use crate::phase::construction::{
     record_construction_candidate, run_construction_phase, PendingConstructionMoveTelemetry,
 };
@@ -29,7 +29,7 @@ use crate::stats::{CandidateTraceDisposition, CandidateTraceSource};
 pub(crate) fn run_clarke_wright<S, A, D, BestCb>(
     access: &A,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    bound_unassigned: &[SourceElement<A::Element>],
+    bound_unassigned: &[usize],
     savings_neighbors: Option<usize>,
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, BestCb>,
@@ -59,7 +59,7 @@ pub(crate) fn run_clarke_wright<S, A, D, BestCb>(
 fn run_clarke_wright_in_phase<S, A, D, BestCb>(
     access: &A,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    bound_unassigned: &[SourceElement<A::Element>],
+    bound_unassigned: &[usize],
     savings_neighbors: Option<usize>,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -92,10 +92,9 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
         .iter()
         .map(|&entity_idx| access.savings_depot(solution, entity_idx))
         .collect::<HashSet<_>>();
-    let unassigned = bound_unassigned
-        .iter()
-        .filter(|entry| !depot_values.contains(&access.route_value(&entry.element)))
-        .cloned()
+    let unassigned = source_index
+        .entries(bound_unassigned)
+        .filter(|entry| !depot_values.contains(&access.route_value(entry.element)))
         .collect::<Vec<_>>();
     if unassigned.is_empty() {
         tracing::info!("All elements already assigned, skipping Clarke-Wright construction");
@@ -127,9 +126,9 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
     let mut feasibility = SavingsFeasibility::new(access, &owner_slots);
     let mut routes = Vec::with_capacity(n);
     for entry in &unassigned {
-        let singleton = [access.route_value(&entry.element)];
+        let singleton = [access.route_value(entry.element)];
         feasibility.begin_route();
-        let restriction = element_restriction(access, solution, n_entities, &entry.element);
+        let restriction = element_restriction(access, solution, n_entities, entry.element);
         let feasible_for_all_owners = (0..owner_slots.len()).all(|slot_position| {
             feasibility.feasible(access, solution, &owner_slots, slot_position, &singleton)
                 && restriction.allows(owner_slots[slot_position].owner_idx)

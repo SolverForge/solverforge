@@ -31,9 +31,28 @@ static SOURCE_KEY_CALLS: AtomicUsize = AtomicUsize::new(0);
 static DECLARATION_CALLS: AtomicUsize = AtomicUsize::new(0);
 static SOURCE_KEY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Clone, Debug)]
+static FROZEN_CLONES: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug)]
 struct KeyedPayload {
     key: usize,
+    frozen: bool,
+}
+
+impl KeyedPayload {
+    fn new(key: usize) -> Self {
+        Self { key, frozen: false }
+    }
+}
+
+impl Clone for KeyedPayload {
+    fn clone(&self) -> Self {
+        // Do not count solution snapshots or reads of assigned values.
+        if self.frozen {
+            FROZEN_CLONES.fetch_add(1, Ordering::SeqCst);
+        }
+        Self::new(self.key)
+    }
 }
 
 impl PartialEq for KeyedPayload {
@@ -117,7 +136,10 @@ fn keyed_sublist_insert(
 
 fn keyed_index_to_element(plan: &KeyedPlan, source_index: usize) -> KeyedPayload {
     DECLARATION_CALLS.fetch_add(1, Ordering::SeqCst);
-    plan.elements[source_index].clone()
+    KeyedPayload {
+        key: plan.elements[source_index].key,
+        frozen: true,
+    }
 }
 
 fn keyed_source_key(_plan: &KeyedPlan, element: &KeyedPayload) -> usize {
@@ -173,8 +195,8 @@ fn source_keys_distinguish_equal_static_payloads_and_freeze_declared_values() {
     let slot = keyed_slot();
     let mut plan = KeyedPlan {
         score: None,
-        elements: vec![KeyedPayload { key: 101 }, KeyedPayload { key: 202 }],
-        routes: vec![vec![KeyedPayload { key: 101 }]],
+        elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
+        routes: vec![vec![KeyedPayload::new(101)]],
     };
     assert_eq!(plan.elements[0], plan.elements[1]);
 
@@ -184,10 +206,10 @@ fn source_keys_distinguish_equal_static_payloads_and_freeze_declared_values() {
         .expect("assigned key remains declared");
 
     assert_eq!(unassigned.len(), 1);
-    assert_eq!(unassigned[0].source_index, 1);
+    assert_eq!(unassigned[0], 1);
     assert!(matches!(
-        &unassigned[0].element,
-        RuntimeListElement::Static(KeyedPayload { key: 202 })
+        source_index.element(unassigned[0]),
+        RuntimeListElement::Static(KeyedPayload { key: 202, .. })
     ));
 }
 
@@ -199,7 +221,7 @@ fn source_key_resolution_is_linear_in_declared_and_assigned_elements() {
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let slot = keyed_slot();
     let elements = (0..ELEMENT_COUNT)
-        .map(|key| KeyedPayload { key })
+        .map(KeyedPayload::new)
         .collect::<Vec<_>>();
     let plan = KeyedPlan {
         score: None,
@@ -212,7 +234,7 @@ fn source_key_resolution_is_linear_in_declared_and_assigned_elements() {
         .expect("assigned elements resolve");
 
     assert_eq!(unassigned.len(), ELEMENT_COUNT / 2);
-    assert_eq!(unassigned[0].source_index, ELEMENT_COUNT / 2);
+    assert_eq!(unassigned[0], ELEMENT_COUNT / 2);
     assert_eq!(
         SOURCE_KEY_CALLS.load(Ordering::SeqCst),
         ELEMENT_COUNT + ELEMENT_COUNT / 2,
@@ -227,7 +249,7 @@ fn assignment_refresh_uses_the_frozen_source_without_rereading_declarations() {
     let slot = keyed_slot();
     let mut plan = KeyedPlan {
         score: None,
-        elements: vec![KeyedPayload { key: 101 }, KeyedPayload { key: 202 }],
+        elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
         routes: vec![Vec::new()],
     };
     let source_index = bind_runtime_list_source(&slot, &plan)
@@ -235,17 +257,109 @@ fn assignment_refresh_uses_the_frozen_source_without_rereading_declarations() {
         .into_source_index();
     assert_eq!(DECLARATION_CALLS.load(Ordering::SeqCst), 2);
 
-    plan.routes[0].push(KeyedPayload { key: 101 });
+    plan.routes[0].push(KeyedPayload::new(101));
     let unassigned = unassigned_from_current_assignment(&slot, &source_index, &plan)
         .expect("current assignment resolves through the frozen source key index");
 
     assert_eq!(DECLARATION_CALLS.load(Ordering::SeqCst), 2);
     assert_eq!(unassigned.len(), 1);
-    assert_eq!(unassigned[0].source_index, 1);
+    assert_eq!(unassigned[0], 1);
     assert!(matches!(
-        &unassigned[0].element,
-        RuntimeListElement::Static(KeyedPayload { key: 202 })
+        source_index.element(unassigned[0]),
+        RuntimeListElement::Static(KeyedPayload { key: 202, .. })
     ));
+}
+
+#[test]
+fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
+    use crate::list_groups::JointBounds;
+    use crate::scope::{SolverScope, StepControlPolicy};
+    use solverforge_core::domain::SolutionDescriptor;
+    use solverforge_scoring::ScoreDirector;
+    use std::any::TypeId;
+
+    let _guard = SOURCE_KEY_TEST_LOCK.lock().expect("source-key test lock");
+    for (kernel, grouped) in [
+        ("round_robin", false),
+        ("cheapest", false),
+        ("regret", false),
+        ("cheapest", true),
+        ("regret", true),
+    ] {
+        FROZEN_CLONES.store(0, Ordering::SeqCst);
+        DECLARATION_CALLS.store(0, Ordering::SeqCst);
+        let slot = if grouped {
+            let RuntimeListSlot::Static { slot, .. } = keyed_slot() else {
+                unreachable!()
+            };
+            RuntimeListSlot::from_static(
+                slot.with_element_group_fn(Some(|_, _, members| {
+                    members.extend([KeyedPayload::new(101), KeyedPayload::new(202)]);
+                })),
+                0,
+            )
+        } else {
+            keyed_slot()
+        };
+        let keys: &[usize] = if grouped { &[101, 202] } else { &[101] };
+        let mut plan = KeyedPlan {
+            score: None,
+            elements: keys.iter().copied().map(KeyedPayload::new).collect(),
+            routes: vec![vec![], vec![]],
+        };
+        let (source, initial) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
+        plan.elements.clear();
+        let refreshed = unassigned_from_current_assignment(&slot, &source, &plan).unwrap();
+        assert_eq!(initial.len(), keys.len());
+        assert_eq!(refreshed, initial);
+        assert_eq!(FROZEN_CLONES.load(Ordering::SeqCst), 0);
+        let descriptor = SolutionDescriptor::new("KeyedPlan", TypeId::of::<KeyedPlan>());
+        let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        let control = StepControlPolicy::ObserveConfigLimits;
+        match kernel {
+            "round_robin" => super::execute_runtime_list_round_robin(
+                &slot, &source, &refreshed, control, &mut scope,
+            ),
+            "cheapest" => super::execute_runtime_list_cheapest_insertion(
+                &slot,
+                &source,
+                &refreshed,
+                JointBounds::default(),
+                control,
+                &mut scope,
+            ),
+            "regret" => super::execute_runtime_list_regret_insertion(
+                &slot,
+                &source,
+                &refreshed,
+                JointBounds::default(),
+                control,
+                &mut scope,
+            ),
+            _ => unreachable!(),
+        }
+        .unwrap();
+        let routes = &scope.working_solution().routes;
+        assert_eq!(
+            routes
+                .iter()
+                .flatten()
+                .map(|value| value.key)
+                .collect::<Vec<_>>(),
+            keys,
+            "{kernel}"
+        );
+        // Each declared member goes through the by-value group hook once.
+        let expected = if grouped { 2 * keys.len() } else { keys.len() };
+        assert_eq!(FROZEN_CLONES.load(Ordering::SeqCst), expected, "{kernel}");
+        assert_eq!(
+            DECLARATION_CALLS.load(Ordering::SeqCst),
+            keys.len(),
+            "{kernel}"
+        );
+    }
 }
 
 #[derive(Clone)]

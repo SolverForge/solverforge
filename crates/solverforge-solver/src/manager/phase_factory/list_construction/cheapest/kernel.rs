@@ -6,7 +6,7 @@ use super::super::order::ordered_elements;
 use solverforge_core::domain::PlanningSolution;
 
 use super::super::ScoredListConstructionAccess;
-use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_placement::CandidateEntityIter;
 use crate::stats::CandidateTraceSource;
 
@@ -63,7 +63,7 @@ where
 pub(crate) fn run_cheapest<S, A, O>(
     access: &A,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    bound_unassigned: &[SourceElement<A::Element>],
+    bound_unassigned: &[usize],
     observer: &mut O,
 ) where
     S: PlanningSolution,
@@ -77,7 +77,7 @@ pub(crate) fn run_cheapest<S, A, O>(
         return;
     }
     let Some(mut elements) = ordered_elements(
-        bound_unassigned,
+        source_index.entries(bound_unassigned),
         |element| access.construction_order_key(observer.solution(), element),
         || observer.setup_should_stop(),
     ) else {
@@ -102,9 +102,8 @@ pub(crate) fn run_cheapest<S, A, O>(
             break;
         }
         let mut best = None;
-        let mut element_cycle = Some(entry.element.clone());
-        for entity_index in
-            legal_entities(access, observer.solution(), &entry.element, entity_count)
+        let mut element_cycle = None;
+        for entity_index in legal_entities(access, observer.solution(), entry.element, entity_count)
         {
             if observer.owner_is_pinned(access.descriptor_index(), entity_index) {
                 continue;
@@ -126,7 +125,7 @@ pub(crate) fn run_cheapest<S, A, O>(
                 };
                 let element = element_cycle
                     .take()
-                    .expect("cheapest element cycle must persist while trials continue");
+                    .unwrap_or_else(|| entry.element.clone());
                 let (score, trace_trial, returned_element) =
                     observer.evaluate_insertion(access, element, trial);
                 element_cycle = Some(returned_element);

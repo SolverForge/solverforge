@@ -9,17 +9,17 @@ use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 
 // Read model keys once, outside the comparator. A source index uniquely
 // identifies a declaration, so the pair is a total order even on key ties.
-pub(super) fn ordered_elements<E: Clone>(
-    entries: &[SourceElement<E>],
+pub(super) fn ordered_elements<'a, E: 'a>(
+    entries: impl ExactSizeIterator<Item = SourceElement<'a, E>>,
     mut key: impl FnMut(&E) -> i64,
     mut stopped: impl FnMut() -> bool,
-) -> Option<Vec<SourceElement<E>>> {
+) -> Option<Vec<SourceElement<'a, E>>> {
     let mut ranked = Vec::with_capacity(entries.len());
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in entries.enumerate() {
         if index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
-        ranked.push((key(&entry.element), entry.clone()));
+        ranked.push((key(entry.element), entry));
     }
     if stopped() {
         return None;
@@ -28,17 +28,16 @@ pub(super) fn ordered_elements<E: Clone>(
     (!stopped()).then(|| ranked.into_iter().map(|(_, entry)| entry).collect())
 }
 
-pub(super) fn order_for_phase<S, D, BestCb, E>(
-    entries: &[SourceElement<E>],
+pub(super) fn order_for_phase<'a, S, D, BestCb, E: 'a>(
+    entries: impl ExactSizeIterator<Item = SourceElement<'a, E>>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     control_policy: StepControlPolicy,
     key: impl Fn(&S, &E) -> i64,
-) -> Option<Vec<SourceElement<E>>>
+) -> Option<Vec<SourceElement<'a, E>>>
 where
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    E: Clone,
 {
     let ordered = ordered_elements(
         entries,

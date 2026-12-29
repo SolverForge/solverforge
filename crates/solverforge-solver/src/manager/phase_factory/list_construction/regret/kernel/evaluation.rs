@@ -70,7 +70,7 @@ where
 
 pub(super) fn apply_insertion<S, A, D>(
     access: &A,
-    entry: &SourceElement<A::Element>,
+    element: A::Element,
     entity_index: usize,
     position: usize,
     score_director: &mut D,
@@ -85,7 +85,7 @@ pub(super) fn apply_insertion<S, A, D>(
         score_director.working_solution_mut(),
         entity_index,
         position,
-        entry.element.clone(),
+        element,
     );
     score_director.after_variable_changed(descriptor_index, entity_index);
 }
@@ -95,7 +95,7 @@ pub(super) fn record_insertion_trial<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     source: CandidateTraceSource,
     candidate_index: usize,
-    entry: &SourceElement<A::Element>,
+    entry: &SourceElement<'_, A::Element>,
     entity_index: usize,
     insertion_index: usize,
 ) -> Option<CandidateTracePullToken>
@@ -126,7 +126,7 @@ where
 
 pub(super) fn evaluate_regret<S, A, D, BestCb>(
     access: &A,
-    entry: &SourceElement<A::Element>,
+    entry: &SourceElement<'_, A::Element>,
     entity_count: usize,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -136,6 +136,7 @@ pub(super) fn evaluate_regret<S, A, D, BestCb>(
     usize,
     S::Score,
     Option<CandidateTracePullToken>,
+    A::Element,
 )>
 where
     S: PlanningSolution,
@@ -148,12 +149,23 @@ where
     let restriction = access.owner_restriction(
         phase_scope.score_director().working_solution(),
         entity_count,
-        &entry.element,
+        entry.element,
     );
     // One transfer per element per evaluation pass: the trial evaluation
     // cycles this owned element instead of cloning it per trial.
-    let mut element = entry.element.clone();
+    let mut element = None;
     for entity_index in candidate_entities(restriction, entity_count) {
+        if S::HAS_PINNED_ENTITIES
+            && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+        {
+            if let Some((_, _, _, Some(token))) = best.take() {
+                phase_scope.record_candidate_trace_disposition(
+                    token,
+                    CandidateTraceDisposition::ForagerIgnored,
+                );
+            }
+            return RegretEvaluation::Interrupted;
+        }
         if crate::pinning::entity_is_pinned(
             phase_scope.score_director(),
             access.descriptor_index(),
@@ -184,9 +196,14 @@ where
                 entity_index,
                 position,
             );
-            let (score, returned) =
-                eval_insertion(access, element, entity_index, position, phase_scope);
-            element = returned;
+            let (score, returned) = eval_insertion(
+                access,
+                element.take().unwrap_or_else(|| entry.element.clone()),
+                entity_index,
+                position,
+                phase_scope,
+            );
+            element = Some(returned);
             if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
                     token,
@@ -233,12 +250,13 @@ where
         position,
         best_score,
         trace_token,
+        element.expect("a scored insertion owns its trial element"),
     )))
 }
 
 pub(super) fn evaluate_owner_regret<S, A, D, BestCb>(
     access: &A,
-    entry: &SourceElement<A::Element>,
+    entry: &SourceElement<'_, A::Element>,
     owner_index: usize,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -247,6 +265,7 @@ pub(super) fn evaluate_owner_regret<S, A, D, BestCb>(
     usize,
     S::Score,
     Option<CandidateTracePullToken>,
+    A::Element,
 )>
 where
     S: PlanningSolution,
@@ -254,6 +273,11 @@ where
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
+    if S::HAS_PINNED_ENTITIES
+        && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+    {
+        return RegretEvaluation::Interrupted;
+    }
     if crate::pinning::entity_is_pinned(
         phase_scope.score_director(),
         access.descriptor_index(),
@@ -264,7 +288,7 @@ where
     let len = access.list_len(phase_scope.score_director().working_solution(), owner_index);
     let mut best: Option<(usize, S::Score, Option<CandidateTracePullToken>)> = None;
     let mut second_best: Option<S::Score> = None;
-    let mut element = entry.element.clone();
+    let mut element = None;
     for position in 0..=len {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             if let Some((_, _, Some(token))) = best.take() {
@@ -284,8 +308,14 @@ where
             owner_index,
             position,
         );
-        let (score, returned) = eval_insertion(access, element, owner_index, position, phase_scope);
-        element = returned;
+        let (score, returned) = eval_insertion(
+            access,
+            element.take().unwrap_or_else(|| entry.element.clone()),
+            owner_index,
+            position,
+            phase_scope,
+        );
+        element = Some(returned);
         if let Some(token) = trace_token {
             phase_scope
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
@@ -322,5 +352,11 @@ where
         return RegretEvaluation::Complete(None);
     };
     let regret = RegretValue::new(best_score, second_best);
-    RegretEvaluation::Complete(Some((regret, position, best_score, trace_token)))
+    RegretEvaluation::Complete(Some((
+        regret,
+        position,
+        best_score,
+        trace_token,
+        element.expect("a scored insertion owns its trial element"),
+    )))
 }

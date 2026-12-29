@@ -365,6 +365,34 @@ fn cheapest_requires_only_the_explicit_source_key_not_payload_equality_or_hashin
 }
 
 #[test]
+fn ordering_borrows_non_clone_payloads_and_breaks_ties_by_source() {
+    use super::super::order::ordered_elements;
+    use crate::builder::context::SourceElement;
+
+    struct Payload(i64);
+    let entries = [3, 1, 3].map(Payload);
+    let views = [2, 0, 1].into_iter().map(|source_index| SourceElement {
+        source_index,
+        element: &entries[source_index],
+    });
+    let mut reads = 0;
+    let ordered = ordered_elements(
+        views,
+        |payload| {
+            reads += 1;
+            payload.0
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(reads, entries.len());
+    assert_eq!(ordered.len(), entries.len());
+    for (entry, original) in ordered.into_iter().zip([1, 0, 2]) {
+        assert!(std::ptr::eq(entry.element, &entries[original]));
+    }
+}
+
+#[test]
 fn cheapest_stops_during_precedence_setup_before_scoring() {
     use crate::phase::control::GENERATION_POLL_INTERVAL;
     use std::sync::atomic::{AtomicBool, Ordering};

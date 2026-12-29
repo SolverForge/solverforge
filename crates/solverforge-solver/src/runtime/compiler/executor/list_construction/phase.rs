@@ -8,7 +8,6 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::{
     ListConstructionKernelError, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
-    SourceElement,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::list_groups::JointBounds;
@@ -27,7 +26,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 pub(crate) fn execute_runtime_list_cheapest_insertion<S, V, DM, IDM, D, ProgressCb>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
-    unassigned: &[SourceElement<RuntimeListElement<V>>],
+    unassigned: &[usize],
     bounds: JointBounds,
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -42,7 +41,7 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let solution = solver_scope.working_solution();
-    if let Some(groups) = slot.element_groups(solution) {
+    if let Some(groups) = slot.bound_element_groups(solution, source_index) {
         let placement = slot.locate_group_members(&groups, solution);
         run_cheapest_grouped(
             slot,

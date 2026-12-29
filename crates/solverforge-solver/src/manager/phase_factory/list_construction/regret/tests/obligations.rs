@@ -56,6 +56,32 @@ fn limited(steps: u64, score: fn(&Plan) -> HardSoftScore) -> Vec<Vec<usize>> {
     scope.working_solution().routes.clone()
 }
 #[test]
+fn cancellation_before_a_pinned_owner_discards_the_prior_trial() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    let plan = Plan {
+        elements: vec![0, 1],
+        routes: vec![vec![], vec![1]],
+        pinned_element: Some(1),
+        score: None,
+    };
+    let mut director = pinned_director(plan);
+    director.score_fn = |plan| {
+        if !plan.routes[0].is_empty() {
+            CANCEL.store(true, Ordering::SeqCst);
+        }
+        HardSoftScore::ZERO
+    };
+    let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+    scope.start_solving();
+    phase().solve(&mut scope);
+    assert_eq!(scope.stats().moves_evaluated(), 1);
+    assert_eq!(scope.stats().moves_applied(), 0);
+    assert_eq!(scope.working_solution().routes, [vec![], vec![1]]);
+    assert_eq!(scope.terminal_reason(), SolverTerminalReason::Cancelled);
+}
+
+#[test]
 fn singleton_option_is_urgent() {
     let routes = limited(1, |p| {
         HardSoftScore::of(0, if p.routes[0].is_empty() { -100 } else { 100 })

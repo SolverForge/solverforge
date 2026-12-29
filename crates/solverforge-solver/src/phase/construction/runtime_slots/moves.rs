@@ -176,18 +176,18 @@ where
 /// construction move, not a generic list-change move: the source coordinate
 /// is the immutable declared-stream index rather than a transient list
 /// position.
-pub(super) struct RuntimeListInsertionMove<S, V, DM, IDM> {
-    slot: RuntimeListSlot<S, V, DM, IDM>,
-    element: RuntimeListElement<V>,
+pub(super) struct RuntimeListInsertionMove<'a, S, V, DM, IDM> {
+    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+    element: &'a RuntimeListElement<V>,
     source_index: usize,
     entity_index: usize,
     position: usize,
 }
 
-impl<S, V, DM, IDM> RuntimeListInsertionMove<S, V, DM, IDM> {
+impl<'a, S, V, DM, IDM> RuntimeListInsertionMove<'a, S, V, DM, IDM> {
     pub(super) fn new(
-        slot: RuntimeListSlot<S, V, DM, IDM>,
-        element: RuntimeListElement<V>,
+        slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+        element: &'a RuntimeListElement<V>,
         source_index: usize,
         entity_index: usize,
         position: usize,
@@ -202,7 +202,7 @@ impl<S, V, DM, IDM> RuntimeListInsertionMove<S, V, DM, IDM> {
     }
 }
 
-impl<S, V, DM, IDM> fmt::Debug for RuntimeListInsertionMove<S, V, DM, IDM>
+impl<S, V, DM, IDM> fmt::Debug for RuntimeListInsertionMove<'_, S, V, DM, IDM>
 where
     RuntimeListSlot<S, V, DM, IDM>: fmt::Debug,
     RuntimeListElement<V>: fmt::Debug,
@@ -218,14 +218,14 @@ where
     }
 }
 
-impl<S, V, DM, IDM> Move<S> for RuntimeListInsertionMove<S, V, DM, IDM>
+impl<S, V, DM, IDM> Move<S> for RuntimeListInsertionMove<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    type Undo = RuntimeListElement<V>;
+    type Undo = ();
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
         let solution = score_director.working_solution();
@@ -234,7 +234,7 @@ where
         {
             return false;
         }
-        match self.slot.element_owner(solution, &self.element) {
+        match self.slot.element_owner(solution, self.element) {
             Ok(None) => true,
             Ok(Some(owner)) => owner == self.entity_index,
             Err(_) => false,
@@ -250,17 +250,16 @@ where
             self.element.clone(),
         );
         score_director.after_variable_changed(self.slot.descriptor_index(), self.entity_index);
-        self.element.clone()
     }
 
-    fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
+    fn undo_move<D: Director<S>>(&self, score_director: &mut D, (): Self::Undo) {
         score_director.before_variable_changed(self.slot.descriptor_index(), self.entity_index);
         let removed = self.slot.list_remove(
             score_director.working_solution_mut(),
             self.entity_index,
             self.position,
         );
-        debug_assert_eq!(removed, Some(undo));
+        debug_assert_eq!(removed.as_ref(), Some(self.element));
         score_director.after_variable_changed(self.slot.descriptor_index(), self.entity_index);
     }
 

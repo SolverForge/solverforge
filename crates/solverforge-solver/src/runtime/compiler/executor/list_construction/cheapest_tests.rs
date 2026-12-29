@@ -354,12 +354,6 @@ fn typed_and_dynamic_distinct_elements_preserve_source_order() {
         let source_index = binding.into_source_index();
         let sources = unassigned_from_current_assignment(&slot, &source_index, &plan)
             .expect("current assignments resolve through the frozen source index");
-        assert_eq!(
-            sources
-                .iter()
-                .map(|entry| entry.source_index)
-                .collect::<Vec<_>>(),
-            vec![0, 1],
-        );
+        assert_eq!(sources, [0, 1]);
     }
 }

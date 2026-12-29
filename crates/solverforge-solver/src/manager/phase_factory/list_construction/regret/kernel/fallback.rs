@@ -21,7 +21,7 @@ pub(super) fn solve_oversized_owner_restricted<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     entity_count: usize,
     control_policy: StepControlPolicy,
 ) -> bool
@@ -41,7 +41,7 @@ where
         let OwnerRestriction::Fixed(owner) = access.owner_restriction(
             phase_scope.score_director().working_solution(),
             entity_count,
-            &entry.element,
+            entry.element,
         ) else {
             return false;
         };
@@ -116,7 +116,7 @@ where
 fn solve_owner_ordered_append<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     entity_count: usize,
     control_policy: StepControlPolicy,
 ) where
@@ -130,7 +130,7 @@ fn solve_owner_ordered_append<S, A, D, BestCb>(
         let restriction = access.owner_restriction(
             phase_scope.score_director().working_solution(),
             entity_count,
-            &entry.element,
+            entry.element,
         );
         let OwnerRestriction::Fixed(owner) = restriction else {
             tracing::warn!("No valid owner found for owner-restricted regret fallback element");
@@ -148,7 +148,7 @@ fn solve_owner_ordered_append<S, A, D, BestCb>(
 fn apply_owner_ordered_append<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     order: &[(usize, usize)],
     control_policy: StepControlPolicy,
 ) where
@@ -198,7 +198,13 @@ fn apply_owner_ordered_append<S, A, D, BestCb>(
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
         step_scope.apply_committed_change(|director| {
-            apply_insertion(access, entry, owner, insertion_position, director);
+            apply_insertion(
+                access,
+                entry.element.clone(),
+                owner,
+                insertion_position,
+                director,
+            );
         });
         step_scope.phase_scope_mut().record_move_applied();
         if let Some(token) = trace_token {
@@ -215,7 +221,7 @@ fn apply_owner_ordered_append<S, A, D, BestCb>(
 fn solve_owner_ordered_best_insertion<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     entity_count: usize,
     control_policy: StepControlPolicy,
 ) where
@@ -229,7 +235,7 @@ fn solve_owner_ordered_best_insertion<S, A, D, BestCb>(
         let OwnerRestriction::Fixed(owner) = access.owner_restriction(
             phase_scope.score_director().working_solution(),
             entity_count,
-            &entry.element,
+            entry.element,
         ) else {
             tracing::warn!("No valid owner found for owner-restricted regret fallback element");
             continue;
@@ -246,7 +252,7 @@ fn solve_owner_ordered_best_insertion<S, A, D, BestCb>(
 fn apply_owner_ordered_best_insertion<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     order: &[(usize, usize)],
     control_policy: StepControlPolicy,
 ) where
@@ -269,7 +275,7 @@ fn apply_owner_ordered_best_insertion<S, A, D, BestCb>(
         let entry = &entries[entry_position];
         let len = access.list_len(phase_scope.score_director().working_solution(), owner);
         let mut best = None;
-        let mut element = entry.element.clone();
+        let mut element = None;
         for position in 0..=len {
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                 if let Some((_, _, Some(token))) = best.take() {
@@ -289,8 +295,14 @@ fn apply_owner_ordered_best_insertion<S, A, D, BestCb>(
                 owner,
                 position,
             );
-            let (score, returned) = eval_insertion(access, element, owner, position, phase_scope);
-            element = returned;
+            let (score, returned) = eval_insertion(
+                access,
+                element.take().unwrap_or_else(|| entry.element.clone()),
+                owner,
+                position,
+                phase_scope,
+            );
+            element = Some(returned);
             if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
                     token,
@@ -324,7 +336,13 @@ fn apply_owner_ordered_best_insertion<S, A, D, BestCb>(
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
         }
         step_scope.apply_committed_change(|director| {
-            apply_insertion(access, entry, owner, position, director);
+            apply_insertion(
+                access,
+                element.expect("a scored insertion owns its trial element"),
+                owner,
+                position,
+                director,
+            );
         });
         step_scope.phase_scope_mut().record_move_applied();
         if let Some(token) = trace_token {

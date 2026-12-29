@@ -23,13 +23,13 @@ use crate::stats::{
 };
 
 /// Elements placed together by grouped construction.
-pub(crate) struct ConstructionUnit<E> {
+pub(crate) struct ConstructionUnit<'a, E> {
     /// Unassigned members in declared order.
-    pub(crate) members: SmallVec<[SourceElement<E>; 4]>,
+    pub(crate) members: SmallVec<[&'a SourceElement<'a, E>; 4]>,
     pub(crate) restriction: OwnerRestriction,
 }
 
-impl<E: Clone> ConstructionUnit<E> {
+impl<E: Clone> ConstructionUnit<'_, E> {
     pub(crate) fn elements(&self) -> SmallVec<[E; 4]> {
         self.members
             .iter()
@@ -40,14 +40,14 @@ impl<E: Clone> ConstructionUnit<E> {
 
 /// Splits `ordered` unassigned elements into units, each unit at the place
 /// of its first member in `ordered`.
-pub(crate) fn construction_units<S, A>(
+pub(crate) fn construction_units<'a, S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    ordered: &[SourceElement<A::Element>],
+    ordered: &'a [SourceElement<'a, A::Element>],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
-) -> Vec<ConstructionUnit<A::Element>>
+) -> Vec<ConstructionUnit<'a, A::Element>>
 where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
@@ -71,8 +71,8 @@ where
     for element in ordered {
         let Some(group) = group_by_source[element.source_index] else {
             units.push(ConstructionUnit {
-                members: SmallVec::from_elem(element.clone(), 1),
-                restriction: access.owner_restriction(solution, entity_count, &element.element),
+                members: smallvec::smallvec![element],
+                restriction: access.owner_restriction(solution, entity_count, element.element),
             });
             continue;
         };
@@ -91,9 +91,9 @@ where
                     restriction = restriction.and(access.owner_restriction(
                         solution,
                         entity_count,
-                        &member.element,
+                        member.element,
                     ));
-                    members.push(member.clone());
+                    members.push(member);
                 }
                 None => {
                     if let Some((owner, _)) = placement.member_position(groups, group, member) {

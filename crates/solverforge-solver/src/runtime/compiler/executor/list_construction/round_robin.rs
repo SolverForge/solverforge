@@ -7,7 +7,6 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::{
     ListConstructionKernelError, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
-    SourceElement,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::manager::run_round_robin;
@@ -18,7 +17,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 pub(crate) fn execute_runtime_list_round_robin<S, V, DM, IDM, D, ProgressCb>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
-    unassigned: &[SourceElement<RuntimeListElement<V>>],
+    unassigned: &[usize],
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<(), ListConstructionKernelError>
@@ -30,13 +29,6 @@ where
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
-    run_round_robin(
-        slot,
-        source_index.source_count(),
-        unassigned.is_empty(),
-        unassigned,
-        control_policy,
-        solver_scope,
-    );
+    run_round_robin(slot, source_index, unassigned, control_policy, solver_scope);
     Ok(())
 }

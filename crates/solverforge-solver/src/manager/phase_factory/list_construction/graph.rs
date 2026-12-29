@@ -28,7 +28,7 @@ pub(super) fn build_precedence_graph<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     mut stopped: impl FnMut() -> bool,
 ) -> Option<PrecedenceGraph>
 where
@@ -48,7 +48,7 @@ where
         {
             return None;
         }
-        durations.push(access.precedence_duration(solution, &entry.element)?);
+        durations.push(access.precedence_duration(solution, entry.element)?);
     }
     let mut check = scan_guard(stopped);
     let mut successors = vec![Vec::new(); entries.len()];
@@ -59,7 +59,7 @@ where
         successor_sources.clear();
         if !access.extend_precedence_successor_source_indices(
             solution,
-            &entry.element,
+            entry.element,
             source_index,
             &mut successor_sources,
         ) {
@@ -110,12 +110,12 @@ pub(super) fn topological_order(
 
 pub(super) fn downstream_durations(
     successors: &[Vec<usize>],
-    durations: &[usize],
+    durations: impl Into<Vec<usize>>,
     topological_order: &[usize],
     stopped: impl FnMut() -> bool,
 ) -> Option<Vec<usize>> {
     let mut check = scan_guard(stopped);
-    let mut downstream = durations.to_vec();
+    let mut downstream = durations.into();
     for &index in topological_order.iter().rev() {
         check()?;
         let mut tail = 0;
@@ -123,7 +123,7 @@ pub(super) fn downstream_durations(
             check()?;
             tail = tail.max(downstream[successor]);
         }
-        downstream[index] = durations[index].saturating_add(tail);
+        downstream[index] = downstream[index].saturating_add(tail);
     }
     Some(downstream)
 }
@@ -134,7 +134,7 @@ pub(super) fn ranked_durations<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
 where
@@ -143,5 +143,5 @@ where
 {
     let graph = build_precedence_graph(access, solution, source_index, entries, &stopped)?;
     let order = topological_order(&graph.successors, graph.predecessor_counts, &stopped)?;
-    downstream_durations(&graph.successors, &graph.durations, &order, stopped)
+    downstream_durations(&graph.successors, graph.durations, &order, stopped)
 }

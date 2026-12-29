@@ -10,9 +10,7 @@ use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
-use crate::builder::context::{
-    unassigned_from_current_assignment, RuntimeListElement, SourceElement,
-};
+
 use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::r#move::Move;
 use crate::phase::construction::decision::{is_first_fit_improvement, keep_current_allowed};
@@ -119,20 +117,16 @@ where
     clippy::large_enum_variant,
     reason = "construction iterations must not heap-allocate each candidate"
 )]
-enum Iteration<S, V, DM, IDM>
+enum Iteration<'a, S, V, DM, IDM>
 where
     S: PlanningSolution,
 {
     None,
     CompletedOnly,
-    Candidate(Candidate<S, V, DM, IDM>),
+    Candidate(Candidate<'a, S, V, DM, IDM>),
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "construction candidates must remain value-owned in the hot path"
-)]
-enum Candidate<S, V, DM, IDM>
+enum Candidate<'a, S, V, DM, IDM>
 where
     S: PlanningSolution,
 {
@@ -144,14 +138,14 @@ where
         trace: Option<CandidateTracePullToken>,
     },
     List {
-        move_: RuntimeListInsertionMove<S, V, DM, IDM>,
+        move_: RuntimeListInsertionMove<'a, S, V, DM, IDM>,
         score: S::Score,
         order: [usize; 4],
         trace: Option<CandidateTracePullToken>,
     },
 }
 
-impl<S, V, DM, IDM> Candidate<S, V, DM, IDM>
+impl<S, V, DM, IDM> Candidate<'_, S, V, DM, IDM>
 where
     S: PlanningSolution,
 {
@@ -201,7 +195,7 @@ fn candidate_values<S>(
 fn current_list_sources<S, V, DM, IDM>(
     list: &FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>,
     solution: &S,
-) -> Vec<SourceElement<RuntimeListElement<V>>>
+) -> Vec<usize>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
@@ -216,7 +210,12 @@ where
         + std::fmt::Debug
         + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
 {
-    unassigned_from_current_assignment(&list.slot, list.source_index, solution).unwrap_or_else(
+    let keys = list
+        .slot
+        .assigned_elements(solution)
+        .into_iter()
+        .map(|value| list.slot.element_source_key(solution, &value));
+    list.source_index.unassigned_from_keys(keys).map(|(indices, _)| indices).unwrap_or_else(
         |error| {
             panic!(
                 "frozen scalar-or-mixed list source assignment refresh failed before candidate enumeration: {error:?}"
@@ -296,9 +295,9 @@ fn ignore<S, D, ProgressCb>(
     }
 }
 
-fn replace_best<S, V, DM, IDM, D, ProgressCb>(
-    slot: &mut Option<Candidate<S, V, DM, IDM>>,
-    candidate: Candidate<S, V, DM, IDM>,
+fn replace_best<'a, S, V, DM, IDM, D, ProgressCb>(
+    slot: &mut Option<Candidate<'a, S, V, DM, IDM>>,
+    candidate: Candidate<'a, S, V, DM, IDM>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
 ) where
     S: PlanningSolution,
@@ -342,8 +341,8 @@ fn complete_scalar<S, D, ProgressCb>(
     step.complete();
 }
 
-fn commit<S, V, DM, IDM, D, ProgressCb>(
-    candidate: Candidate<S, V, DM, IDM>,
+fn commit<'a, S, V, DM, IDM, D, ProgressCb>(
+    candidate: Candidate<'a, S, V, DM, IDM>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
 ) where
     S: PlanningSolution + Clone + Send + Sync + 'static,

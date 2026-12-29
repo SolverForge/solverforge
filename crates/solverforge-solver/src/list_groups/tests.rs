@@ -101,9 +101,9 @@ fn search_stops_when_eval_does() {
     assert_eq!(calls, 3);
 }
 
-fn pairs(element: &usize, members: &mut Vec<usize>) {
+fn pairs(element: usize, members: &mut Vec<usize>) {
     // Elements 0..4 pair up as (0, 1) and (2, 3); 4 is alone.
-    if *element < 4 {
+    if element < 4 {
         let first = element - element % 2;
         members.extend([first, first + 1]);
     }
@@ -137,7 +137,7 @@ fn members_that_disagree_about_their_group_are_rejected() {
         3,
         Some,
         |element| *element,
-        |element: &usize, members: &mut Vec<usize>| match element {
+        |element: usize, members: &mut Vec<usize>| match element {
             0 => members.extend([0, 1]),
             1 => members.extend([1, 2]),
             _ => {}

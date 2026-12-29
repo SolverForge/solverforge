@@ -25,7 +25,7 @@ pub(super) fn precedence_downstream_by_source<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
 where
@@ -46,7 +46,7 @@ where
 fn fixed_owners<S, A>(
     access: &A,
     solution: &S,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     entity_count: usize,
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
@@ -61,7 +61,7 @@ where
             if index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
                 return None;
             }
-            match access.owner_restriction(solution, entity_count, &entry.element) {
+            match access.owner_restriction(solution, entity_count, entry.element) {
                 OwnerRestriction::Fixed(owner) if owner < entity_count => Some(owner),
                 OwnerRestriction::Unrestricted
                 | OwnerRestriction::Fixed(_)
@@ -138,7 +138,7 @@ pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<A::Element>],
+    entries: &[SourceElement<'_, A::Element>],
     slots: Vec<usize>,
     control_policy: StepControlPolicy,
 ) -> PrecedenceOutcome
@@ -187,7 +187,7 @@ where
                 }
                 keys.push(access.construction_order_key(
                     phase_scope.score_director().working_solution(),
-                    &entry.element,
+                    entry.element,
                 ));
             }
             return precedence_dispatch_order(
@@ -203,7 +203,7 @@ where
         Some(true) => {}
     }
     let Some(downstream) =
-        downstream_durations(&graph.successors, &graph.durations, &topological, || {
+        downstream_durations(&graph.successors, graph.durations, &topological, || {
             control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
         })
     else {
@@ -228,6 +228,7 @@ where
             usize,
             usize,
             Option<CandidateTracePullToken>,
+            A::Element,
         )> = None;
         let mut interrupted = false;
         for (ready_position, &entry_position) in ready.iter().enumerate() {
@@ -245,12 +246,12 @@ where
                         break;
                     }
                 };
-            let Some((regret, position, score, trace_token)) = result else {
+            let Some((regret, position, score, trace_token, element)) = result else {
                 continue;
             };
             let better = match best_choice {
                 None => true,
-                Some((best_regret, best_score, best_downstream, _, _, _, _)) => {
+                Some((best_regret, best_score, best_downstream, _, _, _, _, _)) => {
                     precedence_frontier_choice_is_better(
                         downstream[entry_position],
                         regret,
@@ -262,7 +263,7 @@ where
                 }
             };
             if better {
-                if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
+                if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
                     phase_scope.record_candidate_trace_disposition(
                         token,
                         CandidateTraceDisposition::ForagerIgnored,
@@ -276,6 +277,7 @@ where
                     entry_position,
                     position,
                     trace_token,
+                    element,
                 ));
             } else if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
@@ -286,7 +288,7 @@ where
         }
 
         if interrupted {
-            if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
+            if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
                 phase_scope.record_candidate_trace_disposition(
                     token,
                     CandidateTraceDisposition::ForagerIgnored,
@@ -294,13 +296,12 @@ where
             }
             break;
         }
-        let Some((_, score, _, ready_position, entry_position, position, trace_token)) =
+        let Some((_, score, _, ready_position, entry_position, position, trace_token, element)) =
             best_choice
         else {
             break;
         };
         ready.remove(ready_position);
-        let entry = &entries[entry_position];
         let owner = owners[entry_position];
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
@@ -310,7 +311,7 @@ where
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
         }
         step_scope.apply_committed_change(|director| {
-            apply_insertion(access, entry, owner, position, director);
+            apply_insertion(access, element, owner, position, director);
         });
         step_scope.phase_scope_mut().record_move_applied();
         if let Some(token) = trace_token {
@@ -345,7 +346,7 @@ fn precedence_dispatch_order(
 ) -> Option<Vec<(usize, usize)>> {
     let downstream = downstream_durations(
         &graph.successors,
-        &graph.durations,
+        graph.durations.as_slice(),
         topological,
         &mut stopped,
     )?;

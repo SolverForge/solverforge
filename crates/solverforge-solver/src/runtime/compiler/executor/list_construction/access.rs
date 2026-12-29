@@ -75,11 +75,17 @@ where
     }
 
     fn construction_order_key(&self, solution: &S, element: &Self::Element) -> i64 {
+        if !self.construction_order_policy().is_explicit() {
+            return 0;
+        }
         ListAccess::construction_order_key(self, solution, element.clone())
             .expect("compiled scored list construction order must be validated before execution")
     }
 
     fn precedence_duration(&self, solution: &S, element: &Self::Element) -> Option<usize> {
+        if !self.precedence_policy().is_explicit() {
+            return None;
+        }
         ListAccess::precedence_duration(self, solution, element.clone()).ok()
     }
 

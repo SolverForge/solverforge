@@ -7,7 +7,6 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::{
     ListConstructionKernelError, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
-    SourceElement,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::manager::run_clarke_wright;
@@ -23,7 +22,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 pub(crate) fn execute_runtime_list_clarke_wright<S, V, DM, IDM, D, ProgressCb>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
     source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
-    unassigned: &[SourceElement<RuntimeListElement<V>>],
+    unassigned: &[usize],
     savings_neighbors: Option<usize>,
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,

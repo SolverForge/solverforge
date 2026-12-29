@@ -46,10 +46,17 @@ impl PlanningSolution for Plan {
     }
 }
 
+thread_local! {
+    static ASSIGNMENT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn phase() -> ListConstructionPhase<Plan, usize> {
     ListConstructionPhase::<Plan, usize>::new(
         |plan| plan.elements.len(),
-        |plan| plan.routes.iter().flatten().copied().collect(),
+        |plan| {
+            ASSIGNMENT_READS.set(ASSIGNMENT_READS.get() + 1);
+            plan.routes.iter().flatten().copied().collect()
+        },
         |plan| plan.routes.len(),
         |plan, entity, element| plan.routes[entity].push(element),
         |plan, source_index| plan.elements[source_index],
@@ -80,7 +87,9 @@ fn round_robin_keeps_a_pinned_route_unchanged() {
     let mut scope = SolverScope::new(director);
     scope.start_solving();
 
+    ASSIGNMENT_READS.set(0);
     phase().solve(&mut scope);
+    assert_eq!(ASSIGNMENT_READS.get(), 1);
 
     assert_eq!(scope.working_solution().routes, vec![vec![9], vec![0, 1]]);
 }

@@ -14,7 +14,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{ParseableScore, Score};
 use solverforge_scoring::Director;
 
-use crate::builder::context::{ListConstructionKernelError, RuntimeListElement, SourceElement};
+use crate::builder::context::ListConstructionKernelError;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::list_groups::JointBounds;
 use crate::phase::construction::{
@@ -320,7 +320,7 @@ fn execute_list_slots<S, V, DM, IDM, Extension, D, ProgressCb>(
         &crate::builder::context::RuntimeListSourceIndex<
             crate::builder::context::RuntimeListElement<V>,
         >,
-        &[SourceElement<RuntimeListElement<V>>],
+        &[usize],
         StepControlPolicy,
         &mut SolverScope<'_, S, D, ProgressCb>,
     ) -> Result<(), ListConstructionKernelError>,

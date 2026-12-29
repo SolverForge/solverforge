@@ -1,4 +1,5 @@
 use super::*;
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_groups::{ListElementGroups, ListGroupPlacement};
 
 impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM>
@@ -11,6 +12,33 @@ where
     /// The slot's element groups, or `None` when it declares no group hook
     /// or the hook forms no group of two or more members.
     pub(crate) fn element_groups(&self, solution: &S) -> Option<ListElementGroups> {
+        self.groups_from(
+            solution,
+            |slot| ListAccess::element_count(slot, solution),
+            |slot, index| ListAccess::index_to_element(slot, solution, index),
+        )
+    }
+
+    /// Construction must use the bound declaration even if an earlier phase
+    /// changed the solution's source. Only the group hook takes an owned value.
+    pub(crate) fn bound_element_groups(
+        &self,
+        solution: &S,
+        source: &RuntimeListSourceIndex<RuntimeListElement<V>>,
+    ) -> Option<ListElementGroups> {
+        self.groups_from(
+            solution,
+            |_| source.source_count(),
+            |_, index| Some(static_element(source.element(index).clone())),
+        )
+    }
+
+    fn groups_from(
+        &self,
+        solution: &S,
+        count: impl FnOnce(&ListVariableSlot<S, V, DM, IDM>) -> usize,
+        element_at: impl Fn(&ListVariableSlot<S, V, DM, IDM>, usize) -> Option<V>,
+    ) -> Option<ListElementGroups> {
         let Self::Static {
             slot,
             metadata_bindings,
@@ -24,10 +52,10 @@ where
         }
         let element_group = metadata_bindings.element_relation;
         let groups = ListElementGroups::from_hook(
-            ListAccess::element_count(slot, solution),
-            |index| ListAccess::index_to_element(slot, solution, index),
+            count(slot),
+            |index| element_at(slot, index),
             |element| ListAccess::element_source_key(slot, solution, element),
-            |element, members| element_group(solution, element.clone(), members),
+            |element, members| element_group(solution, element, members),
         );
         (!groups.is_empty()).then_some(groups)
     }

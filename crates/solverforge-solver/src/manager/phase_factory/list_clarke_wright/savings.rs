@@ -40,7 +40,7 @@ pub(crate) fn sort_savings(entries: &mut [SavingsEntry]) {
 pub(super) fn generate_savings<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     access: &A,
-    unassigned: &[SourceElement<A::Element>],
+    unassigned: &[SourceElement<'_, A::Element>],
     representative_owner_slots: &[OwnerSlot],
     trace_metric_class_by_value: &HashMap<usize, u64>,
     savings_neighbors: Option<usize>,
@@ -68,7 +68,7 @@ where
 
 struct SavingsGenerator<'a, A, E> {
     access: &'a A,
-    unassigned: &'a [SourceElement<E>],
+    unassigned: &'a [SourceElement<'a, E>],
     trace_metric_class_by_value: &'a HashMap<usize, u64>,
     control_policy: StepControlPolicy,
     savings: Vec<SavingsEntry>,
@@ -128,7 +128,7 @@ impl<A, E> SavingsGenerator<'_, A, E> {
         let values: Vec<usize> = self
             .unassigned
             .iter()
-            .map(|entry| self.access.route_value(&entry.element))
+            .map(|entry| self.access.route_value(entry.element))
             .collect();
         let mut neighbors = Vec::with_capacity(n.saturating_mul(stride));
         self.savings.reserve(
@@ -213,8 +213,8 @@ impl<A, E> SavingsGenerator<'_, A, E> {
         );
         let solution = phase_scope.score_director().working_solution();
         let depot = access.savings_depot(solution, owner_idx);
-        let left_value = access.route_value(&left.element);
-        let right_value = access.route_value(&right.element);
+        let left_value = access.route_value(left.element);
+        let right_value = access.route_value(right.element);
         let saving = super::sum_two_minus_one(
             access.savings_distance(solution, owner_idx, depot, left_value),
             access.savings_distance(solution, owner_idx, depot, right_value),

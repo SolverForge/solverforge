@@ -4,7 +4,7 @@ use super::super::order::order_for_phase;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
-use crate::builder::context::SourceElement;
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_placement::OwnerRestriction;
 use crate::phase::construction::{record_construction_candidate, run_construction_phase};
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepControlPolicy, StepScope};
@@ -35,16 +35,10 @@ pub(crate) trait RoundRobinAccess<S> {
 
 /// Runs the one canonical round-robin construction algorithm over a frozen
 /// source stream.
-///
-/// `all_assigned` is prepared outside the phase loop so public phase callers
-/// preserve their established assigned-count handling and compiled callers can
-/// supply the binder-validated equivalent.  Neither path rereads a declared
-/// source while candidates are being applied.
 pub(crate) fn run_round_robin<S, A, D, BestCb>(
     access: &A,
-    source_count: usize,
-    all_assigned: bool,
-    bound_unassigned: &[SourceElement<A::Element>],
+    source_index: &RuntimeListSourceIndex<A::Element>,
+    bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, BestCb>,
 ) where
@@ -60,8 +54,7 @@ pub(crate) fn run_round_robin<S, A, D, BestCb>(
         |phase_scope| {
             run_round_robin_in_phase(
                 access,
-                source_count,
-                all_assigned,
+                source_index,
                 bound_unassigned,
                 control_policy,
                 phase_scope,
@@ -72,9 +65,8 @@ pub(crate) fn run_round_robin<S, A, D, BestCb>(
 
 fn run_round_robin_in_phase<S, A, D, BestCb>(
     access: &A,
-    source_count: usize,
-    all_assigned: bool,
-    bound_unassigned: &[SourceElement<A::Element>],
+    source_index: &RuntimeListSourceIndex<A::Element>,
+    bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
 ) where
@@ -85,13 +77,13 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
 {
     let n_entities = access.entity_count(phase_scope.score_director().working_solution());
 
-    if n_entities == 0 || source_count == 0 {
+    if n_entities == 0 || source_index.source_count() == 0 {
         phase_scope.calculate_score();
         phase_scope.update_best_solution();
         return;
     }
 
-    if all_assigned {
+    if bound_unassigned.is_empty() {
         tracing::info!("All elements already assigned, skipping construction");
         phase_scope.calculate_score();
         phase_scope.update_best_solution();
@@ -99,7 +91,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
     }
 
     let Some(elements) = order_for_phase(
-        bound_unassigned,
+        source_index.entries(bound_unassigned),
         phase_scope,
         control_policy,
         |solution, element| access.construction_order_key(solution, element),
@@ -116,7 +108,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         let solution = phase_scope.score_director().working_solution();
         let descriptor_index = access.descriptor_index();
         let (target_entity, advance_round_robin) =
-            match access.owner_restriction(solution, n_entities, &entry.element) {
+            match access.owner_restriction(solution, n_entities, entry.element) {
                 OwnerRestriction::Unrestricted => {
                     let Some(owner) = (0..n_entities)
                         .map(|offset| (entity_idx + offset) % n_entities)
@@ -176,7 +168,11 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         step_scope.phase_scope_mut().record_move_accepted();
         step_scope.apply_committed_change(|sd| {
             sd.before_variable_changed(descriptor_index, target_entity);
-            access.append_element(sd.working_solution_mut(), target_entity, entry.element);
+            access.append_element(
+                sd.working_solution_mut(),
+                target_entity,
+                entry.element.clone(),
+            );
             sd.after_variable_changed(descriptor_index, target_entity);
         });
         step_scope.phase_scope_mut().record_move_applied();

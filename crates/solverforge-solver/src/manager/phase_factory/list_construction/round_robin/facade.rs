@@ -1,9 +1,7 @@
 //! Function-pointer adapter that drives the live kernel in tests.
 
 use super::*;
-use crate::builder::context::{
-    bind_runtime_list_source, unassigned_from_current_assignment, ListSourceAccess,
-};
+use crate::builder::context::{bind_runtime_list_source, ListSourceAccess};
 use crate::list_placement::OwnerRestriction;
 use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
@@ -138,22 +136,10 @@ where
                     "ListConstructionPhase source binding failed before phase execution: {error:?}"
                 )
             });
-        let source_index = binding.into_source_index();
-        let unassigned = unassigned_from_current_assignment(
-            self,
-            &source_index,
-            solver_scope.working_solution(),
-        )
-        .unwrap_or_else(|error| {
-            panic!(
-                "ListConstructionPhase assignment refresh failed before phase execution: {error:?}"
-            )
-        });
-        let all_assigned = unassigned.is_empty();
+        let (source_index, unassigned) = binding.into_parts();
         run_round_robin(
             self,
-            source_index.source_count(),
-            all_assigned,
+            &source_index,
             &unassigned,
             StepControlPolicy::ObserveConfigLimits,
             solver_scope,

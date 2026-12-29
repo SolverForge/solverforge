@@ -136,13 +136,13 @@ fn dense_precedence_edges_poll_even_with_two_vertices() {
     let order = topological_order(&successors, counts.to_vec(), || false).unwrap();
     assert_eq!(order, [0, 1]);
     let mut polls = 0;
-    assert!(downstream_durations(&successors, &[3, 5], &order, || {
+    assert!(downstream_durations(&successors, [3, 5], &order, || {
         polls += 1;
         polls == 2
     })
     .is_none());
     assert_eq!(
-        downstream_durations(&successors, &[3, 5], &order, || false).unwrap(),
+        downstream_durations(&successors, [3, 5], &order, || false).unwrap(),
         [8, 5]
     );
 }

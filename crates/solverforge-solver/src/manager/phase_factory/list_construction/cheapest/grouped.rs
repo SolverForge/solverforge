@@ -12,7 +12,7 @@ use super::super::groups::{
     commit_group, construction_units, evaluate_group_trial, keep_best_token, unit_owners,
 };
 use super::super::ScoredListConstructionAccess;
-use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_groups::{
     search_joint_placement, JointBounds, JointSearch, ListElementGroups, ListGroupPlacement,
 };
@@ -25,7 +25,7 @@ use crate::stats::{CandidateTraceDisposition, CandidateTraceSource};
 pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
     access: &A,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    bound_unassigned: &[SourceElement<A::Element>],
+    bound_unassigned: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
     bounds: JointBounds,
@@ -44,7 +44,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
         "Cheapest-Insertion Construction",
         |phase_scope| {
             let Some(ordered) = order_for_phase(
-                bound_unassigned,
+                source_index.entries(bound_unassigned),
                 phase_scope,
                 control_policy,
                 |solution, element| access.construction_order_key(solution, element),
@@ -65,12 +65,12 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                 }
                 let (owners, lens) = unit_owners(access, unit.restriction, phase_scope);
                 let first_source = unit.members[0].source_index;
-                let mut members = unit.elements();
+                let mut members = None;
                 let mut best_token = None;
                 let mut trial = 0;
                 let search = search_joint_placement(
                     &owners,
-                    members.len(),
+                    unit.members.len(),
                     |entity| lens[entity],
                     bounds,
                     |entity, positions| {
@@ -81,7 +81,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         }
                         let (score, token) = evaluate_group_trial(
                             access,
-                            &mut members,
+                            members.get_or_insert_with(|| unit.elements()),
                             first_source,
                             entity,
                             positions,
@@ -100,7 +100,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         best: Some(choice), ..
                     } => commit_group(
                         access,
-                        members,
+                        members.expect("a scored group owns its trial members"),
                         choice.entity,
                         &choice.positions,
                         choice.score,

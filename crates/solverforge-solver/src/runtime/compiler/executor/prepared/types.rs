@@ -19,7 +19,7 @@ use super::super::super::types::{CompiledListSlot, CompiledScalarSlot, RuntimeSl
 use super::RuntimeInstantiationError;
 use crate::builder::context::{
     bind_runtime_list_source, unassigned_from_current_assignment, RuntimeListElement,
-    RuntimeListSourceIndex, SourceElement,
+    RuntimeListSourceIndex,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
@@ -147,7 +147,7 @@ where
         &mut self,
         slot: PreparedListSlot,
         solution: &S,
-    ) -> Result<Vec<SourceElement<RuntimeListElement<V>>>, RuntimeInstantiationError> {
+    ) -> Result<Vec<usize>, RuntimeInstantiationError> {
         let target = self.list_source_catalog.slot(slot.catalog_index).identity();
         if let Some(source_index) = &self.list_source_indices[slot.catalog_index] {
             return unassigned_from_current_assignment(

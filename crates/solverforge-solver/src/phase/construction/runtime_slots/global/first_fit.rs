@@ -1,20 +1,20 @@
 use super::*;
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 
-pub(super) struct ListPass<V> {
+pub(super) struct ListPass {
     owners: owners::Owners,
-    remaining: std::vec::IntoIter<SourceElement<RuntimeListElement<V>>>,
+    remaining: std::vec::IntoIter<usize>,
 }
 
-pub(super) fn first_fit_iteration<S, V, DM, IDM, D, ProgressCb>(
-    pass: &mut Option<ListPass<V>>,
+pub(super) fn first_fit_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
+    pass: &mut Option<ListPass>,
     scalar_slots: &[RuntimeScalarSlot<S>],
-    list_slots: &[FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
+    list_slots: &'a [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
     obligation: ConstructionObligation,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
-) -> Iteration<S, V, DM, IDM>
+) -> Iteration<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy,
@@ -157,10 +157,11 @@ where
                     ordinary = current_list_sources(list, solution).into_iter();
                     (None, &mut ordinary)
                 };
-                for source in sources {
+                for source_index in sources {
+                    let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
                         construction_slot_index,
-                        source.source_index,
+                        source_index,
                     );
                     if phase_scope
                         .solver_scope()
@@ -170,10 +171,7 @@ where
                     }
                     let restriction = list
                         .slot
-                        .element_owner(
-                            phase_scope.score_director().working_solution(),
-                            &source.element,
-                        )
+                        .element_owner(phase_scope.score_director().working_solution(), element)
                         .map(|owner| {
                             list_placement::OwnerRestriction::from_hook_owner(owner, count)
                         })
@@ -203,9 +201,9 @@ where
                     for (index, owner) in std::iter::once(entity_index).chain(alternate).enumerate()
                     {
                         let move_ = RuntimeListInsertionMove::new(
-                            list.slot.clone(),
-                            source.element.clone(),
-                            source.source_index,
+                            &list.slot,
+                            element,
+                            source_index,
                             owner,
                             0,
                         );
@@ -228,7 +226,7 @@ where
                             continue;
                         };
                         let state = phase_scope.score_director().snapshot_score_state();
-                        let undo = move_.do_move(phase_scope.score_director_mut());
+                        move_.do_move(phase_scope.score_director_mut());
                         let score = phase_scope.score_director_mut().calculate_score();
                         phase_scope.record_score_calculation();
                         record_construction_candidate(
@@ -246,7 +244,7 @@ where
                             if hard_score_delta(original_score, score)
                                 != Some(HardScoreDelta::Improving)
                             {
-                                move_.undo_move(phase_scope.score_director_mut(), undo);
+                                move_.undo_move(phase_scope.score_director_mut(), ());
                                 phase_scope.score_director_mut().restore_score_state(state);
                                 ignore(trace, phase_scope);
                                 rejected = Some((original, original_score, original_trace));
@@ -274,7 +272,7 @@ where
                             })
                             && !phase_scope.solver_scope().work_should_stop()
                         {
-                            move_.undo_move(phase_scope.score_director_mut(), undo);
+                            move_.undo_move(phase_scope.score_director_mut(), ());
                             phase_scope.score_director_mut().restore_score_state(state);
                             rejected = Some((move_, score, trace));
                             if phase_scope

@@ -377,6 +377,48 @@ fn test_indexed_presence_complement_runs() {
 }
 
 #[test]
+fn indexed_presence_gaps_match_explicit_complement() {
+    let collector = indexed_presence(|v: &i64| *v);
+    let runs = consecutive_runs(|v: &i64| *v);
+    for mask in 0..128 {
+        let mut acc = collector.create_accumulator();
+        for i in 0..7 {
+            if mask & (1 << i) != 0 {
+                acc.accumulate(i - 3);
+                acc.accumulate(i - 3);
+            }
+        }
+        let present = acc.finish();
+        for start in -4..=4 {
+            for end in -4..=4 {
+                let mut missing = runs.create_accumulator();
+                for i in start..end {
+                    if !present.contains(i) {
+                        missing.accumulate(i);
+                    }
+                }
+                assert_eq!(present.complement_runs(start..end), missing.finish());
+                assert_eq!(present.any_in(start..end), present.count_in(start..end) > 0);
+            }
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn sparse_complement_spans_integer_extremes() {
+    let mut acc = indexed_presence(|v: &i64| *v).create_accumulator();
+    for i in [i64::MIN, 0, i64::MAX - 1, i64::MAX] {
+        acc.accumulate(i);
+    }
+    let gaps = acc.finish().complement_runs(i64::MIN..i64::MAX);
+    assert_eq!(gaps.item_count(), usize::MAX - 3);
+    assert_eq!(gaps.len(), 2);
+    assert_eq!(gaps.runs()[0].start(), i64::MIN + 1);
+    assert_eq!(gaps.runs()[1].end(), i64::MAX - 2);
+}
+
+#[test]
 fn test_indexed_presence_retract_and_reset() {
     let collector = indexed_presence(|value: &i64| *value);
     let mut acc = collector.create_accumulator();

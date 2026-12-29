@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::marker::PhantomData;
 use std::ops::Range;
 
@@ -78,30 +78,27 @@ impl IndexedPresence {
 
     /// Returns the maximal runs of consecutive present indexes.
     pub fn runs(&self) -> Runs {
-        runs_from_counts(&self.points)
+        runs_from_counts(&self.points, self.item_count)
     }
 
     /// Returns the maximal runs of consecutive indexes in `horizon` that are absent.
     ///
-    /// Walks every index in `horizon`, so the cost grows with its length. An empty
-    /// horizon yields no runs.
+    /// Visits only present indexes in the horizon. An empty horizon yields no runs.
+    ///
+    /// # Panics
+    /// Panics if the number of absent indexes exceeds `usize::MAX`.
     pub fn complement_runs(&self, horizon: Range<i64>) -> Runs {
-        if horizon.start >= horizon.end {
-            return Runs::default();
-        }
-
-        let mut complement = BTreeMap::new();
-        let mut index = horizon.start;
-        while index < horizon.end {
-            if !self.points.contains_key(&index) {
-                complement.insert(index, 1);
+        let mut gaps = Runs::default();
+        let mut start = horizon.start;
+        let end = horizon.end;
+        if start < end {
+            for (&point, _) in self.points.range(horizon) {
+                gaps.push_gap(start, point);
+                start = point + 1;
             }
-            let Some(next) = index.checked_add(1) else {
-                break;
-            };
-            index = next;
+            gaps.push_gap(start, end);
         }
-        runs_from_counts(&complement)
+        gaps
     }
 
     /// Returns the number of distinct present indexes in `range`.
@@ -114,7 +111,7 @@ impl IndexedPresence {
 
     /// Returns `true` if any index in `range` is present.
     pub fn any_in(&self, range: Range<i64>) -> bool {
-        self.count_in(range) > 0
+        range.start < range.end && self.points.range(range).next().is_some()
     }
 }
 
@@ -150,13 +147,14 @@ impl Accumulator<i64, IndexedPresence> for IndexedPresenceAccumulator {
 
     #[inline]
     fn retract(&mut self, value: Self::Retraction) {
-        let Some(count) = self.presence.points.get_mut(&value) else {
+        let Entry::Occupied(mut entry) = self.presence.points.entry(value) else {
             return;
         };
+        let count = entry.get_mut();
         *count = count.saturating_sub(1);
         self.presence.item_count = self.presence.item_count.saturating_sub(1);
         if *count == 0 {
-            self.presence.points.remove(&value);
+            entry.remove();
         }
     }
 

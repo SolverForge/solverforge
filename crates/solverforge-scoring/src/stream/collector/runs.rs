@@ -59,6 +59,20 @@ pub struct Runs {
 }
 
 impl Runs {
+    pub(super) fn push_gap(&mut self, start: i64, end_exclusive: i64) {
+        if start < end_exclusive {
+            let count =
+                usize::try_from(start.abs_diff(end_exclusive)).expect("gap length exceeds usize");
+            self.runs
+                .push(Run::new(start, end_exclusive - 1, count, count));
+            self.point_count = self
+                .point_count
+                .checked_add(count)
+                .expect("complement exceeds usize");
+            self.item_count = self.point_count;
+        }
+    }
+
     /// Returns the runs in ascending order.
     #[inline]
     pub fn runs(&self) -> &[Run] {
@@ -174,7 +188,7 @@ impl Accumulator<i64, Runs> for RunsAccumulator {
     }
 
     fn with_result<T>(&self, f: impl FnOnce(&Runs) -> T) -> T {
-        let result = runs_from_counts_and_item_count(&self.points, self.item_count);
+        let result = runs_from_counts(&self.points, self.item_count);
         f(&result)
     }
 
@@ -185,11 +199,7 @@ impl Accumulator<i64, Runs> for RunsAccumulator {
     }
 }
 
-pub(crate) fn runs_from_counts(points: &BTreeMap<i64, usize>) -> Runs {
-    runs_from_counts_and_item_count(points, points.values().sum())
-}
-
-fn runs_from_counts_and_item_count(points: &BTreeMap<i64, usize>, item_count: usize) -> Runs {
+pub(super) fn runs_from_counts(points: &BTreeMap<i64, usize>, item_count: usize) -> Runs {
     let point_count = points.len();
     let mut runs = Vec::new();
 

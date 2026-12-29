@@ -14,6 +14,7 @@ pub(crate) struct DiversifiedLateAcceptanceAcceptor<S: PlanningSolution> {
     horizon: Option<super::horizon::Horizon>,
     previous_scores: Vec<S::Score>,
     late_score_index: usize,
+    best_score: S::Score,
     late_worse_score: S::Score,
     late_worse_occurrences: usize,
 }
@@ -35,6 +36,7 @@ impl<S: PlanningSolution> Clone for DiversifiedLateAcceptanceAcceptor<S> {
             horizon: self.horizon,
             previous_scores: self.previous_scores.clone(),
             late_score_index: self.late_score_index,
+            best_score: self.best_score,
             late_worse_score: self.late_worse_score,
             late_worse_occurrences: self.late_worse_occurrences,
         }
@@ -52,6 +54,7 @@ impl<S: PlanningSolution> DiversifiedLateAcceptanceAcceptor<S> {
             horizon: None,
             previous_scores: Vec::new(),
             late_score_index: 0,
+            best_score: S::Score::zero(),
             late_worse_score: S::Score::zero(),
             late_worse_occurrences: late_acceptance_size,
         }
@@ -125,14 +128,30 @@ impl<S: PlanningSolution> Acceptor<S> for DiversifiedLateAcceptanceAcceptor<S> {
         }
         self.late_score_index = 0;
         self.late_worse_occurrences = self.late_acceptance_size;
+        self.best_score = *initial_score;
         self.late_worse_score = *initial_score;
     }
 
     fn step_ended(
         &mut self,
-        _step_score: &S::Score,
+        step_score: &S::Score,
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
+        let Some(horizon) = &mut self.horizon else {
+            return;
+        };
+        if *step_score <= self.best_score {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.best_score, *step_score);
+        if super::late_acceptance::dominating_level_changed(&previous, step_score) {
+            // Neutral trials need never evict a stale infeasible threshold.
+            // Replace it only on commit, without advancing the candidate clock.
+            self.previous_scores.fill(*step_score);
+            self.late_worse_score = *step_score;
+            self.late_worse_occurrences = self.previous_scores.len();
+            *horizon = Default::default();
+        }
     }
 }
 

@@ -23,6 +23,71 @@ fn dlas(size: usize) -> DiversifiedLateAcceptanceAcceptor<TestSolution> {
 }
 
 #[test]
+fn only_committed_dominating_gains_reanchor_adaptive_history() {
+    use solverforge_core::score::HardSoftScore;
+
+    #[derive(Clone)]
+    struct Plan;
+    impl PlanningSolution for Plan {
+        type Score = HardSoftScore;
+        fn score(&self) -> Option<Self::Score> {
+            None
+        }
+        fn set_score(&mut self, _: Option<Self::Score>) {}
+    }
+
+    for adaptive in [false, true] {
+        let mut a = DiversifiedLateAcceptanceAcceptor::<Plan>::new(8);
+        if adaptive {
+            a.enable_adaptive_history();
+        }
+        let start = HardSoftScore::of(-2, 0);
+        let soft = HardSoftScore::of(-2, 1);
+        let feasible = HardSoftScore::of(0, -100);
+        a.phase_started(&start);
+        let storage = a.previous_scores.as_ptr();
+        for _ in 0..11 {
+            assert!(a.is_accepted(&start, &start, None));
+        }
+        a.search_window(false);
+        let len = if adaptive { 6 } else { 8 };
+        assert_eq!(a.previous_scores.len(), len);
+        assert!(a.is_accepted(&start, &soft, None));
+        a.step_ended(&soft, None);
+        // Without a reset, this rejection-heavy sample would widen the next window.
+        for _ in 0..len {
+            assert!(!a.is_accepted(&soft, &start, None));
+        }
+        assert!(a.is_accepted(&soft, &feasible, None));
+        assert_eq!(a.late_worse_score, start);
+        assert_eq!(a.late_worse_occurrences, len - 2);
+        let cursor = a.late_score_index;
+        a.step_ended(&feasible, None);
+        a.search_window(false);
+        assert_eq!(a.previous_scores.len(), len);
+        assert_eq!(a.late_score_index, cursor);
+        assert_eq!(a.previous_scores.as_ptr(), storage);
+        if adaptive {
+            assert_eq!(a.late_worse_occurrences, len);
+            assert_eq!(a.previous_scores, vec![feasible; len]);
+        }
+        assert_eq!(
+            a.is_accepted(&feasible, &HardSoftScore::of(-1, 100), None),
+            !adaptive
+        );
+        if adaptive {
+            a.phase_started(&start);
+            a.search_window(false);
+            assert_eq!(a.previous_scores.as_ptr(), storage);
+            assert_eq!(a.previous_scores, vec![start; 8]);
+            assert_eq!(a.late_score_index, 0);
+            assert_eq!(a.late_worse_score, start);
+            assert_eq!(a.late_worse_occurrences, 8);
+        }
+    }
+}
+
+#[test]
 fn repeated_minimum_scores_count_every_occurrence() {
     let mut acceptor = dlas(2);
     for _ in 0..2 {

@@ -50,39 +50,58 @@ fn changing_lag_reads_actual_steps_across_wraps_and_restarts() {
     for nominal in 1usize..=17 {
         let mut a = LateAcceptanceAcceptor::<Plan>::new(nominal);
         a.enable_adaptive_history();
-        let initial = HardSoftScore::of(-1, 0);
+        let initial = HardSoftScore::of(-2, 0);
         a.phase_started(&initial);
         let allocation = a.score_history.as_ptr();
         let mut history = vec![initial; 2 * nominal];
         let mut lag = nominal;
         let delta = nominal.div_ceil(4);
         for i in 1..=512 {
+            let cursor = a.current_index;
             let current = *history.last().unwrap();
-            let threshold = history[history.len() - lag];
-            let below = HardSoftScore::of(-1, threshold.soft() - 1);
+            let threshold = current.min(history[history.len() - lag]);
+            let below = HardSoftScore::of(current.hard(), threshold.soft() - 1);
             assert!(!a.is_accepted(&current, &below, None));
             assert!(a.is_accepted(&current, &threshold, None));
             let mode = (i / 9) % 3;
-            for _ in 0..8 {
+            for _ in 0..12 {
                 let trial = if mode == 0 { below } else { current };
                 assert_eq!(a.is_accepted(&current, &trial, None), mode != 0);
             }
+            let next = match i {
+                123 | 384 => HardSoftScore::of(current.hard() + 1, -100),
+                _ if i % 4 == 0 => threshold,
+                _ if i % 4 == 1 => current,
+                _ => HardSoftScore::of(current.hard(), i),
+            };
+            assert!(a.is_accepted(&current, &next, None));
+            assert_eq!(a.current_index, cursor);
+            a.step_ended(&next, None);
+            assert_eq!(a.current_index, (cursor + 1) % (2 * nominal));
+            history.push(next);
             a.search_window(mode == 2);
             lag = match mode {
+                _ if next.hard() != current.hard() => {
+                    history.fill(next);
+                    nominal
+                }
                 0 => (lag + delta).min(2 * nominal),
                 1 => lag.saturating_sub(delta).max(nominal.div_ceil(2)),
                 _ if lag > nominal => lag.saturating_sub(delta).max(nominal),
                 _ => (lag + delta).min(nominal),
             };
-            let next = HardSoftScore::of(-1, i);
-            history.push(next);
-            a.step_ended(&next, None);
+            let (past, future) = a.score_history.split_at(a.current_index);
+            let retained = &history[history.len() - 2 * nominal..];
+            assert!(future
+                .iter()
+                .chain(past)
+                .copied()
+                .eq(retained.iter().copied().map(Some)));
             assert_eq!(a.lag, lag);
             assert_eq!(allocation, a.score_history.as_ptr());
         }
-        a.step_ended(&HardSoftScore::of(0, -100), None);
-        assert_eq!(a.lag, nominal);
         a.phase_started(&initial);
+        assert_eq!(a.lag, nominal);
         assert!(a.score_history.iter().all(|s| *s == Some(initial)));
         assert_eq!(allocation, a.score_history.as_ptr());
     }

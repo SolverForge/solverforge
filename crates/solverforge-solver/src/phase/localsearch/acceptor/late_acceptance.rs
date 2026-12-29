@@ -165,7 +165,7 @@ impl<S: PlanningSolution> Acceptor<S> for LateAcceptanceAcceptor<S> {
 }
 
 /// Whether any hard or medium level differs between two scores.
-fn dominating_level_changed<Sc: Score>(previous: &Sc, next: &Sc) -> bool {
+pub(super) fn dominating_level_changed<Sc: Score>(previous: &Sc, next: &Sc) -> bool {
     (0..Sc::levels_count()).any(|level| {
         Sc::level_label(level) != ScoreLevel::Soft
             && previous.level_number(level) != next.level_number(level)

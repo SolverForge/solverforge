@@ -80,6 +80,27 @@ fn euclidean_legs_round_half_away_from_zero() {
 }
 
 #[test]
+fn travel_time_is_invariant_under_changes_of_units() {
+    for scale in [
+        1.0,
+        2.0_f64.powi(600),
+        2.0_f64.powi(-600),
+        2.0_f64.powi(-538),
+    ] {
+        let metric =
+            EuclideanMetric::new(vec![(0.0, 0.0), (3.0 * scale, 4.0 * scale)], 2.0 * scale);
+        assert_eq!(metric.travel_time(0, 1), Some(3), "scale {scale:e}");
+        assert_eq!(metric.travel_time(1, 0), Some(3), "scale {scale:e}");
+    }
+}
+
+#[test]
+fn travel_time_can_fit_even_when_coordinate_subtraction_overflows() {
+    let metric = EuclideanMetric::new(vec![(-f64::MAX, 0.0), (f64::MAX, 0.0)], f64::MAX);
+    assert_eq!(metric.travel_time(0, 1), Some(2));
+}
+
+#[test]
 fn euclidean_legs_outside_the_coordinates_are_undefined() {
     let metric = EuclideanMetric::new(coordinates(), 1.0);
 

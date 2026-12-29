@@ -15,11 +15,11 @@ fn generate_shadow_methods(model: &ModelMetadata) -> Result<TokenStream> {
     let solution_ident = &model.solution.ident;
     let solution_path = quote! { #solution_module::#solution_ident };
     let generated = generate_list_shadow_update(model, &solution_path)?;
-    let list_update = generated.update.clone();
-    let list_reset = generated.reset.clone();
-    let list_elements = generated.elements.clone();
+    let list_update = &generated.update;
+    let list_reset = &generated.reset;
+    let list_elements = &generated.elements;
 
-    let Some((descriptor_index, collection_accessor)) = generated.descriptor.clone() else {
+    let Some((descriptor_index, collection_accessor)) = &generated.descriptor else {
         return Ok(quote! {
             fn update_entity_shadows(
                 _solution: &mut Self,
@@ -39,8 +39,8 @@ fn generate_shadow_methods(model: &ModelMetadata) -> Result<TokenStream> {
         return Ok(generate_cascading_shadow_methods(
             &generated,
             &solution_path,
-            descriptor_index,
-            &collection_accessor,
+            *descriptor_index,
+            collection_accessor,
         ));
     }
 
@@ -143,28 +143,8 @@ fn generate_list_shadow_update(
     let element_accessor = format_ident!("__solverforge_collection_{}", element_ident);
     let element_mut_accessor = format_ident!("__solverforge_collection_{}_mut", element_ident);
 
-    let inverse_update = config.inverse_field.as_ref().map(|field| {
-        let field_ident = Ident::new(field, proc_macro2::Span::call_site());
-        quote! {
-            {
-                let elements = #solution_path::#element_mut_accessor(solution);
-                for &element_idx in &element_indices {
-                    elements[element_idx].#field_ident = Some(entity_index);
-                }
-            }
-        }
-    });
-    let index_update = config.index_field.as_ref().map(|field| {
-        let field_ident = Ident::new(field, proc_macro2::Span::call_site());
-        quote! {
-            {
-                let elements = #solution_path::#element_mut_accessor(solution);
-                for (offset, &element_idx) in element_indices.iter().enumerate() {
-                    elements[element_idx].#field_ident = Some(offset);
-                }
-            }
-        }
-    });
+    let owner_list =
+        quote! { #solution_path::#owner_accessor(solution)[entity_index].#list_variable_ident };
     let cleared_fields: Vec<Ident> = [
         &config.inverse_field,
         &config.index_field,
@@ -182,30 +162,41 @@ fn generate_list_shadow_update(
             }
         }
     });
-    let previous_update = config.previous_field.as_ref().map(|field| {
-        let field_ident = Ident::new(field, proc_macro2::Span::call_site());
+    let structure_update = (!cleared_fields.is_empty()).then(|| {
+        let write = |field: &Option<String>, value: TokenStream| {
+            field.as_ref().map(|name| {
+                let field = Ident::new(name, proc_macro2::Span::call_site());
+                quote! { #solution_path::#element_mut_accessor(solution)[element_idx].#field = #value; }
+            })
+        };
+        let inverse = write(&config.inverse_field, quote! { Some(entity_index) });
+        let index = write(&config.index_field, quote! { Some(offset) });
+        let previous = write(&config.previous_field, quote! {
+            offset.checked_sub(1).map(|pos| #owner_list[pos])
+        });
+        let next = write(&config.next_field, quote! { #owner_list.get(offset + 1).copied() });
         quote! {
-            {
-                let elements = #solution_path::#element_mut_accessor(solution);
-                let mut previous = None;
-                for &element_idx in &element_indices {
-                    elements[element_idx].#field_ident = previous;
-                    previous = Some(element_idx);
-                }
+            for offset in 0..#owner_list.len() {
+                let element_idx = #owner_list[offset];
+                #inverse
+                #index
+                #previous
+                #next
             }
         }
     });
-    let next_update = config.next_field.as_ref().map(|field| {
-        let field_ident = Ident::new(field, proc_macro2::Span::call_site());
+    // A listener takes &mut Self, so preserve the original visit order even
+    // if it mutates the owner's list. Other updates only borrow that list.
+    let snapshot = config.cascading_listener.as_ref().map(|_| {
         quote! {
-            {
-                let elements = #solution_path::#element_mut_accessor(solution);
-                for (offset, &element_idx) in element_indices.iter().enumerate() {
-                    elements[element_idx].#field_ident = element_indices.get(offset + 1).copied();
-                }
-            }
+            let element_indices = #owner_list.to_vec();
         }
     });
+    let aggregate_list = if snapshot.is_some() {
+        quote! { element_indices }
+    } else {
+        owner_list
+    };
     let cascading_update = config.cascading_listener.as_ref().map(|method| {
         let method_ident = Ident::new(method, proc_macro2::Span::call_site());
         quote! {
@@ -223,6 +214,7 @@ fn generate_list_shadow_update(
         solution_path,
         &element_accessor,
         &owner_mut_accessor,
+        &aggregate_list,
     );
     let compute_updates = generate_list_compute_updates(config, solution_path, &owner_mut_accessor);
 
@@ -230,13 +222,8 @@ fn generate_list_shadow_update(
         if descriptor_index == #descriptor_index
             && entity_index < #solution_path::#owner_accessor(solution).len()
         {
-            let element_indices = #solution_path::#owner_accessor(solution)[entity_index]
-                .#list_variable_ident
-                .to_vec();
-            #inverse_update
-            #index_update
-            #previous_update
-            #next_update
+            #structure_update
+            #snapshot
             #cascading_update
             #(#aggregate_updates)*
             #(#compute_updates)*
@@ -332,6 +319,7 @@ fn generate_list_aggregate_updates(
     solution_path: &TokenStream,
     element_accessor: &Ident,
     owner_mut_accessor: &Ident,
+    aggregate_list: &TokenStream,
 ) -> Vec<TokenStream> {
     config
         .entity_aggregates
@@ -346,7 +334,7 @@ fn generate_list_aggregate_updates(
             Some(quote! {
                 let aggregate_value = {
                     let elements = #solution_path::#element_accessor(solution);
-                    element_indices.iter().map(|&index| elements[index].#source).sum()
+                    #aggregate_list.iter().map(|&index| elements[index].#source).sum()
                 };
                 #solution_path::#owner_mut_accessor(solution)[entity_index].#target = aggregate_value;
             })

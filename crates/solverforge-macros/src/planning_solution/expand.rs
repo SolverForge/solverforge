@@ -215,7 +215,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
     let expanded = quote! {
         impl #impl_generics ::solverforge::__internal::PlanningSolution for #name #ty_generics #where_clause {
             type Score = #score_type;
-            fn score(&self) -> Option<Self::Score> { self.#score_field_name.clone() }
+            fn score(&self) -> Option<Self::Score> { self.#score_field_name }
             fn set_score(&mut self, score: Option<Self::Score>) { self.#score_field_name = score; }
             #constraint_weights_accessor
             #shadow_support_impl

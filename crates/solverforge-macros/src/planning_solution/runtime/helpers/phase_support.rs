@@ -46,7 +46,6 @@ pub(super) fn generate_runtime_phase_support(
                 )
             }
         });
-    let search_fn = search_path.clone();
     let scalar_candidate_count_helper =
         generate_scalar_candidate_count_helper(fields, solution_name);
 
@@ -173,8 +172,8 @@ pub(super) fn generate_runtime_phase_support(
                                     Self::#index_to_element_ident,
                                     Self::#element_source_key_ident,
                                     Self::#n_entities_ident,
-                                    #cross_enum_ident::#variant(metadata.cross_distance_meter.clone()),
-                                    #intra_enum_ident::#variant(metadata.intra_distance_meter.clone()),
+                                    #cross_enum_ident::#variant(metadata.cross_distance_meter),
+                                    #intra_enum_ident::#variant(metadata.intra_distance_meter),
                                     #list_trait::LIST_VARIABLE_NAME,
                                     #descriptor_index_lit,
                                     metadata.route_get_fn,
@@ -210,7 +209,7 @@ pub(super) fn generate_runtime_phase_support(
                 list_runtime_setup: &list_runtime_setup,
                 scalar_groups_expr: &scalar_groups_expr,
                 conflict_repair_expr: &conflict_repair_expr,
-                search_fn: search_fn.as_ref(),
+                search_fn: search_path.as_ref(),
             });
 
         return quote! {
@@ -295,7 +294,7 @@ pub(super) fn generate_runtime_phase_support(
         &scalar_setup,
         &scalar_groups_expr,
         &conflict_repair_expr,
-        search_fn.as_ref(),
+        search_path.as_ref(),
     );
 
     quote! {

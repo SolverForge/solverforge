@@ -38,25 +38,25 @@ pub(super) fn generate_list_metadata(
     let savings_neighbors_attr = parse_profiled_attribute(attr, "savings_neighbors_fn", field)?;
 
     let cross_dm_ty = parse_type_or_default(
-        distance_meter.clone(),
+        distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "distance_meter",
         field,
     )?;
     let intra_dm_ty = parse_type_or_default(
-        intra_distance_meter.clone(),
+        intra_distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "intra_distance_meter",
         field,
     )?;
     let cross_dm_expr = parse_default_expr(
-        distance_meter,
+        distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "distance_meter",
         field,
     )?;
     let intra_dm_expr = parse_default_expr(
-        intra_distance_meter,
+        intra_distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "intra_distance_meter",
         field,
@@ -243,13 +243,13 @@ pub(super) fn generate_list_trait_impl(
     let solution_trait = parse_profiled_attribute(attr, "solution_trait", field)?;
     let positional = distance_meter.is_none();
     let cross_dm_ty = parse_type_or_default(
-        distance_meter,
+        distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "distance_meter",
         field,
     )?;
     let intra_dm_ty = parse_type_or_default(
-        intra_distance_meter,
+        intra_distance_meter.as_deref(),
         "::solverforge::__internal::DefaultCrossEntityDistanceMeter",
         "intra_distance_meter",
         field,
@@ -348,24 +348,23 @@ fn field_vec_inner_type(ty: &Type) -> Option<&Type> {
 }
 
 fn parse_type_or_default(
-    path: Option<String>,
+    path: Option<&str>,
     default: &str,
     label: &str,
     span: &impl quote::ToTokens,
 ) -> Result<Type, Error> {
-    let raw = path.unwrap_or_else(|| default.to_string());
-    syn::parse_str(&raw)
+    syn::parse_str(path.unwrap_or(default))
         .map_err(|_| Error::new_spanned(span, format!("{label} must be a valid type path")))
 }
 
 fn parse_default_expr(
-    path: Option<String>,
+    path: Option<&str>,
     default: &str,
     label: &str,
     span: &impl quote::ToTokens,
 ) -> Result<syn::Expr, Error> {
     if let Some(path) = path {
-        let parsed: syn::Path = syn::parse_str(&path)
+        let parsed: syn::Path = syn::parse_str(path)
             .map_err(|_| Error::new_spanned(span, format!("{label} must be a valid path")))?;
         Ok(syn::parse_quote! { #parsed::default() })
     } else {

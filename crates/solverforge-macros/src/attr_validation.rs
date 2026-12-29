@@ -169,7 +169,7 @@ pub(crate) fn parse_solution_flags(attr: TokenStream) -> Result<SolutionFlags, E
             }
             Meta::NameValue(nv) if path_matches_ident(&nv.path, "constraint_provider") => {
                 if let Some(path) = rust_path_argument("constraint_provider", &nv)? {
-                    provider_values.push((constraint_provider_name(&path), nv.value.clone()));
+                    provider_values.push((constraint_provider_name(&path), nv.value));
                     flags.constraint_provider_paths.push(path);
                 }
             }
@@ -211,15 +211,16 @@ fn validate_constraint_providers(
             None => Ok(()),
         };
     };
-    let mut declared = vec![constraint_provider_name(constraints_path)];
+    let default = constraint_provider_name(constraints_path);
+    let mut declared = vec![&default];
     for (name, value) in provider_values {
-        if declared.contains(name) {
+        if declared.contains(&name) {
             return Err(Error::new_spanned(
                 value,
                 format!("constraint provider `{name}` is declared more than once"),
             ));
         }
-        declared.push(name.clone());
+        declared.push(name);
     }
     Ok(())
 }
@@ -339,7 +340,7 @@ fn validate_meta_args<'a>(
                 ),
             ));
         };
-        if !spec.repeatable && !seen.insert(name.clone()) {
+        if !spec.repeatable && !seen.insert(spec.name) {
             return Err(Error::new_spanned(
                 meta,
                 format!("duplicate {attr_name} argument `{name}`"),

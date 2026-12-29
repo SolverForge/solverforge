@@ -46,7 +46,7 @@ impl<S: PlanningSolution> Clone for GreatDelugeAcceptor<S> {
             water_level: self.water_level,
             initial_score: self.initial_score,
             completed_steps: self.completed_steps,
-            levels: self.levels.clone(),
+            levels: vec![0; S::Score::levels_count()],
         }
     }
 }

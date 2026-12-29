@@ -30,6 +30,7 @@ pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
     declared: CompiledRuntimePhase<S, V, DM, IDM>,
     solver_config: &SolverConfig,
     mandatory_bindings: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
+    last_omitted: bool,
 ) -> RuntimeBuildResult<RunnerPhase<S, V, DM, IDM>>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -48,8 +49,13 @@ where
             outcome: RunnerPhaseOutcome::Pending,
         }),
         (PreparedRuntimePhase::LocalSearch(_), CompiledRuntimePhase::LocalSearch(declared)) => {
-            let (local_search, declaration) =
-                lower_local_search(declared, solver_config, mandatory_bindings, phase_index)?;
+            let (local_search, declaration) = lower_local_search(
+                declared,
+                solver_config,
+                mandatory_bindings,
+                phase_index,
+                last_omitted,
+            )?;
             Ok(RunnerPhase::LocalSearch {
                 phase_index,
                 declaration,
@@ -132,8 +138,9 @@ where
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
     solver_config: &SolverConfig,
-    mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
+    last_omitted: bool,
 ) -> RuntimeBuildResult<(RuntimeLocalSearch<S, V, DM, IDM>, CandidateTracePhasePlan)>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -175,8 +182,12 @@ where
                             solver_config,
                             plan.selection_order,
                             plan.family_weights(),
-                            // Each omitted occurrence lowers the same immutable declaration.
-                            mandatory.local_search_nodes.clone(),
+                            // Earlier occurrences need independent executable selectors.
+                            if last_omitted {
+                                std::mem::take(&mut mandatory.local_search_nodes)
+                            } else {
+                                mandatory.local_search_nodes.clone()
+                            },
                         )
                         .map_err(|error| lowering_error(phase_index, error))?,
                         Some(plan),

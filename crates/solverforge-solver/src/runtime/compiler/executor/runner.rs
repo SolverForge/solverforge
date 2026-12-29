@@ -20,7 +20,10 @@ use solverforge_scoring::Director;
 use crate::builder::CustomSearchPhase;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::Phase;
-use crate::runtime::compiler::{RuntimeGraphInput, RuntimeSource};
+use crate::runtime::compiler::{
+    CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledRuntimePhase, RuntimeGraphInput,
+    RuntimeSource,
+};
 use crate::runtime::finalize_noop_construction;
 use crate::runtime_build_error::RuntimeBuildResult;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -171,6 +174,15 @@ where
         let mut mandatory_bindings = graph.default_bindings;
         let prepared_phases = std::mem::take(&mut execution.phases);
         let declared_phases = std::mem::take(&mut graph.phases);
+        let last_omitted = declared_phases.iter().rposition(|phase| {
+            matches!(
+                phase,
+                CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
+                    selector: CompiledAcceptorForagerSelector::OmittedDefault,
+                    ..
+                })
+            )
+        });
         let phases = prepared_phases
             .iter()
             .zip(declared_phases)
@@ -182,11 +194,10 @@ where
                     declared,
                     &solver_config,
                     &mut mandatory_bindings,
+                    last_omitted == Some(phase_index),
                 )
             })
             .collect::<RuntimeBuildResult<Vec<_>>>()?;
-        // All occurrences now own their executable selectors. Release the frozen template.
-        drop(std::mem::take(&mut mandatory_bindings.local_search_nodes));
         let partitioned = prepared_phases.iter().any(|phase| {
             matches!(
                 phase,

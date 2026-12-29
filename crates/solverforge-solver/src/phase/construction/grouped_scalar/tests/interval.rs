@@ -56,7 +56,7 @@ fn interval_stream_reaches_every_pair_start_and_length_once_despite_other_famili
             assert!(seen.insert((a.min(b), a.max(b), start)));
             assert_eq!(ends.last(), Some(&edits.len()));
             assert!(ends.iter().all(|&end| end % 2 == 0 && end <= 16));
-            for (i, pair) in edits.chunks_exact(2).enumerate() {
+            for (i, pair) in edits.as_chunks::<2>().0.iter().enumerate() {
                 let base = 3 * (start + i);
                 for (edit, from, to) in [(&pair[0], a, b), (&pair[1], b, a)] {
                     assert_eq!((edit.entity_index, edit.to_value), (base + from, Some(to)));

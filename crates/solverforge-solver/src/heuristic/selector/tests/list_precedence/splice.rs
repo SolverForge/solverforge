@@ -152,7 +152,7 @@ fn simultaneous_splices_reach_every_nested_terminal() {
                 timing.successors[pos - 1],
                 [if undo { pos } else { size + pos }]
             );
-            assert_eq!(timing.makespan * -3, i64::from(actual.soft()));
+            assert_eq!(timing.makespan * -3, actual.soft());
 
             let reads = READS.get();
             assert_eq!(Some(actual), director.fresh_score());

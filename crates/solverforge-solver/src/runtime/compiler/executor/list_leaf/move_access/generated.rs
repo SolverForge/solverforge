@@ -9,10 +9,9 @@ use crate::heuristic::r#move::list_kernel::{
     ListChangeAccess, ListMoveAccess, ListRangeAccess, ListReverseAccess, ListRuinAccess,
     ListSwapAccess, ListWindowAccess,
 };
-use crate::heuristic::selector::precedence_route::{
-    build_precedence_route_graph, PrecedenceRouteGraph,
-};
+use crate::heuristic::selector::precedence_route::RecreateGraph;
 use crate::list_placement::OwnerRestriction;
+use crate::stats::choice::Observe;
 
 pub(crate) struct GeneratedListMoveAccess<S> {
     pub(super) descriptor: usize,
@@ -181,19 +180,17 @@ impl<S: PlanningSolution> ListRuinAccess<S> for GeneratedListMoveAccess<S> {
     fn recreate_precedence_graph(
         &self,
         solution: &S,
-    ) -> Option<(Vec<usize>, PrecedenceRouteGraph)> {
-        let successors = self.hooks.successors?;
-        let elements: Vec<_> = (0..(self.element_count)(solution))
-            .map(|index| (self.hooks.index_to_element)(solution, index))
-            .collect();
-        let graph = build_precedence_route_graph(
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
+        let Some(successors) = self.hooks.successors else {
+            return Ok(None);
+        };
+        self.build_recreate_graph(
             solution,
-            &elements,
+            (self.element_count)(solution),
+            |index| Some((self.hooks.index_to_element)(solution, index)),
             successors,
-            |solution| solution.generated_list_owner_count(self.descriptor),
-            |solution, entity| ListMoveAccess::list_len(self, solution, entity),
-            |solution, entity, position| ListMoveAccess::list_get(self, solution, entity, position),
-        );
-        Some((elements, graph))
+            work,
+        )
     }
 }

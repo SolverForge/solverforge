@@ -4,9 +4,11 @@
 #[path = "../../tests/list_precedence/shared_paths.rs"]
 mod tests;
 
-use std::collections::VecDeque;
+mod timing;
+use solverforge_scoring::PrecedenceTiming;
 #[cfg(test)]
 use std::fmt::Debug;
+use timing::{graph_summary, GraphSummary};
 
 #[cfg(test)]
 use solverforge_core::domain::PlanningSolution;
@@ -23,11 +25,61 @@ use crate::heuristic::selector::precedence_route::PrecedenceRouteHooks;
 
 use super::coordinates::CriticalBlock;
 
-#[derive(Default)]
+use super::support::{support_adjacent_swaps, SupportIndex};
+use crate::stats::choice::Observe;
+
+pub(super) enum Opening {
+    Pending(Vec<i64>),
+    Ready(SupportIndex),
+}
+
 pub(crate) struct CriticalAnalysis {
     pub(crate) blocks: Vec<CriticalBlock>,
     pub(crate) priority: Option<(usize, usize)>,
     pub(crate) route_graph: PrecedenceRouteGraph,
+    pub(super) opening: Opening,
+}
+
+// Freeze model inputs at slot open. Timing starts on the first observed pull.
+pub(crate) fn critical_analysis_from_graph(
+    durations: Vec<i64>,
+    route_graph: PrecedenceRouteGraph,
+) -> CriticalAnalysis {
+    CriticalAnalysis {
+        blocks: Vec::new(),
+        priority: None,
+        route_graph,
+        opening: Opening::Pending(durations),
+    }
+}
+
+impl CriticalAnalysis {
+    #[cfg(test)]
+    pub(crate) fn take_timing_counts() -> (usize, usize) {
+        timing::COUNTS.replace((0, 0))
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        entities: impl Iterator<Item = usize>,
+        guided: bool,
+        timing: Option<PrecedenceTiming<'_>>,
+        work: &mut impl Observe,
+    ) -> Option<()> {
+        let Opening::Pending(durations) = &self.opening else {
+            return Some(());
+        };
+        check(work)?;
+        let (blocks, priority) =
+            critical_blocks(durations, entities, &self.route_graph, guided, timing, work)?;
+        let swaps = support_adjacent_swaps(&blocks, &self.route_graph, work)?;
+        let support = SupportIndex::new(&blocks, swaps, work)?;
+        // Publish all traversal state together; interruption leaves the inputs intact.
+        self.blocks = blocks;
+        self.priority = priority;
+        self.opening = Opening::Ready(support);
+        Some(())
+    }
 }
 
 #[cfg(test)]
@@ -52,7 +104,7 @@ where
     let solution = score_director.working_solution();
     let node_count = element_count(solution);
     if node_count == 0 {
-        return CriticalAnalysis::default();
+        return critical_analysis_from_graph(Vec::new(), PrecedenceRouteGraph::default());
     }
     let elements = (0..node_count)
         .map(|index| index_to_element(solution, index))
@@ -63,35 +115,43 @@ where
         .collect::<Vec<_>>();
     let route_graph = route_hooks.build_graph_with_elements(solution, &elements);
     let selected = collect_selected_entities(entity_selector, score_director, list_len);
-    critical_analysis_from_graph(&durations, &selected.entities, route_graph, guided)
+    let mut analysis = critical_analysis_from_graph(durations, route_graph);
+    analysis
+        .prepare(selected.entities.into_iter(), guided, None, &mut ())
+        .unwrap();
+    analysis
 }
 
-pub(crate) fn critical_analysis_from_graph(
+type BlockOrder = (Vec<CriticalBlock>, Option<(usize, usize)>);
+fn critical_blocks(
     durations: &[i64],
-    selected_entities: &[usize],
-    route_graph: PrecedenceRouteGraph,
+    selected_entities: impl Iterator<Item = usize>,
+    route_graph: &PrecedenceRouteGraph,
     guided: bool,
-) -> CriticalAnalysis {
+    timing: Option<PrecedenceTiming<'_>>,
+    work: &mut impl Observe,
+) -> Option<BlockOrder> {
     let Some(summary) = graph_summary(
         durations,
         route_graph.successors(),
         route_graph.predecessors(),
         guided,
-    ) else {
-        return CriticalAnalysis {
-            blocks: Vec::new(),
-            priority: None,
-            route_graph,
-        };
+        timing,
+        work,
+    )?
+    else {
+        return Some((Vec::new(), None));
     };
 
     let mut blocks = Vec::new();
-    for &entity in selected_entities {
+    for entity in selected_entities {
+        check(work)?;
         let Some(nodes) = route_graph.route(entity) else {
             continue;
         };
         let mut position = 0;
         while position < nodes.len() {
+            check(work)?;
             let starts_arc = position + 1 < nodes.len()
                 && is_critical_arc(
                     nodes[position],
@@ -99,7 +159,8 @@ pub(crate) fn critical_analysis_from_graph(
                     durations,
                     route_graph.successors(),
                     &summary,
-                );
+                    work,
+                )?;
             if !starts_arc {
                 if is_critical_node(nodes[position], &summary) {
                     blocks.push(CriticalBlock::new(entity, position, position, nodes.len()));
@@ -117,7 +178,8 @@ pub(crate) fn critical_analysis_from_graph(
                     durations,
                     route_graph.successors(),
                     &summary,
-                )
+                    work,
+                )?
             {
                 position += 1;
             }
@@ -128,110 +190,15 @@ pub(crate) fn critical_analysis_from_graph(
     #[cfg(test)]
     let guided = guided && !FREEZE_PRIORITY.get();
     let priority = if guided {
-        best_critical_change(&blocks, &route_graph, durations, &summary)
+        best_critical_change(&blocks, route_graph, durations, &summary, work)?
     } else {
         None
     };
-    CriticalAnalysis {
-        priority,
-        blocks,
-        route_graph,
-    }
+    Some((blocks, priority))
 }
 
-struct GraphSummary {
-    makespan: i64,
-    earliest: Vec<i64>,
-    latest: Vec<i64>,
-    shared: Vec<usize>,
-}
-
-fn graph_summary(
-    durations: &[i64],
-    successors: &[Vec<usize>],
-    predecessors: &[Vec<usize>],
-    guided: bool,
-) -> Option<GraphSummary> {
-    let node_count = durations.len();
-    let mut indegree = predecessors.iter().map(Vec::len).collect::<Vec<_>>();
-    let mut earliest = vec![0_i64; node_count];
-    let mut ready = VecDeque::new();
-    for (node, &degree) in indegree.iter().enumerate() {
-        if degree == 0 {
-            ready.push_back(node);
-        }
-    }
-
-    let mut topological = Vec::with_capacity(node_count);
-    while let Some(node) = ready.pop_front() {
-        topological.push(node);
-        let finish = earliest[node].saturating_add(durations[node]);
-        for &successor in &successors[node] {
-            earliest[successor] = earliest[successor].max(finish);
-            indegree[successor] -= 1;
-            if indegree[successor] == 0 {
-                ready.push_back(successor);
-            }
-        }
-    }
-    if topological.len() != node_count {
-        return None;
-    }
-
-    let makespan = topological
-        .iter()
-        .map(|&node| earliest[node].saturating_add(durations[node]))
-        .max()
-        .unwrap_or(0);
-    let mut latest = vec![i64::MAX; node_count];
-    for &node in topological.iter().rev() {
-        latest[node] = if successors[node].is_empty() {
-            makespan.saturating_sub(durations[node])
-        } else {
-            successors[node]
-                .iter()
-                .map(|&successor| latest[successor].saturating_sub(durations[node]))
-                .min()
-                .unwrap_or_else(|| makespan.saturating_sub(durations[node]))
-        };
-    }
-    // Reuse the exhausted indegrees as ranks. In topological order, a
-    // critical node is avoidable iff a tight edge crosses over its rank.
-    // Include virtual edges from the start and to the finish, even for
-    // zero-duration tasks. Once visited, no later edge needs this rank.
-    let mut shared = Vec::new();
-    if guided {
-        shared = indegree;
-        let mut reach = 0;
-        for (rank, &node) in topological.iter().enumerate() {
-            shared[node] = rank;
-            if earliest[node] == 0 && latest[node] == 0 {
-                reach = rank;
-            }
-        }
-        for (rank, &node) in topological.iter().enumerate() {
-            if earliest[node] != latest[node] {
-                shared[node] = 0;
-                continue;
-            }
-            shared[node] = usize::from(rank == reach);
-            let end = earliest[node].saturating_add(durations[node]);
-            if end == makespan {
-                reach = node_count;
-            }
-            for &next in &successors[node] {
-                if earliest[next] == end && latest[next] == end {
-                    reach = reach.max(shared[next]);
-                }
-            }
-        }
-    }
-    Some(GraphSummary {
-        shared,
-        earliest,
-        latest,
-        makespan,
-    })
+pub(super) fn check(work: &mut impl Observe) -> Option<()> {
+    (!work.stopped()).then_some(())
 }
 
 fn is_critical_arc(
@@ -239,15 +206,26 @@ fn is_critical_arc(
     to: usize,
     durations: &[i64],
     successors: &[Vec<usize>],
-    summary: &GraphSummary,
-) -> bool {
-    successors[from].contains(&to)
-        && summary.earliest[from] == summary.latest[from]
-        && summary.earliest[to] == summary.latest[to]
-        && summary.earliest[from].saturating_add(durations[from]) == summary.earliest[to]
+    summary: &GraphSummary<'_>,
+    work: &mut impl Observe,
+) -> Option<bool> {
+    check(work)?;
+    if !is_critical_node(from, summary)
+        || !is_critical_node(to, summary)
+        || summary.earliest[from].saturating_add(durations[from]) != summary.earliest[to]
+    {
+        return Some(false);
+    }
+    for &next in &successors[from] {
+        check(work)?;
+        if next == to {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
-fn is_critical_node(node: usize, summary: &GraphSummary) -> bool {
+fn is_critical_node(node: usize, summary: &GraphSummary<'_>) -> bool {
     summary.earliest[node] == summary.latest[node]
 }
 
@@ -261,8 +239,19 @@ fn best_critical_change(
     blocks: &[CriticalBlock],
     graph: &PrecedenceRouteGraph,
     durations: &[i64],
-    timing: &GraphSummary,
-) -> Option<(usize, usize)> {
+    timing: &GraphSummary<'_>,
+    work: &mut impl Observe,
+) -> Option<Option<(usize, usize)>> {
+    fn maximum(
+        neighbors: &[usize],
+        value: impl Fn(usize) -> i64,
+        work: &mut impl Observe,
+    ) -> Option<i64> {
+        neighbors.iter().try_fold(0, |best, &node| {
+            check(work)?;
+            Some(best.max(value(node)))
+        })
+    }
     let finish = |n: usize| timing.earliest[n].saturating_add(durations[n]);
     let tail = |n: usize| timing.makespan.saturating_sub(timing.latest[n]);
     // A gain confined to one branch cannot shorten a tied sibling.
@@ -270,37 +259,21 @@ fn best_critical_change(
     let mut best = (true, timing.makespan);
     let mut choice = None;
     for (index, block) in blocks.iter().enumerate() {
+        check(work)?;
         let Some(route) = graph.route(block.entity) else {
             continue;
         };
         for pos in block.start..block.end {
+            check(work)?;
             let (a, b) = (route[pos], route[pos + 1]);
             // b inherits the machine predecessor, a inherits the successor.
-            let ready = graph
-                .fixed_predecessors(b)
-                .iter()
-                .copied()
-                .chain(pos.checked_sub(1).map(|p| route[p]))
-                .map(finish)
-                .max()
-                .unwrap_or(0);
+            let ready = maximum(graph.fixed_predecessors(b), finish, work)?
+                .max(pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0));
             let end_b = ready.saturating_add(durations[b]);
             let end_a = end_b.max(timing.earliest[a]).saturating_add(durations[a]);
-            let after_a = graph
-                .fixed_successors(a)
-                .iter()
-                .chain(route.get(pos + 2))
-                .copied()
-                .map(tail)
-                .max()
-                .unwrap_or(0);
-            let after_b = graph
-                .fixed_successors(b)
-                .iter()
-                .copied()
-                .map(tail)
-                .max()
-                .unwrap_or(0);
+            let after_a = maximum(graph.fixed_successors(a), tail, work)?
+                .max(route.get(pos + 2).copied().map(tail).unwrap_or(0));
+            let after_b = maximum(graph.fixed_successors(b), tail, work)?;
             let estimate = end_b
                 .saturating_add(after_b)
                 .max(end_a.saturating_add(after_a));
@@ -316,26 +289,15 @@ fn best_critical_change(
         // Scan the block and its preceding slack only. A previous critical
         // node starts a different run, so no prefix is scanned twice.
         let last = route[block.end];
-        let fixed_ready = graph
-            .fixed_predecessors(last)
-            .iter()
-            .copied()
-            .map(finish)
-            .max()
-            .unwrap_or(0);
-        let branch = |n: usize| {
-            graph
-                .fixed_successors(n)
-                .iter()
-                .copied()
-                .map(tail)
-                .max()
-                .unwrap_or(0)
+        let fixed_ready = maximum(graph.fixed_predecessors(last), finish, work)?;
+        let mut branch = |n| {
+            check(work)?;
+            maximum(graph.fixed_successors(n), tail, work)
         };
-        let last_tail = branch(last);
+        let last_tail = branch(last)?;
         let penultimate = route[block.end - 1];
         let successor = route.get(block.end + 1).copied().map(tail).unwrap_or(0);
-        let exit = successor.max(branch(penultimate));
+        let exit = successor.max(branch(penultimate)?);
         let mut suffix = finish(penultimate).saturating_add(exit);
         let mut span = durations[penultimate].saturating_add(exit);
         for pos in (0..block.end - 1).rev() {
@@ -345,7 +307,7 @@ fn best_critical_change(
             }
             // Fixed releases impose a floor on the suffix finish. The
             // incoming machine edge only matters if it exceeds that floor.
-            let exit = span.max(branch(n));
+            let exit = span.max(branch(n)?);
             suffix = suffix.max(finish(n).saturating_add(exit));
             span = durations[n].saturating_add(exit);
             let machine_ready = pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0);
@@ -364,7 +326,7 @@ fn best_critical_change(
             }
         }
     }
-    choice
+    Some(choice)
 }
 #[cfg(test)]
 thread_local! {

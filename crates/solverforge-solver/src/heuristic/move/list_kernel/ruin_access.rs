@@ -9,12 +9,9 @@ use solverforge_scoring::ListField;
 
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-#[cfg(test)]
-use crate::heuristic::selector::precedence_route::PrecedenceRouteHooks;
-use crate::heuristic::selector::precedence_route::{
-    build_precedence_route_graph, PrecedenceRouteGraph,
-};
+use crate::heuristic::selector::precedence_route::{observed_route_graph, RecreateGraph};
 use crate::list_placement::OwnerRestriction;
+use crate::stats::choice::Observe;
 
 use super::ListMoveAccess;
 
@@ -35,10 +32,44 @@ pub(crate) trait ListRuinAccess<S>: ListMoveAccess<S> {
         entity_count: usize,
         element: &Self::Element,
     ) -> OwnerRestriction;
+    /// Absent metadata is not an interrupted build: the latter must abort repair.
     fn recreate_precedence_graph(
         &self,
         solution: &S,
-    ) -> Option<(Vec<Self::Element>, PrecedenceRouteGraph)>;
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()>;
+
+    fn build_recreate_graph(
+        &self,
+        solution: &S,
+        count: usize,
+        element_at: impl Fn(usize) -> Option<Self::Element>,
+        successors: impl FnMut(&S, Self::Element, &mut Vec<Self::Element>),
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
+        let mut elements = Vec::with_capacity(count);
+        for index in 0..count {
+            if work.stopped() {
+                return Err(());
+            }
+            let Some(element) = element_at(index) else {
+                return Ok(None);
+            };
+            elements.push(element);
+        }
+        let graph = observed_route_graph(
+            solution,
+            &elements,
+            successors,
+            self.entity_count(solution),
+            |owner| self.list_len(solution, owner),
+            |owner, pos| self.list_get(solution, owner, pos),
+            work,
+        )
+        .ok_or(())?;
+        Ok(Some((elements, graph)))
+    }
+
     /// Reads an entity's planning list, so recreate can ask the score
     /// director how list edits to different entities couple; `None` when the
     /// lists are not `Vec<usize>` fields of the model.
@@ -149,21 +180,22 @@ where
     fn recreate_precedence_graph(
         &self,
         solution: &S,
-    ) -> Option<(Vec<Self::Element>, PrecedenceRouteGraph)> {
-        let element_count = self.precedence_element_count?;
-        let index_to_element = self.precedence_index_to_element?;
-        let fixed_successors = self.precedence_successors_fn?;
-        let elements = (0..element_count(solution))
-            .map(|index| index_to_element(solution, index))
-            .collect::<Vec<_>>();
-        let hooks = PrecedenceRouteHooks::new(
-            fixed_successors,
-            self.entity_count,
-            self.list_len,
-            self.list_get,
-        );
-        let graph = hooks.build_graph_with_elements(solution, &elements);
-        Some((elements, graph))
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
+        let (Some(count), Some(element_at), Some(successors)) = (
+            self.precedence_element_count,
+            self.precedence_index_to_element,
+            self.precedence_successors_fn,
+        ) else {
+            return Ok(None);
+        };
+        self.build_recreate_graph(
+            solution,
+            count(solution),
+            |index| Some(element_at(solution, index)),
+            successors,
+            work,
+        )
     }
 }
 
@@ -222,24 +254,21 @@ where
     fn recreate_precedence_graph(
         &self,
         solution: &S,
-    ) -> Option<(Vec<Self::Element>, PrecedenceRouteGraph)> {
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
         if !self.precedence_policy().has_successors() {
-            return None;
+            return Ok(None);
         }
-        let elements = (0..ListAccess::element_count(self, solution))
-            .map(|index| ListAccess::index_to_element(self, solution, index))
-            .collect::<Option<Vec<_>>>()?;
-        let graph = build_precedence_route_graph(
+        let slot = self;
+        self.build_recreate_graph(
             solution,
-            &elements,
+            ListAccess::element_count(slot, solution),
+            |index| ListAccess::index_to_element(slot, solution, index),
             |solution, element, successors| {
-                ListAccess::extend_precedence_successors(self, solution, element, successors)
-                    .expect("runtime list ruin precedence access requires validated successors")
+                ListAccess::extend_precedence_successors(slot, solution, element, successors)
+                    .expect("runtime list ruin requires validated successors");
             },
-            |solution| ListAccess::entity_count(self, solution),
-            |solution, entity| ListAccess::list_len(self, solution, entity),
-            |solution, entity, position| ListAccess::list_get(self, solution, entity, position),
-        );
-        Some((elements, graph))
+            work,
+        )
     }
 }

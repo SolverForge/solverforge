@@ -118,7 +118,9 @@ where
                 Some(store.push(RuntimeNeighborhoodMove::Scalar(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
-                let mov = cursor.pull_move(solution, work)?;
+                let mov = cursor.pull_with_timing(solution, work, |descriptor| {
+                    director.precedence_timing(descriptor)
+                })?;
                 Some(store.push(RuntimeNeighborhoodMove::List(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {

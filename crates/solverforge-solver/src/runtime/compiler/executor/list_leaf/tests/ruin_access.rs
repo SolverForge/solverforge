@@ -212,12 +212,52 @@ fn runtime_list_ruin_access_uses_explicit_owner_and_successors_only_graph() {
         access.owner_restriction(&plan, plan.routes.len(), &5),
         OwnerRestriction::Fixed(1)
     );
-    let (elements, graph) = access
-        .recreate_precedence_graph(&plan)
+    struct StopAfter(usize);
+    impl crate::stats::choice::Observe for StopAfter {
+        fn stopped(&mut self) -> bool {
+            if self.0 == 0 {
+                return true;
+            }
+            self.0 -= 1;
+            false
+        }
+    }
+    // Interrupt both the source read and the graph after node initialization.
+    for cut in [1, 2 * plan.elements.len() + 1] {
+        assert!(access
+            .recreate_precedence_graph(&plan, &mut StopAfter(cut))
+            .is_err());
+    }
+    let (elements, mut graph) = access
+        .recreate_precedence_graph(&plan, &mut ())
+        .unwrap()
         .expect("successors-only metadata is valid for list ruin recreation");
     assert_eq!(elements[0], 0);
     assert_eq!(graph.fixed_successors(0), &[1]);
     assert_eq!(graph.route(0), Some(&[0, 1, 2, 3][..]));
+
+    // Reuse the same graph after a partial walk. Adding 3 -> 0 closes the
+    // fixed chain, while adding 3 -> 4 joins two separate chains.
+    for next in [0, 4] {
+        let mut count = StopAfter(usize::MAX);
+        let expected = Some(next == 0);
+        assert_eq!(
+            graph.insertion_introduces_cycle(None, 3, Some(next), &mut count),
+            expected
+        );
+        let polls = usize::MAX - count.0;
+        assert!(polls > plan.elements.len());
+        for cut in 0..polls {
+            assert_eq!(
+                graph.insertion_introduces_cycle(None, 3, Some(next), &mut StopAfter(cut)),
+                None
+            );
+            assert_eq!(
+                graph.insertion_introduces_cycle(None, 3, Some(next), &mut ()),
+                expected
+            );
+        }
+    }
 }
 
 #[test]

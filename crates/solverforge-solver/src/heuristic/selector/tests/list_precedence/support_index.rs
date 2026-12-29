@@ -16,7 +16,7 @@ fn support_index_skips_earlier_triples() {
             position,
         })
         .collect();
-    let index = SupportIndex::new(&blocks, support);
+    let index = SupportIndex::new(&blocks, support, &mut ()).unwrap();
     let count = index.len();
     assert_eq!(count, 31 * 31 * 32);
     VISITS.set(0);
@@ -42,7 +42,7 @@ fn support_index_matches_nested_order_with_exclusions_and_repeated_owners() {
         .collect();
     for len in 0..=all.len() {
         let support = &all[..len];
-        let index = SupportIndex::new(&blocks, support.to_vec());
+        let index = SupportIndex::new(&blocks, support.to_vec(), &mut ()).unwrap();
         let count = index.len();
         let mut expected = Vec::new();
         for block in blocks {
@@ -121,7 +121,7 @@ fn support_edges_keep_first_discovery_order_across_both_directions() {
         |r, i, j| r[i].get(j).copied(),
     );
     let block = CriticalBlock::new(0, 0, 1, 2);
-    let swaps = support_adjacent_swaps(&[block, block], &graph);
+    let swaps = support_adjacent_swaps(&[block, block], &graph, &mut ()).unwrap();
     assert_eq!(
         swaps
             .into_iter()

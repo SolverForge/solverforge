@@ -1,6 +1,18 @@
 use super::*;
 use crate::list_groups::member_gap;
 
+mod entities;
+use entities::{entity_lengths, generated_length, selected_entities};
+
+impl RuntimeListNeighborhoodSpec {
+    pub(in super::super) fn uses_route_graph(self) -> bool {
+        !matches!(
+            self,
+            Self::Ruin { .. } | Self::GroupChange { .. } | Self::GroupSwap | Self::KOpt { .. }
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
     spec: RuntimeListNeighborhoodSpec,
@@ -11,7 +23,8 @@ pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
     context: MoveStreamContext,
     kopt_patterns: &'a [KOptReconnection],
     ruin_seed: Option<u64>,
-) -> RuntimeListSlotCursor<'a, S, V, DM, IDM>
+    work: &mut impl crate::stats::choice::Observe,
+) -> Result<RuntimeListSlotCursor<'a, S, V, DM, IDM>, ()>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
@@ -20,12 +33,16 @@ where
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     let descriptor_index = slot.descriptor_index();
-    let precedence_route_graph = runtime_precedence_graph(slot, solution);
+    let precedence_route_graph = if spec.uses_route_graph() {
+        runtime_precedence_graph(slot, solution, work)?
+    } else {
+        None
+    };
     // Only list-change has a public dynamic selector. Its
     // salt profile is preserved below. Dynamic bindings for the other list
     // families are newly exposed by this compiled leaf and intentionally use
     // the documented canonical shared-cursor profile, not a fallback path.
-    match spec {
+    Ok(match spec {
         RuntimeListNeighborhoodSpec::Change => {
             // The one shared cursor carries the dynamic change stream
             // profile as data. Every other operation remains a single common
@@ -127,13 +144,10 @@ where
             )
         }
         RuntimeListNeighborhoodSpec::Precedence => {
-            let Some(analysis) = runtime_precedence_analysis(
-                slot,
-                solution,
-                precedence_route_graph,
-                context.adaptive_defaults && context.step_index().is_multiple_of(2),
-            ) else {
-                return RuntimeListSlotCursor::Empty;
+            let Some(analysis) =
+                runtime_precedence_analysis(slot, solution, precedence_route_graph, work)?
+            else {
+                return Ok(RuntimeListSlotCursor::Empty);
             };
             RuntimeListSlotCursor::Precedence(PrecedenceCursor::new(
                 analysis,
@@ -298,7 +312,7 @@ where
             bounds,
         } => {
             let Some(seed) = ruin_seed else {
-                return RuntimeListSlotCursor::Empty;
+                return Ok(RuntimeListSlotCursor::Empty);
             };
             let source_pool = runtime_ruin_source_pool(
                 slot,
@@ -317,8 +331,22 @@ where
                     skip_empty_destinations,
                     bounds,
                 ) {
-                    return RuntimeListSlotCursor::ContiguousGroupRuin(ContiguousRuinCursor::new(
-                        emitter,
+                    return Ok(RuntimeListSlotCursor::ContiguousGroupRuin(
+                        ContiguousRuinCursor::new(
+                            emitter,
+                            probe,
+                            rng,
+                            source_pool,
+                            moves_per_step,
+                            min_ruin_count,
+                            max_ruin_count,
+                            max_routes,
+                        ),
+                    ));
+                }
+                return Ok(RuntimeListSlotCursor::ContiguousRuin(
+                    ContiguousRuinCursor::new(
+                        RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
                         probe,
                         rng,
                         source_pool,
@@ -326,17 +354,7 @@ where
                         min_ruin_count,
                         max_ruin_count,
                         max_routes,
-                    ));
-                }
-                return RuntimeListSlotCursor::ContiguousRuin(ContiguousRuinCursor::new(
-                    RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
-                    probe,
-                    rng,
-                    source_pool,
-                    moves_per_step,
-                    min_ruin_count,
-                    max_ruin_count,
-                    max_routes,
+                    ),
                 ));
             }
             let grouped = runtime_grouped_ruin_emitter(
@@ -363,7 +381,7 @@ where
                 None
             };
             if let Some(emitter) = grouped {
-                return RuntimeListSlotCursor::GroupRuin(
+                return Ok(RuntimeListSlotCursor::GroupRuin(
                     RuinCursor::new(
                         emitter,
                         SmallRng::seed_from_u64(seed),
@@ -375,7 +393,7 @@ where
                     .with_elimination(elimination)
                     .with_chain(chain)
                     .with_escape(context.escape()),
-                );
+                ));
             }
             RuntimeListSlotCursor::Ruin(
                 RuinCursor::new(
@@ -414,73 +432,5 @@ where
                 descriptor_index,
             ))
         }
-    }
-}
-
-fn selected_entities<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    solution: &S,
-    context: MoveStreamContext,
-    rotation_salt: Option<u64>,
-) -> (Vec<usize>, Vec<usize>)
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
-    DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    match slot {
-        RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
-            let descriptor = slot.descriptor_index;
-            selected_native(
-                solution.generated_list_owner_count(descriptor),
-                context,
-                rotation_salt,
-                |entity| generated_length(solution, descriptor, entity),
-            )
-        }
-        RuntimeListSlot::Static { slot, .. } => selected_native(
-            slot.entity_count(solution),
-            context,
-            rotation_salt,
-            |entity| slot.list_len(solution, entity),
-        ),
-        RuntimeListSlot::Dynamic(slot) => selected_native(
-            ListAccess::entity_count(&**slot, solution),
-            context,
-            rotation_salt,
-            |entity| ListAccess::list_len(&**slot, solution, entity),
-        ),
-    }
-}
-
-fn entity_lengths<S>(slot: &impl ListAccess<S>, solution: &S) -> Vec<(usize, usize)> {
-    (0..slot.entity_count(solution))
-        .map(|entity| (entity, slot.list_len(solution, entity)))
-        .collect()
-}
-
-fn generated_length<S: PlanningSolution>(solution: &S, descriptor: usize, entity: usize) -> usize {
-    solution
-        .generated_list(descriptor, entity)
-        .map_or(0, <[usize]>::len)
-}
-
-fn selected_native(
-    entity_count: usize,
-    context: MoveStreamContext,
-    rotation_salt: Option<u64>,
-    list_len: impl Fn(usize) -> usize,
-) -> (Vec<usize>, Vec<usize>) {
-    let entities: Vec<usize> = match rotation_salt {
-        Some(salt) => {
-            let permutation = context.source_permutation(entity_count, salt);
-            (0..entity_count)
-                .map(|offset| permutation.index(offset))
-                .collect()
-        }
-        None => (0..entity_count).collect(),
-    };
-    let route_lens = entities.iter().map(|&entity| list_len(entity)).collect();
-    (entities, route_lens)
+    })
 }

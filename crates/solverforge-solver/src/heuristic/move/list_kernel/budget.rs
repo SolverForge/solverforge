@@ -27,6 +27,15 @@ pub(crate) trait Control {
 }
 impl Control for () {}
 
+/// Graph scans share the repair's sticky stop without charging edits or scores.
+pub(super) struct RepairScan<'a, C>(pub(super) &'a mut C);
+
+impl<C: Control> crate::stats::choice::Observe for RepairScan<'_, C> {
+    fn stopped(&mut self) -> bool {
+        !self.0.poll()
+    }
+}
+
 /// Private to the selector and evaluation machinery.
 pub struct RepairBudget<'a, F> {
     pub(crate) stop: &'a F,

@@ -19,7 +19,10 @@ fn shared_nodes_match_intersection_of_all_longest_paths() {
         }
         for weights in 0..16u32 {
             let durations = std::array::from_fn::<_, 4, _>(|i| i64::from(weights >> i & 1));
-            let summary = graph_summary(&durations, &successors, &predecessors, true).unwrap();
+            let summary =
+                graph_summary(&durations, &successors, &predecessors, true, None, &mut ())
+                    .unwrap()
+                    .unwrap();
             let mut longest = -1;
             let mut common = 0;
             for mask in 1..16u32 {
@@ -45,4 +48,43 @@ fn shared_nodes_match_intersection_of_all_longest_paths() {
             }
         }
     }
+}
+
+#[test]
+fn precedence_timing_matches_reordered_fanout_but_not_duplicate_targets() {
+    use solverforge_scoring::PrecedenceTiming;
+    use std::borrow::Cow;
+    const N: usize = 1024;
+    let mut successors = vec![vec![]; N];
+    successors[0] = (1..N).collect();
+    let mut predecessors = vec![vec![0]; N];
+    predecessors[0].clear();
+    let mut scored = vec![vec![]; N];
+    scored[0] = (1..N).rev().collect();
+    let mut earliest = [1; N];
+    earliest[0] = 0;
+    let summarize = |rows: &[Vec<usize>]| {
+        let labels = PrecedenceTiming {
+            durations: &[1; N],
+            successors: rows,
+            earliest: &earliest,
+            makespan: 2,
+        };
+        let summary = graph_summary(
+            &[1; N],
+            &successors,
+            &predecessors,
+            true,
+            Some(labels),
+            &mut (),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(&*summary.earliest, &earliest);
+        assert_eq!(summary.latest, earliest);
+        matches!(summary.earliest, Cow::Borrowed(_))
+    };
+    assert!(summarize(&scored));
+    scored[0][N - 2] = 2;
+    assert!(!summarize(&scored));
 }

@@ -226,3 +226,115 @@ fn endpoint_can_cross_idle_time_without_delaying_the_next_release() {
         assert_eq!(baseline, promoted);
     }
 }
+
+#[test]
+fn interrupted_precedence_open_retries_the_entire_seeded_order() {
+    use crate::heuristic::selector::list_kernel::{
+        critical_analysis_from_graph, NativePrecedenceEmitter, PrecedenceCursor,
+    };
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    struct Stop {
+        polls: usize,
+        at: usize,
+    }
+    impl crate::stats::choice::Observe for Stop {
+        fn stopped(&mut self) -> bool {
+            self.polls += 1;
+            assert!(self.polls <= self.at, "continued after cancellation");
+            self.polls == self.at
+        }
+    }
+    let d = create_director(
+        [5, 2, 2, 1, 10, 0, 20]
+            .into_iter()
+            .enumerate()
+            .map(|(i, duration)| Task {
+                duration,
+                next: match i {
+                    0 => Some(3),
+                    3 => Some(4),
+                    _ => None,
+                },
+            })
+            .collect(),
+        vec![vec![0, 1, 2, 3], vec![4], vec![5, 6]],
+    );
+    use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
+    let constraint = ListPrecedenceMakespanConstraint::new(
+        solverforge_core::ConstraintRef::new("", "timing"),
+        0,
+        element_count,
+        duration,
+        successors,
+        entity_count,
+        list_len,
+        list_get,
+    );
+    let mut d = ScoreDirector::new(d.into_working_solution(), (constraint,));
+    d.calculate_score();
+    let p = d.working_solution();
+    let timing = |descriptor| Some(d.precedence_timing(descriptor).unwrap());
+    for guided in [false, true] {
+        let open = || {
+            let graph = build_precedence_route_graph(
+                p,
+                &[0, 1, 2, 3, 4, 5, 6],
+                successors,
+                entity_count,
+                list_len,
+                list_get,
+            );
+            let analysis = critical_analysis_from_graph(
+                p.tasks.iter().map(|t| t.duration as i64).collect(),
+                graph,
+            );
+            let emitter = NativePrecedenceEmitter::new(
+                element_count,
+                index_to_element,
+                successors,
+                entity_count,
+                list_len,
+                list_get,
+                list_remove,
+                list_insert,
+                list_set,
+                list_reverse,
+                ruin_remove,
+                list_insert,
+                None,
+                sublist_remove,
+                sublist_insert,
+                "tasks",
+                0,
+            );
+            PrecedenceCursor::new(
+                analysis,
+                MoveStreamContext::new(0, 0, Some(8)).with_adaptive_defaults(guided),
+                emitter,
+                0,
+            )
+        };
+        let mut baseline = open();
+        let mut count = Stop {
+            polls: 0,
+            at: usize::MAX,
+        };
+        let first = baseline.pull_with_timing(&mut count, timing).unwrap();
+        assert!(count.polls > p.tasks.len());
+        let mut expected = vec![baseline.take_candidate(first)];
+        expected.extend(std::iter::from_fn(|| baseline.next_owned_candidate(p)));
+        let expected = move_debug_order(expected);
+        for at in 1..=count.polls {
+            let mut cursor = open();
+            let mut stop = Stop { polls: 0, at };
+            assert!(cursor.pull_with_timing(&mut stop, timing).is_none());
+            assert_eq!(stop.polls, at);
+            let actual = std::iter::from_fn(|| {
+                let id = cursor.pull_with_timing(&mut (), timing)?;
+                Some(cursor.take_candidate(id))
+            })
+            .collect();
+            assert_eq!(move_debug_order(actual), expected, "poll {at}");
+        }
+    }
+}

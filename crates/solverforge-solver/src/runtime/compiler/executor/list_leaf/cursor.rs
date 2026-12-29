@@ -84,12 +84,23 @@ where
                 t.seeds.extend_from_slice(&ruin_seeds);
             }
         });
+        let mut pending = Vec::new();
+        let pools = stream_state.slot_positions_mut(self.plan.slots.len());
         let slot_cursors = self
             .plan
             .slots
             .iter()
             .enumerate()
             .map(|(slot_index, slot)| {
+                if self.plan.spec.uses_route_graph() && slot.precedence_policy().has_successors() {
+                    pending.push(PendingSlot {
+                        selector: self,
+                        context,
+                        index: slot_index,
+                        positions: std::mem::take(&mut pools[slot_index]),
+                    });
+                    return RuntimeListSlotCursor::Empty;
+                }
                 open_slot_cursor(
                     self.plan.spec,
                     slot,
@@ -105,14 +116,13 @@ where
                     context,
                     &self.plan.kopt_patterns,
                     ruin_seeds.get(slot_index).copied(),
+                    &mut (),
                 )
+                .expect("unobserved slot opening cannot stop")
             })
             .collect::<Vec<_>>();
         let mut slot_cursors = slot_cursors;
-        for (cursor, positions) in slot_cursors
-            .iter_mut()
-            .zip(stream_state.slot_positions_mut(self.plan.slots.len()))
-        {
+        for (cursor, positions) in slot_cursors.iter_mut().zip(pools) {
             if let Some(store) = cursor.store_mut() {
                 *store = CandidateStore::with_position_pool(std::mem::take(positions));
             }
@@ -126,7 +136,9 @@ where
                 UnionSelectionOrder::Sequential
             }
         };
+        pending.reverse();
         RuntimeListNeighborhoodCursor {
+            pending,
             inner: VecUnionMoveCursor::new(
                 slot_cursors,
                 selection_order,
@@ -216,6 +228,9 @@ impl RuntimeListNeighborhoodStreamState {
         IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     {
         self.discovered = cursor.inner.take_discovered_pool();
+        for slot in &mut cursor.pending {
+            self.slot_positions[slot.index] = std::mem::take(&mut slot.positions);
+        }
         for (slot, positions) in cursor
             .inner
             .child_cursors_mut()
@@ -311,6 +326,13 @@ where
     }
 }
 
+struct PendingSlot<'a, S, V, DM, IDM> {
+    selector: &'a RuntimeListNeighborhoodSelector<S, V, DM, IDM>,
+    context: MoveStreamContext,
+    index: usize,
+    positions: Vec<Option<usize>>,
+}
+
 /// Canonical union boundary for the streamed per-slot state machines.
 pub(crate) struct RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM>
 where
@@ -320,6 +342,7 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    pending: Vec<PendingSlot<'a, S, V, DM, IDM>>,
     inner: VecUnionMoveCursor<
         S,
         RuntimeListMove<'a, S, V, DM, IDM>,
@@ -335,14 +358,56 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    // Finish graph inputs before drawing a union turn. A cancelled slot remains
+    // pending; completed siblings retain their graphs and candidate pools.
+    fn prepare(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<()> {
+        while let Some(pending) = self.pending.last_mut() {
+            let selector = pending.selector;
+            let index = pending.index;
+            let mut cursor = open_slot_cursor(
+                selector.plan.spec,
+                &selector.plan.slots[index],
+                &selector.move_access[index],
+                solution,
+                |_| unreachable!("only ruin opening queries pins"),
+                pending.context,
+                &selector.plan.kopt_patterns,
+                None,
+                work,
+            )
+            .ok()?;
+            if let Some(store) = cursor.store_mut() {
+                *store = CandidateStore::with_position_pool(std::mem::take(&mut pending.positions));
+            }
+            self.inner.child_cursors_mut()[index] = cursor;
+            self.pending.pop();
+        }
+        Some(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn pull_move(
         &mut self,
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
+        self.pull_with_timing(solution, work, |_| None)
+    }
+
+    pub(crate) fn pull_with_timing<'d>(
+        &mut self,
+        solution: &S,
+        work: &mut impl crate::stats::choice::Observe,
+        timing: impl Fn(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
+    ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
+        self.prepare(solution, work)?;
         let id = self
             .inner
-            .pull_slot(work, |slot, work| slot.pull(solution, work))?;
+            .pull_slot(work, |slot, work| slot.pull(solution, work, &timing))?;
         Some(self.inner.take_candidate(id))
     }
 }
@@ -357,6 +422,7 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
+        self.prepare(solution, &mut ())?;
         self.inner.next_candidate(solution)
     }
 
@@ -372,6 +438,7 @@ where
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
+        self.prepare(solution, &mut ())?;
         self.inner.next_owned_candidate(solution)
     }
 
@@ -380,6 +447,7 @@ where
         solution: &S,
         predicate: for<'b> fn(MoveCandidateRef<'b, S, RuntimeListMove<'a, S, V, DM, IDM>>) -> bool,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
+        self.prepare(solution, &mut ())?;
         self.inner
             .next_owned_candidate_matching(solution, predicate)
     }

@@ -41,6 +41,25 @@ fn solve_with_tasks(
     durations: [usize; 5],
     predecessor: Option<usize>,
 ) -> Vec<usize> {
+    solve_with_hooks(
+        policy,
+        workers,
+        seed,
+        durations,
+        predecessor,
+        duration,
+        successors,
+    )
+}
+fn solve_with_hooks(
+    policy: &str,
+    workers: usize,
+    seed: u64,
+    durations: [usize; 5],
+    predecessor: Option<usize>,
+    node_duration: fn(&Plan, usize) -> usize,
+    edges: fn(&Plan, usize, &mut Vec<usize>),
+) -> Vec<usize> {
     let mut cfg = SolverConfig::from_toml_str(&format!(
         r#"
 random_seed = {seed}
@@ -95,7 +114,7 @@ type = "first_accepted"
         None,
         None,
     )
-    .with_precedence_hooks(Some(duration), Some(successors))
+    .with_precedence_hooks(Some(node_duration), Some(edges))
     .with_element_owner_fn(Some(|p, i| owner(p, *i)));
     let model = RuntimeModel::new(vec![VariableSlot::List(slot)]);
     let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
@@ -138,6 +157,45 @@ type = "first_accepted"
     );
     p.machines[0].tasks.clone()
 }
+#[test]
+fn compiled_precedence_borrows_only_matching_forward_labels() {
+    use crate::heuristic::selector::list_kernel::CriticalAnalysis;
+    fn other_edges(p: &Plan, i: usize, out: &mut Vec<usize>) {
+        // Same out-degree, different target, still acyclic.
+        if i == 0 {
+            out.push(2);
+        } else {
+            successors(p, i, out);
+        }
+    }
+    let run = |seed, duration_hook, edge_hook| {
+        CriticalAnalysis::take_timing_counts();
+        solve_with_hooks(
+            "adaptive",
+            1,
+            seed,
+            [5, 2, 2, 1, 10],
+            Some(0),
+            duration_hook,
+            edge_hook,
+        );
+        CriticalAnalysis::take_timing_counts()
+    };
+    // The default union need not draw the precedence leaf on every seed.
+    let seed = (0..32)
+        .find(|&seed| run(seed, duration, successors) == (5, 0))
+        .expect("the compiled selector never reused the scoring graph");
+    assert_eq!(
+        run(
+            seed,
+            |p, i| duration(p, i) + usize::from(i == 4),
+            successors
+        ),
+        (0, 5)
+    );
+    assert_eq!(run(seed, duration, other_edges), (0, 5));
+}
+
 #[test]
 fn compiled_priority_preserves_ownership_and_advances_the_critical_successor() {
     let mut promoted = 0;

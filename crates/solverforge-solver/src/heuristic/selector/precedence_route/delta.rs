@@ -27,39 +27,27 @@ pub(super) fn exchange_edges(
     joins([right, gap, left], after);
 }
 
-pub(super) fn route_after_permutation_into(
-    route: &[usize],
-    start: usize,
-    end: usize,
-    permutation: &[usize],
-    scratch: &mut Vec<usize>,
-) {
-    scratch.clear();
-    scratch.extend_from_slice(route);
-    for (offset, &source_offset) in permutation.iter().enumerate() {
-        scratch[start + offset] = route[start + source_offset];
-    }
-    debug_assert_eq!(start + permutation.len(), end);
-}
-
-/// Edge diff into reusable buffers; contains() checks run on the small
-/// per-route edge vectors (routes are short; the win is zero allocation).
-fn route_edges_into(route: &[usize], edges: &mut Vec<(usize, usize)>) {
-    edges.clear();
-    edges.extend(route.windows(2).map(|window| (window[0], window[1])));
-}
-
-/// Append one owner's changes. The caller clears the delta once per move.
+/// Read the proposed edges directly from the live route without staging a second route.
 pub(super) fn append_route_changes(
-    before: &[usize],
-    after: &[usize],
+    route: &[usize],
+    span: std::ops::Range<usize>,
+    source: impl Fn(usize) -> usize,
     before_edges: &mut Vec<(usize, usize)>,
     after_edges: &mut Vec<(usize, usize)>,
     removed: &mut Vec<(usize, usize)>,
     added: &mut Vec<(usize, usize)>,
 ) {
-    route_edges_into(before, before_edges);
-    route_edges_into(after, after_edges);
+    before_edges.clear();
+    after_edges.clear();
+    let mut previous = None;
+    for index in span {
+        let node = route[source(index)];
+        if let Some(prior) = previous {
+            before_edges.push((route[index - 1], route[index]));
+            after_edges.push((prior, node));
+        }
+        previous = Some(node);
+    }
     append_edge_diff(before_edges, after_edges, removed, added);
 }
 
@@ -120,6 +108,22 @@ pub(super) fn added_edges_introduce_cycle(
     false
 }
 
+fn contains_node(
+    nodes: &[usize],
+    target: usize,
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<bool> {
+    for &node in nodes {
+        if work.stopped() {
+            return None;
+        }
+        if node == target {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// Topological cycle check over the live successor lists plus the delta:
 /// indegree is recomputed into a reusable buffer; adjacency stays implicit
 /// (the live lists minus removed plus added, with fixed successors pinned).
@@ -130,30 +134,30 @@ pub(super) fn route_delta_has_cycle_into(
     added: &[(usize, usize)],
     indegree: &mut Vec<usize>,
     ready: &mut Vec<usize>,
-    processed: &mut Vec<bool>,
-) -> bool {
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<bool> {
     let node_count = successors.len();
-    if indegree.len() < node_count {
-        indegree.resize(node_count, 0);
-    }
-    indegree
-        .iter_mut()
-        .take(node_count)
-        .for_each(|degree| *degree = 0);
-    if processed.len() < node_count {
-        processed.resize(node_count, false);
+    indegree.clear();
+    indegree.reserve(node_count);
+    for _ in 0..node_count {
+        if work.stopped() {
+            return None;
+        }
+        indegree.push(0);
     }
 
     for (from, nodes) in successors.iter().enumerate() {
+        if work.stopped() {
+            return None;
+        }
         for &to in nodes {
+            if work.stopped() {
+                return None;
+            }
             if to >= node_count {
                 continue;
             }
-            if removed.contains(&(from, to))
-                && !fixed_successors
-                    .get(from)
-                    .is_some_and(|fixed| fixed.contains(&to))
-            {
+            if removed.contains(&(from, to)) && !contains_node(&fixed_successors[from], to, work)? {
                 continue;
             }
             indegree[to] += 1;
@@ -163,17 +167,16 @@ pub(super) fn route_delta_has_cycle_into(
         if from >= node_count || to >= node_count {
             continue;
         }
-        if !successors
-            .get(from)
-            .is_some_and(|nodes| nodes.contains(&to))
-            || removed.contains(&(from, to))
-        {
+        if !contains_node(&successors[from], to, work)? || removed.contains(&(from, to)) {
             indegree[to] += 1;
         }
     }
 
     ready.clear();
     for (node, &degree) in indegree.iter().enumerate() {
+        if work.stopped() {
+            return None;
+        }
         if degree == 0 {
             ready.push(node);
         }
@@ -181,16 +184,19 @@ pub(super) fn route_delta_has_cycle_into(
 
     let mut visited_count = 0usize;
     while let Some(node) = ready.pop() {
+        if work.stopped() {
+            return None;
+        }
         visited_count += 1;
-        let stack_node = node;
-        for &successor in successors.get(stack_node).map(Vec::as_slice).unwrap_or(&[]) {
+        for &successor in &successors[node] {
+            if work.stopped() {
+                return None;
+            }
             if successor >= node_count {
                 continue;
             }
-            if removed.contains(&(stack_node, successor))
-                && !fixed_successors
-                    .get(stack_node)
-                    .is_some_and(|fixed| fixed.contains(&successor))
+            if removed.contains(&(node, successor))
+                && !contains_node(&fixed_successors[node], successor, work)?
             {
                 continue;
             }
@@ -200,14 +206,10 @@ pub(super) fn route_delta_has_cycle_into(
             }
         }
         for &(from, to) in added {
-            if from == stack_node && to < node_count {
-                let live = successors
-                    .get(from)
-                    .is_some_and(|nodes| nodes.contains(&to))
+            if from == node && to < node_count {
+                let live = contains_node(&successors[from], to, work)?
                     && (!removed.contains(&(from, to))
-                        || fixed_successors
-                            .get(from)
-                            .is_some_and(|fixed| fixed.contains(&to)));
+                        || contains_node(&fixed_successors[from], to, work)?);
                 if !live {
                     indegree[to] -= 1;
                     if indegree[to] == 0 {
@@ -218,7 +220,7 @@ pub(super) fn route_delta_has_cycle_into(
         }
     }
 
-    visited_count != node_count
+    Some(visited_count != node_count)
 }
 
 #[derive(Clone, Copy)]

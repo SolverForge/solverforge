@@ -102,13 +102,14 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    pub(super) fn pull(
+    pub(super) fn pull<'d>(
         &mut self,
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
+        timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<CandidateId> {
         match self {
-            Self::Precedence(cursor) => cursor.pull(work),
+            Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
             Self::Ruin(cursor) => cursor.pull(solution, work),
             _ => self.next_candidate(solution),
         }

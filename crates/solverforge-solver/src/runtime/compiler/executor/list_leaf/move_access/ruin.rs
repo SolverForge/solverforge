@@ -11,10 +11,9 @@ use crate::heuristic::r#move::list_kernel::{
     ListChangeAccess, ListMoveAccess, ListRangeAccess, ListRuinAccess,
 };
 use crate::heuristic::r#move::metadata::{encode_runtime_dynamic_list_source, NONE_ID};
-use crate::heuristic::selector::precedence_route::{
-    build_precedence_route_graph, PrecedenceRouteGraph,
-};
+use crate::heuristic::selector::precedence_route::RecreateGraph;
 use crate::list_placement::OwnerRestriction;
+use crate::stats::choice::Observe;
 
 use super::StaticRuntimeListMoveAccess;
 
@@ -56,20 +55,21 @@ where
         self.list_field
     }
 
-    fn recreate_precedence_graph(&self, solution: &S) -> Option<(Vec<V>, PrecedenceRouteGraph)> {
-        let successors = self.precedence_successors?;
-        let elements: Vec<_> = (0..(self.element_count)(solution))
-            .map(|index| (self.index_to_element)(solution, index))
-            .collect();
-        let graph = build_precedence_route_graph(
+    fn recreate_precedence_graph(
+        &self,
+        solution: &S,
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
+        let Some(successors) = self.precedence_successors else {
+            return Ok(None);
+        };
+        self.build_recreate_graph(
             solution,
-            &elements,
+            (self.element_count)(solution),
+            |index| Some((self.index_to_element)(solution, index)),
             successors,
-            self.entity_count,
-            self.list_len,
-            self.list_get,
-        );
-        Some((elements, graph))
+            work,
+        )
     }
 }
 
@@ -157,25 +157,21 @@ impl<S: PlanningSolution + Clone + Send + Sync + 'static> ListRuinAccess<S>
     fn recreate_precedence_graph(
         &self,
         solution: &S,
-    ) -> Option<(Vec<usize>, PrecedenceRouteGraph)> {
+        work: &mut impl Observe,
+    ) -> Result<RecreateGraph<Self::Element>, ()> {
         if !self.precedence.has_successors() {
-            return None;
+            return Ok(None);
         }
         let slot = self.slot;
-        let elements = (0..ListAccess::element_count(slot, solution))
-            .map(|index| ListAccess::index_to_element(slot, solution, index))
-            .collect::<Option<Vec<_>>>()?;
-        let graph = build_precedence_route_graph(
+        self.build_recreate_graph(
             solution,
-            &elements,
+            ListAccess::element_count(slot, solution),
+            |index| ListAccess::index_to_element(slot, solution, index),
             |solution, element, successors| {
                 ListAccess::extend_precedence_successors(slot, solution, element, successors)
-                    .expect("runtime list ruin precedence requires validated successors");
+                    .expect("runtime list ruin requires validated successors");
             },
-            |solution| ListAccess::entity_count(slot, solution),
-            |solution, entity| ListAccess::list_len(slot, solution, entity),
-            |solution, entity, position| ListAccess::list_get(slot, solution, entity, position),
-        );
-        Some((elements, graph))
+            work,
+        )
     }
 }

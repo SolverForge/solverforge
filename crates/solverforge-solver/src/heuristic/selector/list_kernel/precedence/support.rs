@@ -5,7 +5,9 @@ use smallvec::{smallvec, SmallVec};
 
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
 
+use super::analysis::check;
 use super::coordinates::CriticalBlock;
+use crate::stats::choice::Observe;
 #[cfg(test)]
 #[path = "../../tests/list_precedence/support_index.rs"]
 mod tests;
@@ -35,23 +37,33 @@ pub(super) struct SupportIndex {
 }
 
 impl SupportIndex {
-    pub(super) fn new(blocks: &[CriticalBlock], support: Vec<AdjacentSwap>) -> Self {
+    pub(super) fn new(
+        blocks: &[CriticalBlock],
+        support: Vec<AdjacentSwap>,
+        work: &mut impl Observe,
+    ) -> Option<Self> {
         let mut rows: Vec<Row> = Vec::new();
         if !support.is_empty() {
-            for (i, block) in blocks.iter().enumerate() {
-                // Critical runs on an owner are disjoint. A repeated owner
-                // selection can only repeat an entire run.
-                if block.start == block.end
-                    || rows.iter().any(|row| {
-                        let seen = blocks[row.block];
-                        seen.entity == block.entity && seen.start == block.start
-                    })
-                {
+            'block: for (i, block) in blocks.iter().enumerate() {
+                check(work)?;
+                if block.start == block.end {
                     continue;
+                }
+                for row in &rows {
+                    check(work)?;
+                    let seen = blocks[row.block];
+                    if seen.entity == block.entity && seen.start == block.start {
+                        continue 'block;
+                    }
+                }
+                let mut excluded = 0;
+                for swap in &support {
+                    check(work)?;
+                    excluded += usize::from(swap.entity == block.entity);
                 }
                 rows.push(Row {
                     block: i,
-                    excluded: support.iter().filter(|s| s.entity == block.entity).count(),
+                    excluded,
                     end: 0,
                 });
             }
@@ -59,14 +71,16 @@ impl SupportIndex {
         let mut end = 0;
         for i in 0..rows.len() {
             let first = &rows[i];
-            let per_position: usize = rows[i + 1..]
-                .iter()
-                .map(|second| first.width(second, blocks, support.len()))
-                .sum();
+            check(work)?;
+            let mut per_position = 0;
+            for second in &rows[i + 1..] {
+                check(work)?;
+                per_position += first.width(second, blocks, support.len());
+            }
             end += per_position * (blocks[first.block].len() - 1);
             rows[i].end = end;
         }
-        Self { rows, support }
+        Some(Self { rows, support })
     }
 
     pub(super) fn len(&self) -> usize {
@@ -123,54 +137,71 @@ impl Row {
 pub(super) fn support_adjacent_swaps(
     blocks: &[CriticalBlock],
     route_graph: &PrecedenceRouteGraph,
-) -> Vec<AdjacentSwap> {
+    work: &mut impl Observe,
+) -> Option<Vec<AdjacentSwap>> {
     let mut swaps = Vec::new();
-    let neighbors = blocks
-        .iter()
-        .flat_map(|block| {
-            route_graph
-                .route(block.entity)
-                .into_iter()
-                .flat_map(move |route| &route[block.start..=block.end])
-        })
-        .flat_map(|&node| {
-            route_graph
-                .fixed_successors(node)
-                .iter()
-                .chain(route_graph.fixed_predecessors(node))
-        });
-    let mut neighbors = neighbors.peekable();
-    if neighbors.peek().is_none() {
-        return swaps;
+    let mut has_neighbors = false;
+    'scan: for block in blocks {
+        check(work)?;
+        if let Some(route) = route_graph.route(block.entity) {
+            for &node in &route[block.start..=block.end] {
+                check(work)?;
+                if !route_graph.fixed_successors(node).is_empty()
+                    || !route_graph.fixed_predecessors(node).is_empty()
+                {
+                    has_neighbors = true;
+                    break 'scan;
+                }
+            }
+        }
+    }
+    if !has_neighbors {
+        return Some(swaps);
     }
     // Index only for this scan. Mark the left slot of each emitted swap so
     // two neighboring nodes can discover the same edge in either order.
     let mut positions = vec![None; route_graph.successors().len()];
     let mut slots = 0;
     for (entity, route) in route_graph.routes().iter().enumerate() {
+        check(work)?;
         for (position, &node) in route.iter().enumerate() {
+            check(work)?;
             positions[node].get_or_insert((entity, position, slots + position));
         }
         slots += route.len();
     }
     let mut seen = vec![false; slots];
-    for &node in neighbors {
-        let Some((entity, position, slot)) = positions[node] else {
+    for block in blocks {
+        check(work)?;
+        let Some(route) = route_graph.route(block.entity) else {
             continue;
         };
-        if position > 0 && !std::mem::replace(&mut seen[slot - 1], true) {
-            swaps.push(AdjacentSwap {
-                entity,
-                position: position - 1,
-            });
-        }
-        if position + 1 < route_graph.routes()[entity].len()
-            && !std::mem::replace(&mut seen[slot], true)
-        {
-            swaps.push(AdjacentSwap { entity, position });
+        for &source in &route[block.start..=block.end] {
+            check(work)?;
+            for &node in route_graph
+                .fixed_successors(source)
+                .iter()
+                .chain(route_graph.fixed_predecessors(source))
+            {
+                check(work)?;
+                let Some((entity, position, slot)) = positions[node] else {
+                    continue;
+                };
+                if position > 0 && !std::mem::replace(&mut seen[slot - 1], true) {
+                    swaps.push(AdjacentSwap {
+                        entity,
+                        position: position - 1,
+                    });
+                }
+                if position + 1 < route_graph.routes()[entity].len()
+                    && !std::mem::replace(&mut seen[slot], true)
+                {
+                    swaps.push(AdjacentSwap { entity, position });
+                }
+            }
         }
     }
-    swaps
+    Some(swaps)
 }
 
 #[cfg(test)]
@@ -178,7 +209,12 @@ pub(crate) fn filtered_multi_support_swap_count(
     blocks: &[CriticalBlock],
     route_graph: &mut PrecedenceRouteGraph,
 ) -> usize {
-    let index = SupportIndex::new(blocks, support_adjacent_swaps(blocks, route_graph));
+    let index = SupportIndex::new(
+        blocks,
+        support_adjacent_swaps(blocks, route_graph, &mut ()).unwrap(),
+        &mut (),
+    )
+    .unwrap();
     (0..index.len())
         .filter(|&offset| {
             !route_graph.multi_intra_list_swaps_introduce_cycle(&index.swaps(blocks, offset))

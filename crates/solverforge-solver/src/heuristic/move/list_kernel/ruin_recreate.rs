@@ -1,4 +1,4 @@
-//! Greedy recreate of ruined elements.
+//! Greedy recreate of ruined elements. Graph scans borrow the repair control.
 //!
 //! Each round places the remaining element whose best insertion scores
 //! highest, at that insertion; ties go to the first element, then the first
@@ -15,6 +15,17 @@
 //! A ruin emitted with [`RecreateDestinations`] listing nearby owners trials
 //! only those owners and the first eligible empty owner; with
 //! [`RecreateDestinations::ALL`] it trials every owner.
+//!
+//! With R removals from N assigned elements and D destinations (all owners
+//! or at most eight nearby plus one empty), round j, starting at zero, has
+//! R-j elements and at most N-R+j+D insertion positions per element. A held
+//! best rescore replaces a scan of its unchanged owner, never adding to this
+//! bound. Each position costs at most one trial edit and score. Add R removals
+//! and at most R winning edits, plus at most R cached base scores. Precedence
+//! rejections spend neither counter, so poll even on those positions.
+
+#[cfg(test)]
+mod tests;
 
 use crate::list_groups::RegretValue;
 use smallvec::SmallVec;
@@ -22,8 +33,9 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::{Director, EditCoupling};
 
-use crate::heuristic::selector::precedence_route::{node_index, PrecedenceRouteGraph};
+use crate::heuristic::selector::precedence_route::{node_index, RecreateGraph};
 
+use super::budget::RepairScan;
 use super::recreate_destinations::{RecreateDestinations, RECREATE_NEARBY_OWNERS};
 use super::ruin::{restore_remaining_elements, RuinUndo};
 use super::ListRuinAccess;
@@ -31,8 +43,6 @@ use super::ListRuinAccess;
 /// Removed elements awaiting placement: original order index, source entity,
 /// original position, and the element while it is unplaced.
 pub(super) type Remaining<E> = SmallVec<[(usize, usize, usize, Option<E>); 8]>;
-
-type PrecedenceGraph<E> = Option<(Vec<E>, PrecedenceRouteGraph)>;
 
 /// Keep each score with the round it came from. Its gain can exceed i64
 /// even when both endpoint scores are representable.
@@ -54,7 +64,16 @@ where
     let descriptor_index = access.descriptor_index();
     let entity_count = access.entity_count(score_director.working_solution());
     let mut placements = RuinUndo::new();
-    let mut precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
+    if !control.poll() {
+        restore_remaining_elements(access, &placements, remaining, score_director);
+        return placements;
+    }
+    let Ok(mut precedence_graph) = access
+        .recreate_precedence_graph(score_director.working_solution(), &mut RepairScan(control))
+    else {
+        restore_remaining_elements(access, &placements, remaining, score_director);
+        return placements;
+    };
     let coupling = access.list_field().map_or(EditCoupling::Coupled, |list| {
         score_director.edit_coupling(descriptor_index, list)
     });
@@ -68,9 +87,19 @@ where
     // The owner the previous placement changed; `None` re-trials every owner.
     let mut changed: Option<usize> = None;
 
-    'repair: while remaining.iter().any(|entry| entry.3.is_some()) {
+    'repair: while placements.len() < remaining.len() {
         if !placements.is_empty() && !cached {
-            precedence_graph = access.recreate_precedence_graph(score_director.working_solution());
+            if !control.poll() {
+                break;
+            }
+            let Ok(graph) = access.recreate_precedence_graph(
+                score_director.working_solution(),
+                &mut RepairScan(control),
+            ) else {
+                restore_remaining_elements(access, &placements, remaining, score_director);
+                return RuinUndo::new();
+            };
+            precedence_graph = graph;
         }
         if cached && !control.score() {
             break;
@@ -194,6 +223,9 @@ where
 
         let mut winner: Option<(usize, usize, usize, RegretValue<S::Score>)> = None;
         for (remaining_index, best) in bests.iter().enumerate() {
+            if !control.poll() {
+                break 'repair;
+            }
             if remaining[remaining_index].3.is_none() {
                 continue;
             }
@@ -334,7 +366,7 @@ where
 fn best_on_entity<S, A, D>(
     access: &A,
     score_director: &mut D,
-    precedence_graph: &mut PrecedenceGraph<A::Element>,
+    precedence_graph: &mut RecreateGraph<A::Element>,
     skip_empty_destinations: bool,
     destination: usize,
     destination_len: usize,
@@ -356,7 +388,7 @@ where
         if !control.poll() {
             break;
         }
-        if precedence_rejects(
+        match precedence_rejects(
             access,
             score_director,
             precedence_graph,
@@ -364,8 +396,11 @@ where
             destination_len,
             position,
             &element,
+            &mut RepairScan(control),
         ) {
-            continue;
+            Some(true) => continue,
+            Some(false) => {}
+            None => break,
         }
         if !control.edit() {
             break;
@@ -397,37 +432,42 @@ where
     (element, best)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn precedence_rejects<S, A, D>(
     access: &A,
     score_director: &D,
-    precedence_graph: &mut PrecedenceGraph<A::Element>,
+    precedence_graph: &mut RecreateGraph<A::Element>,
     destination: usize,
     destination_len: usize,
     position: usize,
     element: &A::Element,
-) -> bool
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<bool>
 where
     S: PlanningSolution,
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    precedence_graph.as_mut().is_some_and(|(elements, graph)| {
-        let Some(element_node) = node_index(elements, element) else {
-            return false;
-        };
-        let solution = score_director.working_solution();
-        let previous = (position > 0)
-            .then(|| access.list_get(solution, destination, position - 1))
-            .flatten();
-        let next = (position < destination_len)
-            .then(|| access.list_get(solution, destination, position))
-            .flatten();
-        graph.insertion_introduces_cycle(
-            previous
-                .as_ref()
-                .and_then(|value| node_index(elements, value)),
-            element_node,
-            next.as_ref().and_then(|value| node_index(elements, value)),
-        )
-    })
+    let Some((elements, graph)) = precedence_graph else {
+        return Some(false);
+    };
+    let Some(element_node) = node_index(elements, element, work).ok()? else {
+        return Some(false);
+    };
+    let solution = score_director.working_solution();
+    let mut resolve = |pos| match access.list_get(solution, destination, pos) {
+        Some(value) => node_index(elements, &value, work),
+        None => Ok(None),
+    };
+    let previous = if position > 0 {
+        resolve(position - 1).ok()?
+    } else {
+        None
+    };
+    let next = if position < destination_len {
+        resolve(position).ok()?
+    } else {
+        None
+    };
+    graph.insertion_introduces_cycle(previous, element_node, next, work)
 }

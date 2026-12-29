@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 mod delta;
 use delta::{
     added_edges_introduce_cycle, append_edge_diff, append_route_changes, exchange_edges,
-    route_after_permutation_into, route_delta_has_cycle_into,
+    route_delta_has_cycle_into,
 };
 
 #[cfg(test)]
@@ -62,70 +62,13 @@ impl<S, V> PrecedenceRouteHooks<S, V> {
     }
 }
 
-/// Builds the immutable route/fixed-successor graph from one physical list
-/// access protocol. Static function-pointer hooks and the compiled runtime
-/// carrier both use this one graph construction path.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_precedence_route_graph<S, V>(
-    solution: &S,
-    elements: &[V],
-    mut fixed_successors: impl FnMut(&S, V, &mut Vec<V>),
-    entity_count: impl Fn(&S) -> usize,
-    list_len: impl Fn(&S, usize) -> usize,
-    list_get: impl Fn(&S, usize, usize) -> Option<V>,
-) -> PrecedenceRouteGraph
-where
-    V: Clone + PartialEq,
-{
-    let node_count = elements.len();
-    let mut graph = PrecedenceRouteGraph {
-        fixed_successors: vec![Vec::new(); node_count],
-        fixed_predecessors: vec![Vec::new(); node_count],
-        successors: vec![Vec::new(); node_count],
-        predecessors: vec![Vec::new(); node_count],
-        route_nodes: Vec::new(),
-        ..PrecedenceRouteGraph::default()
-    };
+mod build;
+#[cfg(test)]
+pub(crate) use build::build_precedence_route_graph;
+pub(crate) use build::{build_indexed_route_graph, node_index, observed_route_graph};
 
-    let mut raw_successors = Vec::new();
-    for (from_idx, element) in elements.iter().enumerate() {
-        raw_successors.clear();
-        fixed_successors(solution, element.clone(), &mut raw_successors);
-        for successor in &raw_successors {
-            if let Some(to_idx) = node_index(elements, successor) {
-                graph.push_edge(from_idx, to_idx);
-                if !graph.fixed_successors[from_idx].contains(&to_idx) {
-                    graph.fixed_successors[from_idx].push(to_idx);
-                    graph.fixed_predecessors[to_idx].push(from_idx);
-                }
-            }
-        }
-    }
-
-    for owner in 0..entity_count(solution) {
-        let len = list_len(solution, owner);
-        let mut nodes = Vec::with_capacity(len);
-        let mut previous = None;
-        for position in 0..len {
-            let Some(element) = list_get(solution, owner, position) else {
-                previous = None;
-                continue;
-            };
-            let Some(node) = node_index(elements, &element) else {
-                previous = None;
-                continue;
-            };
-            if let Some(from) = previous {
-                graph.push_edge(from, node);
-            }
-            nodes.push(node);
-            previous = Some(node);
-        }
-        graph.route_nodes.push(nodes);
-    }
-
-    graph
-}
+/// Recreate retains element order to resolve trial neighbors against the graph.
+pub(crate) type RecreateGraph<V> = Option<(Vec<V>, PrecedenceRouteGraph)>;
 
 #[derive(Default)]
 pub(crate) struct PrecedenceRouteGraph {
@@ -134,10 +77,7 @@ pub(crate) struct PrecedenceRouteGraph {
     successors: Vec<Vec<usize>>,
     predecessors: Vec<Vec<usize>>,
     route_nodes: Vec<Vec<usize>>,
-    /* Reusable scratch for hypothetical-move cycle checks: never allocates
-    per candidate. `after_route` holds the hypothesized route; the cycle
-    topologies read the live successor lists plus the small edge delta. */
-    scratch_after_route: Vec<usize>,
+    // Hypothetical route changes are staged as edge deltas.
     scratch_before_edges: Vec<(usize, usize)>,
     scratch_after_edges: Vec<(usize, usize)>,
     scratch_removed: Vec<(usize, usize)>,
@@ -218,10 +158,13 @@ impl PrecedenceRouteGraph {
         };
         let lo = start.saturating_sub(1);
         let hi = (end + 1).min(route.len());
-        self.scratch_after_route.clear();
-        self.scratch_after_route.extend_from_slice(&route[lo..hi]);
-        self.scratch_after_route[start - lo..end - lo].reverse();
-        self.route_move_introduces_cycle(entity, lo..hi)
+        self.route_move_introduces_cycle(entity, lo..hi, |position| {
+            if (start..end).contains(&position) {
+                end - 1 - (position - start)
+            } else {
+                position
+            }
+        })
     }
 
     pub(crate) fn intra_sublist_change_introduces_cycle(
@@ -292,14 +235,14 @@ impl PrecedenceRouteGraph {
         };
         let lo = start.saturating_sub(1);
         let hi = (end + 1).min(route.len());
-        route_after_permutation_into(
-            &route[lo..hi],
-            start - lo,
-            end - lo,
-            permutation,
-            &mut self.scratch_after_route,
-        );
-        self.route_move_introduces_cycle(entity, lo..hi)
+        debug_assert_eq!(start + permutation.len(), end);
+        self.route_move_introduces_cycle(entity, lo..hi, |position| {
+            if (start..end).contains(&position) {
+                start + permutation[position - start]
+            } else {
+                position
+            }
+        })
     }
 
     pub(crate) fn multi_intra_list_swaps_introduce_cycle(
@@ -315,19 +258,20 @@ impl PrecedenceRouteGraph {
             if first >= route.len() || second >= route.len() {
                 continue;
             }
-            // Support swaps use distinct owners. Only the two boundaries and
-            // the interval between the swapped positions can change edges.
-            let start = first.min(second).saturating_sub(1);
-            let end = (first.max(second) + 2).min(route.len());
-            let affected = &route[start..end];
-            self.scratch_after_route.clear();
-            self.scratch_after_route.extend_from_slice(affected);
-            self.scratch_after_route.swap(first - start, second - start);
-            append_route_changes(
-                affected,
-                &self.scratch_after_route,
+            if first == second {
+                continue;
+            }
+            let a = first.min(second);
+            let b = first.max(second);
+            exchange_edges(
+                route,
+                [a, a + 1, b, b + 1],
                 &mut self.scratch_before_edges,
                 &mut self.scratch_after_edges,
+            );
+            append_edge_diff(
+                &self.scratch_before_edges,
+                &self.scratch_after_edges,
                 &mut self.scratch_removed,
                 &mut self.scratch_added,
             );
@@ -339,8 +283,9 @@ impl PrecedenceRouteGraph {
             &self.scratch_added,
             &mut self.scratch_indegree,
             &mut self.scratch_ready,
-            &mut self.scratch_visited,
+            &mut (),
         )
+        .expect("unobserved swap cycle check cannot stop")
     }
 
     pub(crate) fn insertion_introduces_cycle(
@@ -348,7 +293,8 @@ impl PrecedenceRouteGraph {
         previous: Option<usize>,
         element: usize,
         next: Option<usize>,
-    ) -> bool {
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<bool> {
         self.scratch_removed.clear();
         self.scratch_added.clear();
         if let Some(previous) = previous {
@@ -367,24 +313,27 @@ impl PrecedenceRouteGraph {
             &self.scratch_added,
             &mut self.scratch_indegree,
             &mut self.scratch_ready,
-            &mut self.scratch_visited,
+            work,
         )
     }
 
     fn push_edge(&mut self, from: usize, to: usize) {
-        if !self.successors[from].contains(&to) {
-            self.successors[from].push(to);
-            self.predecessors[to].push(from);
-        }
+        self.successors[from].push(to);
+        self.predecessors[to].push(from);
     }
 
-    /// `after` must have been staged in `scratch_after_route` by the caller.
-    fn route_move_introduces_cycle(&mut self, entity: usize, span: std::ops::Range<usize>) -> bool {
+    fn route_move_introduces_cycle(
+        &mut self,
+        entity: usize,
+        span: std::ops::Range<usize>,
+        source: impl Fn(usize) -> usize,
+    ) -> bool {
         self.scratch_removed.clear();
         self.scratch_added.clear();
         append_route_changes(
-            &self.route_nodes[entity][span],
-            &self.scratch_after_route,
+            &self.route_nodes[entity],
+            span,
+            source,
             &mut self.scratch_before_edges,
             &mut self.scratch_after_edges,
             &mut self.scratch_removed,
@@ -404,8 +353,4 @@ impl PrecedenceRouteGraph {
             &mut self.scratch_stack,
         )
     }
-}
-
-pub(crate) fn node_index<V: PartialEq>(elements: &[V], needle: &V) -> Option<usize> {
-    elements.iter().position(|element| element == needle)
 }

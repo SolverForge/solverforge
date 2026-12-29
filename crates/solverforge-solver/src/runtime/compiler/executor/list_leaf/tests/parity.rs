@@ -261,11 +261,14 @@ fn permute_keeps_native_entity_order_for_noncanonical_context() {
 
 #[test]
 fn precedence_retry_after_rejected_swaps_preserves_the_first_legal_move() {
-    struct Cut(usize);
+    struct Cut {
+        polls: usize,
+        stop: usize,
+    }
     impl crate::stats::choice::Observe for Cut {
         fn stopped(&mut self) -> bool {
-            self.0 += 1;
-            self.0 >= 3
+            self.polls += 1;
+            self.polls >= self.stop
         }
     }
     let mut plan = initial_plan();
@@ -273,22 +276,86 @@ fn precedence_retry_after_rejected_swaps_preserves_the_first_legal_move() {
     plan.routes = vec![(0..8).collect()];
     let d = director(plan);
     let kind = ListLeafKind::Precedence;
-    let selector = selector(kind, static_slot_for(kind), None);
-    let mut cursor = selector.open_cursor(&d);
     let solution = d.working_solution();
-    assert!(cursor.pull_move(solution, &mut Cut(0)).is_none());
-    let mut uninterrupted = selector.open_cursor(&d);
-    let mut count = 0;
-    while let Some(expected) = uninterrupted.next_owned_candidate(solution) {
-        let actual = cursor.pull_move(solution, &mut ()).unwrap();
-        assert_eq!(
-            signature(actual.into_recipe()),
-            signature(expected.into_recipe())
-        );
-        count += 1;
+    for slot in [static_slot_for(kind), dynamic_slot_for(kind)] {
+        let selector = selector(kind, slot, Some(97));
+        for context in [
+            MoveStreamContext::default(),
+            MoveStreamContext::new(5, 89, Some(64)),
+        ] {
+            let open = || selector.open_cursor_with_context(&d, context);
+            let mut reference = open();
+            let expected: Vec<_> = std::iter::from_fn(|| reference.next_owned_candidate(solution))
+                .map(|m| signature(m.into_recipe()))
+                .collect();
+            assert!(!expected.is_empty());
+            let mut counter = Cut {
+                polls: 0,
+                stop: usize::MAX,
+            };
+            assert!(open().pull_move(solution, &mut counter).is_some());
+            for stop in 1..=counter.polls {
+                let mut cursor = open();
+                assert!(cursor
+                    .pull_move(solution, &mut Cut { polls: 0, stop })
+                    .is_none());
+                let actual = std::iter::from_fn(|| cursor.pull_move(solution, &mut ()))
+                    .map(|m| signature(m.into_recipe()));
+                assert_eq!(actual.collect::<Vec<_>>(), expected, "cut at poll {stop}");
+            }
+        }
     }
-    assert!(count > 0);
-    assert!(cursor.pull_move(solution, &mut ()).is_none());
+}
+
+#[test]
+fn precedence_open_defers_and_interrupts_each_input_scan() {
+    use super::clone_tracking::{reset_solution_clones, solution_clones};
+    use super::support::Slot;
+    use std::cell::Cell;
+    thread_local! { static READS: Cell<[usize; 4]> = const { Cell::new([0; 4]) }; }
+    fn read(stage: usize) {
+        let mut counts = READS.get();
+        counts[stage] += 1;
+        READS.set(counts);
+    }
+    struct Cut(usize);
+    impl crate::stats::choice::Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            READS.get()[self.0] >= 3
+        }
+    }
+    let mut slot = native_slot().with_precedence_hooks(
+        Some(|_, _| {
+            read(3);
+            1
+        }),
+        Some(|_, _, _| read(1)),
+    );
+    slot.index_to_element = |plan, index| {
+        read(0);
+        plan.elements[index]
+    };
+    slot.list_get = |plan, owner, pos| {
+        read(2);
+        list_get(plan, owner, pos)
+    };
+    let selector = selector(ListLeafKind::Precedence, Slot::from_static(slot, 0), None);
+    let d = director(initial_plan());
+    reset_solution_clones();
+    for stage in 0..4 {
+        READS.set([0; 4]);
+        let mut cursor = selector.open_cursor(&d);
+        assert_eq!(READS.get(), [0; 4]);
+        assert!(cursor
+            .pull_move(d.working_solution(), &mut Cut(stage))
+            .is_none());
+        assert_eq!(READS.get()[stage], 3);
+        assert!(READS.get()[stage + 1..].iter().all(|&n| n == 0));
+        READS.set([0; 4]);
+        while cursor.pull_move(d.working_solution(), &mut ()).is_some() {}
+        assert_eq!(READS.get(), [16, 8, 8, 8]);
+    }
+    assert_eq!(solution_clones(), 0);
 }
 
 fn signature(recipe: RuntimeListRecipe<'_, ListPlan, usize>) -> RecipeSignature {

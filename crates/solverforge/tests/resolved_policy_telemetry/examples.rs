@@ -71,7 +71,9 @@ fn adaptive_grouped_shift_assignments() {
     };
     let best = schedule.solve_with_config(adaptive()).unwrap();
     assert_eq!(best.score, Some(analyze(&best).score));
-    for day in best.shifts.chunks_exact(2) {
+    let (days, remainder) = best.shifts.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for day in days {
         assert_ne!(day[0].nurse_idx.unwrap(), day[1].nurse_idx.unwrap());
     }
 }

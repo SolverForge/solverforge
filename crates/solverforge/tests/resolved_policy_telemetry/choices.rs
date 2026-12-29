@@ -76,8 +76,8 @@ type = "first_accepted""#,
         assert_eq!((lane, change.previous_lane), (0, 1));
         assert_eq!((change.before, change.after), ((1, 2), (3, 4)));
         assert_ne!(
-            u128::from(change.before.0) * u128::from(change.after.1),
-            u128::from(change.after.0) * u128::from(change.before.1)
+            u128::from(change.before.0) * change.after.1,
+            u128::from(change.after.0) * change.before.1
         );
         assert_eq!(*baseline.get_or_insert(event), event);
     }

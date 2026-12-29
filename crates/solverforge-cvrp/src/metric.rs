@@ -167,8 +167,27 @@ impl EuclideanMetric {
 /// Shared by the metric and the grid's already resolved coordinates.
 #[inline]
 pub(crate) fn leg_length((x, y): (f64, f64), (u, v): (f64, f64)) -> f64 {
-    let (dx, dy) = (u - x, v - y);
-    (dx * dx + dy * dy).sqrt()
+    squared_length(u - x, v - y).sqrt()
+}
+
+#[inline]
+fn squared_length(dx: f64, dy: f64) -> f64 {
+    dx * dx + dy * dy
+}
+
+// Squaring can overflow or underflow even when the travel time fits.
+#[cold]
+fn scaled_time((x, y): (f64, f64), (u, v): (f64, f64), speed: f64) -> f64 {
+    // Scale before subtraction only if the difference itself overflowed.
+    let scaled = |a: f64, b: f64| {
+        let d = a - b;
+        if d.is_finite() {
+            d / speed
+        } else {
+            a / speed - b / speed
+        }
+    };
+    scaled(u, x).hypot(scaled(v, y))
 }
 
 impl RouteMetric for EuclideanMetric {
@@ -179,8 +198,15 @@ impl RouteMetric for EuclideanMetric {
 
     #[inline]
     fn travel_time(&self, from: usize, to: usize) -> Option<i64> {
-        self.length(from, to)
-            .map(|length| (length / self.speed).round() as i64)
+        let &(x, y) = self.coordinates.get(from)?;
+        let &(u, v) = self.coordinates.get(to)?;
+        let squared = squared_length(u - x, v - y);
+        let time = if squared.is_normal() {
+            squared.sqrt() / self.speed
+        } else {
+            scaled_time((x, y), (u, v), self.speed)
+        };
+        Some(time.round() as i64)
     }
 
     fn covers(&self, _route: &[usize], _depot: usize, max_node: usize) -> bool {

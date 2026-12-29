@@ -259,35 +259,33 @@ fn sampled_calibration_derives_temperatures_per_level() {
 }
 
 #[test]
-fn seeded_auto_calibration_starts_with_same_temperatures() {
-    let initial = HardSoftScore::of(-576, -1000);
-    let mut first = SimulatedAnnealingAcceptor::with_calibration_and_seed(
-        0.999,
-        DEFAULT_HILL_CLIMBING_TEMPERATURE,
-        HardRegressionPolicy::TemperatureControlled,
-        SimulatedAnnealingCalibration::default(),
-        42,
-    );
-    let mut second = SimulatedAnnealingAcceptor::with_calibration_and_seed(
-        0.999,
-        DEFAULT_HILL_CLIMBING_TEMPERATURE,
-        HardRegressionPolicy::TemperatureControlled,
-        SimulatedAnnealingCalibration::default(),
-        42,
-    );
-
-    Acceptor::<HardSoftSol>::phase_started(&mut first, &initial);
-    Acceptor::<HardSoftSol>::phase_started(&mut second, &initial);
-
-    assert_eq!(
-        first.current_temperature_for_level(0),
-        second.current_temperature_for_level(0)
-    );
-    assert_eq!(
-        first.current_temperature_for_level(1),
-        second.current_temperature_for_level(1)
-    );
+fn repeatable_seeded_calibration_across_extreme_losses() {
+    let trace = |seed| {
+        let mut a = SimulatedAnnealingAcceptor::auto_calibrate_with_seed(1.0, seed);
+        let start = SoftScore::of(i64::MAX);
+        let end = SoftScore::of(i64::MIN);
+        Acceptor::<SimpleSol>::enable_adaptive_history(&mut a);
+        Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+        let config = SimulatedAnnealingCalibration::default();
+        let expected = u64::MAX as f64 / -config.target_acceptance_probability.ln();
+        let mut decisions = Vec::new();
+        for i in 1..=3 * config.sample_size {
+            let accepted = Acceptor::<SimpleSol>::is_accepted(&mut a, &start, &end, None);
+            if i < config.sample_size {
+                assert!(!accepted);
+            } else {
+                assert_eq!(a.current_temperature_for_level(0), expected);
+                decisions.push(accepted);
+            }
+        }
+        assert!(a.calibration_state.unwrap().samples_by_level[0].is_empty());
+        decisions
+    };
+    let first = trace(42);
+    assert_eq!(first, trace(42));
+    assert_ne!(first, trace(43));
 }
+
 #[test]
 fn extreme_operands_and_hard_veto() {
     let hi = HardSoftScore::of(i64::MAX, i64::MIN);
@@ -337,6 +335,7 @@ fn outlier_cannot_dominate_temperature() {
         assert!(Acceptor::<SimpleSol>::is_accepted(
             &mut a, &start, &start, None
         ));
+        Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
         Acceptor::<SimpleSol>::search_window(&mut a, false);
         assert_eq!(a.current_temperature_for_level(0), 0.0);
     }

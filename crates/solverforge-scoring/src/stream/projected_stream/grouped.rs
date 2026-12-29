@@ -265,6 +265,10 @@ where
             self.weight_fn,
             self.is_hard,
         )
+        .with_sequence_groups(
+            Acc::tracks_sequence_points(),
+            GroupNode::append_active_sequences::<S>,
+        )
         .first_named(name)
     }
 }

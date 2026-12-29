@@ -69,6 +69,70 @@ impl<O, F, C, K, A: Accumulator<V, R>, V, R> GroupNode<O, F, C, K, A, V, R> {
             marker: PhantomData,
         }
     }
+    pub(crate) fn append_active_sequences<S: 'static>(
+        &self,
+        descriptor: usize,
+        outputs: &mut [RowHandle],
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize
+    where
+        O: Operator<S>,
+    {
+        // Dense rows are contiguous. Compare borrowed payload locations only
+        // during this immutable borrow: swap removal changes their order.
+        outputs.sort_unstable_by_key(|&h| {
+            std::ptr::from_ref(self.rows.get(h).expect("active output"))
+        });
+        let mut previous = None;
+        let mut visited = 0;
+        for &output in outputs.iter() {
+            if previous == Some(output) {
+                continue;
+            }
+            previous = Some(output);
+            let id = *self.rows.get(output).expect("active group");
+            visited += 1 + self.append_group::<S>(id, descriptor, members);
+        }
+        visited
+    }
+
+    fn append_group<S: 'static>(
+        &self,
+        id: RowHandle,
+        descriptor: usize,
+        members: &mut Vec<crate::SequenceMember>,
+    ) -> usize
+    where
+        O: Operator<S>,
+    {
+        let mut visited = 0;
+        let group = self.groups.get(id).expect("live group");
+        let group_start = members.len();
+        for &input in &group.inputs {
+            visited += 1;
+            let (_, token, _) = self.tokens.get(input).expect("retained group token");
+            let mut source = None;
+            let mut ambiguous = false;
+            self.input.visit_provenance(input, &mut |_, d, row| {
+                if d != descriptor || source.replace(row).is_some() {
+                    ambiguous = true;
+                }
+            });
+            match (source, A::sequence_point(token)) {
+                (Some(row), Some(point)) if !ambiguous => members.push(crate::SequenceMember {
+                    group_start,
+                    row,
+                    point,
+                }),
+                _ => {
+                    members.truncate(group_start);
+                    break;
+                }
+            }
+        }
+        visited
+    }
+
     fn apply_changes<S: 'static>(
         &mut self,
         solution: &S,
@@ -355,30 +419,7 @@ where
             if !penalized(output) {
                 continue;
             }
-            let group = self.groups.get(*id).expect("live group");
-            let group_start = members.len();
-            for &input in &group.inputs {
-                visited += 1;
-                let (_, token, _) = self.tokens.get(input).expect("retained group token");
-                let mut source = None;
-                let mut ambiguous = false;
-                self.input.visit_provenance(input, &mut |_, d, row| {
-                    if d != descriptor || source.replace(row).is_some() {
-                        ambiguous = true;
-                    }
-                });
-                match (source, A::sequence_point(token)) {
-                    (Some(row), Some(point)) if !ambiguous => members.push(crate::SequenceMember {
-                        group_start,
-                        row,
-                        point,
-                    }),
-                    _ => {
-                        members.truncate(group_start);
-                        break;
-                    }
-                }
-            }
+            visited += self.append_group::<S>(*id, descriptor, members);
         }
         visited
     }

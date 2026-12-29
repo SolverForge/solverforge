@@ -1,4 +1,5 @@
 mod analysis;
+mod contributors;
 mod emit_bound;
 mod joined;
 mod localization;

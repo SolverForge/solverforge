@@ -16,6 +16,10 @@ use crate::api::{
 use crate::stream::relational::operator::{ExplainOperator, GroupedOperator};
 use crate::stream::relational::RowHandle;
 
+mod builder;
+mod sequences;
+pub use builder::SharedOperatorBuilder;
+
 /// Scoring terminal that owns one operator tree and scores it for several named
 /// constraints.
 ///
@@ -29,91 +33,12 @@ pub struct SharedOperatorTerminal<S, O, A, Scorers, Sc> {
     operator: O,
     adapter: A,
     scorers: Scorers,
+    sequences: Option<Box<sequences::ActiveGroups<O>>>,
     removed: Vec<RowHandle>,
     inserted: Vec<RowHandle>,
     update_count: usize,
     changed_key_count: usize,
     marker: PhantomData<fn() -> (S, Sc)>,
-}
-
-/// Builder holding a terminal's impact and weight until it is named.
-///
-/// `Scorers` is `()` for the first terminal; [`first_named`](Self::first_named)
-/// finalizes it, [`named`](Self::named) appends to an existing chain.
-pub struct SharedOperatorBuilder<S, O, A, Scorers, W, Sc> {
-    terminal: SharedOperatorTerminal<S, O, A, Scorers, Sc>,
-    impact: ImpactType,
-    weight: W,
-    hard: Option<bool>,
-}
-
-impl<S, O, A, W, Sc> SharedOperatorBuilder<S, O, A, (), W, Sc> {
-    /// Starts the first terminal over `operator`. Hardness comes from
-    /// `adapter.is_hard(&weight)`.
-    pub fn first(operator: O, adapter: A, impact: ImpactType, weight: W) -> Self {
-        Self {
-            terminal: SharedOperatorTerminal {
-                operator,
-                adapter,
-                scorers: (),
-                removed: Vec::new(),
-                inserted: Vec::new(),
-                update_count: 0,
-                changed_key_count: 0,
-                marker: PhantomData,
-            },
-            impact,
-            weight,
-            hard: None,
-        }
-    }
-
-    /// Like [`first`](Self::first), with explicit hardness.
-    pub fn first_with_hard(
-        operator: O,
-        adapter: A,
-        impact: ImpactType,
-        weight: W,
-        hard: bool,
-    ) -> Self {
-        let mut builder = Self::first(operator, adapter, impact, weight);
-        builder.hard = Some(hard);
-        builder
-    }
-}
-
-impl<S, O, A, W, Sc> SharedOperatorBuilder<S, O, A, (), W, Sc>
-where
-    S: Send + Sync + 'static,
-    O: GroupedOperator<S> + Send + Sync,
-    A: AdaptWeight<S, O, W, Sc>,
-    Sc: Score,
-{
-    /// Names the first terminal, producing a one-scorer terminal.
-    pub fn first_named(
-        self,
-        name: &str,
-    ) -> SharedOperatorTerminal<S, O, A, OperatorScorer<A::RowWeight, Sc>, Sc> {
-        let hard = self
-            .hard
-            .unwrap_or_else(|| self.terminal.adapter.is_hard(&self.weight));
-        let row_weight = self.terminal.adapter.adapt(self.weight);
-        SharedOperatorTerminal {
-            operator: self.terminal.operator,
-            adapter: self.terminal.adapter,
-            scorers: OperatorScorer::new(
-                ConstraintRef::new("", name),
-                self.impact,
-                row_weight,
-                hard,
-            ),
-            removed: self.terminal.removed,
-            inserted: self.terminal.inserted,
-            update_count: self.terminal.update_count,
-            changed_key_count: self.terminal.changed_key_count,
-            marker: PhantomData,
-        }
-    }
 }
 
 impl<S, O, A, Scorers, Sc> SharedOperatorTerminal<S, O, A, Scorers, Sc>
@@ -155,7 +80,9 @@ where
         Scorers: OperatorScorerSet<S, O, Sc>,
     {
         self.operator.initialize(solution);
-        self.scorers.initialize(&self.operator, solution)
+        let score = self.scorers.initialize(&self.operator, solution);
+        self.initialize_sequences();
+        score
     }
     /// Retracts an entity from the operator and returns the summed score delta.
     ///
@@ -195,8 +122,11 @@ where
         Scorers: OperatorScorerSet<S, O, Sc>,
     {
         self.advance_operator(solution, index, descriptor, insert);
-        self.scorers
-            .apply_changes(&self.operator, solution, &self.removed, &self.inserted)
+        let delta =
+            self.scorers
+                .apply_changes(&self.operator, solution, &self.removed, &self.inserted);
+        self.update_sequences();
+        delta
     }
 
     fn update_weighted(
@@ -211,13 +141,15 @@ where
         Scorers: OperatorScorerSet<S, O, Sc>,
     {
         self.advance_operator(solution, index, descriptor, insert);
-        self.scorers.apply_changes_weighted(
+        let delta = self.scorers.apply_changes_weighted(
             &self.operator,
             solution,
             &self.removed,
             &self.inserted,
             multipliers,
-        )
+        );
+        self.update_sequences();
+        delta
     }
 
     /// Feeds one entity change through the shared operator, collecting changed rows.
@@ -249,42 +181,6 @@ where
     }
 }
 
-impl<S, O, A, Scorers, W, Sc> SharedOperatorBuilder<S, O, A, Scorers, W, Sc>
-where
-    S: Send + Sync + 'static,
-    O: GroupedOperator<S> + Send + Sync,
-    A: AdaptWeight<S, O, W, Sc>,
-    Scorers: OperatorScorerSet<S, O, Sc>,
-    Sc: Score,
-{
-    /// Names this terminal and appends it to the scorer chain.
-    pub fn named(
-        self,
-        name: &str,
-    ) -> SharedOperatorTerminal<S, O, A, ScorerChain<(Scorers, OperatorScorer<A::RowWeight, Sc>)>, Sc>
-    {
-        let hard = self
-            .hard
-            .unwrap_or_else(|| self.terminal.adapter.is_hard(&self.weight));
-        let scorer = OperatorScorer::new(
-            ConstraintRef::new("", name),
-            self.impact,
-            self.terminal.adapter.adapt(self.weight),
-            hard,
-        );
-        SharedOperatorTerminal {
-            operator: self.terminal.operator,
-            adapter: self.terminal.adapter,
-            scorers: ScorerChain((self.terminal.scorers, scorer)),
-            removed: self.terminal.removed,
-            inserted: self.terminal.inserted,
-            update_count: self.terminal.update_count,
-            changed_key_count: self.terminal.changed_key_count,
-            marker: PhantomData,
-        }
-    }
-}
-
 impl<S, O, A, Left, Right, Sc> ConstraintSet<S, Sc>
     for SharedOperatorTerminal<S, O, A, ScorerChain<(Left, Right)>, Sc>
 where
@@ -301,11 +197,7 @@ where
         weights: Option<&[u32]>,
         members: &mut Vec<crate::SequenceMember>,
     ) -> usize {
-        self.operator.append_sequence_groups(
-            descriptor,
-            |h| self.scorers.penalizes_row(h, weights),
-            members,
-        )
+        self.append_sequences(descriptor, weights, members)
     }
     fn evaluate_all(&self, solution: &S) -> Sc {
         self.scorers.evaluate(&self.operator, solution)
@@ -350,6 +242,9 @@ where
     fn reset_all(&mut self) {
         self.operator.clear();
         self.scorers.reset();
+        if let Some(groups) = &mut self.sequences {
+            groups.clear();
+        }
         self.removed.clear();
         self.inserted.clear();
     }
@@ -379,8 +274,11 @@ where
     #[inline(always)]
     fn initialize_all_weighted(&mut self, solution: &S, multipliers: &[u32]) -> Sc {
         self.operator.initialize(solution);
-        self.scorers
-            .initialize_weighted(&self.operator, solution, multipliers)
+        let score = self
+            .scorers
+            .initialize_weighted(&self.operator, solution, multipliers);
+        self.initialize_sequences();
+        score
     }
     #[inline(always)]
     fn on_insert_all_weighted(
@@ -443,17 +341,7 @@ where
         descriptor: usize,
         members: &mut Vec<crate::SequenceMember>,
     ) -> usize {
-        self.operator.append_sequence_groups(
-            descriptor,
-            |h| {
-                <OperatorScorer<W, Sc> as OperatorScorerSet<S, O, Sc>>::penalizes_row(
-                    &self.scorers,
-                    h,
-                    None,
-                )
-            },
-            members,
-        )
+        self.append_sequences(descriptor, None, members)
     }
     fn evaluate(&self, solution: &S) -> Sc {
         self.scorers.evaluate(&self.operator, solution)
@@ -479,6 +367,9 @@ where
     fn reset(&mut self) {
         self.operator.clear();
         self.scorers.reset();
+        if let Some(groups) = &mut self.sequences {
+            groups.clear();
+        }
         self.removed.clear();
         self.inserted.clear();
     }

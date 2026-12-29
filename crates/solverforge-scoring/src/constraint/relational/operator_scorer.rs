@@ -212,12 +212,16 @@ where
     }
 
     fn penalizes_row(&self, handle: RowHandle, weights: Option<&[u32]>) -> bool {
-        matches!(self.impact, ImpactType::Penalty)
-            && weights.is_none_or(|slots| slots[0] != 0)
+        // A nonzero unsigned multiplier preserves the contribution's sign.
+        // Compare before negating so even the minimum score is safe to inspect.
+        weights.is_none_or(|slots| slots[0] != 0)
             && self
                 .scores
                 .get(handle)
-                .is_some_and(|score| *score > Sc::zero())
+                .is_some_and(|score| match self.impact {
+                    ImpactType::Penalty => *score > Sc::zero(),
+                    ImpactType::Reward => *score < Sc::zero(),
+                })
     }
 
     fn constraint_count(&self) -> usize {

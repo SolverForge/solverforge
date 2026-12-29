@@ -184,6 +184,12 @@ include!("selector_cursor_gate/fleet_model.rs");
 include!("selector_cursor_gate/fleet_cases.rs");
 #[cfg(feature = "fleet_search")]
 include!("selector_cursor_gate/fleet_search.rs");
+#[cfg(feature = "assignment_adaptive")]
+include!("selector_cursor_gate/assignment_search.rs");
+#[cfg(feature = "precedence_adaptive")]
+include!("selector_cursor_gate/precedence_search.rs");
+#[cfg(feature = "repair_adaptive")]
+include!("selector_cursor_gate/repair_search.rs");
 include!("selector_cursor_gate/list_first_fit.rs");
 
 include!("selector_cursor_gate/case_dispatch.rs");
@@ -238,6 +244,12 @@ fn main() {
     run_case!(case, matched, "fleet_static", fleet_static);
     #[cfg(feature = "fleet_search")]
     run_case!(case, matched, "fleet_adaptive", fleet_adaptive);
+    #[cfg(feature = "assignment_adaptive")]
+    run_case!(case, matched, "assignment_adaptive", assignment_adaptive);
+    #[cfg(feature = "precedence_adaptive")]
+    run_case!(case, matched, "precedence_adaptive", precedence_adaptive);
+    #[cfg(feature = "repair_adaptive")]
+    run_case!(case, matched, "repair_adaptive", repair_adaptive);
     run_case!(case, matched, "list_precedence", list_precedence);
     run_case!(case, matched, "list_first_fit", list_first_fit);
     run_case!(case, matched, "scoring", scoring);

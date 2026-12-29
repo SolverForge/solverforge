@@ -323,6 +323,11 @@ runs:
   swap and 3-opt (`list_scored`), each candidate done, scored and undone.
 - Fixed-owner machine queues with cross-machine job chains (`list_precedence`):
   generate precedence moves, score makespan and undo each trial.
+- Opt-in fixed-step cases carry adaptive state across commits: grouped
+  interval search (`assignment_adaptive`), critical machine queues
+  (`precedence_adaptive`), and strict multi-route repair (`repair_adaptive`).
+  Compare each against the same behavior on a compatible revision, separately
+  from the static cases.
 
 The standalone `heuristic/selector` selectors, decorators, and
 `QueuedEntityPlacer` are test oracles only; no production path runs them.

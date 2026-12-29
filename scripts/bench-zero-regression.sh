@@ -106,6 +106,9 @@ TOOLCHAIN=${TOOLCHAIN:-1.95.0}
 RESULTS=${RESULTS:-"/tmp/solverforge-zero-regression-$(date +%Y%m%d-%H%M%S)"}
 # Opt-in post-policy cases (both revisions must support SearchPolicy):
 # BENCH_CASES="fleet_static fleet_adaptive" compares fixed-step fleet solves.
+# BENCH_CASES="assignment_adaptive precedence_adaptive repair_adaptive"
+# requires compatible adaptive loops on both revisions. Keep these out of
+# the static set: each compares its own seeded work and result across revisions.
 # Opt-in scoring cases (not in the default selector set): BENCH_CASES="scoring
 # scoring_weights_one scoring_weights_mixed scoring_joins" measures incremental
 # score-director churn through uni, join, self-join, shared grouped, and balance
@@ -173,7 +176,7 @@ measure_iterations_for_case() {
         printf '%s\n' "$ROUTE_ROWS_MEASURE_ITERATIONS"
     elif [[ $case_name == group_ruin ]]; then
         printf '%s\n' "$GROUP_RUIN_MEASURE_ITERATIONS"
-    elif [[ $case_name =~ ^(list_recreate|list_scored|list_precedence|fleet_static|fleet_adaptive)$ ]]; then
+    elif [[ $case_name =~ ^(list_recreate|list_scored|list_precedence|fleet_static|fleet_adaptive|assignment_adaptive|precedence_adaptive|repair_adaptive)$ ]]; then
         printf '%s\n' "$FLEET_MEASURE_ITERATIONS"
     elif [[ $case_name == assignment_neighborhood ]]; then
         printf '%s\n' "$ASSIGNMENT_NEIGHBORHOOD_MEASURE_ITERATIONS"
@@ -270,6 +273,9 @@ publish = false
 [features]
 candidate = []
 fleet_search = []
+assignment_adaptive = []
+precedence_adaptive = []
+repair_adaptive = []
 # Enables the scoring cases' runtime constraint-weight variants; set on both
 # sides of scoring_weights_* cases only, so no other case links the extra code.
 constraint_weights = []
@@ -331,6 +337,8 @@ build_case_binary() {
         feature_args=(--features "candidate constraint_weights")
     elif [[ $case_name == fleet_static || $case_name == fleet_adaptive ]]; then
         feature_args=(--features "candidate fleet_search")
+    elif [[ $case_name =~ ^(assignment_adaptive|precedence_adaptive|repair_adaptive)$ ]]; then
+        feature_args=(--features "candidate $case_name")
     elif [[ $side == candidate || $BASELINE_CURSOR_API == 1 ]]; then
         feature_args=(--features candidate)
     fi

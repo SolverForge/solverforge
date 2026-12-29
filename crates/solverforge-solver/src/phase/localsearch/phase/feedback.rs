@@ -3,6 +3,24 @@ use crate::heuristic::selector::move_selector::SearchBias;
 use crate::stats::choice::{Counts, Ledger, Observe};
 use solverforge_core::score::{Score, ScoreLevel};
 
+#[cfg(test)]
+thread_local! {
+    static HISTORIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static POLICY_CAPACITY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LIVE_POLICIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl Ledger {
+    pub(crate) fn take_feedback_storage() -> (usize, usize, usize) {
+        (
+            HISTORIES.take(),
+            LIVE_POLICIES.take(),
+            POLICY_CAPACITY.take(),
+        )
+    }
+}
+
 pub(super) trait Feedback<Sc: Score>: Observe {
     fn bias(&self) -> SearchBias {
         SearchBias::Ordinary
@@ -70,17 +88,17 @@ pub(super) struct History<Sc> {
 }
 
 impl<Sc: Score> History<Sc> {
+    #[cfg(test)]
     pub(super) fn new(layout: Vec<Vec<usize>>, capacity: usize) -> Self {
-        let ledger = Ledger::new(layout, capacity);
-        let maxima = ledger
-            .report
-            .nodes
-            .iter()
-            .map(|row| vec![None; row.len()])
-            .collect();
+        Self::for_search(layout, capacity, true)
+    }
+
+    pub(super) fn for_search(layout: Vec<Vec<usize>>, capacity: usize, adaptive: bool) -> Self {
+        #[cfg(test)]
+        HISTORIES.set(HISTORIES.get() + 1);
         Self {
-            ledger,
-            maxima,
+            ledger: Ledger::for_search(layout, capacity, adaptive),
+            maxima: Vec::new(),
             recent: Recent::default(),
             fingerprint: None,
             context: Context::Progress,
@@ -93,6 +111,19 @@ impl<Sc: Score> History<Sc> {
             preference: SearchBias::Ordinary,
         }
     }
+}
+
+// Even a static trace reports fresh gains. Retain scores only for edges
+// actually committed, never for a merely opened or speculative choice.
+fn maximum<Sc>(maxima: &mut Vec<Vec<Option<Sc>>>, node: usize, child: usize) -> &mut Option<Sc> {
+    if node >= maxima.len() {
+        maxima.resize_with(node + 1, Vec::new);
+    }
+    let row = &mut maxima[node];
+    if child >= row.len() {
+        row.resize_with(child + 1, || None);
+    }
+    &mut row[child]
 }
 
 impl<Sc> Observe for History<Sc> {
@@ -153,6 +184,7 @@ impl Progress {
         };
         counts.restorations += u64::from(self.restored);
         counts.incumbent_gains += u64::from(self.incumbent);
+        counts.credited_commits += u64::from(gain != 0);
         counts.direct_gain += gain;
         match self.level {
             Some((_, ScoreLevel::Soft, _)) => counts.soft_gain += gain,
@@ -197,11 +229,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                         .unwrap_or_else(|| Inactive {
                             promoted: false,
                             policies: (0..self.ledger.policies.len()).map(|_| None).collect(),
-                            maxima: self
-                                .maxima
-                                .iter()
-                                .map(|row| vec![None; row.len()])
-                                .collect(),
+                            maxima: Vec::new(),
                         });
                 std::mem::swap(&mut self.promoted, &mut incoming.promoted);
                 std::mem::swap(&mut self.maxima, &mut incoming.maxima);
@@ -212,18 +240,25 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 self.recent = Recent::default();
             }
         }
+        self.ledger.extended_escape =
+            self.ledger.protect_effects && self.context == Context::Plateau && self.drought >= 16;
         self.ledger.start_step();
     }
     fn finish_step(&mut self) -> Option<bool> {
+        #[cfg(test)]
+        POLICY_CAPACITY.set(self.ledger.policies.capacity());
+        let rows = self.ledger.report.nodes.len();
         let mut completed = false;
         for (i, p) in self.ledger.policies.iter_mut().enumerate() {
             let Some(policy) = p.as_mut() else { continue };
+            #[cfg(test)]
+            LIVE_POLICIES.set(LIVE_POLICIES.get() + 1);
             if self.ledger.trace_turns {
                 if let Some((lane, mut event)) = policy.redirect() {
-                    let (node, base) = if i < self.maxima.len() {
+                    let (node, base) = if i < rows {
                         (i, 0)
                     } else {
-                        self.ledger.families[i - self.maxima.len()]
+                        self.ledger.families[i - rows]
                     };
                     event.previous_lane += base;
                     self.ledger
@@ -254,13 +289,18 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                 if crate::stats::choice::FREEZE_SHARES.get() {
                     policy.freeze_shares();
                 }
-                if i < self.maxima.len() {
-                    self.maxima[i].fill(None);
+                if i < rows {
+                    if let Some(row) = self.maxima.get_mut(i) {
+                        row.fill(None);
+                    }
                 } else {
-                    let (node, base) = self.ledger.families[i - self.maxima.len()];
-                    self.maxima[node]
-                        [base..base + crate::phase::construction::grouped_scalar::FAMILY_COUNT]
-                        .fill(None);
+                    let (node, base) = self.ledger.families[i - rows];
+                    if let Some(row) = self.maxima.get_mut(node) {
+                        row.iter_mut()
+                            .skip(base)
+                            .take(crate::phase::construction::grouped_scalar::FAMILY_COUNT)
+                            .for_each(|maximum| *maximum = None);
+                    }
                 }
             }
         }
@@ -275,7 +315,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
             // The winning commit already reset drought. A suspended window
             // can close after newer dry windows; never clear them twice.
             if !self.promoted {
-                self.drought = (self.drought + 1).min(2);
+                self.drought = self.drought.saturating_add(1);
             }
             self.promoted = false;
         }
@@ -318,7 +358,10 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
             None
         };
         self.ledger.commit(id, priority, |node, child, counts| {
-            progress.record(selected, &mut self.maxima[node][child], counts);
+            counts.repeated_fingerprints += u64::from(repeated);
+            counts.repair_commits += u64::from(self.context == Context::Repair);
+            counts.plateau_commits += u64::from(self.context == Context::Plateau);
+            progress.record(selected, maximum(&mut self.maxima, node, child), counts);
         });
     }
 }

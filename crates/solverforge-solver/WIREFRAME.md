@@ -512,6 +512,8 @@ Requires: `Send + Debug`.
 |--------|-----------|---------|
 | `requires_move_signatures` | `fn(&self) -> bool` | `false` |
 | `is_accepted` | `fn(&mut self, last_step_score: &S::Score, move_score: &S::Score, move_signature: Option<&MoveTabuSignature>) -> bool` | — |
+| `enable_adaptive_history` | `fn(&mut self)` | no-op |
+| `search_window` | `fn(&mut self, progress: bool)` | no-op |
 | `phase_started` | `fn(&mut self, initial_score: &S::Score)` | no-op |
 | `phase_ended` | `fn(&mut self)` | no-op |
 | `step_started` | `fn(&mut self)` | no-op |
@@ -973,7 +975,10 @@ as `SolverTelemetry::move_telemetry` and `applied_move_trace`.
 
 `SolverTelemetry::resolved_phase_plan` is the `CandidateTracePhasePlan` the
 compiled runtime actually ran, set when the solve ends whether or not
-candidate tracing is enabled and `None` before that. Default construction steps
+candidate tracing is enabled and `None` before that. Local search nodes report
+`search_policy` (the effective policy) and `search_policy_reason` (why it was
+selected). See [policy resolution](../../docs/running-solves.md) for examples.
+Default construction steps
 carry a `reason` attribute naming the model declaration that selected them
 (`savings_hooks_declared`, `precedence_construction_order_and_ownership_declared`,
 `precedence_and_construction_order_declared`, `no_specialized_list_policy_declared`,
@@ -1005,6 +1010,8 @@ Candidate tracing is opt-in through `SolverConfig::candidate_trace` and is
 recorded at the engine candidate-pull boundary. `CANDIDATE_TRACE_FORMAT_VERSION`
 is `3`. `CandidateTraceTelemetry::search_choices()` yields `SearchChoiceOutcome`
 rows with separate consumed and speculative `SearchChoiceWork` totals per edge.
+Commit totals distinguish direct credit, feasibility restorations, repeated
+fingerprints and commits in the adaptive repair and plateau contexts.
 Provider cursors count one opening on first use and one probe per candidate
 sent to normalization, including rejected rows. The enclosing choice counts
 metric calls as probes and ranking comparisons once per prepared stream.

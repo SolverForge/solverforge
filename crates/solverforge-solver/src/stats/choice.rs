@@ -1,4 +1,6 @@
 //! Logical work at one compiled decision, independent of move labels.
+mod intervals;
+mod layout;
 mod membership;
 mod penalties;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,6 +17,10 @@ pub(crate) struct Counts {
     pub(crate) accepted: u64,
     pub(crate) committed: u64,
     pub(crate) restorations: u64,
+    pub(crate) credited_commits: u64,
+    pub(crate) repeated_fingerprints: u64,
+    pub(crate) repair_commits: u64,
+    pub(crate) plateau_commits: u64,
     pub(crate) direct_gain: u128,
     pub(crate) incumbent_gains: u64,
     pub(crate) soft_gain: u128,
@@ -40,6 +46,11 @@ pub trait Observe {
         false
     }
 
+    /// Physical work remains visible even when nested decisions are suppressed.
+    fn meter(&mut self) -> Option<&mut Cost> {
+        self.ledger().map(|w| &mut w.meter)
+    }
+
     /// Returns storage only in the instrumented specialization.
     fn ledger(&mut self) -> Option<&mut Ledger> {
         None
@@ -51,6 +62,9 @@ impl<W: Observe> Observe for ControlOnly<'_, W> {
     fn stopped(&mut self) -> bool {
         self.0.stopped()
     }
+    fn meter(&mut self) -> Option<&mut Cost> {
+        self.0.meter()
+    }
 }
 
 impl Observe for () {}
@@ -60,8 +74,9 @@ impl Observe for Ledger {
     }
 }
 
+/// Physical work charged to a compiled choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Cost {
+pub struct Cost {
     pub(crate) opens: u128,
     pub(crate) pressure_keys: u128,
     pub(crate) comparisons: u128,
@@ -87,16 +102,24 @@ impl Cost {
 }
 
 #[derive(Default)]
+struct IntervalRank {
+    next: usize,
+    advanced: bool,
+}
+
+#[derive(Default)]
 struct Pending {
     cost: Cost,
     attempts: u64,
     duplicate: u64,
     yielded: bool,
+    interval: bool,
 }
 
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
+    interval_ranks: Vec<IntervalRank>,
     pub(crate) membership: membership::Membership,
     pub(crate) penalties: penalties::Penalties,
     pub(crate) sequences: Vec<solverforge_scoring::SequenceMember>,
@@ -117,6 +140,7 @@ pub struct Ledger {
     selected: Option<usize>,
     pub(crate) trace_turns: bool,
     pub(crate) protect_effects: bool,
+    pub(crate) extended_escape: bool,
     pub(crate) deferred: bool,
     pub(crate) resume: Vec<Option<usize>>,
     pub(crate) carried: Vec<Cost>,
@@ -125,68 +149,6 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    pub(crate) fn new(layout: Vec<Vec<usize>>, capacity: usize) -> Self {
-        let mut report = WorkReport::default();
-        let mut offsets = Vec::new();
-        let mut groups = Vec::new();
-        let mut width = 0;
-        let mut families = Vec::new();
-        let mut family_edge = Vec::new();
-        for sizes in layout {
-            offsets.push(width);
-            let mut size = sizes.len();
-            family_edge.resize(width + size, None);
-            groups.push(
-                sizes
-                    .into_iter()
-                    .map(|count| {
-                        if count == 0 {
-                            return None;
-                        }
-                        let base = size;
-                        let id = families.len();
-                        families.push((report.nodes.len(), base));
-                        family_edge.extend((0..count).map(|i| Some((id, i))));
-                        size += count;
-                        Some(base)
-                    })
-                    .collect(),
-            );
-            report.nodes.push(vec![Counts::default(); size]);
-            width += size;
-        }
-        Self {
-            policies: (0..report.nodes.len() + families.len())
-                .map(|_| None)
-                .collect(),
-            families,
-            family_edge,
-            learn_family: false,
-            membership: membership::Membership::default(),
-            penalties: penalties::Penalties::default(),
-            sequences: Vec::new(),
-            meter: Cost::default(),
-            trace_turns: false,
-            protect_effects: false,
-            deferred: false,
-            resume: vec![None; report.nodes.len()],
-            carried: vec![Cost::default(); report.nodes.len()],
-            report,
-            offsets,
-            groups,
-            width,
-            pending: (0..width.checked_mul(capacity + 1).unwrap())
-                .map(|_| Pending::default())
-                .collect(),
-            touched: (0..=capacity).map(|_| Vec::with_capacity(width)).collect(),
-            slot: 0,
-            winner: Vec::with_capacity(width),
-            selected: None,
-            node: 0,
-            leaf: 0,
-        }
-    }
-
     pub(crate) fn attempt(&mut self, node: usize, child: usize, yielded: bool, duplicate: bool) {
         let entry = &mut self.pending[self.slot * self.width + self.offsets[node] + child];
         if entry.attempts == 0 {
@@ -318,7 +280,10 @@ impl Ledger {
                 .push((node, child, pending.attempts, pending.yielded, trial));
             let (key, lane) = self.family_edge[self.offsets[node] + child]
                 .map_or((node, child), |(id, i)| (rows + id, i));
-            if let Some(policy) = &mut self.policies[key] {
+            if pending.interval {
+                self.interval_ranks[key - rows].advance();
+            }
+            if let Some(Some(policy)) = self.policies.get_mut(key) {
                 let c = pending.cost;
                 let cost = [
                     c.opens,
@@ -408,6 +373,9 @@ impl Ledger {
     }
 
     pub(crate) fn start_step(&mut self) {
+        for rank in &mut self.interval_ranks {
+            rank.advanced = false;
+        }
         for policy in self.policies.iter_mut().flatten() {
             policy.restart();
         }
@@ -432,7 +400,7 @@ impl Ledger {
             visit(node, child, counts);
             let (key, lane) = self.family_edge[self.offsets[node] + child]
                 .map_or((node, child), |(id, i)| (rows + id, i));
-            if let Some(policy) = &mut self.policies[key] {
+            if let Some(Some(policy)) = self.policies.get_mut(key) {
                 let gain = counts.direct_gain - previous;
                 policy.credit(lane, gain, priority);
             }

@@ -117,7 +117,7 @@ selectors.
 
 For Rust `UnionMoveSelectorConfig` literals, wrap explicit `selection_order` and `weighting` values in `Some(...)`. Use `None` or a default struct update to leave them unspecified. TOML keeps omitted fields absent on round-trip. The compiler resolves them to `stratified_random` and `equal`.
 
-Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase takes precedence. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
+Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase setting takes precedence for that phase only. A top-level adaptive policy also prioritizes scarce required grouped assignments during construction. A local-search override does not change construction order. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
 
 For custom scores, adaptive search credits improvements using `Score::compare`.
 Only override `Score::has_lexicographic_levels` to return true if the first
@@ -132,6 +132,10 @@ so equal labels remain distinct. A move can pass through several nodes: compare
 siblings rather than summing the tree. Each `SearchChoiceWork` counts logical
 operations. Speculative pulls and work are separate. The final share is a pair
 (weight, total) for the last active context, not the observed fraction of moves.
+Repair and plateau counts use the context in which the winning move was chosen.
+A return to feasibility counts as a restoration even when it earns no new
+credit. Repeated fingerprints are hints: only available signatures participate,
+and different moves can collide. These counts can overlap.
 The context change count belongs to the whole search. Truncating the candidate
 prefix does not truncate these totals. A problem change resets choice totals
 and invocation numbers; the bounded pull prefix still covers the solve.

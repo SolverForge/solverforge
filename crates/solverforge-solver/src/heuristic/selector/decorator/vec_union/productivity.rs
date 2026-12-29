@@ -21,6 +21,7 @@ struct Turn {
     weight: u64,
 }
 
+#[derive(Default)]
 struct Traversal {
     turns: Vec<Turn>,
     total: u128,
@@ -100,6 +101,7 @@ impl Traversal {
 
 // Trace only. Replay the same consumed prefix with the preceding window's
 // weights. Stop at the first divergence: later outcomes are unknowable.
+#[derive(Default)]
 struct Comparison {
     frozen: Traversal,
     weights: Vec<u64>,
@@ -110,24 +112,19 @@ struct Comparison {
     event: Option<(usize, crate::SearchChoiceRedirect)>,
 }
 
-impl Comparison {
-    fn new(weights: &[u64]) -> Self {
-        Self {
-            frozen: Traversal::new(weights),
-            weights: weights.to_vec(),
-            updated_after: 0,
-            attempts: 0,
-            active: false,
-            complete: false,
-            event: None,
-        }
+// A dry or reset window uses the frozen weights directly.
+fn current<'a>(base: &'a [u64], adjusted: &'a [u64]) -> &'a [u64] {
+    if adjusted.is_empty() {
+        base
+    } else {
+        adjusted
     }
 }
 
 pub(crate) struct Productivity {
     comparison: Option<Box<Comparison>>,
     base: Vec<u64>,
-    weights: Vec<u64>,
+    adjusted: Vec<u64>,
     order: Vec<usize>,
     lanes: Vec<Lane>,
     active_level: Option<usize>,
@@ -163,7 +160,7 @@ impl Productivity {
             active_level: None,
             dormant: Vec::new(),
             base: base.to_vec(),
-            weights: base.to_vec(),
+            adjusted: Vec::new(),
             order,
             lanes: base.iter().map(|_| Lane::default()).collect(),
             attempts: 0,
@@ -179,7 +176,7 @@ impl Productivity {
         &self.order
     }
     pub(crate) fn weights(&self) -> &[u64] {
-        &self.weights
+        current(&self.base, &self.adjusted)
     }
     pub(crate) fn reserve(&mut self) -> Option<usize> {
         self.tentative.next(&self.order)
@@ -207,6 +204,7 @@ impl Productivity {
                     .next(&self.order)
                     .expect("matching prefixes have identical live lanes");
                 if actual != other {
+                    let weights = current(&self.base, &self.adjusted);
                     c.event = Some((
                         actual,
                         crate::SearchChoiceRedirect {
@@ -218,8 +216,8 @@ impl Productivity {
                                 c.weights.iter().copied().map(u128::from).sum(),
                             ),
                             after: (
-                                self.weights[actual],
-                                self.weights.iter().copied().map(u128::from).sum(),
+                                weights[actual],
+                                weights.iter().copied().map(u128::from).sum(),
                             ),
                         },
                     ));
@@ -251,14 +249,15 @@ impl Productivity {
                 );
             }
         });
+        let weights = current(&self.base, &self.adjusted);
         if self
             .committed
             .turns
             .iter()
-            .zip(&self.weights)
+            .zip(weights)
             .any(|(t, &w)| t.weight != w)
         {
-            self.committed.rebase(Some(&self.weights), &self.order);
+            self.committed.rebase(Some(weights), &self.order);
         }
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
             if c.frozen
@@ -325,7 +324,7 @@ impl Productivity {
     }
     #[cfg(test)]
     pub(crate) fn freeze_shares(&mut self) {
-        self.weights.copy_from_slice(&self.base);
+        self.adjusted.clear();
         if let Some(c) = &mut self.comparison {
             c.active = false;
         }
@@ -343,14 +342,18 @@ impl Productivity {
         }
         if trace {
             let c = self.comparison.get_or_insert_with(|| {
-                let mut c = Comparison::new(&self.weights);
-                c.attempts = self.attempts as u64;
-                Box::new(c)
+                Box::new(Comparison {
+                    attempts: self.attempts as u64,
+                    ..Comparison::default()
+                })
             });
             if !c.complete {
-                c.frozen.turns.copy_from_slice(&self.committed.turns);
+                c.frozen.turns.clear();
+                c.frozen.turns.extend_from_slice(&self.committed.turns);
                 c.frozen.total = self.committed.total;
-                c.weights.copy_from_slice(&self.weights);
+                c.weights.clear();
+                c.weights
+                    .extend_from_slice(current(&self.base, &self.adjusted));
                 c.updated_after = c.attempts;
                 c.active = true;
             }
@@ -362,11 +365,11 @@ impl Productivity {
             self.lanes.fill_with(Lane::default);
             self.dormant.clear();
             self.active_level = None;
-            self.weights.copy_from_slice(&self.base);
+            self.adjusted.clear();
             self.failures += 1;
             self.damaged = false;
         } else if let Some(c) = &mut self.comparison {
-            c.active &= c.weights != self.weights;
+            c.active &= c.weights != current(&self.base, &self.adjusted);
         }
         self.attempts = 0;
         true
@@ -437,7 +440,7 @@ impl Productivity {
             self.shifts += 1;
         }
         if gain == 0 || work == 0 {
-            self.weights.copy_from_slice(&self.base);
+            self.adjusted.clear();
             return Some(());
         }
         let n = self.order.len() as u128;
@@ -457,9 +460,9 @@ impl Productivity {
         loop {
             let rounded = |v: u128| ((v + scale / 2) / scale).max(u128::from(v != 0));
             if self.lanes.iter().map(|l| rounded(l.raw)).sum::<u128>() <= u128::from(u64::MAX) {
-                for (w, l) in self.weights.iter_mut().zip(&self.lanes) {
-                    *w = rounded(l.raw) as u64;
-                }
+                self.adjusted.clear();
+                self.adjusted
+                    .extend(self.lanes.iter().map(|lane| rounded(lane.raw) as u64));
                 return Some(());
             }
             scale = scale.checked_mul(2)?;

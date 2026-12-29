@@ -71,6 +71,17 @@ pub struct SearchChoiceOutcome {
     pub commits: u64,
     /// Applied winners improving the incumbent.
     pub new_bests: u64,
+    /// Commits earning direct progress credit before weighting.
+    pub credited_commits: u64,
+    /// Commits returning to feasibility, including returns to a previous score.
+    pub restorations: u64,
+    /// Commits matching a recent fingerprint in the same context. Only available
+    /// signatures participate; a match does not establish move equality.
+    pub repeated_fingerprints: u64,
+    /// Commits made while the adaptive scheduler was in repair mode.
+    pub repair_commits: u64,
+    /// Commits made while the adaptive scheduler was in plateau mode.
+    pub plateau_commits: u64,
     /// Consumed work, inclusive of nested choices.
     pub work: SearchChoiceWork,
     /// Discarded pulls, excluded from attempts and learning.
@@ -110,6 +121,11 @@ impl CandidateTraceTelemetry {
                                 rejected: counts.rejected,
                                 commits: counts.committed,
                                 new_bests: counts.incumbent_gains,
+                                credited_commits: counts.credited_commits,
+                                restorations: counts.restorations,
+                                repeated_fingerprints: counts.repeated_fingerprints,
+                                repair_commits: counts.repair_commits,
+                                plateau_commits: counts.plateau_commits,
                                 work: counts.work.into(),
                                 speculative_attempts: counts.speculative,
                                 speculative_work: counts.speculative_work.into(),

@@ -1,0 +1,254 @@
+use super::*;
+use crate::builder::{context::RuntimeListSlot, ListVariableSlot};
+use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
+use crate::heuristic::selector::move_selector::{MoveStreamContext, UnitResourceCursor};
+use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
+use crate::phase::localsearch::phase::{run_observed, SequentialEvaluator};
+use crate::phase::localsearch::{FirstAcceptedForager, LateAcceptanceAcceptor, MoveCursorSource};
+use crate::runtime::compiler::executor::{
+    CompiledListNeighborhoodLeafAdapter, RuntimeListMove, RuntimeListNeighborhoodCursor,
+    RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodStreamState,
+};
+use crate::runtime::compiler::ListLeafKind;
+use crate::scope::SolverScope;
+use solverforge_config::{MoveSelectorConfig, NearbyListChangeMoveConfig, SolverConfig};
+use solverforge_core::domain::{
+    EntityClassId, EntityCollectionExtractor, EntityDescriptor, PlanningSolution,
+    SolutionDescriptor, VariableDescriptor, VariableId,
+};
+use solverforge_scoring::{Director, ScoreDirector};
+use std::any::TypeId;
+
+#[derive(Clone, Debug)]
+struct Plan {
+    routes: Vec<Vec<usize>>,
+    score: Option<HardSoftScore>,
+}
+impl PlanningSolution for Plan {
+    type Score = HardSoftScore;
+    fn score(&self) -> Option<HardSoftScore> {
+        self.score
+    }
+    fn set_score(&mut self, score: Option<HardSoftScore>) {
+        self.score = score;
+    }
+}
+
+type Leaf = RuntimeListNeighborhoodLeaf<Plan, usize, Meter, Meter>;
+fn leaf() -> Leaf {
+    let slot = ListVariableSlot::new(
+        "Vehicle",
+        |p: &Plan| p.routes.iter().map(Vec::len).sum(),
+        |p| p.routes.iter().flatten().copied().collect(),
+        |p, i| p.routes[i].len(),
+        |p, i, j| Some(p.routes[i].remove(j)),
+        |p, i, j, v| p.routes[i].insert(j, v),
+        |p, i, j| p.routes[i].get(j).copied(),
+        |p, i, j, v| p.routes[i][j] = v,
+        |p, i, a, b| p.routes[i][a..b].reverse(),
+        |p, i, a, b| p.routes[i].drain(a..b).collect(),
+        |p, i, j, v| {
+            p.routes[i].splice(j..j, v);
+        },
+        |p, i, j| p.routes[i].remove(j),
+        |p, i, j, v| p.routes[i].insert(j, v),
+        |_, i| i,
+        |_, v| *v,
+        |p| p.routes.len(),
+        Meter,
+        Meter,
+        "visits",
+        0,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    CompiledListNeighborhoodLeafAdapter::from_solver_config(&SolverConfig::default())
+        .lower_compiled_list(
+            ListLeafKind::NearbyChange,
+            MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
+                selection_order: None,
+                selection_metric: None,
+                max_nearby: 2,
+                target: Default::default(),
+            }),
+            vec![RuntimeListSlot::from_static(slot, 0)],
+        )
+        .unwrap()
+}
+
+// A single leaf fixes the schedule across all histories. The phase owns the
+// bias handoff, evaluation, first-accepted decision and committed edit.
+#[derive(Debug)]
+struct Source<'a> {
+    leaf: &'a Leaf,
+    state: RuntimeListNeighborhoodStreamState,
+    defaults: bool,
+}
+impl<'l> MoveCursorSource<Plan, RuntimeListMove<'l, Plan, usize, Meter, Meter>> for Source<'l> {
+    type Resources = ();
+    type Cursor<'a>
+        = UnitResourceCursor<RuntimeListNeighborhoodCursor<'l, Plan, usize, Meter, Meter>>
+    where
+        Self: 'a;
+    fn open_cursor<'a, D: Director<Plan>>(
+        &'a mut self,
+        _: &mut (),
+        director: &D,
+        context: MoveStreamContext,
+    ) -> Self::Cursor<'a> {
+        UnitResourceCursor::new(self.leaf.open_cursor_with_stream_state(
+            &mut self.state,
+            director,
+            context.with_adaptive_defaults(self.defaults),
+        ))
+    }
+}
+
+fn winner(mut h: History<HardSoftScore>, defaults: bool) -> Vec<Vec<usize>> {
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
+        EntityDescriptor::new("Vehicle", TypeId::of::<Vec<usize>>(), "routes")
+            .with_logical_id(EntityClassId(0))
+            .with_extractor(Box::new(EntityCollectionExtractor::new(
+                "Vehicle",
+                "routes",
+                |p: &Plan| &p.routes,
+                |p: &mut Plan| &mut p.routes,
+            )))
+            .with_variable(VariableDescriptor::list("visits").with_logical_id(VariableId(0))),
+    );
+    let plan = Plan {
+        routes: vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]],
+        score: None,
+    };
+    let director = ScoreDirector::simple(plan, descriptor, |p, _| p.routes.len());
+    let mut scope = SolverScope::new(director).with_seed(7);
+    scope.start_solving();
+    scope.initialize_working_solution_as_best();
+    let leaf = leaf();
+    let mut source = Source {
+        leaf: &leaf,
+        state: leaf.new_stream_state(),
+        defaults,
+    };
+    let commits = h.ledger.report.commits;
+    run_observed(
+        &mut source,
+        &mut (),
+        &mut LateAcceptanceAcceptor::default(),
+        &mut FirstAcceptedForager::new(),
+        Some(1),
+        &mut SequentialEvaluator,
+        &mut scope,
+        &mut h,
+    );
+    assert_eq!(h.ledger.report.commits, commits + 1);
+    scope.working_solution().routes.clone()
+}
+
+fn history() -> History<HardSoftScore> {
+    let mut h = History::new(vec![vec![0, 0]], 1);
+    h.ledger.protect_effects = true;
+    h
+}
+
+fn commit(
+    h: &mut History<HardSoftScore>,
+    row: usize,
+    before: HardSoftScore,
+    after: HardSoftScore,
+) -> Option<bool> {
+    h.begin_step(before);
+    let policy = h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], 0, 1));
+    let lane = policy.reserve().unwrap();
+    h.ledger.attempt(0, lane, true, false);
+    h.ledger.consume(0, Trial::Retain(0));
+    h.region(Some((0, row)));
+    h.committed(0, before, before, after, Some(after));
+    h.finish_step()
+}
+
+fn dry(windows: usize, soft: i64) -> History<HardSoftScore> {
+    let score = HardSoftScore::of(0, soft);
+    let mut h = history();
+    for _ in 0..windows {
+        // Alternating regions avoid the independent neutral repeat trigger.
+        for i in 0..16 {
+            assert_eq!(
+                commit(&mut h, i % 2, score, score),
+                (i == 15).then_some(false)
+            );
+        }
+    }
+    h
+}
+
+fn productive() -> History<HardSoftScore> {
+    let mut h = history();
+    let score = HardSoftScore::of(0, -1);
+    for i in 0..15 {
+        assert_eq!(commit(&mut h, i % 2, score, score), None);
+    }
+    assert_eq!(
+        commit(&mut h, 1, score, HardSoftScore::of(0, 0)),
+        Some(true)
+    );
+    h
+}
+
+#[test]
+fn progress_does_not_trigger_escape() {
+    let ordinary = winner(history(), true);
+    let focused = winner(productive(), true);
+    assert_eq!(focused[0], [0, 1, 2, 3]);
+    assert_ne!(focused[1], [4, 5, 6, 7]);
+    assert_ne!(focused, ordinary);
+    assert_eq!(winner(productive(), false), ordinary);
+}
+
+#[test]
+fn neutral_cycle_changes_priority() {
+    let neutral = |row| {
+        let mut h = history();
+        let score = HardSoftScore::of(0, 0);
+        assert_eq!(commit(&mut h, 1, score, score), None);
+        assert_eq!(commit(&mut h, row, score, score), None);
+        h
+    };
+    let ordinary = winner(history(), true);
+    assert_eq!(winner(neutral(0), true), ordinary);
+    assert_eq!(winner(neutral(1), false), ordinary);
+    let repeated = winner(neutral(1), true);
+    assert_ne!(repeated, ordinary);
+    assert_eq!(repeated, winner(dry(1, 0), true));
+}
+
+#[test]
+fn dry_search_expands_then_recovers() {
+    let ordinary = winner(history(), true);
+    let broad = winner(dry(1, 0), true);
+    assert_ne!(ordinary, broad);
+    assert_eq!(winner(dry(2, 0), true), broad);
+    assert_eq!(winner(dry(1, 0), false), ordinary);
+    assert_eq!(winner(dry(2, 0), false), ordinary);
+    let mut recovered = dry(2, -1);
+    assert_eq!(
+        commit(
+            &mut recovered,
+            1,
+            HardSoftScore::of(0, -1),
+            HardSoftScore::of(0, 0)
+        ),
+        None
+    );
+    assert_eq!(recovered.context, Context::Plateau);
+    let selected = winner(recovered, true);
+    assert_eq!(selected, winner(productive(), true));
+    assert_ne!(selected, broad);
+}

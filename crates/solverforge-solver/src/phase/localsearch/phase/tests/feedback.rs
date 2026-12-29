@@ -1,6 +1,12 @@
+#[path = "feedback/compiled.rs"]
+mod compiled;
+
 use super::*;
 use crate::stats::choice::Trial;
 use solverforge_core::score::{BendableScore, HardSoftScore, SoftScore};
+
+#[path = "feedback/escape.rs"]
+mod escape;
 
 #[test]
 fn repair_beats_soft_gain() {
@@ -40,6 +46,8 @@ fn repeated_restoration_counts_each_commit_but_only_credits_fresh_scores() {
     }
     let row = &history.ledger.report.nodes[0];
     assert_eq!((row[0].restorations, row[1].restorations), (4, 1));
+    assert_eq!((row[0].repair_commits, row[1].repair_commits), (4, 1));
+    assert_eq!((row[0].credited_commits, row[1].credited_commits), (2, 1));
     assert_eq!((row[0].direct_gain, row[1].direct_gain), (8, 4));
 }
 
@@ -66,6 +74,7 @@ fn negative_extreme_does_not_overflow() {
 #[test]
 fn working_credit_requires_a_fresh_maximum_per_choice() {
     let mut history = History::new(vec![vec![0, 0]], 2);
+    assert_eq!(history.maxima.capacity(), 0);
     for (id, (child, old, new)) in [
         (0, 2, 1),
         (0, 1, 2),
@@ -188,9 +197,9 @@ fn repair_history_does_not_dominate_feasible_search() {
     let broken = HardSoftScore::of(-1, 0);
     let feasible = HardSoftScore::of(0, 0);
     h.begin_step(broken);
-    h.maxima[0][0] = Some(broken);
+    *maximum(&mut h.maxima, 0, 0) = Some(broken);
     h.begin_step(feasible);
-    assert_eq!(h.maxima[0][0], None);
+    assert!(h.maxima.is_empty());
     h.begin_step(broken);
     assert_eq!(h.maxima[0][0], Some(broken));
 }
@@ -291,6 +300,9 @@ fn collision_does_not_prune() {
         );
         assert_eq!(history.ledger.report.commits, (i + 1) as u64);
     }
+    let row = &history.ledger.report.nodes[0];
+    assert_eq!(row[0].repeated_fingerprints, 1);
+    assert_eq!(row[1].repeated_fingerprints, 0);
     let mut recent = Recent::default();
     assert!(!recent.insert(0));
     for id in 1..=recent.keys.len() {
@@ -445,8 +457,8 @@ fn overflow_discards_only_the_damaged_window_without_advancing_drought() {
         for p in &mut h.ledger.policies {
             *p = Some(Productivity::new(&[1, 1], 0, 1));
         }
-        h.maxima[0][0] = Some(score);
-        h.maxima[1][0] = Some(score);
+        *maximum(&mut h.maxima, 0, 0) = Some(score);
+        *maximum(&mut h.maxima, 1, 0) = Some(score);
         for turn in 0..attempts {
             let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
             h.ledger.attempt(0, lane, true, false);
@@ -458,8 +470,8 @@ fn overflow_discards_only_the_damaged_window_without_advancing_drought() {
         }
         assert_eq!(h.finish_step(), None);
         assert_eq!(h.drought, 0);
-        assert_eq!(h.maxima[0], [None, None]);
-        assert_eq!(h.maxima[1], [Some(score), None]);
+        assert_eq!(h.maxima[0], [None]);
+        assert_eq!(h.maxima[1], [Some(score)]);
         assert_eq!(h.ledger.policies[1].as_ref().unwrap().failures, 0);
         h.begin_step(score);
         let p = h.ledger.policies[0].as_mut().unwrap();

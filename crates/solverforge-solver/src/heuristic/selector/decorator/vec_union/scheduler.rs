@@ -141,7 +141,7 @@ impl UnionScheduler {
                 w.attempt(node, index, result.is_some(), false);
                 w.charge(node, index, start.unwrap());
                 if result.is_none() {
-                    if let Some(policy) = &mut w.policies[node] {
+                    if let Some(Some(policy)) = w.policies.get_mut(node) {
                         policy.exhausted(index);
                     }
                 }
@@ -180,7 +180,10 @@ impl UnionScheduler {
         node: usize,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<usize> {
-        if let Some(policy) = work.ledger().and_then(|w| w.policies[node].as_mut()) {
+        if let Some(policy) = work
+            .ledger()
+            .and_then(|w| w.policies.get_mut(node)?.as_mut())
+        {
             return policy.reserve();
         }
         self.reserve(count)

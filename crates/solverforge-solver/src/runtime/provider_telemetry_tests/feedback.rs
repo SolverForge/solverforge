@@ -1,3 +1,6 @@
+#[path = "feedback/lifecycle.rs"]
+mod lifecycle;
+
 use super::*;
 use solverforge_config::{MoveThreadCount, UnionMoveSelectorConfig, UnionSelectionOrder};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -312,5 +315,66 @@ fn cancelled_repair_does_not_invoke_the_next_provider() {
                 assert_eq!(scope.stats().step_count(), 1);
             }
         }
+    }
+}
+
+#[test]
+fn disabled_path_has_no_learning_storage() {
+    use crate::stats::choice::Ledger;
+    use solverforge_config::SearchPolicy;
+
+    for adaptive in [false, true] {
+        let mut cfg = two_repairs(MoveThreadCount::None);
+        cfg.search_policy = Some(if adaptive {
+            SearchPolicy::Adaptive
+        } else {
+            SearchPolicy::Static
+        });
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut phase.move_selector else {
+            unreachable!()
+        };
+        union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
+        let run = |trace| {
+            Ledger::take_feedback_storage();
+            let mut runner = CompiledRuntimeRunner::compile(
+                &cfg,
+                seeded_repairs(
+                    cfg.random_seed,
+                    vec![
+                        ConflictRepair::new("left", |_, _| repairs_for(0)),
+                        ConflictRepair::new("right", |_, _| repairs_for(1)),
+                    ],
+                ),
+            )
+            .unwrap();
+            let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]))
+                .with_seed(cfg.random_seed.unwrap());
+            if trace {
+                enable_work_trace(&mut scope);
+            }
+            scope.start_solving();
+            runner.solve(&mut scope);
+            let (histories, policies, slots) = Ledger::take_feedback_storage();
+            assert_eq!(slots != 0, adaptive);
+            assert_eq!(histories, usize::from(adaptive || trace));
+            assert_eq!(policies, usize::from(adaptive));
+            let stats = scope.stats().snapshot();
+            assert_eq!((stats.moves_evaluated, stats.moves_applied), (2, 1));
+            assert_eq!(stats.candidate_trace.is_some(), trace);
+            if let Some(trace) = stats.candidate_trace {
+                assert_eq!(trace.choices[0].commits, 1);
+            }
+            let workers: [Option<usize>; 3] = scope
+                .working_solution()
+                .workers
+                .as_slice()
+                .try_into()
+                .unwrap();
+            workers
+        };
+        assert_eq!(run(false), run(true));
     }
 }

@@ -323,9 +323,10 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
 {
     let adaptive = move_source.adaptive_search();
     if adaptive || solver_scope.stats().tracing_choices() {
-        let mut work = feedback::History::new(
+        let mut work = feedback::History::for_search(
             move_source.choice_layout(),
             super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
+            adaptive,
         );
         work.ledger.trace_turns = adaptive && solver_scope.stats().tracing_choices();
         work.ledger.protect_effects = adaptive;

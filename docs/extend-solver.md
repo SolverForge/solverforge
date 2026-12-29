@@ -46,6 +46,13 @@ callback explicitly declares a narrow impact, assume it depends on all of `S`.
 
 An explicit `value_candidate_limit` or `selected_count_limit` must be positive. Check the key path in the configuration error.
 
+The `Acceptor` hooks `enable_adaptive_history()` and `search_window(progress)`
+default to no-ops. The compiled runner enables adaptive history only for an
+omitted acceptor under adaptive search. If you implement both hooks, keep
+window updates inactive until enabled. A window ends after search work, not
+elapsed time. Progress includes a new incumbent or a return to feasibility;
+repair windows also count as progress so they do not trigger diversification.
+
 ## [Exact typed phases](https://solverforge.org/docs/solverforge/solver/phases/#typed-exact-search)
 
 Exact tree search is available as a typed extension point, not as a runtime

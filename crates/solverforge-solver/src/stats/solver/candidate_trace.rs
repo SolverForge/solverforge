@@ -76,6 +76,13 @@ impl SolverStats {
         trace.push_prepared(pull)
     }
 
+    pub(crate) fn resolve_interval_trace(&mut self, token: CandidateTracePullToken, end: usize) {
+        self.candidate_trace
+            .as_mut()
+            .expect("retained interval trace")
+            .resolve_interval_trace(token, end);
+    }
+
     pub(crate) fn record_candidate_trace_disposition(
         &mut self,
         token: CandidateTracePullToken,

@@ -10,6 +10,9 @@ use crate::planning::scalar::target::ScalarTarget;
 
 use super::*;
 
+#[path = "pool_differential/provider.rs"]
+mod provider;
+
 use crate::builder::context::scalar::group::bind_scalar_groups;
 use crate::heuristic::selector::move_selector::MoveCursor;
 use crate::planning::ScalarGroup;
@@ -177,6 +180,84 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
         }
     }
 }
+
+#[test]
+fn external_change_invalidates_membership() {
+    use crate::stats::choice::Ledger;
+    let group = pool_group();
+    let ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
+        unreachable!()
+    };
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, None, false);
+    let plan = |values| PoolPlan {
+        values,
+        score: None,
+    };
+    let director = ScoreDirector::simple(
+        plan(vec![Some(0), Some(1), None]),
+        SolutionDescriptor::new("PoolPlan", TypeId::of::<PoolPlan>()),
+        |p, _| p.values.len(),
+    );
+    let mut scope = SolverScope::new(director);
+    scope.start_solving();
+    let mut pool = None;
+    let mut work = Ledger::new(vec![vec![selector.family_count()]], 1);
+    work.protect_effects = true;
+    // Same-size writes cannot be detected by the structural row-count check.
+    for (step, expected) in [
+        [Some(0), Some(1), None],
+        [Some(2), None, Some(1)],
+        [Some(1), None, Some(2)],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match step {
+            1 => {
+                scope.replace_working_solution_and_reinitialize(plan(expected.into()));
+            }
+            2 => {
+                let change = crate::ClosureProblemChange::<PoolPlan, _>::new("swap rows", |d| {
+                    d.working_solution_mut().values.swap(0, 2)
+                });
+                scope.apply_problem_changes(vec![Box::new(change)]).unwrap();
+            }
+            _ => {}
+        }
+        let solution = scope.working_solution();
+        assert_eq!(solution.values, expected);
+        let context =
+            MoveStreamContext::default().at_generation(scope.working_solution_generation());
+        let mut warm =
+            selector.open_cursor_with_retained_state(&mut pool, scope.score_director(), context);
+        work.start_step();
+        work.meter.index_rows = 0;
+        let mut stream = Vec::new();
+        while let Some(id) =
+            warm.pull_group(solution, &mut || false, &mut work, |_, _, _| 0, |_, _| 0)
+        {
+            let mov = warm.take_candidate(id);
+            stream.push(
+                mov.edits()
+                    .iter()
+                    .map(|e| (e.entity_index, e.to_value))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert!(!stream.is_empty());
+        assert_eq!(work.meter.index_rows, 3);
+        pool = warm.into_pooled_assignment();
+        assert_eq!(
+            pool.as_ref().unwrap().index_snapshot(),
+            ScalarAssignmentState::new(binding, solution).index_snapshot()
+        );
+        let mut cold =
+            selector.open_cursor_with_retained_state(&mut None, scope.score_director(), context);
+        assert_eq!(stream, pooled_stream(&mut cold, solution));
+    }
+}
+
 #[test]
 fn global_callback_sees_new_state_without_an_assignment_change() {
     let group = bind_pool(
@@ -278,5 +359,107 @@ fn retained_index_matches_rebuild_after_each_writer() {
                 w.membership.touch(0, 1, false);
             }
         }
+    }
+}
+#[test]
+fn retained_window_stream_matches_cold_identities_and_trial_scores() {
+    use crate::heuristic::r#move::Move;
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+    let declaration =
+        ScalarGroup::assignment("windows", ScalarTarget::from_descriptor_index(0, "worker"))
+            .with_position_key(|p: &AssignmentPlan, i| {
+                if p.assignments[1] == Some(2) {
+                    -(i as i64)
+                } else {
+                    (i % 2) as i64
+                }
+            })
+            .with_sequence_key(|p, i, _| {
+                if p.assignments[1].is_none() && i % 2 == 0 {
+                    None
+                } else {
+                    Some(i / 2 + usize::from(p.assignments[1] == Some(2)))
+                }
+            });
+    let group = bind_test_assignment(&descriptor(), candidates, declaration);
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(4096), false);
+    let constraint = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "Avoid two"),
+        ImpactType::Penalty,
+        source(
+            (|p: &AssignmentPlan| p.assignments.as_slice())
+                as fn(&AssignmentPlan) -> &[Option<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &AssignmentPlan, v: &Option<usize>| *v == Some(2),
+        |_: &Option<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut director = ScoreDirector::new(
+        AssignmentPlan {
+            assignments: vec![Some(9), Some(0), Some(1), Some(2), Some(1), Some(0)],
+            candidates: vec![vec![0, 1, 2]; 6],
+            pinned_assignment: Some(9),
+            score: None,
+        },
+        (constraint,),
+    );
+    let score = |p: &AssignmentPlan| {
+        SoftScore::of(-(p.assignments.iter().filter(|&&v| v == Some(2)).count() as i64))
+    };
+    assert_eq!(director.calculate_score(), SoftScore::of(-1));
+    let mut pool = None;
+    for (generation, value) in [Some(0), Some(1), Some(2), None, Some(0)]
+        .into_iter()
+        .enumerate()
+    {
+        director.before_variable_changed(0, 1);
+        director.working_solution_mut().assignments[1] = value;
+        director.after_variable_changed(0, 1);
+        let base = director.working_solution().assignments.clone();
+        let baseline = director.calculate_score();
+        assert_eq!(baseline, score(director.working_solution()));
+        let context =
+            MoveStreamContext::new(generation as u64, 187, None).at_generation(generation as u64);
+        let mut warm = selector.open_cursor_with_retained_state(&mut pool, &director, context);
+        let mut cold = selector.open_cursor_with_retained_state(&mut None, &director, context);
+        let mut compound = false;
+        loop {
+            let id = warm.next_candidate(director.working_solution());
+            assert_eq!(id, cold.next_candidate(director.working_solution()));
+            let Some(id) = id else { break };
+            let mov = warm.take_candidate(id);
+            let reference = cold.take_candidate(id);
+            assert_eq!(
+                mov.candidate_trace_identity().unwrap(),
+                reference.candidate_trace_identity().unwrap()
+            );
+            let pinned = crate::pinning::move_changes_pinned(&mov, &director);
+            assert_eq!(
+                pinned,
+                reference.edits().iter().any(|e| e.entity_index == 0)
+            );
+            if pinned {
+                continue;
+            }
+            assert!(mov.is_doable(&director));
+            compound |= mov.edits().len() > 1;
+            let undo = mov.do_move(&mut director);
+            assert_eq!(director.working_solution().assignments[0], Some(9));
+            assert_eq!(
+                director.calculate_score(),
+                score(director.working_solution())
+            );
+            mov.undo_move(&mut director, undo);
+            assert_eq!(director.working_solution().assignments, base);
+            assert_eq!(director.calculate_score(), baseline);
+        }
+        assert!(compound);
+        pool = warm.into_pooled_assignment();
+        assert!(pool.as_ref().unwrap().axes.is_some());
+        assert!(pool.as_ref().unwrap().positions.is_some());
     }
 }

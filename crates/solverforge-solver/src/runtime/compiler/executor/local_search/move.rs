@@ -399,8 +399,21 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn interval(&self) -> Option<&CompoundScalarMove<S>> {
+        match self {
+            Self::Grouped(mov) if mov.prefix_ends().is_some() => Some(mov),
+            _ => None,
+        }
+    }
+    fn select_prefix(&mut self, end: usize) {
+        let Self::Grouped(mov) = self else {
+            unreachable!("only grouped moves carry an interval")
+        };
+        mov.select_prefix(end);
+    }
     fn is_repair(&self) -> bool {
         match self {
+            Self::Grouped(mov) => mov.prefix_ends().is_some(),
             Self::List(mov) => mov.is_repair(),
             Self::Sequential(pair) => pair.children()[1].is_repair(),
             _ => false,

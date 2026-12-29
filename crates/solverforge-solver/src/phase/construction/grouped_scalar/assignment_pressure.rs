@@ -23,8 +23,8 @@ impl ScalarAssignmentState {
             if optional_only && self.is_required(row) {
                 continue;
             }
-            if let Some(w) = work.ledger() {
-                w.meter.pressure_keys += 1;
+            if let Some(cost) = work.meter() {
+                cost.pressure_keys += 1;
             }
             let len = self.sequence_run_len(row, value, work, stop)?;
             self.pressure_keys.push((
@@ -39,8 +39,8 @@ impl ScalarAssignmentState {
         }
         // The row index breaks every tie, so no stable-sort buffer is needed.
         self.pressure_keys.sort_unstable_by(|a, b| {
-            if let Some(w) = work.ledger() {
-                w.meter.comparisons += 1;
+            if let Some(cost) = work.meter() {
+                cost.comparisons += 1;
             }
             a.cmp(b)
         });
@@ -140,8 +140,8 @@ impl ScalarAssignmentState {
             super::super::assignment_candidate::check_chunk(scanned, &mut || {
                 stop() || work.stopped()
             })?;
-            if let Some(w) = work.ledger() {
-                w.meter.probes += 1;
+            if let Some(cost) = work.meter() {
+                cost.probes += 1;
             }
             Some(self.sequence_has_value(value, k))
         };
@@ -155,8 +155,8 @@ impl ScalarAssignmentState {
         }
         let len = last - first + 1;
         for k in first..=last {
-            if let Some(w) = work.ledger() {
-                w.meter.probes += 1;
+            if let Some(cost) = work.meter() {
+                cost.probes += 1;
             }
             for &member in &self.assigned_by_sequence[&(value, k)] {
                 scanned += 1;
@@ -246,8 +246,8 @@ impl ScalarAssignmentState {
                 return false;
             }
             adjacent_sequences(key).any(|neighbor| {
-                if let Some(w) = work.ledger() {
-                    w.meter.probes += 1;
+                if let Some(cost) = work.meter() {
+                    cost.probes += 1;
                 }
                 !self.sequence_has_value(value, neighbor)
             }) || key == 0

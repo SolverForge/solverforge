@@ -1,6 +1,6 @@
 //! Candidate state for one local-search step and the parallel window loop.
 
-use crate::heuristic::r#move::list_kernel::RuinUndo;
+use crate::heuristic::r#move::list_kernel::RepairRecord;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
@@ -26,7 +26,7 @@ use super::decision::{
 use super::StepMoveLabelCounts;
 
 pub(crate) struct CandidateLoopState {
-    pub(super) repair: Option<(CandidateId, RuinUndo)>,
+    pub(super) repair: Option<(CandidateId, RepairRecord)>,
     pub(super) interrupted: bool,
     pub(super) accepted_moves: u64,
     pub(super) generated_moves: u64,
@@ -198,14 +198,13 @@ where
                 director,
                 evaluators,
                 &mut results,
-                C::trial,
+                crate::phase::localsearch::evaluation::cursor_trial::<S, D, M, C, Resources, _>,
             );
         }
         if let Some(w) = work.ledger() {
             use crate::phase::localsearch::evaluation::TrialOutcome;
             for (index, (candidate, result)) in candidates.iter().zip(&results).enumerate() {
                 let (outcome, _, record) = result.as_ref().expect("every slot has a result");
-                w.repair(index, record.edits, record.scores);
                 let reason = match outcome {
                     TrialOutcome::NotDoable(reason) => Some(*reason),
                     TrialOutcome::Scored(_) => None,
@@ -213,7 +212,7 @@ where
                         super::decision::interrupted_work(*scored, *applied)
                     }
                 };
-                super::decision::account_work(w, index, candidate, reason);
+                super::decision::account_work(w, index, candidate, record, reason);
             }
         }
         // The borrowed candidates end here; consumption releases them.

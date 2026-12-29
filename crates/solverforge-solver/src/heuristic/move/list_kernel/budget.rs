@@ -1,9 +1,14 @@
 //! One private allowance per evaluator. Rollback never consumes an allowance.
+//! `limit` caps score calls, not edits. Ordinary recreate bounds edits by
+//! its shrinking set of elements and finite destination lists; grouped
+//! repair can impose an additional local allowance on both counters.
 use super::RuinUndo;
 
 #[derive(Default)]
 pub(crate) struct RepairRecord {
     pub(crate) placements: Option<RuinUndo>,
+    pub(crate) scalar_end: Option<usize>,
+    pub(crate) scalar_scored: bool,
     pub(crate) scores: u64,
     pub(crate) edits: u64,
 }

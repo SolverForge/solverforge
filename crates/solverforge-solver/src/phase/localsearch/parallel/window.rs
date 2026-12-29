@@ -8,7 +8,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
-use crate::phase::localsearch::evaluation::recorded_trial;
+use crate::phase::localsearch::evaluation::TrialOutcome;
 
 use super::pool::{EvaluatorPool, TrialOutputs};
 
@@ -25,7 +25,13 @@ pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
     main_director: &mut D,
     evaluators: &mut EvaluatorPool<S, D, M>,
     results: &mut super::pool::WindowResults<S::Score>,
-    apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo + Sync,
+    apply: impl Fn(
+            &MoveCandidateRef<'_, S, M>,
+            &mut D,
+            S::Score,
+            &mut RepairBudget<'_, F>,
+        ) -> TrialOutcome<S::Score>
+        + Sync,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -78,7 +84,13 @@ fn drain_window<S, D, M, F: Fn() -> bool + Sync>(
     stop: &F,
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
-    apply: &(impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo + Sync),
+    apply: &(impl Fn(
+        &MoveCandidateRef<'_, S, M>,
+        &mut D,
+        S::Score,
+        &mut RepairBudget<'_, F>,
+    ) -> TrialOutcome<S::Score>
+          + Sync),
     next: &AtomicUsize,
     director: &mut D,
     outputs: &mut TrialOutputs<S::Score>,
@@ -94,7 +106,7 @@ fn drain_window<S, D, M, F: Fn() -> bool + Sync>(
         };
         let started = Instant::now();
         let mut budget = RepairBudget::new(stop, None);
-        let outcome = recorded_trial(candidate, director, reference_score, apply, &mut budget);
+        let outcome = apply(candidate, director, reference_score, &mut budget);
         outputs.push((index, outcome, started.elapsed(), budget.record));
         #[cfg(test)]
         AFTER_OUTPUT.with(|hook| {

@@ -41,6 +41,9 @@ where
         AssignmentFamilyCursor::ValueWindow(c) => {
             c.next(index(), group, solution, state, &mut stop_scan)
         }
+        AssignmentFamilyCursor::Interval(c) => {
+            c.next(index(), group, solution, state, edits, should_stop)
+        }
         AssignmentFamilyCursor::ValueLongWindow(c) => {
             c.next(index(), group, solution, state, &mut stop_scan)
         }
@@ -65,11 +68,13 @@ where
 }
 
 impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
-    /// Builds the assigned value/sequence index once per step. Family opens
-    /// and pulls borrow it; no family cursor owns a copy any more. Builds
-    /// are pure reads of the committed solution/state (every candidate
-    /// build rolls back), so the content is identical across opens within
-    /// a step.
+    /// Return the maintained base and rotated buffers to the solve-owned pool.
+    pub(crate) fn into_state(mut self) -> ScalarAssignmentState {
+        self.state.finish_step(self.index_cache);
+        self.state
+    }
+
+    /// All opens in one step share the same rotated view of committed membership.
     pub(super) fn value_index(
         &mut self,
         should_stop: &mut impl FnMut() -> bool,
@@ -77,8 +82,55 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
     ) -> Option<&AssignedValueSequenceIndex> {
         if self.index_cache.is_none() {
             self.index_cache =
-                AssignedValueSequenceIndex::build(&self.state, self.options, should_stop, work);
+                AssignedValueSequenceIndex::build(&mut self.state, self.options, should_stop, work);
         }
         self.index_cache.as_ref()
+    }
+
+    pub(super) fn next_slot_move(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        slot_index: usize,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<CompoundScalarMove<S>> {
+        if matches!(
+            self.family_slots[slot_index].cursor,
+            AssignmentFamilyCursor::Empty
+        ) {
+            let family = self.family_slots[slot_index].family;
+            if let Some(cost) = work.meter() {
+                cost.opens += 1;
+            }
+            let cursor =
+                self.open_family_cursor(group, solution, family, self.options, should_stop, work)?;
+            self.family_slots[slot_index].cursor = cursor;
+            if matches!(
+                self.family_slots[slot_index].cursor,
+                AssignmentFamilyCursor::Empty
+            ) {
+                self.family_slots[slot_index].exhausted = true;
+                return None;
+            }
+        }
+
+        let candidate = {
+            let cursor = &mut self.family_slots[slot_index].cursor;
+            let index = self.index_cache.as_ref();
+            next_family_move::<PLACEMENT, _, _>(
+                cursor,
+                index,
+                group,
+                solution,
+                &mut self.state,
+                &mut self.edit_scratch,
+                &mut || should_stop() || work.stopped(),
+            )
+        };
+        if candidate.is_none() && !should_stop() && !work.stopped() {
+            self.family_slots[slot_index].exhausted = true;
+        }
+        candidate
     }
 }

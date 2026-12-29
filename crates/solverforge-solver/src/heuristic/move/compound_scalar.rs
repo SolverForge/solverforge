@@ -12,6 +12,8 @@ use super::metadata::{
 };
 use super::{Move, MoveAffectedEntity};
 
+mod prefix;
+
 pub(crate) const COMPOUND_SCALAR_VARIABLE: &str = "compound_scalar";
 
 pub(crate) type ScalarEditLegality<S> = fn(&S, usize, usize, Option<usize>) -> bool;
@@ -160,11 +162,10 @@ pub(crate) struct CompoundScalarMove<S> {
     reason: &'static str,
     variable_label: &'static str,
     edits: Vec<CompoundScalarEdit<S>>,
-    /* The sorted, distinct entities of a move that edits more than one;
-    empty when every edit names the first edit's entity, which
-    `entity_indices` then lends from that edit, so a single-entity move
-    allocates no index list. */
-    entity_indices: Vec<usize>,
+    // Unresolved trials store exclusive prefix ends instead of the winner's
+    // sorted distinct entity indices. Single-entity moves lend the first edit.
+    indices: Vec<usize>,
+    pending_prefix: bool,
     require_hard_improvement: bool,
     construction_value_order_key: Option<i64>,
 }
@@ -198,7 +199,8 @@ impl<S> CompoundScalarMove<S> {
             reason,
             variable_label,
             edits,
-            entity_indices,
+            indices: entity_indices,
+            pending_prefix: false,
             require_hard_improvement: false,
             construction_value_order_key: None,
         }
@@ -222,11 +224,59 @@ impl<S> CompoundScalarMove<S> {
         &self.edits
     }
 
+    pub(crate) fn interval_trial(
+        reason: &'static str,
+        edits: Vec<CompoundScalarEdit<S>>,
+        ends: Vec<usize>,
+    ) -> Self {
+        debug_assert_eq!(ends.last(), Some(&edits.len()));
+        debug_assert!(ends[0] > 0 && ends.windows(2).all(|pair| pair[0] < pair[1]));
+        Self {
+            reason,
+            variable_label: COMPOUND_SCALAR_VARIABLE,
+            edits,
+            indices: ends,
+            pending_prefix: true,
+            require_hard_improvement: false,
+            construction_value_order_key: None,
+        }
+    }
+
+    pub(crate) fn prefix_ends(&self) -> Option<&[usize]> {
+        self.pending_prefix.then_some(&self.indices)
+    }
+
+    /// Filter score points without removing edits needed by a longer endpoint.
+    pub(crate) fn retain_prefixes(
+        &mut self,
+        mut keep: impl FnMut(&[CompoundScalarEdit<S>]) -> bool,
+    ) -> bool {
+        debug_assert!(self.pending_prefix);
+        self.indices.retain(|&end| keep(&self.edits[..end]));
+        let Some(&last) = self.indices.last() else {
+            return false;
+        };
+        self.edits.truncate(last);
+        true
+    }
+
+    /// Resolve a retained trial only after its winning legal boundary is known.
+    pub(crate) fn select_prefix(&mut self, end: usize) {
+        assert!(self.pending_prefix && self.indices.binary_search(&end).is_ok());
+        self.edits.truncate(end);
+        self.indices.clear();
+        self.indices
+            .extend(self.edits.iter().map(|e| e.entity_index));
+        self.indices.sort_unstable();
+        self.indices.dedup();
+        self.pending_prefix = false;
+    }
+
     pub(crate) fn is_doable_on(&self, solution: &S) -> bool
     where
         S: PlanningSolution,
     {
-        if self.edits.is_empty() {
+        if self.pending_prefix || self.edits.is_empty() {
             return false;
         }
 
@@ -285,6 +335,10 @@ where
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
+        assert!(
+            !self.pending_prefix,
+            "select a legal interval before applying"
+        );
         let mut undo = SmallVec::<[Option<usize>; 8]>::with_capacity(self.edits.len());
         for edit in &self.edits {
             let old_value = edit.current_value(score_director.working_solution());
@@ -323,10 +377,9 @@ where
 
     fn entity_indices(&self) -> &[usize] {
         match self.edits.first() {
-            Some(first) if self.entity_indices.is_empty() => {
-                std::slice::from_ref(&first.entity_index)
-            }
-            _ => &self.entity_indices,
+            _ if self.pending_prefix => &[],
+            Some(first) if self.indices.is_empty() => std::slice::from_ref(&first.entity_index),
+            _ => &self.indices,
         }
     }
 

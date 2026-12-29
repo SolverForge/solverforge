@@ -407,6 +407,16 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
 /// implement it; it is reachable only as the bound of the local-search
 /// cursor source behind `local_search`.
 pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
+    /// Resolves the owned winning interval before effects or replay.
+    fn select_prefix(_mov: &mut M, _end: usize) {
+        unreachable!("cursor does not produce interval trials")
+    }
+    /// Whether this move is a grouped interval awaiting scoring.
+    fn is_interval(_mov: &M) -> bool { false }
+    /// Scores legal interval ends and restores the working solution.
+    fn trial_interval<D: Director<S>, F: Fn() -> bool>(_mov: &M, _director: &mut D, _budget: &mut RepairBudget<'_, F>) -> Option<(S::Score, usize)> {
+        unreachable!("cursor does not produce interval trials")
+    }
     /// Whether this trial requires a variable number of score calculations.
     fn is_repair(_mov: &M) -> bool { false }
     /// Trials a move with evaluator-owned repair control.

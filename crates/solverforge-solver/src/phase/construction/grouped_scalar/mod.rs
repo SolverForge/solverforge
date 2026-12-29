@@ -12,6 +12,7 @@ mod assignment_stream;
 mod assignment_value_coordinates;
 mod assignment_value_cycle;
 mod assignment_value_index;
+mod assignment_value_interval;
 mod assignment_value_release;
 mod assignment_value_run;
 mod move_build;

@@ -344,6 +344,15 @@ impl CandidateTraceTelemetry {
         token
     }
 
+    pub(crate) fn resolve_interval_trace(&mut self, token: CandidateTracePullToken, end: usize) {
+        let pull = &mut self.pulls[token.ordinal as usize];
+        debug_assert_eq!(pull.ordinal, token.ordinal);
+        if let Some(CandidateTraceIdentity::Composite(identity)) = &mut pull.identity {
+            debug_assert!(end <= identity.children.len());
+            identity.children.truncate(end);
+        }
+    }
+
     pub(crate) fn record_disposition(
         &mut self,
         token: CandidateTracePullToken,

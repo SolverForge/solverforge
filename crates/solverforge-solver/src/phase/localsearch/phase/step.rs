@@ -176,6 +176,24 @@ where
                 return StepOutcome::Restart;
             }
         }
+        let selector_index = cursor.selector_index(selected_index);
+        // Only unresolved intervals need ownership before winner metadata.
+        // Cartesian cursors still commit their retained children directly.
+        let prefix = repair
+            .as_ref()
+            .and_then(|(_, record)| record.scalar_end)
+            .map(|end| {
+                let mut mov = cursor.take_candidate(selected_index);
+                Source::Cursor::select_prefix(&mut mov, end);
+                mov
+            });
+        let selected_move = match &prefix {
+            Some(mov) => MoveCandidateRef::Borrowed(mov),
+            None => cursor
+                .candidate(selected_index)
+                .expect("selected candidate id must remain borrowable until commit"),
+        };
+        let placements = repair.and_then(|(_, record)| record.placements);
         let selected_trace_token = take_trace_token(&mut accepted_trace_tokens, selected_index);
         if let Some(token) = selected_trace_token {
             step_scope
@@ -183,10 +201,6 @@ where
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
         }
         record_ignored_trace_tokens(&mut step_scope, &mut accepted_trace_tokens);
-        let selector_index = cursor.selector_index(selected_index);
-        let selected_move = cursor
-            .candidate(selected_index)
-            .expect("selected candidate id must remain borrowable until commit");
         let selected_move_label = selected_move.telemetry_label();
         if requires_move_signatures {
             // Tabu memory retains the signature past the commit, so it is
@@ -200,7 +214,7 @@ where
         let previous_score = *last_step_score;
         evaluator.step_selected(
             |director| {
-                if let Some((_, steps)) = &repair {
+                if let Some(steps) = &placements {
                     let mov = match &selected_move {
                         MoveCandidateRef::Borrowed(mov) => *mov,
                         MoveCandidateRef::Sequential(pair) => {
@@ -244,7 +258,14 @@ where
                         index.changed(edit.descriptor_index, edit.entity_index, scalar);
                     });
                 });
-            if let Some(signature) = &accepted_move_signature {
+            let prefix_signature = prefix
+                .as_ref()
+                .filter(|_| !requires_move_signatures)
+                .map(|mov| mov.tabu_signature(step_scope.score_director()));
+            if let Some(signature) = accepted_move_signature
+                .as_ref()
+                .or(prefix_signature.as_deref())
+            {
                 use std::hash::{Hash, Hasher};
                 let mut hash = solverforge_core::fast_hash::FastHasher::default();
                 signature.scope().hash(&mut hash);
@@ -254,7 +275,9 @@ where
             work.region(region);
         }
         step_scope.apply_committed_change(|score_director| {
-            if let Some((_, steps)) = repair {
+            if let Some(winner) = prefix {
+                winner.do_move(score_director);
+            } else if let Some(steps) = placements {
                 let winner = cursor.take_candidate(selected_index);
                 Source::Cursor::replay(&winner, &steps, score_director);
             } else {

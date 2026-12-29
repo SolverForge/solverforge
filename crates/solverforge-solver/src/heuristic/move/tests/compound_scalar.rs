@@ -1,5 +1,7 @@
 use super::*;
 
+mod prefix;
+
 #[derive(Clone, Debug)]
 struct CompoundSolution {
     left: Vec<Option<usize>>,
@@ -96,6 +98,7 @@ fn compound_edit(
 struct RecordingCompoundDirector {
     working_solution: CompoundSolution,
     descriptor: SolutionDescriptor,
+    scores: usize,
     after_snapshots: Vec<(Option<usize>, Option<usize>)>,
 }
 
@@ -107,6 +110,7 @@ impl RecordingCompoundDirector {
                 "CompoundSolution",
                 TypeId::of::<CompoundSolution>(),
             ),
+            scores: 0,
             after_snapshots: Vec::new(),
         }
     }
@@ -122,6 +126,7 @@ impl Director<CompoundSolution> for RecordingCompoundDirector {
     }
 
     fn calculate_score(&mut self) -> SoftScore {
+        self.scores += 1;
         SoftScore::ZERO
     }
 

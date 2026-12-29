@@ -27,7 +27,9 @@ impl<S> GroupedScalarSelector<S> {
 
     pub(crate) fn family_count(&self) -> usize {
         match self.group.kind {
-            crate::builder::ScalarGroupBindingKind::Assignment(_) => crate::phase::construction::grouped_scalar::FAMILY_COUNT,
+            crate::builder::ScalarGroupBindingKind::Assignment(_) => {
+                crate::phase::construction::grouped_scalar::FAMILY_COUNT
+            }
             _ => 0,
         }
     }
@@ -93,7 +95,14 @@ struct GroupedScalarActivation {
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
-    fn activate(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool, work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) {
+    fn activate(
+        &mut self,
+        solution: &S,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+        penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize,
+        sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize,
+    ) {
         let Some(activation) = self.activation.take() else {
             return;
         };
@@ -106,8 +115,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
 
         match &group.kind {
             crate::builder::ScalarGroupBindingKind::Assignment(assignment) => {
-                let selection_salt =
-                    0xC0A1_E5CE_AAA0_0002 ^ group.group_name.len() as u64;
+                let selection_salt = 0xC0A1_E5CE_AAA0_0002 ^ group.group_name.len() as u64;
                 let entity_offset = if context.is_canonical() {
                     0
                 } else {
@@ -124,52 +132,89 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 // Only plain scalar membership is row-local. Metadata callbacks
                 // can read unrelated facts or shadows, even for an unchanged value.
                 let generation = context.committed_generation;
-                let mut visits=0;
+                let mut visits = 0;
                 let mut state = match self.pooled_assignment.take() {
                     Some(mut pooled) if pooled.row_count() == assignment.entity_count(solution) => {
                         if generation.is_none() || pooled.committed_generation != generation {
-                            let touched=work.ledger().filter(|w|w.protect_effects && !assignment.has_membership_hooks())
-                                .and_then(|w|w.membership.rows(pooled.committed_generation,generation));
-                            let read=|i| {visits+=1; (i,assignment.current_value(solution,i))};
-                            if let Some(rows)=touched {
-                                let local=rows.iter().filter_map(|&(d,i)| (d==assignment.target.descriptor_index).then_some(i));
-                                pooled.refresh_rows(assignment,solution,local.map(read),false);
+                            let touched = work
+                                .ledger()
+                                .filter(|w| w.protect_effects && !assignment.has_membership_hooks())
+                                .and_then(|w| {
+                                    w.membership.rows(pooled.committed_generation, generation)
+                                });
+                            let read = |i| {
+                                visits += 1;
+                                (i, assignment.current_value(solution, i))
+                            };
+                            if let Some(rows) = touched {
+                                let local = rows.iter().filter_map(|&(d, i)| {
+                                    (d == assignment.target.descriptor_index).then_some(i)
+                                });
+                                pooled.refresh_rows(assignment, solution, local.map(read), false);
                             } else {
-                                pooled.refresh_rows(assignment,solution,(0..pooled.row_count()).map(read),false);
+                                pooled.refresh_rows(
+                                    assignment,
+                                    solution,
+                                    (0..pooled.row_count()).map(read),
+                                    false,
+                                );
                             }
                         }
                         *pooled
                     }
                     _ => {
-                        let fresh=ScalarAssignmentState::new(assignment, solution);
-                        visits=fresh.row_count();
+                        let fresh = ScalarAssignmentState::new(assignment, solution);
+                        visits = fresh.row_count();
                         fresh
                     }
                 };
-                if let Some(w)=work.ledger(){w.meter.index_rows+=visits as u128;}
+                if let Some(cost) = work.meter() {
+                    cost.index_rows += visits as u128;
+                }
                 state.committed_generation = generation;
                 state.guide_penalties = false;
                 state.sequence_target = None;
                 // Preview and static cursors never consult attribution. Leave alternate
                 // committed steps entirely to the ordinary rotating traversal.
                 if let Some(current) = generation.filter(|g| g.get() % 2 == 1) {
-                    if let Some(w) = work.ledger().filter(|w| w.protect_effects && w.learn_family) {
-                        w.meter.index_rows += w.penalties.refresh(current, assignment.target.descriptor_index, penalties) as u128;
+                    if let Some(w) = work
+                        .ledger()
+                        .filter(|w| w.protect_effects && w.learn_family)
+                    {
+                        w.meter.index_rows += w.penalties.refresh(
+                            current,
+                            assignment.target.descriptor_index,
+                            penalties,
+                        ) as u128;
                         state.guide_penalties = true;
                         if assignment.has_sequence_metadata() {
                             w.sequences.clear();
-                            w.meter.index_rows += sequences(assignment.target.descriptor_index, &mut w.sequences) as u128;
+                            w.meter.index_rows +=
+                                sequences(assignment.target.descriptor_index, &mut w.sequences)
+                                    as u128;
                             state.target_sequence(&mut w.sequences);
                         }
                     }
                 }
-                self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state));
+                let prefixes = generation.is_some()
+                    && context.escape()
+                    && !context.requires_move_signatures()
+                    && !require_hard_improvement
+                    && work
+                        .ledger()
+                        .is_some_and(|w| w.protect_effects && w.learn_family);
+                self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state).with_interval_prefixes(prefixes));
             }
             crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {
-                if work.stopped() { return; }
-                let mut candidates = candidate_provider(solution, self.selector.limits(max_moves_per_step));
+                if work.stopped() {
+                    return;
+                }
+                let mut candidates =
+                    candidate_provider(solution, self.selector.limits(max_moves_per_step));
                 let mut interrupted = || should_stop() || work.stopped();
-                if interrupted() { return; }
+                if interrupted() {
+                    return;
+                }
                 context.apply_selection_order(
                     &mut candidates,
                     0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64,
@@ -215,24 +260,38 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                         seen_candidates.push(candidate);
                     }
                 }
-                if interrupted() { self.next_index = self.store.len(); }
+                if interrupted() {
+                    self.next_index = self.store.len();
+                }
             }
         }
     }
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
-    pub(crate) fn pull_group(&mut self, solution: &S, should_stop: &mut impl FnMut() -> bool,
-        work: &mut impl crate::stats::choice::Observe, penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize, sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize) -> Option<CandidateId> {
+    pub(crate) fn pull_group(
+        &mut self,
+        solution: &S,
+        should_stop: &mut impl FnMut() -> bool,
+        work: &mut impl crate::stats::choice::Observe,
+        penalties: impl FnOnce(usize, Option<&[usize]>, &mut Vec<usize>) -> usize,
+        sequences: impl FnOnce(usize, &mut Vec<solverforge_scoring::SequenceMember>) -> usize,
+    ) -> Option<CandidateId> {
         if should_stop() {
             return None;
         }
         if self.activation.is_some() {
             if let Some(w) = work.ledger() {
-                if matches!(self.selector.group.kind, crate::builder::ScalarGroupBindingKind::Candidates { .. }) && w.defer_effect() {
+                if matches!(
+                    self.selector.group.kind,
+                    crate::builder::ScalarGroupBindingKind::Candidates { .. }
+                ) && w.defer_effect()
+                {
                     return None;
                 }
-                w.meter.opens += 1;
+            }
+            if let Some(cost) = work.meter() {
+                cost.opens += 1;
             }
         }
         self.activate(solution, should_stop, work, penalties, sequences);
@@ -241,7 +300,9 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
             self.next_index += 1;
             return Some(id);
         }
-        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.selector.group.kind else {
+        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) =
+            &self.selector.group.kind
+        else {
             return None;
         };
         let assignment_cursor = self.assignment_cursor.as_mut()?;
@@ -287,10 +348,7 @@ where
         self.pull_group(solution, should_stop, &mut (), |_, _, _| 0, |_, _| 0)
     }
 
-    fn candidate(
-        &self,
-        id: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<S>>> {
+    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<S>>> {
         self.store.candidate(id)
     }
 

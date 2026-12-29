@@ -350,72 +350,84 @@ pub(super) fn repair_window<S: PlanningSolution>(
     let pinned = |row| {
         S::HAS_PINNED_ENTITIES && solution.is_entity_pinned(group.target.descriptor_index, row)
     };
-    let repaired = (|| {
-        for edit in edits.iter() {
-            if stop() || pinned(edit.entity_index()) {
-                return false;
+    let repaired =
+        (|| {
+            for edit in edits.iter() {
+                if stop() || pinned(edit.entity_index()) {
+                    return false;
+                }
+                overlay.set_value(state, edit.entity_index(), edit.to_value());
             }
-            overlay.set_value(state, edit.entity_index(), edit.to_value());
-        }
-        for i in 0..anchors {
-            let row = edits[i].entity_index();
-            let Some(target) = edits[i].to_value() else {
-                return false;
-            };
-            loop {
-                if stop() {
+            for i in 0..anchors {
+                let row = edits[i].entity_index();
+                let Some(target) = edits[i].to_value() else {
                     return false;
-                }
-                overlay.blockers(state, group, solution, row, target, &mut scratch.blockers);
-                let Some(&blocker) = scratch.blockers.first() else {
-                    break;
                 };
-                let start = edits.len();
-                if start >= options.max_rematch_size
-                    || pinned(blocker)
-                    || edits.iter().any(|e| e.entity_index() == blocker)
-                {
-                    return false;
-                }
-                let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
-                let mut resolved = false;
-                for value in
-                    group.candidate_values(solution, blocker, options.value_candidate_limit)
-                {
+                loop {
                     if stop() {
                         return false;
                     }
-                    let mark = overlay.checkpoint();
-                    let mut work = AssignmentPathWork::new(
-                        &mut overlay,
-                        &mut scratch.visiting,
-                        edits,
+                    // An allowed neighbor may itself be an anchor. Only rematch
+                    // actual conflicts, rechecking after each displacement.
+                    overlay.capacity_blockers(
+                        state,
+                        group,
+                        solution,
+                        row,
+                        target,
                         &mut scratch.blockers,
                     );
-                    if search.discover(
-                        state,
-                        AssignmentRequest::root(blocker, value, depth),
-                        &mut work,
-                        stop,
-                    ) && (start..edits.len()).all(|j| {
-                        !pinned(edits[j].entity_index())
-                            && !edits[..j]
-                                .iter()
-                                .any(|e| e.entity_index() == edits[j].entity_index())
-                    }) {
-                        resolved = true;
+                    let Some(blocker) = scratch.blockers.iter().copied().min().or_else(|| {
+                        overlay.first_rule_blocker(state, group, solution, row, target)
+                    }) else {
                         break;
+                    };
+                    let start = edits.len();
+                    if start >= options.max_rematch_size
+                        || pinned(blocker)
+                        || edits.iter().any(|e| e.entity_index() == blocker)
+                    {
+                        return false;
                     }
-                    overlay.rollback(mark);
-                    edits.truncate(start);
-                }
-                if !resolved {
-                    return false;
+                    let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
+                    let mut resolved = false;
+                    for value in
+                        group.candidate_values(solution, blocker, options.value_candidate_limit)
+                    {
+                        if stop() {
+                            return false;
+                        }
+                        let mark = overlay.checkpoint();
+                        let mut work = AssignmentPathWork::new(
+                            &mut overlay,
+                            &mut scratch.visiting,
+                            edits,
+                            &mut scratch.blockers,
+                        );
+                        if search.discover(
+                            state,
+                            AssignmentRequest::root(blocker, value, depth),
+                            &mut work,
+                            stop,
+                        ) && (start..edits.len()).all(|j| {
+                            !pinned(edits[j].entity_index())
+                                && !edits[..j]
+                                    .iter()
+                                    .any(|e| e.entity_index() == edits[j].entity_index())
+                        }) {
+                            resolved = true;
+                            break;
+                        }
+                        overlay.rollback(mark);
+                        edits.truncate(start);
+                    }
+                    if !resolved {
+                        return false;
+                    }
                 }
             }
-        }
-        !stop() && state.scalar_edits_feasible(group, solution, edits)
-    })();
+            !stop() && state.scalar_edits_feasible(group, solution, edits)
+        })();
     if !repaired {
         edits.truncate(anchors);
     }

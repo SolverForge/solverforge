@@ -491,3 +491,5 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
 mod families;
 #[path = "index_laziness/guidance.rs"]
 mod guidance;
+#[path = "index_laziness/rematch.rs"]
+mod rematch;

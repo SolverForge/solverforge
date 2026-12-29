@@ -46,7 +46,15 @@ fn window_dispatch_makes_no_heap_allocations() {
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
-            |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+            |mov, d, score, budget| {
+                crate::phase::localsearch::evaluation::recorded_trial(
+                    mov,
+                    d,
+                    score,
+                    |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                    budget,
+                )
+            },
         );
         let before = thread_allocations();
         evaluate_window(
@@ -56,7 +64,15 @@ fn window_dispatch_makes_no_heap_allocations() {
             solver_scope.score_director_mut(),
             &mut evaluators,
             &mut results,
-            |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+            |mov, d, score, budget| {
+                crate::phase::localsearch::evaluation::recorded_trial(
+                    mov,
+                    d,
+                    score,
+                    |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                    budget,
+                )
+            },
         );
 
         assert_eq!(thread_allocations() - before, 0);
@@ -113,7 +129,15 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                     scope.score_director_mut(),
                     &mut pool,
                     &mut results,
-                    |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+                    |mov, d, score, budget| {
+                        crate::phase::localsearch::evaluation::recorded_trial(
+                            mov,
+                            d,
+                            score,
+                            |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                            budget,
+                        )
+                    },
                 );
                 for result in &results {
                     let outcome = &result.as_ref().unwrap().0;
@@ -135,7 +159,15 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                     scope.score_director_mut(),
                     &mut pool,
                     &mut results,
-                    |mov, d, _| crate::heuristic::r#move::Move::do_move(mov, d),
+                    |mov, d, score, budget| {
+                        crate::phase::localsearch::evaluation::recorded_trial(
+                            mov,
+                            d,
+                            score,
+                            |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                            budget,
+                        )
+                    },
                 );
                 assert!(results
                     .iter()

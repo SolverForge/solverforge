@@ -1,4 +1,9 @@
 use super::*;
+
+#[path = "window_repair/interval.rs"]
+mod interval;
+#[path = "run_bridge.rs"]
+mod run_bridge;
 use crate::phase::construction::grouped_scalar::{
     assignment_block::ValueBlockReassignmentCursor, assignment_state::ScalarAssignmentState,
     assignment_value_index::assigned_value_sequence_index,

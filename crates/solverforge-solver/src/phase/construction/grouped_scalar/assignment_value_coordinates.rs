@@ -75,6 +75,14 @@ impl ValuePairCoordinates {
         }
     }
 
+    pub(super) fn canonical_pair(&self, values: &[usize], origin: usize) -> Option<(usize, usize)> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let at = |i| values[(origin + i) % self.n];
+        Some((at(self.left), at(self.right)))
+    }
+
     pub(super) fn current(&self, values: &[usize]) -> Option<(usize, usize)> {
         debug_assert_eq!(values.len(), self.n);
         if self.remaining == 0 {

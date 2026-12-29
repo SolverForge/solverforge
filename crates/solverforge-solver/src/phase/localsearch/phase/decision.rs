@@ -132,6 +132,12 @@ where
     state.evaluated_moves += 1;
 
     let (evaluation, record) = evaluate(&mov, step_scope);
+    if let (Some(token), Some(end)) = (trace_token, record.scalar_end) {
+        step_scope
+            .phase_scope_mut()
+            .solver_scope_mut()
+            .resolve_interval_trace(token, end);
+    }
     step_scope
         .phase_scope_mut()
         .solver_scope_mut()
@@ -144,8 +150,7 @@ where
             }
             _ => None,
         };
-        w.repair(index, record.edits, record.scores);
-        account_work(w, index, &mov, reason);
+        account_work(w, index, &mov, &record, reason);
     }
     let move_score = match evaluation {
         CandidateEvaluation::Interrupted { .. } => {
@@ -265,9 +270,13 @@ where
     );
 
     if accepted {
-        match forager.add_move_index(candidate_id, move_score) {
+        let decision = forager.add_move_index(candidate_id, move_score);
+        if decision != ForagerDecision::Release {
+            state.repair = (record.placements.is_some() || record.scalar_end.is_some())
+                .then_some((candidate_id, record));
+        }
+        match decision {
             ForagerDecision::Keep => {
-                state.repair = record.placements.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }
@@ -291,7 +300,6 @@ where
                 Some(candidate_id)
             }
             ForagerDecision::Replace(replaced_id) => {
-                state.repair = record.placements.map(|steps| (candidate_id, steps));
                 if let Some(w) = work.ledger() {
                     w.consume(index, Trial::Retain(candidate_id.index()));
                 }
@@ -398,16 +406,26 @@ pub(super) fn account_work<S: PlanningSolution, M: Move<S>>(
     ledger: &mut crate::stats::choice::Ledger,
     index: usize,
     mov: &MoveCandidateRef<'_, S, M>,
+    record: &crate::heuristic::r#move::list_kernel::RepairRecord,
     reason: Option<crate::phase::localsearch::evaluation::Discard>,
 ) {
     use crate::phase::localsearch::evaluation::Discard;
+    ledger.repair(index, record.edits, record.scores);
     if matches!(reason, Some(Discard::BeforeApply)) {
         return;
     }
     let mut endpoints = 0;
     let scored = !matches!(reason, Some(Discard::Unchanged));
     if scored {
-        mov.for_each_affected_entity(&mut |_| endpoints += 1);
+        // The cursor still owns the full interval. Attribute only the chosen
+        // prefix, or the rows actually tried if interrupted before selection.
+        if let Some(end) = record.scalar_end {
+            endpoints = end as u128;
+        } else if record.scalar_scored {
+            endpoints = u128::from(record.edits);
+        } else {
+            mov.for_each_affected_entity(&mut |_| endpoints += 1);
+        }
     }
     ledger.trial(index, endpoints, scored);
 }

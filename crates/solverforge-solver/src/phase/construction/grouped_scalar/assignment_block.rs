@@ -12,17 +12,17 @@ pub(super) struct ValueWindowCursor {
     pairs: ValuePairCoordinates,
     start_pos: usize,
     len: usize,
+    min_len: usize,
     max_len: usize,
 }
 
-pub(super) struct ValueLongWindowCursor {
-    pairs: ValuePairCoordinates,
-    length_pos: usize,
-    start_pos: usize,
-    lengths: Vec<usize>,
-}
+pub(super) struct ValueLongWindowCursor(ValueWindowCursor);
+
+#[path = "assignment_run_bridge.rs"]
+mod run_bridge;
 
 pub(super) struct ValueBlockReassignmentCursor {
+    bridge_checked: bool,
     options: ScalarAssignmentMoveOptions,
     pairs: ValuePairCoordinates,
     start_pos: usize,
@@ -30,27 +30,30 @@ pub(super) struct ValueBlockReassignmentCursor {
     max_len: usize,
 }
 
+fn window_pairs(
+    index: &AssignedValueSequenceIndex,
+    kind: ValuePairKind,
+    options: ScalarAssignmentMoveOptions,
+) -> ValuePairCoordinates {
+    let mut pairs = ValuePairCoordinates::new(&index.values, kind, options);
+    if let Some(target) = index.target {
+        pairs.start_at_target(&index.values, target);
+    }
+    pairs
+}
+
 impl ValueLongWindowCursor {
     pub(super) fn new(
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
-        if let Some(target) = index.target {
-            pairs.start_at_target(&index.values, target);
-        }
-
         let base_len = options
             .max_rematch_size
             .min(index.sequence_keys.len())
             .max(options.max_depth.max(2));
-        let lengths = vec![base_len];
-        Self {
-            pairs,
-            length_pos: 0,
-            start_pos: 0,
-            lengths,
-        }
+        Self(ValueWindowCursor::with_lengths(
+            options, index, base_len, base_len,
+        ))
     }
 
     pub(super) fn next<S>(
@@ -64,58 +67,14 @@ impl ValueLongWindowCursor {
     where
         S: PlanningSolution,
     {
-        if self.lengths[0] > index.sequence_keys.len() {
-            return None;
-        }
-        while let Some(pair) = self.pairs.current(&index.values) {
-            while self.length_pos < self.lengths.len() {
-                let len = self.lengths[self.length_pos];
-                while self.start_pos + len <= index.sequence_keys.len() {
-                    if stop_scan() {
-                        return None;
-                    }
-                    let (left_value, right_value) = pair;
-                    let sequence_window =
-                        &index.sequence_keys[self.start_pos..self.start_pos + len];
-                    let edits = window_edits(
-                        group,
-                        solution,
-                        state,
-                        sequence_window.iter().flat_map(|&key| {
-                            [
-                                (key, left_value, Some(right_value)),
-                                (key, right_value, Some(left_value)),
-                            ]
-                        }),
-                        stop_scan,
-                    )?;
-                    self.start_pos += 1;
-                    if edits.len() < 2
-                        || !state.assignment_feasible_after_edits(group, solution, &edits)
-                    {
-                        continue;
-                    }
-                    let scalar_edits = edits
-                        .iter()
-                        .map(|(entity_index, value)| group.edit(*entity_index, *value))
-                        .collect::<Vec<_>>();
-                    if let Some(mov) = move_from_edits(
-                        group,
-                        solution,
-                        &scalar_edits,
-                        "scalar_assignment_value_long_window_swap",
-                    ) {
-                        return Some(mov);
-                    }
-                }
-                self.length_pos += 1;
-                self.start_pos = 0;
-            }
-            self.pairs.advance();
-            self.length_pos = 0;
-            self.start_pos = 0;
-        }
-        None
+        self.0.next_swap(
+            index,
+            group,
+            solution,
+            state,
+            stop_scan,
+            "scalar_assignment_value_long_window_swap",
+        )
     }
 }
 
@@ -124,20 +83,25 @@ impl ValueWindowCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Unordered, options);
-        if let Some(target) = index.target {
-            pairs.start_at_target(&index.values, target);
-        }
-
         let max_len = options
             .max_depth
             .max(3)
             .min(index.sequence_keys.len())
             .max(2);
+        Self::with_lengths(options, index, 2, max_len)
+    }
+
+    fn with_lengths(
+        options: ScalarAssignmentMoveOptions,
+        index: &AssignedValueSequenceIndex,
+        min_len: usize,
+        max_len: usize,
+    ) -> Self {
         Self {
-            pairs,
+            pairs: window_pairs(index, ValuePairKind::Unordered, options),
             start_pos: 0,
-            len: 2,
+            len: min_len,
+            min_len,
             max_len,
         }
     }
@@ -153,30 +117,45 @@ impl ValueWindowCursor {
     where
         S: PlanningSolution,
     {
-        if index.sequence_keys.len() < 2 {
+        self.next_swap(
+            index,
+            group,
+            solution,
+            state,
+            stop_scan,
+            "scalar_assignment_value_window_swap",
+        )
+    }
+
+    fn next_swap<S>(
+        &mut self,
+        index: &AssignedValueSequenceIndex,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        state: &mut ScalarAssignmentState,
+        stop_scan: &mut impl FnMut() -> bool,
+        reason: &'static str,
+    ) -> Option<CompoundScalarMove<S>>
+    where
+        S: PlanningSolution,
+    {
+        let keys = &index.sequence_keys;
+        if self.min_len > keys.len() {
             return None;
         }
         while let Some(pair) = self.pairs.current(&index.values) {
-            while self.start_pos < index.sequence_keys.len() {
-                while self.len <= self.max_len {
-                    if self.start_pos + self.len > index.sequence_keys.len() {
-                        break;
-                    }
+            while self.start_pos <= keys.len() - self.min_len {
+                while self.len <= self.max_len.min(keys.len() - self.start_pos) {
                     if stop_scan() {
                         return None;
                     }
-                    let (left_value, right_value) = pair;
-                    let sequence_window =
-                        &index.sequence_keys[self.start_pos..self.start_pos + self.len];
-                    let edits = window_edits(
+                    let window = &keys[self.start_pos..self.start_pos + self.len];
+                    let edits = collect_window_edits(
                         group,
                         solution,
                         state,
-                        sequence_window.iter().flat_map(|&key| {
-                            [
-                                (key, left_value, Some(right_value)),
-                                (key, right_value, Some(left_value)),
-                            ]
+                        window.iter().flat_map(|&key| {
+                            exchange_buckets(state, key, pair).map(|(rows, to)| (rows, Some(to)))
                         }),
                         stop_scan,
                     )?;
@@ -190,21 +169,15 @@ impl ValueWindowCursor {
                         .iter()
                         .map(|(entity_index, value)| group.edit(*entity_index, *value))
                         .collect::<Vec<_>>();
-                    if let Some(mov) = move_from_edits(
-                        group,
-                        solution,
-                        &scalar_edits,
-                        "scalar_assignment_value_window_swap",
-                    ) {
+                    if let Some(mov) = move_from_edits(group, solution, &scalar_edits, reason) {
                         return Some(mov);
                     }
                 }
                 self.start_pos += 1;
-                self.len = 2;
+                self.len = self.min_len;
             }
             self.pairs.advance();
             self.start_pos = 0;
-            self.len = 2;
         }
         None
     }
@@ -215,11 +188,6 @@ impl ValueBlockReassignmentCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
-        if let Some(target) = index.target {
-            pairs.start_at_target(&index.values, target);
-        }
-
         let max_len = options
             .max_depth
             .max(2)
@@ -227,7 +195,8 @@ impl ValueBlockReassignmentCursor {
             .max(2);
         Self {
             options,
-            pairs,
+            bridge_checked: false,
+            pairs: window_pairs(index, ValuePairKind::Directed, options),
             start_pos: 0,
             len: 2,
             max_len,
@@ -245,6 +214,13 @@ impl ValueBlockReassignmentCursor {
     where
         S: PlanningSolution,
     {
+        if state.guide_penalties && !self.bridge_checked {
+            let bridge = self.run_bridge(index, group, solution, state, stop)?;
+            self.bridge_checked = true;
+            if bridge.is_some() {
+                return bridge;
+            }
+        }
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
@@ -310,6 +286,17 @@ impl ValueBlockReassignmentCursor {
     }
 }
 
+// Read both sides from the same committed membership, in pair order.
+pub(super) fn exchange_buckets(
+    state: &ScalarAssignmentState,
+    key: usize,
+    (a, b): (usize, usize),
+) -> impl Iterator<Item = (&[usize], usize)> {
+    [(a, b), (b, a)]
+        .into_iter()
+        .map(move |(from, to)| (state.sequence_rows(from, key).unwrap_or_default(), to))
+}
+
 // A sequence key is not a bound on the number of rows. A single value can
 // cover an entire bucket. Count missing buckets too, for sparse windows.
 // Each row belongs to exactly one (value, key) and each source is visited
@@ -321,14 +308,26 @@ pub(super) fn window_edits<S: PlanningSolution>(
     steps: impl IntoIterator<Item = (usize, usize, Option<usize>)>,
     stop: &mut impl FnMut() -> bool,
 ) -> Option<Vec<(usize, Option<usize>)>> {
+    let buckets = steps
+        .into_iter()
+        .map(|(key, from, to)| (state.sequence_rows(from, key).unwrap_or_default(), to));
+    collect_window_edits(group, solution, state, buckets, stop)
+}
+
+fn collect_window_edits<'a, S: PlanningSolution>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    buckets: impl Iterator<Item = (&'a [usize], Option<usize>)>,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<Vec<(usize, Option<usize>)>> {
     let mut edits = Vec::new();
     let mut scanned = 0;
     let mut advance = || {
         scanned += 1;
         super::assignment_candidate::check_chunk(scanned, stop)
     };
-    for (key, from, to) in steps {
-        let rows = state.sequence_rows(from, key).unwrap_or_default();
+    for (rows, to) in buckets {
         if rows.is_empty() && to.is_none() {
             // Release requires a continuous run.
             return Some(Vec::new());

@@ -32,6 +32,7 @@ pub(super) enum AssignmentFamilyCursor {
     CycleWindow(CycleWindowCursor),
     ValueWindow(ValueWindowCursor),
     ValueLongWindow(ValueLongWindowCursor),
+    Interval(super::assignment_value_interval::IntervalCursor),
     ValueRunGapSwap(ValueRunGapSwapCursor),
     ValueRunRelease(ValueRunReleaseCursor),
     ValueWindowCycle(ValueWindowCycleCursor),

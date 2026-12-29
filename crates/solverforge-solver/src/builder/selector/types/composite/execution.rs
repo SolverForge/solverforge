@@ -287,6 +287,19 @@ where
             .next_candidate_with_resources(director, resources)
     }
 
+    fn select_prefix(mov: &mut M, end: usize) {
+        mov.select_prefix(end);
+    }
+    fn is_interval(mov: &M) -> bool {
+        mov.interval().is_some()
+    }
+    fn trial_interval<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> Option<(S::Score, usize)> {
+        mov.interval()?.trial_prefixes(director, budget)
+    }
     fn is_repair(mov: &M) -> bool {
         mov.is_repair()
     }

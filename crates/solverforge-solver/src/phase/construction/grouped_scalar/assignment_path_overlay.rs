@@ -196,31 +196,41 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
     ) -> bool {
+        self.first_rule_blocker(state, group, solution, entity, value)
+            .is_none()
+    }
+
+    pub(super) fn first_rule_blocker<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+    ) -> Option<usize> {
         if !group.has_assignment_rule() {
-            return true;
+            return None;
         }
-        let Some(sequence) = group.sequence_key(solution, entity, value) else {
-            return true;
-        };
+        let sequence = group.sequence_key(solution, entity, value)?;
         if let Some(previous) = sequence.checked_sub(1) {
             self.collect_members(state, group, solution, value, previous);
-            if self.members.iter().copied().any(|left| {
+            if let Some(row) = self.members.iter().copied().find(|&left| {
                 left != entity
                     && !group.assignment_edge_allowed(solution, left, value, entity, value)
             }) {
-                return false;
+                return Some(row);
             }
         }
         if let Some(next) = sequence.checked_add(1) {
             self.collect_members(state, group, solution, value, next);
-            if self.members.iter().copied().any(|right| {
+            if let Some(row) = self.members.iter().copied().find(|&right| {
                 right != entity
                     && !group.assignment_edge_allowed(solution, entity, value, right, value)
             }) {
-                return false;
+                return Some(row);
             }
         }
-        true
+        None
     }
 
     fn collect_members<S>(

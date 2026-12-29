@@ -1,12 +1,69 @@
 use solverforge_core::domain::PlanningSolution;
 
-use super::assignment_candidate::{
-    assigned_entities_by_position, order_candidates, ScalarAssignmentMoveOptions,
-};
+use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
+
+// Position keys describe ordering, not symmetry. On guided turns visit
+// mixed positions first, then replay only skipped coordinates in order.
+// Keep no candidate buffer and check legality just once per coordinate.
+pub(super) enum RematchPass {
+    Original,
+    Mixed { deferred: bool },
+    Same,
+}
+
+impl RematchPass {
+    pub(super) fn new<S>(
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+    ) -> Self {
+        if state.guide_penalties && group.has_position_metadata() {
+            Self::Mixed { deferred: false }
+        } else {
+            Self::Original
+        }
+    }
+
+    pub(super) fn accepts<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        rows: &[usize],
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<bool> {
+        if matches!(self, Self::Original) {
+            return Some(true);
+        }
+        let first = group.position_key(solution, rows[0]);
+        let mut same = first.is_some();
+        for (i, &row) in rows[1..].iter().enumerate() {
+            if i != 0 && stop() {
+                return None;
+            }
+            if group.position_key(solution, row) != first {
+                same = false;
+                break;
+            }
+        }
+        if let Self::Mixed { deferred } = self {
+            *deferred |= same;
+            Some(!same)
+        } else {
+            Some(same)
+        }
+    }
+
+    pub(super) fn replay(&mut self) -> bool {
+        if matches!(self, Self::Mixed { deferred: true }) {
+            *self = Self::Same;
+            return true;
+        }
+        false
+    }
+}
 
 enum CycleWindowKind {
     AugmentingRematch,
@@ -15,7 +72,7 @@ enum CycleWindowKind {
 
 pub(super) struct CycleWindowCursor {
     kind: CycleWindowKind,
-    entities: Vec<usize>,
+    pass: RematchPass,
     start: usize,
     len: usize,
     variant: usize,
@@ -27,16 +84,15 @@ impl CycleWindowCursor {
     pub(super) fn augmenting<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
-        order_candidates(&mut entities, options);
+        let entities = state.position_order(group, solution, options, should_stop)?;
         let max_len = options.max_rematch_size.min(entities.len()).max(2);
         Some(Self {
             kind: CycleWindowKind::AugmentingRematch,
-            entities,
+            pass: RematchPass::new(state, group),
             start: 0,
             len: 3,
             variant: 0,
@@ -48,16 +104,15 @@ impl CycleWindowCursor {
     pub(super) fn ejection<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         should_stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut entities = assigned_entities_by_position(group, solution, state, should_stop)?;
-        order_candidates(&mut entities, options);
+        let entities = state.position_order(group, solution, options, should_stop)?;
         let max_len = options.max_rematch_size.min(entities.len()).max(2);
         Some(Self {
             kind: CycleWindowKind::EjectionReinsert,
-            entities,
+            pass: RematchPass::Original,
             start: 0,
             len: 2,
             variant: 0,
@@ -76,14 +131,20 @@ impl CycleWindowCursor {
     where
         S: PlanningSolution,
     {
-        match self.kind {
+        let order = state
+            .positions
+            .take()
+            .expect("cycle opens the shared position order");
+        let result = match self.kind {
             CycleWindowKind::AugmentingRematch => {
-                self.next_augmenting_rematch(group, solution, state, stop_scan)
+                self.next_augmenting_rematch(group, solution, state, &order.entities, stop_scan)
             }
             CycleWindowKind::EjectionReinsert => {
-                self.next_ejection(group, solution, state, stop_scan)
+                self.next_ejection(group, solution, state, &order.entities, stop_scan)
             }
-        }
+        };
+        state.positions = Some(order);
+        result
     }
 
     fn next_augmenting_rematch<S>(
@@ -91,6 +152,7 @@ impl CycleWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        entities: &[usize],
         stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
@@ -99,21 +161,24 @@ impl CycleWindowCursor {
         if self.max_len < 3 {
             return None;
         }
-        while self.start < self.entities.len() {
+        while self.start < entities.len() {
             while self.len <= self.max_len {
                 if stop_scan() {
                     return None;
                 }
-                if self.start + self.len > self.entities.len() {
+                if self.start + self.len > entities.len() {
                     break;
+                }
+                let window = &entities[self.start..self.start + self.len];
+                if self.variant == 0 && !self.pass.accepts(group, solution, window, stop_scan)? {
+                    self.len += 1;
+                    continue;
                 }
                 while self.variant < 2 {
                     if stop_scan() {
                         return None;
                     }
                     let direction = if self.variant == 0 { 1 } else { self.len - 1 };
-                    self.variant += 1;
-                    let window = &self.entities[self.start..self.start + self.len];
                     let mut edits = Vec::with_capacity(self.len);
                     for (offset, &entity_index) in window.iter().enumerate() {
                         if stop_scan() {
@@ -128,6 +193,7 @@ impl CycleWindowCursor {
                             edits.push((entity_index, Some(value)));
                         }
                     }
+                    self.variant += 1;
                     if edits.len() < 2
                         || !state.assignment_feasible_after_edits(group, solution, &edits)
                     {
@@ -153,6 +219,10 @@ impl CycleWindowCursor {
             self.len = 3;
             self.variant = 0;
         }
+        if self.pass.replay() {
+            self.start = 0;
+            return self.next_augmenting_rematch(group, solution, state, entities, stop_scan);
+        }
         None
     }
 
@@ -161,21 +231,22 @@ impl CycleWindowCursor {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
+        entities: &[usize],
         stop_scan: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<S>>
     where
         S: PlanningSolution,
     {
         let attempt_count = self.options.max_depth.max(1);
-        while self.start < self.entities.len() {
+        while self.start < entities.len() {
             while self.len <= self.max_len {
                 if stop_scan() {
                     return None;
                 }
-                if self.start + self.len > self.entities.len() {
+                if self.start + self.len > entities.len() {
                     break;
                 }
-                let window = &self.entities[self.start..self.start + self.len];
+                let window = &entities[self.start..self.start + self.len];
                 if !window
                     .iter()
                     .any(|entity_index| state.is_required(*entity_index))

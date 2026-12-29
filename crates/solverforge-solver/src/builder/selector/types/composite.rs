@@ -32,6 +32,12 @@ pub(crate) trait SequentialMoveCarrier<S>: Move<S> + Sized
 where
     S: PlanningSolution,
 {
+    fn interval(&self) -> Option<&crate::heuristic::r#move::CompoundScalarMove<S>> {
+        None
+    }
+    fn select_prefix(&mut self, _end: usize) {
+        unreachable!("carrier has no interval trial")
+    }
     fn is_repair(&self) -> bool {
         false
     }

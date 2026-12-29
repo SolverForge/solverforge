@@ -443,5 +443,9 @@ fn pinned_boundary_remains_fixed_and_empty_optional_is_reachable() {
         assert_eq!(released, [1, 2, 3]);
     }
 }
+#[path = "assignment_value_cycle.rs"]
+mod assignment_value_cycle;
+#[path = "interval.rs"]
+mod interval;
 #[path = "window_repair.rs"]
 mod window_repair;

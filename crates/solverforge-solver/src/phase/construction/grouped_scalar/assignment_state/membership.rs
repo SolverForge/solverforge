@@ -108,7 +108,11 @@ impl ScalarAssignmentState {
                 remove_member(&mut self.assigned_by_value, value, entity);
                 if let Some(sequence) = self.rows[entity].sequence() {
                     self.invalidate_run(value, sequence);
-                    remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
+                    let removed =
+                        remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
+                    if let Some(axes) = self.axes.as_mut().filter(|_| removed) {
+                        axes.remove(value, sequence);
+                    }
                 }
                 if let Some(key) = self.rows[entity].capacity() {
                     remove_member(&mut self.occupancy, key, entity);
@@ -135,7 +139,11 @@ impl ScalarAssignmentState {
                             self.invalidate_run(value, neighbor);
                         }
                     }
-                    insert_member(&mut self.assigned_by_sequence, (value, sequence), entity);
+                    let inserted =
+                        insert_member(&mut self.assigned_by_sequence, (value, sequence), entity);
+                    if let Some(axes) = self.axes.as_mut().filter(|_| inserted) {
+                        axes.insert(value, sequence);
+                    }
                 }
                 if let Some(key) = update.capacity_key {
                     insert_member(&mut self.occupancy, key, entity);
@@ -146,21 +154,34 @@ impl ScalarAssignmentState {
     }
 }
 
-fn remove_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Members>, key: K, entity: usize) {
+// Return whether the key itself left or entered the index.
+fn remove_member<K: Eq + std::hash::Hash>(
+    map: &mut FastMap<K, Members>,
+    key: K,
+    entity: usize,
+) -> bool {
     let Some(members) = map.get_mut(&key) else {
-        return;
+        return false;
     };
     if let Ok(position) = members.binary_search(&entity) {
         members.remove(position);
     }
     if members.is_empty() {
         map.remove(&key);
+        return true;
     }
+    false
 }
 
-fn insert_member<K: Eq + std::hash::Hash>(map: &mut FastMap<K, Members>, key: K, entity: usize) {
+fn insert_member<K: Eq + std::hash::Hash>(
+    map: &mut FastMap<K, Members>,
+    key: K,
+    entity: usize,
+) -> bool {
     let members = map.entry(key).or_default();
     if let Err(position) = members.binary_search(&entity) {
         members.insert(position, entity);
+        return members.len() == 1;
     }
+    false
 }

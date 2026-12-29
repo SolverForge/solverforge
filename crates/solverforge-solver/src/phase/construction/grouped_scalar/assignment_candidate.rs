@@ -6,7 +6,13 @@ pub(super) use key::AssignmentMoveKey;
 pub(super) fn normalized_move_key<S>(
     candidate: &crate::heuristic::r#move::CompoundScalarMove<S>,
 ) -> AssignmentMoveKey {
-    AssignmentMoveKey::new(candidate.edits().iter().map(|edit| {
+    normalized_edit_key(candidate.edits())
+}
+
+pub(super) fn normalized_edit_key<S>(
+    edits: &[crate::heuristic::r#move::CompoundScalarEdit<S>],
+) -> AssignmentMoveKey {
+    AssignmentMoveKey::new(edits.iter().map(|edit| {
         (
             edit.descriptor_index,
             edit.entity_index,
@@ -145,28 +151,85 @@ pub(super) fn check_chunk(row: usize, should_stop: &mut impl FnMut() -> bool) ->
     Some(())
 }
 
-pub(super) fn assigned_entities_by_position<S>(
-    group: &ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &super::assignment_state::ScalarAssignmentState,
-    should_stop: &mut impl FnMut() -> bool,
-) -> Option<Vec<usize>> {
-    let mut entities = Vec::new();
-    for row in 0..group.entity_count(solution) {
-        check_chunk(row, should_stop)?;
-        if state.current_value(row).is_some() {
-            entities.push(row);
+// The pair/cycle walks use one order. Revalidate arbitrary callbacks on
+// the first open of each step, but keep the permutation when the keys match.
+type PositionKey = (Option<i64>, Option<i64>);
+
+#[derive(Default)]
+pub(super) struct PositionOrder {
+    pub(super) ready: bool,
+    keys: Vec<Option<PositionKey>>,
+    pub(super) entities: Vec<usize>,
+    rotation: usize,
+    #[cfg(test)]
+    pub(super) sorts: usize,
+}
+
+impl super::assignment_state::ScalarAssignmentState {
+    pub(super) fn position_order<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        options: ScalarAssignmentMoveOptions,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<&[usize]> {
+        if !self.positions.as_ref().is_some_and(|p| p.ready) {
+            // Publish only a complete pass. An interrupted refresh drops its
+            // partially updated keys so a retry cannot reuse a stale order.
+            let mut order = self.positions.take().unwrap_or_default();
+            let n = self.row_count();
+            order.keys.resize(n, None);
+            let mut changed = false;
+            for (row, old) in order.keys.iter_mut().enumerate() {
+                check_chunk(row, stop)?;
+                let key = self.current_value(row).map(|_| {
+                    (
+                        group.position_key(solution, row),
+                        group.entity_order_key(solution, row),
+                    )
+                });
+                changed |= *old != key;
+                *old = key;
+            }
+            if stop() {
+                return None;
+            }
+            if changed {
+                order.entities.clear();
+                order.entities.extend(
+                    order
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, k)| k.map(|_| i)),
+                );
+                let keys = &order.keys;
+                order.entities.sort_unstable_by_key(|&row| (keys[row], row));
+                #[cfg(test)]
+                {
+                    order.sorts += 1;
+                }
+                order.rotation = 0;
+            }
+            order.ready = true;
+            self.positions = Some(order);
         }
+        let order = self.positions.as_mut().unwrap();
+        if !order.entities.is_empty() {
+            let rotation = options.entity_offset % order.entities.len();
+            if rotation != order.rotation {
+                if rotation > order.rotation {
+                    order.entities.rotate_left(rotation - order.rotation);
+                } else {
+                    order.entities.rotate_right(order.rotation - rotation);
+                }
+                order.rotation = rotation;
+            }
+        }
+        Some(&order.entities)
     }
-    if should_stop() {
-        return None;
+
+    pub(super) fn position_rows(&self) -> &[usize] {
+        &self.positions.as_ref().unwrap().entities
     }
-    entities.sort_by_key(|entity_index| {
-        (
-            group.position_key(solution, *entity_index),
-            group.entity_order_key(solution, *entity_index),
-            *entity_index,
-        )
-    });
-    Some(entities)
 }

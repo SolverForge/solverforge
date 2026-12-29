@@ -24,8 +24,7 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         &mut self,
         resolved_phase_plan: crate::stats::CandidateTracePhasePlan,
     ) {
-        self.stats
-            .finalize_resolved_phase_plan(resolved_phase_plan);
+        self.stats.finalize_resolved_phase_plan(resolved_phase_plan);
     }
 
     /// Records one engine-consumed cursor candidate when tracing is enabled.
@@ -54,18 +53,21 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
             return None;
         };
         let identity = candidate.candidate_trace_identity();
-        Some(self.stats.record_prepared_candidate_trace_pull(CandidatePullTelemetry {
-                ordinal,
-                source,
-                phase_index,
-                phase_type: phase_type.to_string(),
-                step_index,
-                selector_index,
-                candidate_index,
-                construction_target,
-                identity,
-                dispositions: Vec::new(),
-            }))
+        Some(
+            self.stats
+                .record_prepared_candidate_trace_pull(CandidatePullTelemetry {
+                    ordinal,
+                    source,
+                    phase_index,
+                    phase_type: phase_type.to_string(),
+                    step_index,
+                    selector_index,
+                    candidate_index,
+                    construction_target,
+                    identity,
+                    dispositions: Vec::new(),
+                }),
+        )
     }
 
     /// Records one explicit specialized-engine trial that is not represented
@@ -94,22 +96,29 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         else {
             return None;
         };
-        Some(self.stats.record_prepared_candidate_trace_pull(CandidatePullTelemetry {
-                ordinal,
-                source,
-                phase_index,
-                phase_type: phase_type.to_string(),
-                step_index,
-                selector_index,
-                candidate_index,
-                construction_target,
-                identity: Some(crate::stats::CandidateTraceIdentity::operation(
-                    descriptor_index,
-                    operation,
-                    components,
-                )),
-                dispositions: Vec::new(),
-            }))
+        Some(
+            self.stats
+                .record_prepared_candidate_trace_pull(CandidatePullTelemetry {
+                    ordinal,
+                    source,
+                    phase_index,
+                    phase_type: phase_type.to_string(),
+                    step_index,
+                    selector_index,
+                    candidate_index,
+                    construction_target,
+                    identity: Some(crate::stats::CandidateTraceIdentity::operation(
+                        descriptor_index,
+                        operation,
+                        components,
+                    )),
+                    dispositions: Vec::new(),
+                }),
+        )
+    }
+
+    pub(crate) fn resolve_interval_trace(&mut self, token: CandidateTracePullToken, end: usize) {
+        self.stats.resolve_interval_trace(token, end);
     }
 
     pub(crate) fn record_candidate_trace_disposition(
@@ -129,7 +138,8 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     }
 
     pub(crate) fn record_selector_evaluated(&mut self, selector_index: usize, duration: Duration) {
-        self.stats.record_selector_evaluated(selector_index, duration);
+        self.stats
+            .record_selector_evaluated(selector_index, duration);
         if let Some(phase_budget) = self.phase_budget {
             phase_budget.record_evaluated_move();
         }
@@ -140,7 +150,9 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     }
 
     pub(crate) fn record_inner_scores(&mut self, count: u64) {
-        if count == 0 { return; }
+        if count == 0 {
+            return;
+        }
         self.stats.record_inner_scores(count);
         if let Some(budget) = self.phase_budget {
             budget.score_calculations.fetch_add(count, Ordering::SeqCst);

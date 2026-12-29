@@ -27,6 +27,7 @@ type Members = SmallVec<[usize; 2]>;
 pub(crate) struct ScalarAssignmentState {
     pub(crate) committed_generation: Option<std::num::NonZeroU64>,
     rows: Vec<Row>,
+    pub(super) positions: Option<Box<super::assignment_candidate::PositionOrder>>,
     required: Vec<bool>,
     // Rows beyond this bound are unassigned with sticky obligations and no keys.
     placement_prefix: usize,
@@ -34,6 +35,7 @@ pub(crate) struct ScalarAssignmentState {
     occupancy: FastMap<usize, Members>,
     assigned_by_value: FastMap<usize, Members>,
     assigned_by_sequence: FastMap<(usize, usize), Members>,
+    pub(super) axes: Option<Box<super::assignment_value_index::SequenceAxes>>,
     /* Pooled scratch for the hot per-candidate feasibility path; each field
     serves one nesting level (take/restore, allocated once grown). */
     overlay: OverlayScratch,
@@ -125,12 +127,14 @@ impl ScalarAssignmentState {
         let mut state = Self {
             committed_generation: None,
             rows: vec![Row::Empty; entity_count],
+            positions: None,
             required,
             placement_prefix: 0,
             only_required: true,
             occupancy: FastMap::default(),
             assigned_by_value: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
+            axes: None,
             overlay: OverlayScratch::default(),
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
@@ -259,6 +263,8 @@ impl ScalarAssignmentState {
         self.occupancy.clear();
         self.assigned_by_value.clear();
         self.assigned_by_sequence.clear();
+        self.axes = None;
+        self.positions = None;
         for (entity, row) in self.rows.iter_mut().enumerate() {
             let value = row.value();
             *row = Row::new(

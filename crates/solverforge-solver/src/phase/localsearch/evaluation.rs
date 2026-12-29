@@ -79,6 +79,9 @@ impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Ob
     }
 }
 
+mod interval;
+pub(crate) use interval::cursor_trial;
+
 pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
     mov: &MoveCandidateRef<'_, S, M>,
     scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
@@ -98,7 +101,7 @@ where
     let limit = solver.remaining_trial_scores();
     let (d, stop) = solver.trial_parts();
     let mut budget = RepairBudget::new(&stop, limit);
-    let result = recorded_trial(mov, d, reference, C::trial, &mut budget);
+    let result = cursor_trial::<S, D, M, C, Resources, _>(mov, d, reference, &mut budget);
     (result, budget.record)
 }
 

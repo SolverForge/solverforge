@@ -1,4 +1,3 @@
-use super::super::assignment_candidate::assigned_entities_by_position;
 use super::super::assignment_cycle::CycleWindowCursor;
 use super::*;
 
@@ -75,8 +74,16 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                     offset,
                 );
                 let mut state = ScalarAssignmentState::new(&binding, &plan);
-                let mut entities =
-                    assigned_entities_by_position(&binding, &plan, &state, &mut || false).unwrap();
+                let mut entities = (0..binding.entity_count(&plan))
+                    .filter(|&i| binding.current_value(&plan, i).is_some())
+                    .collect::<Vec<_>>();
+                entities.sort_by_key(|&i| {
+                    (
+                        binding.position_key(&plan, i),
+                        binding.entity_order_key(&plan, i),
+                        i,
+                    )
+                });
                 order_candidates(&mut entities, options);
                 let mut expected = Vec::new();
                 for start in 0..entities.len() {
@@ -100,8 +107,10 @@ fn sparse_ejection_matches_simulated_discovery_order_and_coverage() {
                     }
                 }
                 let mut cursor =
-                    CycleWindowCursor::ejection(&binding, &plan, &state, options, &mut || false)
-                        .unwrap();
+                    CycleWindowCursor::ejection(&binding, &plan, &mut state, options, &mut || {
+                        false
+                    })
+                    .unwrap();
                 let mut actual = Vec::new();
                 while let Some(candidate) = cursor.next(&binding, &plan, &mut state, &mut || false)
                 {

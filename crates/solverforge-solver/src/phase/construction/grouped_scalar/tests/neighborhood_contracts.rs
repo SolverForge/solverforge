@@ -83,7 +83,7 @@ fn ejection_discovery_does_not_rebuild_the_whole_assignment_state() {
     plan.candidates[1] = vec![0];
     let mut state = ScalarAssignmentState::new(&binding, &plan);
     let mut cursor =
-        CycleWindowCursor::ejection(&binding, &plan, &state, options(), &mut || false).unwrap();
+        CycleWindowCursor::ejection(&binding, &plan, &mut state, options(), &mut || false).unwrap();
     READS.store(0, Ordering::Relaxed);
     let candidate = cursor
         .next(&binding, &plan, &mut state, &mut || false)
@@ -110,7 +110,7 @@ fn simultaneous_swap_vacates_both_capacity_slots() {
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     let mut cursor =
-        PairWindowCursor::swap(&binding, &solution, &state, options(), &mut || false).unwrap();
+        PairWindowCursor::swap(&binding, &solution, &mut state, options(), &mut || false).unwrap();
     let candidate = cursor
         .next(&binding, &solution, &mut state, &mut || false)
         .expect("a simultaneous swap vacates both occupied slots");
@@ -130,7 +130,8 @@ fn required_ejection_reinsert_produces_one_final_edit_per_entity() {
     };
     let mut state = ScalarAssignmentState::new(&binding, &solution);
     let mut cursor =
-        CycleWindowCursor::ejection(&binding, &solution, &state, options(), &mut || false).unwrap();
+        CycleWindowCursor::ejection(&binding, &solution, &mut state, options(), &mut || false)
+            .unwrap();
     let candidate = cursor
         .next(&binding, &solution, &mut state, &mut || false)
         .expect("required entities must be reinserted in one valid compound move");

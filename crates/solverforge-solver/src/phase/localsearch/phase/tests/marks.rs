@@ -1,3 +1,5 @@
+mod list;
+
 use crate::heuristic::r#move::compound_scalar::{CompoundScalarEdit, CompoundScalarMove};
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};

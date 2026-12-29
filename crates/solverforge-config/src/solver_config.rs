@@ -13,7 +13,9 @@ use crate::termination::TerminationConfig;
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct SolverConfig {
-    /// Local-search scheduling policy. A phase overrides the solver; omission preserves static traversal unless inherited.
+    /// Solver-wide search policy. Adaptive mode also prioritizes scarce required
+    /// grouped assignments during construction. A local-search phase overrides
+    /// this setting only for its own search. Omission defaults to static.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_policy: Option<crate::SearchPolicy>,
     /// Runtime checking mode. Default: `non_reproducible`.

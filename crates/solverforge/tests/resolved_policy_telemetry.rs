@@ -25,6 +25,7 @@ fn completed_with_detail(
 ) -> (
     SolverTelemetry,
     Option<solverforge::CandidateTraceTelemetry>,
+    Plan,
 ) {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
 
@@ -32,12 +33,12 @@ fn completed_with_detail(
     plan.routes[0].visits.clear();
     plan.solver_toml = solver_toml;
     let (job_id, mut receiver) = MANAGER.solve(plan).expect("solve should start");
-    let telemetry = loop {
+    let (telemetry, solution) = loop {
         match receiver
             .blocking_recv()
             .expect("event stream should reach a terminal event")
         {
-            SolverEvent::Completed { metadata, .. } => break metadata.telemetry,
+            SolverEvent::Completed { metadata, solution } => break (metadata.telemetry, solution),
             SolverEvent::Failed { error, .. } => panic!("solve unexpectedly failed: {error}"),
             SolverEvent::Cancelled { metadata } => {
                 panic!("solve was cancelled: {:?}", metadata.terminal_reason)
@@ -50,7 +51,7 @@ fn completed_with_detail(
     MANAGER
         .delete(job_id)
         .expect("completed job should delete cleanly");
-    (telemetry, detail.candidate_trace)
+    (telemetry, detail.candidate_trace, solution)
 }
 
 #[test]
@@ -272,6 +273,25 @@ type = "list_swap_move_selector"
 }
 
 #[test]
+fn adaptive_phase_rejects_rotating_round_robin() {
+    let text = explicit_local_search(
+        r#"
+search_policy = "adaptive"
+[phases.move_selector]
+type = "union_move_selector"
+selection_order = "rotating_round_robin"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"
+"#,
+    );
+    let config = solverforge::SolverConfig::from_toml_str(text).unwrap();
+    let error = build_plan().solve_with_config(config).unwrap_err();
+    assert!(error.to_string().contains("stratified_random"), "{error}");
+}
+
+#[test]
 fn only_the_enabled_nested_union_can_learn() {
     let config = explicit_local_search(
         r#"
@@ -299,7 +319,7 @@ type = "list_swap_move_selector"
 max_entries = 128
 "#,
     );
-    let (telemetry, detail) = completed_with_detail(config);
+    let (telemetry, detail, _) = completed_with_detail(config);
     let plan = telemetry.resolved_phase_plan.unwrap();
     let search = find(&plan, "solverforge.runtime.local_search.acceptor_forager").unwrap();
     assert_eq!(attribute(search, "search_policy"), "adaptive");
@@ -317,85 +337,6 @@ max_entries = 128
     assert!(learned.iter().all(|row| row.attempts > 0));
 }
 
-fn sibling_config(cap: usize) -> &'static str {
-    Box::leak(
-        format!(
-            r#"
-random_seed = 7
-move_thread_count = "none"
-search_policy = "adaptive"
-[candidate_trace]
-max_entries = {cap}
-[[phases]]
-type = "construction_heuristic"
-construction_heuristic_type = "list_cheapest_insertion"
-[[phases]]
-type = "local_search"
-[phases.termination]
-step_count_limit = 20
-[phases.acceptor]
-type = "tabu_search"
-entity_tabu_size = 1
-[phases.move_selector]
-type = "union_move_selector"
-[[phases.move_selector.selectors]]
-type = "list_change_move_selector"
-[[phases.move_selector.selectors]]
-type = "list_change_move_selector"
-"#
-        )
-        .into_boxed_str(),
-    )
-}
-
-#[test]
-fn changed_share_redirects_a_consumed_pull_after_trace_truncation() {
-    let mut baseline = None;
-    for workers in [r#""none""#, "{ count = 2 }", "{ count = 4 }"] {
-        let config = sibling_config(1)
-            .replace(r#""none""#, workers)
-            .replace("type = \"tabu_search\"\nentity_tabu_size = 1", "type = \"simulated_annealing\"\nlevel_temperatures = [1.0, 1000.0]\n[phases.forager]\ntype = \"first_accepted\"")
-            .replace("step_count_limit = 20", "step_count_limit = 256")
-            .replacen("list_change_move_selector", "list_swap_move_selector", 1);
-        let (_, detail) = completed_with_detail(Box::leak(config.into_boxed_str()));
-        let trace = detail.unwrap();
-        assert!(trace.truncated);
-        let event = trace
-            .search_choices()
-            .find_map(|row| row.redirect.map(|event| (row.node, row.lane, event)))
-            .expect("an updated share must change a consumed turn");
-        let (_, lane, change) = event;
-        assert_ne!(lane, change.previous_lane);
-        assert!(change.attempt > change.updated_after);
-        assert_eq!((change.updated_after, change.attempt), (16, 17));
-        assert_eq!((lane, change.previous_lane), (0, 1));
-        assert_eq!((change.before, change.after), ((1, 2), (3, 4)));
-        assert_ne!(
-            u128::from(change.before.0) * u128::from(change.after.1),
-            u128::from(change.after.0) * u128::from(change.before.1)
-        );
-        assert_eq!(*baseline.get_or_insert(event), event);
-    }
-}
-
-#[test]
-fn truncated_trace_still_reports_search_outcomes() {
-    let (_, detail) = completed_with_detail(sibling_config(1));
-    let trace = detail.unwrap();
-    assert!(trace.truncated);
-    let rows: Vec<solverforge::SearchChoiceOutcome> = trace.search_choices().collect();
-    assert!(rows
-        .iter()
-        .any(|row| row.commits > 0 && row.work.scores > 1));
-    let siblings: Vec<_> = rows
-        .iter()
-        .filter(|row| row.final_share.is_some())
-        .collect();
-    assert_eq!(siblings.len(), 2);
-    assert_eq!(siblings[0].node, siblings[1].node);
-    assert_ne!(siblings[0].lane, siblings[1].lane);
-    assert!(siblings.iter().all(|row| row.attempts > 0));
-}
 #[test]
 fn first_use_override_and_static_replay() {
     use solverforge::{CandidateTraceConfig, MoveThreadCount, SearchPolicy, SolverConfig};
@@ -460,39 +401,9 @@ fn first_use_override_and_static_replay() {
     }
     assert!(SolverConfig::from_toml_str("search_polcy = \"adaptive\"").is_err());
 }
-#[test]
-fn manager_jobs_do_not_share_history() {
-    static MANAGER: SolverManager<Plan> = SolverManager::new();
-    let start = || {
-        let mut plan = build_plan();
-        plan.routes[0].visits.clear();
-        plan.solver_toml = sibling_config(8192);
-        MANAGER.solve(plan).unwrap()
-    };
-    let first = start();
-    let second = start();
-    let mut witnesses = Vec::new();
-    for (job, mut events) in [first, second] {
-        loop {
-            match events.blocking_recv().unwrap() {
-                SolverEvent::Completed { .. } => break,
-                SolverEvent::Failed { error, .. } => panic!("{error}"),
-                SolverEvent::Cancelled { .. } => panic!("cancelled"),
-                _ => {}
-            }
-        }
-        let trace = MANAGER
-            .get_telemetry_detail(job)
-            .unwrap()
-            .candidate_trace
-            .unwrap();
-        MANAGER.delete(job).unwrap();
-        assert!(!trace.truncated);
-        let choices: Vec<_> = trace.search_choices().collect();
-        assert!(choices
-            .iter()
-            .any(|r| r.final_share.is_some() && r.commits > 0));
-        witnesses.push((choices, trace.pulls));
-    }
-    assert_eq!(witnesses[0], witnesses[1]);
-}
+
+#[path = "resolved_policy_telemetry/choices.rs"]
+mod choices;
+
+#[path = "resolved_policy_telemetry/examples.rs"]
+mod examples;

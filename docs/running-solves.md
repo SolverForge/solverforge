@@ -109,6 +109,12 @@ work limit for replay. Automatic evaluator selection measures costs and can
 change speculative work. A wall-clock deadline can change the number of moves
 and the result. Static scheduling freezes selection policy, not the input or clock.
 
+With `search_policy = "adaptive"` and no declared phases, ordinary scalar
+change and swap selectors use the same seeded ordering and read strategy for
+native and dynamic models with matching slot identities, row order and domains.
+Static solves and explicitly declared phases retain their backend-specific
+ordering, even when a phase leaves the selector unspecified.
+
 An explicit local-search phase overrides the solver policy. A phase requesting
 adaptation needs an eligible stratified random union (2–65,535 positive equal or
 fixed weights) or a random or shuffled assignment-backed group. A sequential
@@ -120,6 +126,20 @@ qualifies. This check covers the entire solve, including partition children.
 For example, a partition can use a static local search while the final search
 after merging the partitions learns from its own moves. If every phase opts
 out, the solver rejects the unused adaptive request.
+
+A solver-wide adaptive policy also prioritizes required grouped assignments
+with fewer supported choices during construction. To change only local search,
+set the policy on that phase instead.
+
+When adaptive search selects a late-acceptance default, it can vary the history
+length between half and twice the starting length. Few accepted candidates
+lengthen the window; frequent accepted ties shorten it. Progress moves it back
+toward its starting length. Plain late acceptance records committed steps.
+Diversified late acceptance advances on each candidate considered by the
+acceptor. Speculative results that never reach the acceptor count toward neither.
+A committed new best that changes a hard or medium level resets the adaptive
+history to that score. Soft-only improvements leave earlier scores in place.
+An explicitly configured acceptor keeps its configured history length.
 
 With the default simulated annealing acceptor, adaptive search can reheat
 objective levels when progress stalls. It does not reheat hard levels, but
@@ -154,8 +174,11 @@ For sorted and probabilistic selectors, the enclosing union pays for ranking
 on the first pull. `work.probes` counts metric calls, including zero-weight
 candidates, and `work.comparisons` counts comparisons during sorting.
 
-The [facade test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
-exercises this path and compares every static pull with omission.
+The [list example and configuration tests](../crates/solverforge/tests/resolved_policy_telemetry.rs)
+compare every static pull with omission and show which explicit orders reject
+adaptive scheduling. The [scalar and grouped examples](../crates/solverforge/tests/resolved_policy_telemetry/examples.rs)
+round-trip the adaptive TOML, solve graph coloring and shift assignment models,
+and read the effective policy from each completed job.
 
 Run the public examples from the workspace root:
 

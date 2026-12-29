@@ -6,7 +6,8 @@ use crate::acceptor::AcceptorConfig;
 use crate::forager::{ForagerConfig, ScoreTieBreak};
 use crate::move_selector::{MoveSelectorConfig, VariableTargetConfig};
 
-/// How compatible local-search unions distribute candidate opportunities.
+/// How eligible searches schedule work. At solver scope this also controls
+/// scarcity ordering in required grouped assignment construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchPolicy {

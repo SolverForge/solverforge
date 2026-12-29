@@ -261,6 +261,10 @@ step_count_limit = 20
 }
 
 fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
+    enable_trace(scope, 16);
+}
+
+fn enable_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>, capacity: usize) {
     use crate::stats::{
         CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
     };
@@ -275,7 +279,7 @@ fn enable_work_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>) {
             ),
             None,
         ),
-        16,
+        capacity,
     );
 }
 
@@ -289,6 +293,8 @@ mod membership;
 mod metric_control;
 #[path = "provider_telemetry_tests/productivity.rs"]
 mod productivity;
+#[path = "provider_telemetry_tests/static_oracle.rs"]
+mod static_oracle;
 
 fn branch(name: &str) -> MoveSelectorConfig {
     MoveSelectorConfig::ConflictRepairMoveSelector(ConflictRepairMoveSelectorConfig {
@@ -384,6 +390,7 @@ fn disabled_provider_is_never_opened() {
 
 #[derive(Clone, Debug)]
 struct ShiftDirector {
+    recorder: Option<static_oracle::Recorder>,
     observe_score: Option<fn(&Shifts)>,
     working_solution: Shifts,
     descriptor: SolutionDescriptor,
@@ -393,6 +400,7 @@ impl ShiftDirector {
     fn new(workers: Vec<Option<usize>>) -> Self {
         Self {
             observe_score: None,
+            recorder: None,
             working_solution: Shifts {
                 score: None,
                 workers,
@@ -418,7 +426,20 @@ impl Director<Shifts> for ShiftDirector {
         }
         let score = hard_score(&self.working_solution);
         self.working_solution.set_score(Some(score));
+        if let Some(recorder) = &mut self.recorder {
+            recorder.scored(&self.working_solution);
+        }
         score
+    }
+
+    fn restore_score_state(
+        &mut self,
+        state: solverforge_scoring::DirectorScoreState<HardSoftScore>,
+    ) {
+        self.working_solution.set_score(state.solution_score);
+        if let Some(recorder) = &mut self.recorder {
+            recorder.restored(&self.working_solution);
+        }
     }
 
     fn solution_descriptor(&self) -> &SolutionDescriptor {
@@ -428,6 +449,7 @@ impl Director<Shifts> for ShiftDirector {
     fn fork_replica(&self) -> Option<Self> {
         Some(Self {
             observe_score: self.observe_score,
+            recorder: self.recorder.as_ref().map(static_oracle::Recorder::replica),
             working_solution: self.working_solution.clone(),
             descriptor: descriptor(),
         })
@@ -439,7 +461,11 @@ impl Director<Shifts> for ShiftDirector {
 
     fn before_variable_changed(&mut self, _descriptor_index: usize, _entity_index: usize) {}
 
-    fn after_variable_changed(&mut self, _descriptor_index: usize, _entity_index: usize) {}
+    fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.edit(descriptor_index, entity_index, &self.working_solution);
+        }
+    }
 
     fn entity_count(&self, descriptor_index: usize) -> Option<usize> {
         (descriptor_index == 0).then_some(self.working_solution.workers.len())

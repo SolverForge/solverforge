@@ -12,14 +12,13 @@ pub(crate) struct UnionScheduler {
     current_cursor: usize,
     selection_order: UnionSelectionOrder,
     exhausted: Vec<bool>,
-    live_cursor_count: usize,
-    cursor_offset: usize,
     cursor_stride: usize,
     context: MoveStreamContext,
     random_draw: u64,
     weights: Vec<u64>,
     weighted_current: Vec<i128>,
-    total_live_weight: u64,
+    // Zero-weight children start exhausted, so this is zero exactly when no child is live.
+    total_live_weight: u128,
 }
 
 impl UnionScheduler {
@@ -45,9 +44,8 @@ impl UnionScheduler {
             .iter()
             .map(|weight| *weight == 0)
             .collect::<Vec<_>>();
-        let live_cursor_count = exhausted.iter().filter(|exhausted| !**exhausted).count();
-        let total_live_weight = weights.iter().sum();
-        let cursor_offset = match selection_order {
+        let total_live_weight = weights.iter().copied().map(u128::from).sum();
+        let current_cursor = match selection_order {
             UnionSelectionOrder::RotatingRoundRobin | UnionSelectionOrder::StratifiedRandom => {
                 context.random_index(cursor_count, 0xA11C_E5E1_EC70_0001)
             }
@@ -64,16 +62,10 @@ impl UnionScheduler {
             | UnionSelectionOrder::RotatingRoundRobin
             | UnionSelectionOrder::Random => 1,
         };
-        let current_cursor = match selection_order {
-            UnionSelectionOrder::StratifiedRandom => 0,
-            _ => cursor_offset,
-        };
         Self {
             current_cursor,
             selection_order,
             exhausted,
-            live_cursor_count,
-            cursor_offset,
             cursor_stride,
             context,
             random_draw: 0,
@@ -81,6 +73,11 @@ impl UnionScheduler {
             weights,
             total_live_weight,
         }
+    }
+
+    fn exhaust(&mut self, index: usize) {
+        self.exhausted[index] = true;
+        self.total_live_weight -= u128::from(self.weights[index]);
     }
 
     /// Selects the next child candidate through the union's canonical order.
@@ -106,10 +103,7 @@ impl UnionScheduler {
                 None
             }
             UnionSelectionOrder::RoundRobin | UnionSelectionOrder::RotatingRoundRobin => {
-                if self.live_cursor_count == 0 {
-                    return None;
-                }
-                while self.live_cursor_count > 0 {
+                while self.total_live_weight > 0 {
                     let cursor_index = self.current_cursor % cursor_count;
                     self.current_cursor = (self.current_cursor + 1) % cursor_count;
                     if self.exhausted[cursor_index] {
@@ -118,17 +112,22 @@ impl UnionScheduler {
                     if let Some(candidate) = next_child(cursor_index) {
                         return Some((cursor_index, candidate));
                     }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
+                    self.exhaust(cursor_index);
                 }
                 None
             }
             UnionSelectionOrder::Random => {
-                while self.live_cursor_count > 0 {
-                    let draw = self
-                        .context
-                        .random_seed(0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw))
-                        % self.total_live_weight;
+                while self.total_live_weight > 0 {
+                    let salt = 0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw);
+                    let low = self.context.random_seed(salt);
+                    // Keep the seeded sequence for ordinary totals. A wider interval
+                    // needs a second word or its last children may never be drawn.
+                    let draw = if let Ok(total) = u64::try_from(self.total_live_weight) {
+                        u128::from(low % total)
+                    } else {
+                        let high = self.context.random_seed(salt ^ (1 << 63));
+                        (u128::from(high) << 64 | u128::from(low)) % self.total_live_weight
+                    };
                     self.random_draw = self.random_draw.wrapping_add(1);
                     let mut cumulative = 0;
                     let cursor_index = self
@@ -139,26 +138,24 @@ impl UnionScheduler {
                             if self.exhausted[index] {
                                 return None;
                             }
-                            cumulative += *weight;
+                            cumulative += u128::from(*weight);
                             (draw < cumulative).then_some(index)
                         })
                         .expect("random union live weights must select one child");
                     if let Some(candidate) = next_child(cursor_index) {
                         return Some((cursor_index, candidate));
                     }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
-                    self.total_live_weight -= self.weights[cursor_index];
+                    self.exhaust(cursor_index);
                 }
                 None
             }
             UnionSelectionOrder::StratifiedRandom => {
-                while self.live_cursor_count > 0 {
+                while self.total_live_weight > 0 {
                     let mut selected = None;
                     let mut selected_weight = i128::MIN;
                     for position in 0..cursor_count {
                         let cursor_index =
-                            (self.cursor_offset + position * self.cursor_stride) % cursor_count;
+                            (self.current_cursor + position * self.cursor_stride) % cursor_count;
                         if self.exhausted[cursor_index] {
                             continue;
                         }
@@ -171,13 +168,12 @@ impl UnionScheduler {
                     }
                     let cursor_index = selected
                         .expect("stratified union live-child count must match exhaustion state");
-                    self.weighted_current[cursor_index] -= i128::from(self.total_live_weight);
+                    // A Vec<u64> holds fewer than 2^63 entries, so the sum fits i128.
+                    self.weighted_current[cursor_index] -= self.total_live_weight as i128;
                     if let Some(candidate) = next_child(cursor_index) {
                         return Some((cursor_index, candidate));
                     }
-                    self.exhausted[cursor_index] = true;
-                    self.live_cursor_count -= 1;
-                    self.total_live_weight -= self.weights[cursor_index];
+                    self.exhaust(cursor_index);
                 }
                 None
             }

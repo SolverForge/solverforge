@@ -75,6 +75,8 @@ struct CascadeRows {
     recorded: Vec<usize>,
     // The elements propagation starts from, reused across moves.
     seeds: Vec<usize>,
+    // One source per structural seed; downstream changes use the cascade source.
+    seed_sources: Vec<usize>,
 }
 
 impl ListShadowRows {
@@ -199,6 +201,7 @@ impl ListShadowRows {
                 refreshed: Vec::new(),
                 recorded: Vec::new(),
                 seeds: Vec::new(),
+                seed_sources: Vec::new(),
             })
         });
         cascade.open_changes += 1;
@@ -273,12 +276,8 @@ impl ListShadowRows {
                     self.is_pending.resize(element + 1, false);
                 }
                 self.is_pending[element] = true;
-                self.pending.push(PendingElement {
-                    element,
-                    source,
-                    owner_descriptor,
-                    owner_index,
-                });
+                cascade.seeds.push(element);
+                cascade.seed_sources.push(source);
             }
         }
         solution.update_list_structure_shadows(owner_descriptor, owner_index);
@@ -312,6 +311,7 @@ impl ListShadowRows {
             overlapping,
             recorded,
             seeds,
+            seed_sources,
             ..
         } = &mut **cascade;
         let source = *source;
@@ -335,23 +335,19 @@ impl ListShadowRows {
                     self.is_pending.resize(element + 1, false);
                 }
                 self.is_pending[element] = true;
-                self.pending.push(PendingElement {
-                    element,
-                    source,
-                    owner_descriptor: usize::MAX,
-                    owner_index: usize::MAX,
-                });
+                seeds.push(element);
+                seed_sources.push(source);
             }
         }
         recorded.clear();
-        for entry in &self.pending {
-            if !held[entry.element] {
-                solution.clear_list_shadows(entry.element);
+        for &element in seeds.iter() {
+            if !held[element] {
+                solution.clear_list_shadows(element);
             }
         }
-        seeds.clear();
-        seeds.extend(self.pending.iter().map(|entry| entry.element));
-        let pending = &mut self.pending;
+        // Pre-move membership is no longer needed. Reuse its buffer for
+        // downstream changes while propagation borrows the structural seeds.
+        let downstream = recorded;
         let is_pending = &mut self.is_pending;
         let retract = |solution: &S, element: usize| {
             if !is_pending.get(element).copied().unwrap_or(false) {
@@ -360,12 +356,7 @@ impl ListShadowRows {
                     is_pending.resize(element + 1, false);
                 }
                 is_pending[element] = true;
-                pending.push(PendingElement {
-                    element,
-                    source,
-                    owner_descriptor: usize::MAX,
-                    owner_index: usize::MAX,
-                });
+                downstream.push(element);
             }
         };
         if std::mem::take(overlapping) {
@@ -375,9 +366,13 @@ impl ListShadowRows {
             // a time. The unheld rows were appended last, after all owners.
             propagation.propagate_in_list_order(solution, seeds, retract);
         }
-        for entry in self.pending.drain(..) {
-            delta = delta + constraints.insert_row(solution, entry.element, entry.source);
-            self.is_pending[entry.element] = false;
+        for (element, row_source) in seeds
+            .drain(..)
+            .zip(seed_sources.drain(..))
+            .chain(downstream.drain(..).map(|element| (element, source)))
+        {
+            delta = delta + constraints.insert_row(solution, element, row_source);
+            self.is_pending[element] = false;
         }
         for (descriptor, owner) in refreshed.drain(..) {
             if let Some((_, elements)) = solution.list_shadow_elements(descriptor, owner) {

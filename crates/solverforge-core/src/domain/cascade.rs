@@ -84,19 +84,24 @@ impl CascadePropagation {
                 self.offsets[dependency + 1] += 1;
             }
         }
-        for element in 0..count {
-            self.offsets[element + 1] += self.offsets[element];
+        // Start each end offset at its bucket's beginning. Filling the
+        // bucket advances it to its final end without a second cursor array.
+        let mut total = 0;
+        for offset in &mut self.offsets[1..] {
+            let degree = *offset;
+            *offset = total;
+            total += degree;
         }
         self.dependents.clear();
-        self.dependents.resize(self.offsets[count], 0);
-        if !self.dependents.is_empty() {
-            let mut fill = self.offsets.clone();
+        self.dependents.resize(total, 0);
+        if total != 0 {
             for element in 0..count {
                 self.scratch.clear();
                 solution.cascading_dependencies(element, &mut self.scratch);
                 for &dependency in &self.scratch {
-                    self.dependents[fill[dependency]] = element;
-                    fill[dependency] += 1;
+                    let end = &mut self.offsets[dependency + 1];
+                    self.dependents[*end] = element;
+                    *end += 1;
                 }
             }
         }

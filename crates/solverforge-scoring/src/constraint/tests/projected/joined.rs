@@ -140,6 +140,29 @@ fn overlapping_timetable() -> Timetable {
 }
 
 #[test]
+fn joined_projection_refresh_does_not_leave_a_stale_key_after_retraction() {
+    for (side, opposite) in [(0, 1), (1, 0)] {
+        let mut table = overlapping_timetable();
+        let mut constraint =
+            assigned_lesson_penalty(ChangeSource::Descriptor(0), ChangeSource::Descriptor(1));
+        let mut total = constraint.initialize(&table);
+        assert_eq!(total, SoftScore::of(-2));
+        assert_eq!(constraint.on_insert(&table, 1, side), SoftScore::ZERO);
+        total = total + constraint.on_retract(&table, 1, side);
+        if side == 0 {
+            table.lessons[1].timeslot_idx = None;
+        } else {
+            table.timeslots[1].index = 3;
+        }
+        total = total + constraint.on_insert(&table, 1, side);
+        total = total + constraint.on_retract(&table, 1, opposite);
+        total = total + constraint.on_insert(&table, 1, opposite);
+        assert_eq!(total, SoftScore::of(-1));
+        assert_eq!(total, constraint.evaluate(&table));
+    }
+}
+
+#[test]
 fn joined_projected_rows_score_timetabling_overlap() {
     let constraint = overlapping_lessons_constraint(ChangeSource::Descriptor(1));
     let timetable = overlapping_timetable();

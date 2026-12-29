@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 
 use crate::stream::collection_extract::{ChangeSource, CollectionExtract};
 use crate::stream::filter::BiFilter;
-use crate::stream::relational::{DenseRowStore, HashIndex};
+use crate::stream::relational::{DenseRowStore, HashIndex, RowHandle};
 
 use super::{ExplainSource, RowCoordinate, RowOwner, Source};
 use crate::api::analysis::EntityRef;
@@ -41,92 +41,56 @@ impl<S, A, B, K, EA, EB, KA, KB, F, P, Out> JoinedSource<S, A, B, K, EA, EB, KA,
     }
 }
 
-/// Retained join index state.
-///
-/// Uses the shared `HashIndex` and `DenseRowStore` rather than a bespoke
-/// `HashMap<K, Vec<usize>>` pair: each accepted entity gets a stable handle
-/// with a reverse handle-to-old-key link, so retraction removes the exact
-/// bucket entry without re-deriving a key from mutated data. The store
-/// payload is the entity's semantic slice index, keeping reverse lookups
-/// free.
+/// Retained join index state. Each source position owns at most one live handle.
 pub struct JoinedState<K> {
-    left_by_key: HashIndex<K>,
-    right_by_key: HashIndex<K>,
-    left_rows: DenseRowStore<usize>,
-    right_rows: DenseRowStore<usize>,
+    left: JoinedSide<K>,
+    right: JoinedSide<K>,
 }
 
-impl<K> Default for JoinedState<K>
-where
-    K: Eq + Hash + Clone,
-{
+struct JoinedSide<K> {
+    by_key: HashIndex<K>,
+    rows: DenseRowStore<usize>,
+    handles: Vec<Option<RowHandle>>,
+}
+
+impl<K: Eq + Hash> Default for JoinedState<K> {
     fn default() -> Self {
         Self {
-            left_by_key: HashIndex::new(),
-            right_by_key: HashIndex::new(),
-            left_rows: DenseRowStore::new(),
-            right_rows: DenseRowStore::new(),
+            left: JoinedSide::new(),
+            right: JoinedSide::new(),
         }
     }
 }
 
-impl<K> JoinedState<K>
-where
-    K: Eq + Hash + Clone,
-{
-    fn insert_left(&mut self, entity_index: usize, key: K) {
-        let handle = self.left_rows.insert(entity_index);
-        self.left_by_key.insert(handle, key);
-    }
-
-    fn insert_right(&mut self, entity_index: usize, key: K) {
-        let handle = self.right_rows.insert(entity_index);
-        self.right_by_key.insert(handle, key);
-    }
-
-    /// Drops one entity's handle, key, and bucket entry.
-    ///
-    /// The reverse handle-to-old-key link is what lets the shared index drop
-    /// the exact bucket entry; callers may pass a stale key without harm.
-    fn retract_left(&mut self, entity_index: usize, _key: &K) {
-        let handle = self
-            .left_rows
-            .iter()
-            .find(|(_, idx)| **idx == entity_index)
-            .map(|(h, _)| h);
-        if let Some(handle) = handle {
-            self.left_by_key.remove(handle);
-            self.left_rows.retract(handle);
+impl<K: Eq + Hash> JoinedSide<K> {
+    fn new() -> Self {
+        Self {
+            by_key: HashIndex::new(),
+            rows: DenseRowStore::new(),
+            handles: Vec::new(),
         }
     }
 
-    fn retract_right(&mut self, entity_index: usize, _key: &K) {
-        let handle = self
-            .right_rows
-            .iter()
-            .find(|(_, idx)| **idx == entity_index)
-            .map(|(h, _)| h);
-        if let Some(handle) = handle {
-            self.right_by_key.remove(handle);
-            self.right_rows.retract(handle);
+    fn insert(&mut self, index: usize, key: K) {
+        if self.handles.len() <= index {
+            self.handles.resize(index + 1, None);
+        }
+        let handle = *self.handles[index].get_or_insert_with(|| self.rows.insert(index));
+        self.by_key.insert(handle, key);
+    }
+
+    fn retract(&mut self, index: usize) {
+        if let Some(handle) = self.handles.get_mut(index).and_then(Option::take) {
+            self.by_key.remove(handle);
+            self.rows.retract(handle);
         }
     }
 
-    /// Semantic slice indexes of the opposite side matching `key`.
-    fn left_indexes(&self, key: &K) -> Vec<usize> {
-        self.left_by_key
+    fn indexes(&self, key: &K) -> impl Iterator<Item = usize> + '_ {
+        self.by_key
             .lookup(key)
             .iter()
-            .filter_map(|h| self.left_rows.get(*h).copied())
-            .collect()
-    }
-
-    fn right_indexes(&self, key: &K) -> Vec<usize> {
-        self.right_by_key
-            .lookup(key)
-            .iter()
-            .filter_map(|h| self.right_rows.get(*h).copied())
-            .collect()
+            .filter_map(|h| self.rows.get(*h).copied())
     }
 }
 
@@ -167,13 +131,13 @@ where
             if !self.extractor_a.contains(solution, entity) {
                 continue;
             }
-            state.insert_left(idx, (self.key_a)(entity));
+            state.left.insert(idx, (self.key_a)(entity));
         }
         for (idx, entity) in self.extractor_b.extract(solution).iter().enumerate() {
             if !self.extractor_b.contains(solution, entity) {
                 continue;
             }
-            state.insert_right(idx, (self.key_b)(entity));
+            state.right.insert(idx, (self.key_b)(entity));
         }
         state
     }
@@ -189,7 +153,7 @@ where
                 continue;
             }
             let key = (self.key_a)(entity);
-            for b_idx in state.right_indexes(&key) {
+            for b_idx in state.right.indexes(&key) {
                 self.project_pair(solution, entities_a, entities_b, a_idx, b_idx, &mut visit);
             }
         }
@@ -216,7 +180,7 @@ where
                     return;
                 }
                 let key = (self.key_a)(entity);
-                for b_idx in state.right_indexes(&key) {
+                for b_idx in state.right.indexes(&key) {
                     self.project_pair(
                         solution,
                         entities_a,
@@ -235,7 +199,7 @@ where
                     return;
                 }
                 let key = (self.key_b)(entity);
-                for a_idx in state.left_indexes(&key) {
+                for a_idx in state.left.indexes(&key) {
                     self.project_pair(
                         solution,
                         entities_a,
@@ -263,7 +227,7 @@ where
                     if !self.extractor_a.contains(solution, entity) {
                         return;
                     }
-                    state.insert_left(entity_index, (self.key_a)(entity));
+                    state.left.insert(entity_index, (self.key_a)(entity));
                 }
             }
             1 => {
@@ -271,7 +235,7 @@ where
                     if !self.extractor_b.contains(solution, entity) {
                         return;
                     }
-                    state.insert_right(entity_index, (self.key_b)(entity));
+                    state.right.insert(entity_index, (self.key_b)(entity));
                 }
             }
             _ => {}
@@ -285,15 +249,19 @@ where
         slot: usize,
         entity_index: usize,
     ) {
+        // Preserve extractor and key callback order. The retained handle,
+        // not a potentially changed key, identifies the old membership.
         match slot {
             0 => {
                 if let Some(entity) = self.extractor_a.extract(solution).get(entity_index) {
-                    state.retract_left(entity_index, &(self.key_a)(entity));
+                    let _ = (self.key_a)(entity);
+                    state.left.retract(entity_index);
                 }
             }
             1 => {
                 if let Some(entity) = self.extractor_b.extract(solution).get(entity_index) {
-                    state.retract_right(entity_index, &(self.key_b)(entity));
+                    let _ = (self.key_b)(entity);
+                    state.right.retract(entity_index);
                 }
             }
             _ => {}

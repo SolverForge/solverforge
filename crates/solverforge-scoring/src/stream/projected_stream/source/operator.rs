@@ -4,7 +4,7 @@ use crate::api::analysis::EntityRef;
 use crate::stream::{
     collector::{Accumulator, Collector},
     relational::{
-        hash::{FastMap, FastSet},
+        hash::FastMap,
         operator::{ExplainOperator, Operator, RowOrigin},
         DenseRowStore, RowHandle,
     },
@@ -39,6 +39,7 @@ where
     rows: DenseRowStore<StoredRow<Out>>,
     by_coordinate: FastMap<RowCoordinate, RowHandle>,
     by_owner: FastMap<RowOwner, Vec<RowHandle>>,
+    pending: Vec<(RowCoordinate, Out)>,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -53,6 +54,7 @@ where
             rows: DenseRowStore::new(),
             by_coordinate: FastMap::default(),
             by_owner: FastMap::default(),
+            pending: Vec::new(),
             marker: PhantomData,
         }
     }
@@ -91,7 +93,11 @@ where
         true
     }
 
-    fn localized_owners(&self, descriptor: usize, index: usize) -> Vec<RowOwner> {
+    fn localized_owners(
+        &self,
+        descriptor: usize,
+        index: usize,
+    ) -> smallvec::SmallVec<[RowOwner; 2]> {
         (0..self.source.source_count())
             .filter(|slot| self.source.change_source(*slot).owns_descriptor(descriptor))
             .map(|source_slot| RowOwner {
@@ -138,6 +144,7 @@ where
         self.rows.clear();
         self.by_coordinate.clear();
         self.by_owner.clear();
+        self.pending.clear();
     }
 
     fn initialize(&mut self, solution: &S) {
@@ -188,17 +195,14 @@ where
         removed.clear();
         inserted.clear();
         let owners = self.localized_owners(descriptor, index);
-        let mut seen = FastSet::default();
-        let handles = owners
-            .iter()
-            .flat_map(|owner| self.by_owner.get(owner).into_iter().flatten().copied())
-            .filter(|handle| seen.insert(*handle))
-            .collect::<Vec<_>>();
-        for handle in handles {
-            if self.remove_handle(handle) {
-                removed.push(handle);
+        for owner in &owners {
+            if let Some(handles) = self.by_owner.get(owner) {
+                removed.extend_from_slice(handles);
             }
         }
+        // Both slots may name the same row. The first removal retires its
+        // handle, so later occurrences drop out without a separate seen set.
+        removed.retain(|&handle| self.remove_handle(handle));
         if let Some(state) = self.source_state.as_mut() {
             for owner in owners {
                 self.source.retract_entity_state(
@@ -234,7 +238,7 @@ where
                 .insert_entity_state(solution, state, owner.source_slot, owner.entity_index);
         }
         let state = self.source_state.as_ref().expect("projected source state");
-        let mut rows = Vec::new();
+        let mut rows = std::mem::take(&mut self.pending);
         for owner in owners {
             self.source.collect_entity(
                 solution,
@@ -244,11 +248,12 @@ where
                 |coordinate, value| rows.push((coordinate, value)),
             );
         }
-        for (coordinate, value) in rows {
+        for (coordinate, value) in rows.drain(..) {
             if let Some(handle) = self.insert_row(coordinate, value) {
                 inserted.push(handle);
             }
         }
+        self.pending = rows;
     }
 }
 

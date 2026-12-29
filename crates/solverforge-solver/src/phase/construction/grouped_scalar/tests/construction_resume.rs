@@ -380,24 +380,42 @@ fn rematch_does_not_read_a_retired_domain_before_adaptive_reranking() {
 }
 
 #[test]
-fn flexible_rows_keep_domain_order_until_support_is_forced() {
+fn flexible_rows_rank_by_live_support_only_in_adaptive_construction() {
+    use super::super::assignment_stream::{ResumeScratch, ScalarAssignmentMoveCursor};
     let binding = assignment_binding(&descriptor(), ScalarGroupLimits::new());
-    let input = AssignmentPlan {
-        score: None,
-        assignments: vec![None, None, Some(5), Some(6)],
-        candidates: vec![vec![0, 1, 2], vec![3, 4, 5, 6], vec![5], vec![6]],
-        pinned_assignment: None,
-    };
-    let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
-    options.rank_support = true;
-    let mut cursor = super::super::assignment_stream::ScalarAssignmentMoveCursor::required(
-        &binding,
-        &input,
-        options,
-        Vec::new(),
-    );
-    let first = cursor
-        .next_move_with_control(&binding, &input, &mut || false)
-        .unwrap();
-    assert_eq!(first.edits()[0].entity_index, 0);
+    for adaptive in [false, true] {
+        let mut input = AssignmentPlan {
+            score: None,
+            assignments: vec![None, None, Some(5), Some(6), None],
+            candidates: vec![
+                vec![0, 1, 2],
+                vec![3, 4, 5, 6, 7],
+                vec![5],
+                vec![6],
+                vec![7],
+            ],
+            pinned_assignment: None,
+        };
+        let mut options = ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new());
+        options.rank_support = adaptive;
+        let mut cursor =
+            ScalarAssignmentMoveCursor::required(&binding, &input, options, Vec::new());
+        let first = cursor
+            .next_move_with_control(&binding, &input, &mut || false)
+            .unwrap();
+        assert_eq!(first.edits()[0].entity_index, 4);
+        input.assignments[4] = first.edits()[0].to_value;
+        assert!(cursor.resume_after_placement(
+            &binding,
+            &input,
+            &[4],
+            4,
+            &mut ResumeScratch::default()
+        ));
+        // Both rows started with three free values. Only row 1 lost one.
+        let next = cursor
+            .next_move_with_control(&binding, &input, &mut || false)
+            .unwrap();
+        assert_eq!(next.edits()[0].entity_index, usize::from(adaptive));
+    }
 }

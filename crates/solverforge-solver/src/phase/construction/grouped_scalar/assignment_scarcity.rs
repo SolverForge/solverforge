@@ -66,12 +66,11 @@ where
                     count += 1;
                 }
             }
-            // Only a forced move should displace the declared scarcity order.
-            // Blocked rows wait for rematching; flexible rows keep their domain rank.
-            match count {
-                0 => usize::MAX,
-                1 => 1,
-                _ => values.len(),
+            // Blocked rows wait for rematching after all directly supported rows.
+            if count == 0 {
+                usize::MAX
+            } else {
+                count
             }
         } else {
             values.len()
@@ -217,8 +216,8 @@ pub(super) fn available_support<S>(
             if i.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
                 return None;
             }
-            if let Some(w) = work.ledger() {
-                w.meter.probes += 1;
+            if let Some(cost) = work.meter() {
+                cost.probes += 1;
             }
             if state.current_value(row) != Some(value)
                 && group.value_is_legal(solution, row, Some(value))

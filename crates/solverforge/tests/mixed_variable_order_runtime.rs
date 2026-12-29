@@ -163,7 +163,7 @@ type = "swap_move_selector"
         };
         assert!(change > swap);
         assert_eq!(total, sum);
-        assert_eq!(change + swap, total);
+        assert_eq!(u128::from(change) + u128::from(swap), total);
         assert_eq!(
             &lanes[4..],
             &[(6, 0, 0, 0, Some((1, 5))), (6, 1, 1, 1, Some((4, 5)))]

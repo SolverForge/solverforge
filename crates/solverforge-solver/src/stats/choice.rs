@@ -26,7 +26,7 @@ pub(crate) struct WorkReport {
     pub(crate) nodes: Vec<Vec<Counts>>,
     pub(crate) context_changes: u64,
     pub(crate) redirects: std::collections::BTreeMap<(usize, usize), crate::SearchChoiceRedirect>,
-    pub(crate) shares: Vec<Vec<Option<(u64, u64)>>>,
+    pub(crate) shares: Vec<Vec<Option<(u64, u128)>>>,
     pub(crate) commits: u64,
     #[cfg(test)]
     pub(crate) updates: Vec<(usize, Vec<u64>)>,
@@ -399,11 +399,7 @@ impl Ledger {
                 self.families[index - rows]
             };
             let weights = policy.weights();
-            let total = weights
-                .iter()
-                .copied()
-                .try_fold(0_u64, u64::checked_add)
-                .expect("bounded scheduler weights");
+            let total = weights.iter().copied().map(u128::from).sum();
             for (lane, &weight) in weights.iter().enumerate() {
                 self.report.shares[node][base + lane] = Some((weight, total));
             }

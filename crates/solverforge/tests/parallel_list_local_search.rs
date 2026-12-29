@@ -46,7 +46,7 @@ struct ConsumedChoice {
     attempts: u64,
     commits: u64,
     work: solverforge::SearchChoiceWork,
-    share: (u64, u64),
+    share: (u64, u128),
 }
 
 struct Run {

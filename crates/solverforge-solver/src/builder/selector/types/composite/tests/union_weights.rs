@@ -1,4 +1,4 @@
-// A zero fixed union weight disables its child.
+// Fixed union weights, including disabled children and wide totals.
 
 use super::*;
 
@@ -90,4 +90,49 @@ fn a_disabled_child_is_not_counted_in_the_union_size() {
             "seed {seed}"
         );
     }
+}
+
+fn weighted_order(
+    selection_order: UnionSelectionOrder,
+    weights: Vec<u64>,
+    seed: u64,
+) -> Vec<usize> {
+    let mut graph = Graph::new();
+    let children = (0..3).map(|entity| leaf(&mut graph, entity, 3)).collect();
+    graph.push(SelectorCompositionNode::Union {
+        selection_order,
+        weighting: UnionWeighting::Fixed,
+        weights,
+        children,
+    });
+    observe_graph(&graph, MoveStreamContext::new(7, seed, None))
+        .into_iter()
+        .map(|(entity, _)| entity)
+        .collect()
+}
+
+#[test]
+fn random_union_reaches_children_above_the_u64_boundary() {
+    // All weights fit TOML integers, but their sum is exactly 2^64.
+    let quarter = 1_u64 << 62;
+    let order = UnionSelectionOrder::Random;
+    let mut seen = weighted_order(order, vec![quarter, quarter + 1, 2 * quarter - 1], 0);
+    seen.sort_unstable();
+    assert_eq!(seen, [0, 0, 0, 1, 1, 1, 2, 2, 2]);
+
+    // With a still larger total, a single 64-bit draw would miss the last interval.
+    let mut first = [false; 3];
+    for seed in 0..64 {
+        first[weighted_order(order, vec![1 << 63; 3], seed)[0]] = true;
+    }
+    assert_eq!(first, [true; 3]);
+}
+
+#[test]
+fn stratified_union_preserves_weight_ratios_above_the_u64_boundary() {
+    let order = UnionSelectionOrder::StratifiedRandom;
+    assert_eq!(
+        weighted_order(order, vec![3 << 61, 3 << 61, 2 << 61], 17),
+        weighted_order(order, vec![3, 3, 2], 17)
+    );
 }

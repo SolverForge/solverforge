@@ -47,9 +47,9 @@ pub struct SearchChoiceRedirect {
     /// Lane that the previous weights would have selected.
     pub previous_lane: usize,
     /// Selected lane's previous configured window weight and total, before exhaustion.
-    pub before: (u64, u64),
+    pub before: (u64, u128),
     /// Selected lane's new window weight and total, before exhaustion.
-    pub after: (u64, u64),
+    pub after: (u64, u128),
 }
 
 /// One compiled decision edge. Nested decisions can share the same committed move.
@@ -80,7 +80,7 @@ pub struct SearchChoiceOutcome {
     /// Search-wide context transitions, repeated for each edge.
     pub context_changes: u64,
     /// Final active-context scheduler share (weight, total), absent without a learned scheduler.
-    pub final_share: Option<(u64, u64)>,
+    pub final_share: Option<(u64, u128)>,
     /// First observed redirect to this lane, if captured before another in its context.
     pub redirect: Option<SearchChoiceRedirect>,
 }

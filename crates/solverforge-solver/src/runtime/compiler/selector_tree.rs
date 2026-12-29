@@ -300,11 +300,6 @@ where
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let weighting_error = match union.weighting.unwrap_or_default() {
-                solverforge_config::UnionWeighting::Fixed
-                    if union.weights.iter().copied().try_fold(0u64,u64::checked_add).is_none() =>
-                {
-                    Some("fixed union weight sum exceeds u64; reduce weights by a common factor")
-                }
                 solverforge_config::UnionWeighting::Equal if !union.weights.is_empty() => {
                     Some("equal union weighting does not accept explicit weights")
                 }

@@ -61,8 +61,40 @@ variable_name = "visits"
 
 #[test]
 fn parent_child_existence_matches_fresh_scores_through_list_moves() {
+    check(CONFIG);
+}
+
+#[test]
+fn wide_fixed_weights_reach_static_and_adaptive_union_schedulers() {
+    for (policy, order) in [
+        ("static", "random"),
+        ("static", "stratified_random"),
+        ("adaptive", "stratified_random"),
+    ] {
+        let config = CONFIG
+            .replace(
+                "[phases.termination]",
+                &format!(
+                    r#"search_policy = "{policy}"
+[phases.termination]"#
+                ),
+            )
+            .replace(
+                r#"selection_order = "rotating_round_robin""#,
+                &format!(
+                    r#"selection_order = "{order}"
+weighting = "fixed"
+weights = [4611686018427387904, 4611686018427387905, 9223372036854775807, 0]"#
+                ),
+            );
+        assert!(config.contains("weights ="));
+        check(&config);
+    }
+}
+
+fn check(input: &str) {
     let plan: PublicationPlan = build_plan(12, 10);
-    let config = SolverConfig::from_toml_str(CONFIG).expect("the test config parses");
+    let config = SolverConfig::from_toml_str(input).expect("the test config parses");
     let solved = plan
         .solve_with_config(config)
         .expect("full_assert finds no score drift");

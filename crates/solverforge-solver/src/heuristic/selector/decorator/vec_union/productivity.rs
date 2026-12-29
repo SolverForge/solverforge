@@ -1,7 +1,6 @@
 //! Per-occurrence direct credit. Only consumed turns survive the step.
 const ONE: u128 = 1 << 16;
-// Keep fractional debt when a small live total changes. A full u64 total
-// takes at most 96 bits; summing up to 65535 capped debts fits in i128.
+mod debt;
 const TURN: i128 = 1 << 32;
 const LIMIT: u128 = 1 << 47;
 
@@ -24,7 +23,7 @@ struct Turn {
 
 struct Traversal {
     turns: Vec<Turn>,
-    total: u64,
+    total: u128,
 }
 
 impl Traversal {
@@ -37,15 +36,15 @@ impl Traversal {
                     ..Turn::default()
                 })
                 .collect(),
-            total: weights.iter().sum(),
+            total: weights.iter().copied().map(u128::from).sum(),
         }
     }
 
     fn rebase(&mut self, weights: Option<&[u64]>, order: &[usize]) {
         let old = self.total;
         self.total = weights.map_or_else(
-            || self.turns.iter().map(|t| t.weight).sum(),
-            |w| w.iter().sum(),
+            || self.turns.iter().map(|t| u128::from(t.weight)).sum(),
+            |w| w.iter().copied().map(u128::from).sum(),
         );
         for (i, t) in self.turns.iter_mut().enumerate() {
             let returning = t.weight == 0;
@@ -55,45 +54,14 @@ impl Traversal {
             t.debt = if returning || t.weight == 0 || old == 0 {
                 0
             } else {
-                let size = t.debt.unsigned_abs();
-                let divisor = u128::from(old);
-                let scale = u128::from(self.total);
-                // Split before multiplying: the remainder and scale each
-                // fit in u64, while the full Q32 product need not fit in u128.
-                let projected = (size / divisor) * scale + (size % divisor) * scale / divisor;
-                t.debt.signum() * i128::try_from(projected).unwrap()
+                debt::project(t.debt, old, self.total)
             };
         }
         self.center(order);
     }
 
     fn center(&mut self, order: &[usize]) {
-        let cap = i128::from(self.total) * TURN;
-        let mut sum = 0;
-        for t in &mut self.turns {
-            t.debt = t.debt.clamp(-cap, cap);
-            sum += t.debt;
-        }
-        while sum != 0 {
-            let available = self
-                .turns
-                .iter()
-                .filter(|t| t.weight != 0 && t.debt * sum.signum() > -cap)
-                .count() as i128;
-            let share = (sum.abs() / available).max(1);
-            for &j in order {
-                let t = &mut self.turns[j];
-                if t.weight == 0 {
-                    continue;
-                }
-                let delta = sum.clamp(-share, share).clamp(t.debt - cap, t.debt + cap);
-                t.debt -= delta;
-                sum -= delta;
-                if sum == 0 {
-                    break;
-                }
-            }
-        }
+        debt::center(&mut self.turns, order, self.total as i128 * TURN);
     }
 
     fn next(&mut self, order: &[usize]) -> Option<usize> {
@@ -122,7 +90,7 @@ impl Traversal {
         }
         let i = best?;
         self.turns[i].age = 0;
-        self.turns[i].debt -= i128::from(self.total) * TURN;
+        self.turns[i].debt -= self.total as i128 * TURN;
         if key.0 != 0 {
             self.center(order);
         }
@@ -245,8 +213,14 @@ impl Productivity {
                             updated_after: c.updated_after,
                             attempt: c.attempts,
                             previous_lane: other,
-                            before: (c.weights[actual], c.weights.iter().sum()),
-                            after: (self.weights[actual], self.weights.iter().sum()),
+                            before: (
+                                c.weights[actual],
+                                c.weights.iter().copied().map(u128::from).sum(),
+                            ),
+                            after: (
+                                self.weights[actual],
+                                self.weights.iter().copied().map(u128::from).sum(),
+                            ),
                         },
                     ));
                     c.active = false;

@@ -1008,6 +1008,8 @@ rows with separate consumed and speculative `SearchChoiceWork` totals per edge.
 Provider cursors count one opening on first use and one probe per candidate
 sent to normalization, including rejected rows. The enclosing choice counts
 metric calls as probes and ranking comparisons once per prepared stream.
+Scheduler shares use `(u64, u128)` for the lane weight and the exact sum of
+weights, including fixed unions whose total exceeds `u64::MAX`.
 An optional `SearchChoiceRedirect` reports a consumed turn that differed from
 retaining the previous window's weights. Only the first divergence in each
 scheduler context is compared; each destination lane retains its earliest one.

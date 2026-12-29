@@ -323,7 +323,7 @@ fn trace_toggle_preserves_solution_and_reports_committed_choices() {
         let (a, total) = choices[0].final_share.unwrap();
         let (b, other) = choices[1].final_share.unwrap();
         assert_eq!(total, other);
-        assert_eq!(a + b, total);
+        assert_eq!(u128::from(a) + u128::from(b), total);
         assert!(a > b);
     }
 }

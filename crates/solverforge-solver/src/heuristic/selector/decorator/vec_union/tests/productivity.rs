@@ -173,6 +173,34 @@ fn all_exhausted_terminates_and_discarded_suffix_does_not_age() {
 }
 
 #[test]
+fn wide_base_preserves_turns_through_exhaustion_and_learning() {
+    let mut p = Productivity::new(&[u64::MAX, 0, u64::MAX, u64::MAX], 0, 1);
+    for _ in 0..8 {
+        for lane in [0, 2, 3] {
+            assert_eq!(p.reserve(), Some(lane));
+            p.consume(lane, true);
+            p.observe(lane, 1, 1);
+        }
+    }
+    p.reward(3, 5);
+    assert!(p.finish_observed(true));
+    p.restart();
+    assert_eq!(p.reserve(), Some(3));
+    p.consume(3, true);
+    let (_, event) = p.redirect().unwrap();
+    assert_eq!(event.before, (u64::MAX, 3 * u128::from(u64::MAX)));
+    p.freeze_shares();
+    p.restart();
+    for _ in 0..3 {
+        let i = p.reserve().unwrap();
+        assert_ne!(i, 1);
+        p.exhausted(i);
+        p.consume(i, false);
+    }
+    assert_eq!(p.reserve(), None);
+}
+
+#[test]
 fn weights_do_not_overflow() {
     let base = [u64::MAX - 10, 0, 9];
     let mut p = Productivity::new(&base, 1, 1);

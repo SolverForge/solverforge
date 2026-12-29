@@ -146,6 +146,26 @@ macro_rules! impl_constraint_set_for_tuple {
                 count
             }
 
+            fn precedence_timing_all(&self, descriptor: usize, weights: Option<&[u32]>) -> Option<crate::PrecedenceTiming<'_>> {
+                let mut slots = weights;
+                $(
+                    let part = slots.map(|rest| {
+                        let (head, tail) = rest.split_at(self.$idx.constraint_count());
+                        slots = Some(tail);
+                        head
+                    });
+                    if let Some(timing) = self.$idx.precedence_timing_all(descriptor, part) {
+                        return Some(timing);
+                    }
+                )+
+                debug_assert!(slots.is_none_or(|rest| rest.is_empty()));
+                None
+            }
+
+            fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+                $(self.$idx.prepare_list_splices_all(descriptor, splices);)+
+            }
+
             fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<crate::SequenceMember>) -> usize {
                 let mut slots = weights;
                 let mut visited = 0;

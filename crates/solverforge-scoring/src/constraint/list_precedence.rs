@@ -56,6 +56,8 @@ impl<S> ListPrecedenceMakespanConstraint<S> {
     /// - `fixed_successors`: pushes the fixed successors of a node.
     /// - `list_owner_count`, `list_len`, `list_get`: the owners, the length of an
     ///   owner's route and the node at a route position (`None` for an empty slot).
+    ///   Positions must correspond directly to the descriptor's list, without
+    ///   filtering or reordering. A splice leaves all other slot values unchanged.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         constraint_ref: ConstraintRef,
@@ -84,6 +86,7 @@ impl<S> ListPrecedenceMakespanConstraint<S> {
 
     /// Adds fixed-owner validation: when `expected_owner` returns `Some(owner)`
     /// for a node routed by a different owner, that slot costs one hard point.
+    /// Expected owners must be fixed data independent of list edits.
     /// `None` disables the check.
     pub fn with_expected_owner(
         mut self,
@@ -154,6 +157,25 @@ where
         self.score_from_state(solution)
     }
 
+    fn precedence_timing(&self, descriptor: usize) -> Option<crate::PrecedenceTiming<'_>> {
+        let state = self.state.as_ref()?;
+        if descriptor != self.list_descriptor_index
+            || state.cycle_penalty != 0
+            || !state.pending_retractions.is_empty()
+            || state.absent_count != 0
+            || !state.splices.is_empty()
+            || !state.deferred_seeds.is_empty()
+        {
+            return None;
+        }
+        Some(crate::PrecedenceTiming {
+            durations: &state.durations,
+            successors: &state.successors,
+            earliest: &state.earliest,
+            makespan: state.makespan,
+        })
+    }
+
     fn match_count(&self, solution: &S) -> usize {
         self.match_count_from_state(solution)
     }
@@ -163,6 +185,16 @@ where
         let score = state.score;
         self.state = Some(state);
         score
+    }
+
+    fn prepare_list_splices(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+        if descriptor != self.list_descriptor_index {
+            return;
+        }
+        if let Some(state) = &mut self.state {
+            state.splices.clear();
+            state.splices.extend_from_slice(splices);
+        }
     }
 
     fn on_insert(
@@ -178,13 +210,20 @@ where
         let Some(state) = self.state.as_mut() else {
             return HardSoftScore::ZERO;
         };
-        if entity_index >= state.owner_edges.len() {
+        if entity_index >= state.owner_elements.len() {
+            return HardSoftScore::ZERO;
+        }
+        if std::mem::take(&mut state.batch_applied[entity_index]) {
             return HardSoftScore::ZERO;
         }
         let before = state.score;
         let mut change = state.take_route_change_scratch();
-        state.flush_pending_retractions(&mut change, entity_index);
-        state.replace_owner_route_scratch_with(&mut change, solution, entity_index, access);
+        if state.splices.is_empty() {
+            state.flush_pending_retractions(&mut change, entity_index, solution, access);
+            state.replace_owner_route_scratch_with(&mut change, solution, entity_index, access);
+        } else {
+            state.apply_splices(&mut change, solution, entity_index, access);
+        }
         let after = state.refresh_score_after_route_change(&mut change);
         state.restore_route_change_scratch(change);
         after - before
@@ -202,7 +241,7 @@ where
         let Some(state) = self.state.as_mut() else {
             return HardSoftScore::ZERO;
         };
-        if entity_index >= state.owner_edges.len() {
+        if entity_index >= state.owner_elements.len() {
             return HardSoftScore::ZERO;
         }
         if !state.pending_retracted[entity_index] {
@@ -236,9 +275,10 @@ struct ListPrecedenceState {
     predecessors: Vec<Vec<NodeId>>,
     assigned_counts: Vec<usize>,
     owner_elements: Vec<Vec<NodeId>>,
-    owner_edges: Vec<Vec<Edge>>,
-    owner_invalid_counts: Vec<usize>,
-    owner_violation_counts: Vec<usize>,
+    splices: Vec<crate::ListSplice>,
+    batch_applied: Vec<bool>,
+    absent: Vec<bool>,
+    absent_count: usize,
     invalid_fixed_edges: usize,
     owner_invalid_total: usize,
     owner_violation_total: usize,
@@ -263,9 +303,6 @@ struct ListPrecedenceState {
     probe_visited_stamp: usize,
     scratch_probe_stack: Vec<NodeId>,
     scratch_elements: Vec<NodeId>,
-    scratch_edges: Vec<Edge>,
-    scratch_invalid_count: usize,
-    scratch_violation_count: usize,
     scratch_assignment_counts: HashMap<NodeId, (usize, usize)>,
     scratch_assignment_keys: Vec<NodeId>,
     scratch_edge_counts: HashMap<Edge, (usize, usize)>,
@@ -331,9 +368,10 @@ impl ListPrecedenceState {
             predecessors: vec![Vec::new(); node_count],
             assigned_counts: vec![0; node_count],
             owner_elements: vec![Vec::new(); owner_count],
-            owner_edges: vec![Vec::new(); owner_count],
-            owner_invalid_counts: vec![0; owner_count],
-            owner_violation_counts: vec![0; owner_count],
+            splices: Vec::new(),
+            batch_applied: vec![false; owner_count],
+            absent: vec![false; owner_count],
+            absent_count: 0,
             invalid_fixed_edges: 0,
             owner_invalid_total: 0,
             owner_violation_total: 0,
@@ -358,9 +396,6 @@ impl ListPrecedenceState {
             probe_visited_stamp: 1,
             scratch_probe_stack: Vec::new(),
             scratch_elements: Vec::new(),
-            scratch_edges: Vec::new(),
-            scratch_invalid_count: 0,
-            scratch_violation_count: 0,
             scratch_assignment_counts: HashMap::new(),
             scratch_assignment_keys: Vec::new(),
             scratch_edge_counts: HashMap::new(),

@@ -58,6 +58,14 @@ where
         rows.dedup();
         visited
     }
+    fn precedence_timing(&self, descriptor: usize) -> Option<crate::PrecedenceTiming<'_>> {
+        if !self.initialized {
+            return None;
+        }
+        self.constraints
+            .precedence_timing_all(descriptor, self.weight_mode.bound_weights())
+    }
+
     fn penalized_sequences(
         &self,
         descriptor: usize,
@@ -104,6 +112,17 @@ where
 
     fn before_variable_changed(&mut self, descriptor_index: usize, entity_index: usize) {
         self.before_variable_changed_impl(descriptor_index, entity_index);
+    }
+
+    fn after_list_splices(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+        if !self.initialized || splices.is_empty() {
+            return;
+        }
+        self.constraints
+            .prepare_list_splices_all(descriptor, splices);
+        for group in splices.chunk_by(|a, b| a.owner == b.owner) {
+            self.after_variable_changed_impl(descriptor, group[0].owner);
+        }
     }
 
     fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize) {

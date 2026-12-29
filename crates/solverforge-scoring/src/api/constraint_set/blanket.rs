@@ -24,6 +24,21 @@ where
         1
     }
 
+    fn precedence_timing_all(
+        &self,
+        descriptor: usize,
+        weights: Option<&[u32]>,
+    ) -> Option<crate::PrecedenceTiming<'_>> {
+        if weights.is_some_and(|slots| slots[0] == 0) {
+            return None;
+        }
+        self.precedence_timing(descriptor)
+    }
+
+    fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+        self.prepare_list_splices(descriptor, splices);
+    }
+
     fn append_penalized_sequences_all(
         &self,
         descriptor: usize,

@@ -223,7 +223,8 @@ src/
 │   │   ├── chain.rs                                — ConstraintSetChain, OrderedConstraintSetChain, and authored-order source spans; ConstraintSet for ConstraintSetChain
 │   │   ├── chain/ordered.rs                        — ConstraintSet for OrderedConstraintSetChain
 │   │   ├── edit_coupling.rs                        — EditCoupling and ListField
-│   │   ├── incremental.rs                          — IncrementalConstraint trait, ConstraintSet trait
+│   │   ├── incremental.rs                          — IncrementalConstraint trait
+│   │   ├── incremental/set.rs                      — ConstraintSet trait
 │   │   ├── metadata.rs                             — ConstraintResult and ConstraintMetadata
 │   │   ├── blanket.rs                              — ConstraintSet for every IncrementalConstraint (singleton set)
 │   │   ├── tuple.rs                                — ConstraintSet for () and tuples (1..32)
@@ -442,6 +443,10 @@ pub use stream::{
 
 ### Sequence group evidence
 
+`PrecedenceTiming` borrows node durations, successors, earliest starts and makespan from initialized acyclic scoring state. The director and individual constraints expose `precedence_timing`; `precedence_timing_all` selects the first available enabled result in a constraint set.
+
+`ListSplice` records `owner`, original `start`, `removed` and `inserted` counts for a list replacement. It is exported at the crate root and under `director`.
+
 `SequenceMember` is exported at the crate root and under `director`.
 `Accumulator::tracks_sequence_points` and `Accumulator::sequence_point` identify
 collectors whose retained tokens carry integer coordinates. `GroupedOperator::append_sequence_groups`
@@ -462,12 +467,14 @@ retained weights of enabled penalties independently of rewards.
 | `solution_descriptor` | `fn solution_descriptor(&self) -> &SolutionDescriptor` | Runtime metadata |
 | `clone_working_solution` | `fn clone_working_solution(&self) -> S` | Deep copy |
 | `before_variable_changed` | `fn before_variable_changed(&mut self, descriptor_index: usize, entity_index: usize)` | Pre-change notification |
+| `after_list_splices` | `fn after_list_splices(&mut self, descriptor: usize, splices: &[ListSplice])` | Close an exact simultaneous list edit in owner notification order |
 | `after_variable_changed` | `fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize)` | Post-change notification |
 | `entity_count` | `fn entity_count(&self, descriptor_index: usize) -> Option<usize>` | Count entities by descriptor |
 | `total_entity_count` | `fn total_entity_count(&self) -> Option<usize>` | Total across all descriptors |
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
+| `prepare_list_splices` | `fn prepare_list_splices(&mut self, descriptor: usize, splices: &[ListSplice])` | Stage position changes before the owner inserts |
 | `append_penalized_sequences` | `fn append_penalized_sequences(&self, descriptor: usize, members: &mut Vec<SequenceMember>) -> usize` | Append complete penalized groups from retained state. |
 | `append_penalized_rows` | `fn append_penalized_rows(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Append only directly attributable penalty rows. Unsupported and aggregate matches add none. |
 | `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
@@ -514,6 +521,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `prepare_list_splices_all` | `fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[ListSplice])` | Forward the same list changes to every constraint |
 | `append_penalized_sequences_all` | `fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<SequenceMember>) -> usize` | Query grouped penalties in structural multiplier order. |
 | `append_penalized_rows_all` | `fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize` | Forward source attribution in structural weight order, skipping disabled slots. |
 | `evaluate_all` | `fn evaluate_all(&self, solution: &S) -> Sc` | Sum all constraints |

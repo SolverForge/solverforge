@@ -5,6 +5,33 @@ use solverforge_core::ConstraintRef;
 
 use crate::api::constraint_set::{ConstraintMetadata, EditCoupling, ListField};
 
+/// Forward timing of an initialized acyclic precedence graph, indexed by node.
+/// Verify durations and edges against the selector's model before reuse.
+#[derive(Debug)]
+pub struct PrecedenceTiming<'a> {
+    /// Processing time for each node.
+    pub durations: &'a [i64],
+    /// Directed successor lists, including both fixed and list edges.
+    pub successors: &'a [Vec<usize>],
+    /// Earliest start of each node.
+    pub earliest: &'a [i64],
+    /// Latest finish over all nodes.
+    pub makespan: i64,
+}
+
+/// Replacement of a contiguous range in a single list owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListSplice {
+    /// Entity index within the list descriptor.
+    pub owner: usize,
+    /// First replaced position in the original list, before any edits.
+    pub start: usize,
+    /// Number of original positions removed at this cut.
+    pub removed: usize,
+    /// Number of final positions replacing the removed range.
+    pub inserted: usize,
+}
+
 /// One source point in a penalized group. Membership is not individual blame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SequenceMember {
@@ -54,6 +81,11 @@ pub trait Director<S: PlanningSolution>: Send {
         0
     }
 
+    /// Borrow the first available acyclic timing for this list descriptor.
+    fn precedence_timing(&self, _descriptor: usize) -> Option<crate::PrecedenceTiming<'_>> {
+        None
+    }
+
     /// Replace the buffer with complete penalized sequence groups in the initialized
     /// solution. Returns the number of group and input rows inspected.
     fn penalized_sequences(
@@ -99,6 +131,17 @@ pub trait Director<S: PlanningSolution>: Send {
 
     /// Called after a planning variable is changed.
     fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize);
+
+    /// Closes one simultaneous list mutation after all writes. Call
+    /// `before_variable_changed` once for each owner before the first write.
+    /// Group splices by owner in notification order, with disjoint cuts in
+    /// increasing original position order. Include every changed position.
+    /// For changes without exact coordinates use `after_variable_changed`.
+    fn after_list_splices(&mut self, descriptor: usize, splices: &[ListSplice]) {
+        for group in splices.chunk_by(|a, b| a.owner == b.owner) {
+            self.after_variable_changed(descriptor, group[0].owner);
+        }
+    }
 
     /// Returns the number of entities for a given descriptor index.
     fn entity_count(&self, descriptor_index: usize) -> Option<usize>;

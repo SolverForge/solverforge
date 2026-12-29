@@ -10,6 +10,7 @@ use super::*;
 
 mod graph;
 mod scoring;
+mod splices;
 
 #[derive(Clone, Debug)]
 struct Task {

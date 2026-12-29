@@ -1,96 +1,12 @@
 use super::*;
 
-fn changed_middle<'a, T: PartialEq>(old: &'a [T], new: &'a [T]) -> (&'a [T], &'a [T]) {
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let (old, new) = (&old[prefix..], &new[prefix..]);
-    let suffix = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    (&old[..old.len() - suffix], &new[..new.len() - suffix])
-}
-
 impl ListPrecedenceState {
-    /// Snapshots the owner's route into the reusable scratch buffers. The
-    /// scratch slots must not be aliased by `replace_owner_route_scratch`'s
-    /// diff bookkeeping (it swaps them into the owner route storage).
-    fn owner_route_snapshot<S>(
-        &mut self,
-        solution: &S,
-        owner: OwnerId,
-        access: ListPrecedenceAccess<S>,
-    ) {
-        self.scratch_elements.clear();
-        self.scratch_edges.clear();
-        let len = (access.list_len)(solution, owner);
-        let mut previous = None;
-        let mut invalid_count = 0;
-        let mut violation_count = 0;
-        for pos in 0..len {
-            let Some(node) = (access.list_get)(solution, owner, pos) else {
-                invalid_count += 1;
-                previous = None;
-                continue;
-            };
-            if node >= self.node_count {
-                invalid_count += 1;
-                previous = None;
-                continue;
-            }
-
-            self.scratch_elements.push(node);
-            if access
-                .expected_owner
-                .and_then(|expected_owner| expected_owner(solution, node))
-                .is_some_and(|expected| expected != owner)
-            {
-                violation_count += 1;
-            }
-            if let Some(from) = previous {
-                let edge = (from, node);
-                self.scratch_edges.push(edge);
-            }
-            previous = Some(node);
-        }
-        self.scratch_invalid_count = invalid_count;
-        self.scratch_violation_count = violation_count;
-    }
-
     pub(super) fn take_route_change_scratch(&mut self) -> RouteChange {
         std::mem::take(&mut self.scratch_route_change)
     }
 
     pub(super) fn restore_route_change_scratch(&mut self, change: RouteChange) {
         self.scratch_route_change = change;
-    }
-
-    pub(super) fn replace_owner_route_scratch_with<S>(
-        &mut self,
-        change: &mut RouteChange,
-        solution: &S,
-        owner: OwnerId,
-        access: ListPrecedenceAccess<S>,
-    ) {
-        self.owner_route_snapshot(solution, owner, access);
-        self.replace_owner_route_scratch(change, owner);
-    }
-
-    pub(super) fn flush_pending_retractions(
-        &mut self,
-        change: &mut RouteChange,
-        inserted_owner: OwnerId,
-    ) {
-        for index in 0..self.pending_retractions.len() {
-            let owner = self.pending_retractions[index];
-            self.pending_retracted[owner] = false;
-            if owner != inserted_owner {
-                self.replace_owner_route_scratch_with_removal(change, owner);
-                self.defer_removed_edges(change);
-            }
-        }
-        self.pending_retractions.clear();
     }
 
     pub(super) fn defer_removed_edges(&mut self, change: &RouteChange) {
@@ -117,109 +33,191 @@ impl ListPrecedenceState {
         }
     }
 
-    fn replace_owner_route_scratch_with_removal(
+    fn begin_diff(&mut self) {
+        self.scratch_assignment_keys.clear();
+        self.scratch_edge_keys.clear();
+    }
+
+    pub(super) fn flush_pending_retractions<S>(
         &mut self,
         change: &mut RouteChange,
-        owner: OwnerId,
+        inserted_owner: OwnerId,
+        solution: &S,
+        access: ListPrecedenceAccess<S>,
     ) {
-        self.scratch_elements.clear();
-        self.scratch_edges.clear();
-        self.scratch_invalid_count = 0;
-        self.scratch_violation_count = 0;
-        self.replace_owner_route_scratch(change, owner);
-    }
-
-    fn replace_owner_route_scratch(&mut self, change: &mut RouteChange, owner: OwnerId) {
-        change.added_edges.clear();
-        change.removed_edges.clear();
-        let previous_invalid = self.owner_invalid_counts[owner];
-        let previous_violation = self.owner_violation_counts[owner];
-
-        let mut old_elements = std::mem::take(&mut self.owner_elements[owner]);
-        let mut new_elements = std::mem::take(&mut self.scratch_elements);
-        self.diff_owner_assignments(&old_elements, &new_elements);
-        std::mem::swap(&mut old_elements, &mut new_elements);
-        self.scratch_elements = new_elements;
-        self.owner_elements[owner] = old_elements;
-
-        let mut old_edges = std::mem::take(&mut self.owner_edges[owner]);
-        let mut new_edges = std::mem::take(&mut self.scratch_edges);
-        self.diff_owner_edges(&old_edges, &new_edges, change);
-        std::mem::swap(&mut old_edges, &mut new_edges);
-        self.scratch_edges = new_edges;
-        self.owner_edges[owner] = old_edges;
-
-        self.owner_invalid_total -= previous_invalid;
-        self.owner_invalid_total += self.scratch_invalid_count;
-        self.owner_invalid_counts[owner] = self.scratch_invalid_count;
-
-        self.owner_violation_total -= previous_violation;
-        self.owner_violation_total += self.scratch_violation_count;
-        self.owner_violation_counts[owner] = self.scratch_violation_count;
-    }
-
-    fn diff_owner_assignments(&mut self, old_elements: &[NodeId], new_elements: &[NodeId]) {
-        self.scratch_assignment_counts.clear();
-        self.scratch_assignment_keys.clear();
-        let (old_elements, new_elements) = changed_middle(old_elements, new_elements);
-        for &node in old_elements {
-            let entry = self.scratch_assignment_counts.entry(node).or_insert((0, 0));
-            if entry.0 == 0 {
-                self.scratch_assignment_keys.push(node);
-            }
-            entry.0 += 1;
-        }
-        for &node in new_elements {
-            match self.scratch_assignment_counts.get_mut(&node) {
-                Some(entry) => entry.1 += 1,
-                None => {
-                    self.scratch_assignment_counts.insert(node, (0, 1));
-                    self.scratch_assignment_keys.push(node);
+        for index in 0..self.pending_retractions.len() {
+            let owner = self.pending_retractions[index];
+            if std::mem::take(&mut self.pending_retracted[owner]) && owner != inserted_owner {
+                self.begin_diff();
+                let mut slots = std::mem::take(&mut self.owner_elements[owner]);
+                self.record_range(solution, access, owner, &slots, 0..slots.len(), false);
+                slots.clear();
+                self.owner_elements[owner] = slots;
+                if !std::mem::replace(&mut self.absent[owner], true) {
+                    self.absent_count += 1;
                 }
+                self.apply_counts(change);
+                self.defer_removed_edges(change);
             }
         }
+        self.pending_retractions.clear();
+    }
 
-        for index in 0..self.scratch_assignment_keys.len() {
-            let node = self.scratch_assignment_keys[index];
-            let (old_count, new_count) = self.scratch_assignment_counts[&node];
-            if old_count == new_count {
+    pub(super) fn apply_splices<S>(
+        &mut self,
+        change: &mut RouteChange,
+        solution: &S,
+        first: OwnerId,
+        access: ListPrecedenceAccess<S>,
+    ) {
+        // All writes are visible on the first insert. Net the whole batch before
+        // refreshing, including arcs that migrated intact between owners.
+        let mut cuts = std::mem::take(&mut self.splices);
+        for cut in &cuts {
+            self.pending_retracted[cut.owner] = false;
+            self.batch_applied[cut.owner] = cut.owner != first;
+        }
+        self.flush_pending_retractions(change, first, solution, access);
+        self.begin_diff();
+        for group in cuts.chunk_by(|a, b| a.owner == b.owner) {
+            let owner = group[0].owner;
+            if self.absent[owner] {
+                // An intervening ordinary insert already flushed this baseline.
+                self.record_replacement(solution, owner, access);
                 continue;
             }
-            let current = self.assigned_counts[node];
-            let updated = current.saturating_sub(old_count).saturating_add(new_count);
-            self.adjust_assignment(node, updated);
+            let mut slots = std::mem::take(&mut self.owner_elements[owner]);
+            let original_len = slots.len();
+            for cut in group {
+                let start = slots.len() - (original_len - cut.start);
+                let old_end = start + cut.removed;
+                let new_end = start + cut.inserted;
+                self.record_range(solution, access, owner, &slots, start..old_end, false);
+                // Keep holes in descriptor coordinates. The sentinel breaks both
+                // incident arcs and never indexes a node array.
+                let nodes = (start..new_end).map(|pos| {
+                    (access.list_get)(solution, owner, pos)
+                        .unwrap_or(self.node_count)
+                        .min(self.node_count)
+                });
+                slots.splice(start..old_end, nodes);
+                self.record_range(solution, access, owner, &slots, start..new_end, true);
+            }
+            self.owner_elements[owner] = slots;
+        }
+        cuts.clear();
+        self.splices = cuts;
+        self.apply_counts(change);
+    }
+
+    pub(super) fn replace_owner_route_scratch_with<S>(
+        &mut self,
+        change: &mut RouteChange,
+        solution: &S,
+        owner: OwnerId,
+        access: ListPrecedenceAccess<S>,
+    ) {
+        self.begin_diff();
+        self.record_replacement(solution, owner, access);
+        self.apply_counts(change);
+    }
+
+    fn record_replacement<S>(
+        &mut self,
+        solution: &S,
+        owner: OwnerId,
+        access: ListPrecedenceAccess<S>,
+    ) {
+        let old = std::mem::take(&mut self.owner_elements[owner]);
+        let mut new = std::mem::take(&mut self.scratch_elements);
+        new.clear();
+        new.extend((0..(access.list_len)(solution, owner)).map(|pos| {
+            (access.list_get)(solution, owner, pos)
+                .unwrap_or(self.node_count)
+                .min(self.node_count)
+        }));
+        let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let suffix = old[start..]
+            .iter()
+            .rev()
+            .zip(new[start..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        self.record_range(
+            solution,
+            access,
+            owner,
+            &old,
+            start..old.len() - suffix,
+            false,
+        );
+        self.record_range(
+            solution,
+            access,
+            owner,
+            &new,
+            start..new.len() - suffix,
+            true,
+        );
+        self.owner_elements[owner] = new;
+        self.scratch_elements = old;
+        if std::mem::take(&mut self.absent[owner]) {
+            self.absent_count -= 1;
         }
     }
 
-    fn diff_owner_edges(
+    fn record_range<S>(
         &mut self,
-        old_edges: &[Edge],
-        new_edges: &[Edge],
-        change: &mut RouteChange,
+        solution: &S,
+        access: ListPrecedenceAccess<S>,
+        owner: OwnerId,
+        slots: &[NodeId],
+        range: std::ops::Range<usize>,
+        added: bool,
     ) {
-        let (old_middle, new_middle) = changed_middle(old_edges, new_edges);
-        self.scratch_edge_keys.clear();
-        for &edge in old_middle {
-            match self.scratch_edge_counts.get_mut(&edge) {
-                Some(entry) => entry.0 += 1,
-                None => {
-                    self.scratch_edge_counts.insert(edge, (1, 0));
-                    self.scratch_edge_keys.push(edge);
-                }
+        let around = range.start.saturating_sub(1)..(range.end + 1).min(slots.len());
+        for &node in &slots[range] {
+            if node == self.node_count {
+                adjust(&mut self.owner_invalid_total, added);
+                continue;
+            }
+            if access
+                .expected_owner
+                .and_then(|get| get(solution, node))
+                .is_some_and(|expected| expected != owner)
+            {
+                adjust(&mut self.owner_violation_total, added);
+            }
+            count(
+                &mut self.scratch_assignment_counts,
+                &mut self.scratch_assignment_keys,
+                node,
+                added,
+            );
+        }
+        for pair in slots[around].windows(2) {
+            if pair[0] != self.node_count && pair[1] != self.node_count {
+                count(
+                    &mut self.scratch_edge_counts,
+                    &mut self.scratch_edge_keys,
+                    (pair[0], pair[1]),
+                    added,
+                );
             }
         }
-        for &edge in new_middle {
-            match self.scratch_edge_counts.get_mut(&edge) {
-                Some(entry) => entry.1 += 1,
-                None => {
-                    self.scratch_edge_counts.insert(edge, (0, 1));
-                    self.scratch_edge_keys.push(edge);
-                }
-            }
+    }
+
+    fn apply_counts(&mut self, change: &mut RouteChange) {
+        change.added_edges.clear();
+        change.removed_edges.clear();
+        for index in 0..self.scratch_assignment_keys.len() {
+            let node = self.scratch_assignment_keys[index];
+            let (removed, added) = self.scratch_assignment_counts.remove(&node).unwrap();
+            self.adjust_assignment(node, self.assigned_counts[node] - removed + added);
         }
         for index in 0..self.scratch_edge_keys.len() {
             let edge = self.scratch_edge_keys[index];
-            let (old_count, new_count) = self.scratch_edge_counts[&edge];
+            let (old_count, new_count) = self.scratch_edge_counts.remove(&edge).unwrap();
             if old_count > new_count {
                 for _ in 0..(old_count - new_count) {
                     if self.remove_edge(edge) {
@@ -234,6 +232,30 @@ impl ListPrecedenceState {
                 }
             }
         }
-        self.scratch_edge_counts.clear();
+    }
+}
+
+fn adjust(total: &mut usize, added: bool) {
+    if added {
+        *total += 1;
+    } else {
+        *total -= 1;
+    }
+}
+
+fn count<K: Copy + Eq + std::hash::Hash>(
+    counts: &mut HashMap<K, (usize, usize)>,
+    keys: &mut Vec<K>,
+    key: K,
+    added: bool,
+) {
+    let entry = counts.entry(key).or_insert_with(|| {
+        keys.push(key);
+        (0, 0)
+    });
+    if added {
+        entry.1 += 1;
+    } else {
+        entry.0 += 1;
     }
 }

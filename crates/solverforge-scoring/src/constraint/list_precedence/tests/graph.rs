@@ -265,7 +265,9 @@ fn owner_route_replacement_diffs_unchanged_prefix_edges() {
     assert_eq!(change.removed_edges, vec![(1, 2)]);
     assert_eq!(change.added_edges, vec![(1, 3)]);
     assert_eq!(state.assigned_counts, vec![1, 1, 0, 1]);
-    assert_eq!(state.owner_edges[0], vec![(0, 1), (1, 3)]);
+    assert_eq!(state.owner_elements[0], vec![0, 1, 3]);
+    assert_eq!(state.successors[0], vec![1]);
+    assert_eq!(state.successors[1], vec![3]);
 }
 
 #[test]

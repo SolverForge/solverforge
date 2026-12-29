@@ -99,6 +99,25 @@ impl<Left, Right> OrderedConstraintSetChain<Left, Right> {
 `left.constraint_count()` weight slots and the right child the rest. */
 macro_rules! chain_weighted_deltas {
     () => {
+        fn precedence_timing_all(
+            &self,
+            descriptor: usize,
+            weights: Option<&[u32]>,
+        ) -> Option<crate::PrecedenceTiming<'_>> {
+            let parts = weights.map(|slots| slots.split_at(self.left.constraint_count()));
+            self.left
+                .precedence_timing_all(descriptor, parts.map(|p| p.0))
+                .or_else(|| {
+                    self.right
+                        .precedence_timing_all(descriptor, parts.map(|p| p.1))
+                })
+        }
+
+        fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+            self.left.prepare_list_splices_all(descriptor, splices);
+            self.right.prepare_list_splices_all(descriptor, splices);
+        }
+
         fn append_penalized_sequences_all(
             &self,
             descriptor: usize,

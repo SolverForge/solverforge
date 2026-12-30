@@ -21,7 +21,7 @@ use super::scalar_neighborhood::{
 /// Construction is fallible by design. A missing structural nearby source is
 /// a binding error, not permission to substitute ordinary candidates.
 pub(crate) struct DynamicScalarNearbyChangeMoveSelector<S> {
-    leaf: ScalarNeighborhoodLeaf<S>,
+    leaf: ScalarNeighborhoodLeaf<crate::builder::RuntimeScalarSlot<S>>,
 }
 
 pub(crate) type DynamicScalarNearbyChangeMoveCursor<'a, S> =
@@ -80,9 +80,10 @@ where
         director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor<'a> {
-        let mut stream_state = self.leaf.new_stream_state();
+        let mut stream_state = self.leaf.view().new_stream_state();
         RuntimeScalarFacadeCursor::new(
             self.leaf
+                .view()
                 .open_cursor_with_stream_state(&mut stream_state, director, context),
             emit_dynamic_scalar_change_move::<S>,
         )

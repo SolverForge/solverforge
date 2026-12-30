@@ -3,7 +3,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::{scalar_access::ScalarSlotRef, ProviderStorage, RuntimeScalarSlot};
 use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor,
 };
@@ -31,9 +31,31 @@ enum ValueOrder {
     AscendingKey,
 }
 
+/// Compiled solves index the mixed declaration table. A consuming benchmark
+/// owns just the selected payloads in placement order.
+pub(crate) trait ScalarTable<S>: Sync {
+    fn at(&self, ordinal: usize, declaration: usize) -> ScalarSlotRef<'_, S>;
+}
+impl<S, V, DM, IDM> ScalarTable<S> for ProviderStorage<S, V, DM, IDM>
+where
+    Self: Sync,
+{
+    fn at(&self, _: usize, declaration: usize) -> ScalarSlotRef<'_, S> {
+        self.slot(declaration)
+    }
+}
+impl<S> ScalarTable<S> for [RuntimeScalarSlot<S>]
+where
+    Self: Sync,
+{
+    fn at(&self, ordinal: usize, _: usize) -> ScalarSlotRef<'_, S> {
+        self[ordinal].as_ref()
+    }
+}
+
 pub(super) fn solve_descriptor_placement<S, D, ProgressCb>(
     config: &ConstructionHeuristicConfig,
-    scalar_slots: &[RuntimeScalarSlot<S>],
+    scalar_slots: &impl ScalarTable<S>,
     slot_order: Vec<ScalarOrMixedSlotOrder>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> bool
@@ -158,28 +180,28 @@ impl std::fmt::Debug for RuntimeScalarConstructionPlacer {
     }
 }
 
-pub(crate) struct BoundScalarPlacer<'slots, S> {
+pub(crate) struct BoundScalarPlacer<'slots, T: ?Sized> {
     plan: &'slots RuntimeScalarConstructionPlacer,
-    slots: &'slots [RuntimeScalarSlot<S>],
+    slots: &'slots T,
 }
 
-impl<S> std::fmt::Debug for BoundScalarPlacer<'_, S> {
+impl<T: ?Sized> std::fmt::Debug for BoundScalarPlacer<'_, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.plan.fmt(f)
     }
 }
 
 impl RuntimeScalarConstructionPlacer {
-    pub(crate) fn bind<'slots, S>(
+    pub(crate) fn bind<'slots, T: ?Sized>(
         &'slots self,
-        slots: &'slots [RuntimeScalarSlot<S>],
-    ) -> BoundScalarPlacer<'slots, S> {
+        slots: &'slots T,
+    ) -> BoundScalarPlacer<'slots, T> {
         BoundScalarPlacer { plan: self, slots }
     }
 
     fn ordered_entity_indices<S: PlanningSolution, D: Director<S>>(
         &self,
-        slot: &RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'_, S>,
         score_director: &D,
     ) -> Vec<usize> {
         let mut indices =
@@ -208,7 +230,7 @@ impl RuntimeScalarConstructionPlacer {
     /// the slot offered them in.
     fn ordered_values<S: PlanningSolution>(
         &self,
-        slot: &RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'_, S>,
         solution: &S,
         entity_index: usize,
         values: &mut Vec<usize>,
@@ -231,7 +253,7 @@ where
     store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
     values: Vec<usize>,
     next_value: usize,
-    slot: &'slots RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'slots, S>,
     entity_index: usize,
 }
 
@@ -266,14 +288,14 @@ where
     }
 }
 
-pub(crate) struct RuntimeScalarConstructionCursor<'slots, S>
+pub(crate) struct RuntimeScalarConstructionCursor<'slots, S, T: ?Sized>
 where
     S: PlanningSolution,
 {
     plan: &'slots RuntimeScalarConstructionPlacer,
-    slots: &'slots [RuntimeScalarSlot<S>],
+    slots: &'slots T,
     next_slot_index: usize,
-    active_slot: Option<(&'slots RuntimeScalarSlot<S>, usize)>,
+    active_slot: Option<(ScalarSlotRef<'slots, S>, usize)>,
     entity_indices: std::vec::IntoIter<usize>,
     /// The candidate store and value buffer of the last recycled placement,
     /// reused by the next one so placements do not reallocate them.
@@ -281,14 +303,14 @@ where
     spare_values: Vec<usize>,
 }
 
-impl<'slots, S> EntityPlacer<S, RuntimeScalarConstructionMove<'slots, S>>
-    for BoundScalarPlacer<'slots, S>
+impl<'slots, S, T: ScalarTable<S> + ?Sized>
+    EntityPlacer<S, RuntimeScalarConstructionMove<'slots, S>> for BoundScalarPlacer<'slots, T>
 where
     S: PlanningSolution,
     S::Score: Score,
 {
     type Cursor<'a>
-        = RuntimeScalarConstructionCursor<'slots, S>
+        = RuntimeScalarConstructionCursor<'slots, S, T>
     where
         Self: 'a;
 
@@ -305,8 +327,9 @@ where
     }
 }
 
-impl<'slots, S> EntityPlacerCursor<S, RuntimeScalarConstructionMove<'slots, S>>
-    for RuntimeScalarConstructionCursor<'slots, S>
+impl<'slots, S, T: ScalarTable<S> + ?Sized>
+    EntityPlacerCursor<S, RuntimeScalarConstructionMove<'slots, S>>
+    for RuntimeScalarConstructionCursor<'slots, S, T>
 where
     S: PlanningSolution,
     S::Score: Score,
@@ -335,13 +358,12 @@ where
             let Some(entity_index) = self.entity_indices.next() else {
                 let slot_index = self.next_slot_index;
                 let ScalarOrMixedSlotOrder::Scalar {
-                    scalar_index,
                     construction_slot_index,
                 } = *self.plan.slot_order.get(slot_index)?
                 else {
                     panic!("descriptor-placement scalar construction cannot contain list order entries");
                 };
-                let slot = &self.slots[scalar_index];
+                let slot = self.slots.at(slot_index, construction_slot_index);
                 self.next_slot_index += 1;
                 self.active_slot = Some((slot, construction_slot_index));
                 self.entity_indices = self

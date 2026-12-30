@@ -20,7 +20,7 @@ use super::scalar_neighborhood::{
 /// Missing source metadata is a structural binding failure. In particular, it
 /// never changes the candidate universe to all entity pairs.
 pub(crate) struct DynamicScalarNearbySwapMoveSelector<S> {
-    leaf: ScalarNeighborhoodLeaf<S>,
+    leaf: ScalarNeighborhoodLeaf<crate::builder::RuntimeScalarSlot<S>>,
 }
 
 pub(crate) type DynamicScalarNearbySwapMoveCursor<'a, S> =
@@ -75,9 +75,10 @@ where
         director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor<'a> {
-        let mut stream_state = self.leaf.new_stream_state();
+        let mut stream_state = self.leaf.view().new_stream_state();
         RuntimeScalarFacadeCursor::new(
             self.leaf
+                .view()
                 .open_cursor_with_stream_state(&mut stream_state, director, context),
             emit_dynamic_scalar_swap_move::<S>,
         )

@@ -63,9 +63,12 @@ fn swap_pairs(slot: RuntimeScalarSlot<Plan>, plan: Plan) -> Vec<(usize, usize)> 
     let director = director(plan);
     let leaf = ScalarNeighborhoodLeaf::from_spec(ScalarNeighborhoodSpec::Swap, slot, Some(23))
         .expect("static slot supplies the swap capability");
-    let mut state = leaf.new_stream_state();
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut state = leaf.view().new_stream_state();
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
     let mut pairs = Vec::new();
     while let Some(mov) = cursor.next_owned_candidate(director.working_solution()) {
         match mov.into_recipe() {
@@ -177,9 +180,12 @@ fn counted_source_is_read_once_at_cursor_open() {
     let director = director(plan());
     let leaf = ScalarNeighborhoodLeaf::from_spec(ScalarNeighborhoodSpec::Swap, slot, Some(23))
         .expect("static slot supplies the swap capability");
-    let mut state = leaf.new_stream_state();
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut state = leaf.view().new_stream_state();
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
     assert_eq!(COUNT_CALLS.with(Cell::get), 1, "the count is read at open");
     while cursor
         .next_owned_candidate(director.working_solution())

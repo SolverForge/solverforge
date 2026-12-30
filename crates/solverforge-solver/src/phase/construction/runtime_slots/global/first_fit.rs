@@ -8,7 +8,7 @@ pub(super) struct ListPass {
 
 pub(super) fn first_fit_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
     pass: &mut Option<ListPass>,
-    scalar_slots: &'a [RuntimeScalarSlot<S>],
+    providers: &'a ProviderStorage<S, V, DM, IDM>,
     list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
@@ -36,12 +36,9 @@ where
     for (order_index, entry) in slot_order.iter().enumerate() {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
-                scalar_index,
                 construction_slot_index,
             } => {
-                let slot = scalar_slots
-                    .get(scalar_index)
-                    .expect("frozen global order must reference a scalar slot");
+                let slot = providers.slot(construction_slot_index);
                 for entity_index in
                     0..slot.entity_count(phase_scope.score_director().working_solution())
                 {

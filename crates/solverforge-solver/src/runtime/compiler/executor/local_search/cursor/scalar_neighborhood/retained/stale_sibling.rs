@@ -16,7 +16,7 @@ fn taking_pair_invalidates_sibling_after_preview_closes() {
         ))
     };
     let left = graph.push(flat(
-        RuntimeNeighborhoodLeaf::Scalar(leaf(Spec::Change {
+        RuntimeNeighborhoodLeaf::Scalar(compiled_leaf(Spec::Change {
             value_candidate_limit: None,
         })),
         SelectionOrder::Original,

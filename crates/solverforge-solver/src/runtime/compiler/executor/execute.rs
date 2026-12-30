@@ -25,7 +25,7 @@ use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 
 use super::super::graph::ListConstructionKind;
-use super::super::types::{CompiledListSlot, CompiledScalarSlot};
+use super::super::types::CompiledListSlot;
 use super::list_construction::{
     execute_runtime_list_cheapest_insertion, execute_runtime_list_clarke_wright,
     execute_runtime_list_k_opt, execute_runtime_list_regret_insertion,
@@ -94,14 +94,12 @@ impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
             PreparedConstruction::ScalarOrMixed {
                 config,
                 schedule,
-                scalar_slots,
                 list_slots,
                 slot_order,
             } => (
                 config,
                 Work::ScalarOrMixed {
                     schedule: *schedule,
-                    scalar_slots,
                     list_slots,
                     slot_order,
                 },
@@ -142,7 +140,6 @@ impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
 pub(super) enum BorrowedConstruction<'a, S, V, DM, IDM> {
     ScalarOrMixed {
         schedule: ScalarConstructionSchedule,
-        scalar_slots: &'a [CompiledScalarSlot<S>],
         list_slots: &'a [PreparedListSlot],
         slot_order: &'a [ScalarOrMixedSlotOrder],
     },
@@ -185,7 +182,6 @@ where
         |solver_scope| match work {
             BorrowedConstruction::ScalarOrMixed {
                 schedule,
-                scalar_slots,
                 list_slots,
                 slot_order,
             } => {
@@ -225,13 +221,13 @@ where
                         }),
                     })
                     .collect::<Vec<_>>();
-                if scalar_slots.is_empty() && frozen_list_slots.is_empty() {
+                if compact_slot_order.is_empty() {
                     return Ok(false);
                 }
                 Ok(FrozenScalarOrMixedConstruction::new(
                     schedule,
                     config,
-                    scalar_slots,
+                    providers,
                     frozen_list_slots,
                     compact_slot_order,
                 )

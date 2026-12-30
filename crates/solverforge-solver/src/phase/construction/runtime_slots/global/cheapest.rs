@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn cheapest_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
-    scalar_slots: &'a [RuntimeScalarSlot<S>],
+    providers: &'a ProviderStorage<S, V, DM, IDM>,
     list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
@@ -30,12 +30,9 @@ where
     for entry in slot_order {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
-                scalar_index,
                 construction_slot_index,
             } => {
-                let slot = scalar_slots
-                    .get(scalar_index)
-                    .expect("frozen global scalar slot");
+                let slot = providers.slot(construction_slot_index);
                 for entity_index in
                     0..slot.entity_count(phase_scope.score_director().working_solution())
                 {

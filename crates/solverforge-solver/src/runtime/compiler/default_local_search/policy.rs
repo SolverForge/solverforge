@@ -33,7 +33,7 @@ const DEFAULT_SIMULATED_ANNEALING_DECAY_RATE: f64 = 0.999_985;
 pub(crate) fn compile_default_local_search_components<S, V, DM, IDM>(
     model: &RuntimeModel<S, V, DM, IDM>,
     list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
-    scalar_slots: &[DefaultScalarBinding<S>],
+    scalar_slots: &[DefaultScalarBinding],
     random_seed: Option<u64>,
 ) -> DefaultLocalSearchComponents
 where
@@ -43,13 +43,10 @@ where
     let has_groups = !model.scalar_groups().is_empty();
     let has_precedence = list_slots.iter().any(list::supports_precedence_moves);
     let has_nearby_scalar = scalar_slots.iter().any(|binding| {
+        let slot = binding.slot.bind(model.providers());
         !binding.assignment_owned
-            && (binding
-                .slot
-                .has_capability(ScalarAccessCapability::NearbyValue)
-                || binding
-                    .slot
-                    .has_capability(ScalarAccessCapability::NearbyEntity))
+            && (slot.has_capability(ScalarAccessCapability::NearbyValue)
+                || slot.has_capability(ScalarAccessCapability::NearbyEntity))
     });
     let registry = model.runtime_provider_registry();
     let has_conflict_repairs = !model.conflict_repairs().is_empty()
@@ -98,7 +95,7 @@ pub(crate) fn compile_default_local_search_plan<S, V, DM, IDM>(
     descriptor: &SolutionDescriptor,
     model: &RuntimeModel<S, V, DM, IDM>,
     list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
-    scalar_slots: &[DefaultScalarBinding<S>],
+    scalar_slots: &[DefaultScalarBinding],
     components: DefaultLocalSearchComponents,
 ) -> Result<
     Option<(
@@ -116,13 +113,13 @@ where
     let mut declarations = Vec::new();
     let mut excluded = Vec::new();
     exclusions::list_exclusions(list_slots, &mut excluded);
-    exclusions::scalar_exclusions(scalar_slots, &mut excluded);
+    exclusions::scalar_exclusions(model.providers(), scalar_slots, &mut excluded);
 
     list::append_list_policy(list_slots, &mut declarations);
-    scalar::append_nearby_scalar_policy(scalar_slots, &mut declarations);
+    scalar::append_nearby_scalar_policy(model.providers(), scalar_slots, &mut declarations);
     scalar::append_group_policy(model, &mut declarations)?;
     scalar::append_conflict_repair_policy(model, &mut declarations)?;
-    scalar::append_ordinary_scalar_policy(scalar_slots, &mut declarations);
+    scalar::append_ordinary_scalar_policy(model.providers(), scalar_slots, &mut declarations);
 
     if declarations.is_empty() {
         return Ok(None);
@@ -142,7 +139,7 @@ where
                 &format!("default_runtime.local_search.selectors[{index}]"),
                 descriptor,
                 model,
-                Some(&declaration.slots),
+                Some(declaration),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;

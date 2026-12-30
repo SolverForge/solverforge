@@ -155,34 +155,34 @@ fn selector_config_signature(config: &MoveSelectorConfig, slots: &[RuntimeScalar
         MoveSelectorConfig::ChangeMoveSelector(config) => format!(
             "change(value_candidate_limit={:?},target={})",
             config.value_candidate_limit,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::SwapMoveSelector(config) => {
-            format!("swap(target={})", target_signature(&config.target, &[]))
+            format!("swap(target={})", target_signature(&config.target, slots))
         }
         MoveSelectorConfig::NearbyChangeMoveSelector(config) => format!(
             "nearby_change(max_nearby={},value_candidate_limit={:?},target={})",
             config.max_nearby,
             config.value_candidate_limit,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::NearbySwapMoveSelector(config) => format!(
             "nearby_swap(max_nearby={},target={})",
             config.max_nearby,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::PillarChangeMoveSelector(config) => format!(
             "pillar_change(minimum_sub_pillar_size={},maximum_sub_pillar_size={},value_candidate_limit={:?},target={})",
             config.minimum_sub_pillar_size,
             config.maximum_sub_pillar_size,
             config.value_candidate_limit,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::PillarSwapMoveSelector(config) => format!(
             "pillar_swap(minimum_sub_pillar_size={},maximum_sub_pillar_size={},target={})",
             config.minimum_sub_pillar_size,
             config.maximum_sub_pillar_size,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::RuinRecreateMoveSelector(config) => format!(
             "ruin_recreate(min_ruin_count={},max_ruin_count={},moves_per_step={:?},value_candidate_limit={:?},recreate_heuristic_type={:?},target={})",
@@ -191,7 +191,7 @@ fn selector_config_signature(config: &MoveSelectorConfig, slots: &[RuntimeScalar
             config.moves_per_step,
             config.value_candidate_limit,
             config.recreate_heuristic_type,
-            target_signature(&config.target, &[])
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListChangeMoveSelector(config) => {
             format!("list_change(target={})", target_signature(&config.target, slots))
@@ -326,9 +326,9 @@ impl std::fmt::Display for TargetSignature<'_> {
 
 fn target_signature<'a>(
     target: &'a VariableTargetConfig,
-    list_slots: &'a [RuntimeScalarSlotId],
+    slots: &'a [RuntimeScalarSlotId],
 ) -> TargetSignature<'a> {
-    match list_slots {
+    match slots {
         [id] => TargetSignature(&id.entity_class, &id.variable_name),
         _ => TargetSignature(
             target.entity_class.as_deref().unwrap_or("*"),

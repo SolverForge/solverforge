@@ -51,6 +51,12 @@ pub(crate) struct ProviderStorage<S, V, DM, IDM> {
     pub(crate) registry: RuntimeProviderRegistry<S>,
 }
 
+impl<S, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
+    pub(crate) fn into_variables(self) -> Vec<VariableSlot<S, V, DM, IDM>> {
+        self.variables
+    }
+}
+
 /// Every planning variable of a model plus its scalar groups and conflict
 /// repairs: the input the runtime compiles phases from.
 pub struct RuntimeModel<S, V, DM, IDM> {

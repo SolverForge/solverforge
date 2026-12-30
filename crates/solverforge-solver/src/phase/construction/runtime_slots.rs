@@ -20,7 +20,7 @@ use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::builder::context::{
-    RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex, RuntimeScalarSlot,
+    ProviderStorage, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -46,13 +46,10 @@ pub(crate) enum ScalarConstructionSchedule {
 }
 
 /// One declaration-order entry in a frozen scalar-or-mixed construction
-/// node.  The payload vectors retain their compact homogeneous storage; this
-/// reference restores the exact original model order without execution-time
-/// schema discovery.
+/// node. Scalars address the model directly; lists also index mutable source work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarOrMixedSlotOrder {
     Scalar {
-        scalar_index: usize,
         construction_slot_index: usize,
     },
     List {
@@ -89,7 +86,7 @@ where
 pub(crate) struct FrozenScalarOrMixedConstruction<'source, S, V, DM, IDM> {
     pub(crate) schedule: ScalarConstructionSchedule,
     pub(crate) config: &'source ConstructionHeuristicConfig,
-    pub(crate) scalar_slots: &'source [RuntimeScalarSlot<S>],
+    pub(crate) providers: &'source ProviderStorage<S, V, DM, IDM>,
     pub(crate) list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
     pub(crate) slot_order: Vec<ScalarOrMixedSlotOrder>,
 }
@@ -108,14 +105,14 @@ where
     pub(crate) fn new(
         schedule: ScalarConstructionSchedule,
         config: &'source ConstructionHeuristicConfig,
-        scalar_slots: &'source [RuntimeScalarSlot<S>],
+        providers: &'source ProviderStorage<S, V, DM, IDM>,
         list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
         slot_order: Vec<ScalarOrMixedSlotOrder>,
     ) -> Self {
         Self {
             schedule,
             config,
-            scalar_slots,
+            providers,
             list_slots,
             slot_order,
         }
@@ -138,14 +135,14 @@ where
                 );
                 solve_descriptor_placement(
                     self.config,
-                    self.scalar_slots,
+                    self.providers,
                     self.slot_order,
                     solver_scope,
                 )
             }
             ScalarConstructionSchedule::GlobalRuntimeSlotScan => solve_global_runtime_slot_scan(
                 self.config,
-                self.scalar_slots,
+                self.providers,
                 self.list_slots,
                 self.slot_order,
                 solver_scope,

@@ -2,7 +2,7 @@ use smallvec::{smallvec, SmallVec};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::r#move::metadata::{
     append_canonical_usize_slice_pair, encode_option_debug, encode_option_usize, encode_usize,
     hash_str, ordered_coordinate_pair, scoped_move_identity, MoveTabuScope, TABU_OP_PILLAR_SWAP,
@@ -66,7 +66,7 @@ where
 
 fn change<S, D>(
     scope: MoveTabuScope,
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &D,
     entity_index: usize,
     to_value: Option<usize>,
@@ -103,7 +103,7 @@ where
 
 fn swap<S, D>(
     scope: MoveTabuScope,
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &D,
     left: usize,
     right: usize,
@@ -135,7 +135,7 @@ where
 
 fn pillar_change<S, D>(
     scope: MoveTabuScope,
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &D,
     entities: &[usize],
     to_value: Option<usize>,
@@ -183,7 +183,7 @@ where
 
 fn pillar_swap<S, D>(
     scope: MoveTabuScope,
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &D,
     left: &[usize],
     right: &[usize],
@@ -223,7 +223,7 @@ where
 
 fn ruin<S, D>(
     scope: MoveTabuScope,
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &D,
     entities: &[usize],
     recreate_heuristic_type: solverforge_config::RecreateHeuristicType,

@@ -314,7 +314,7 @@ where
             match (&mut leaf_cursor.inner, slot) {
                 (
                     RuntimeNeighborhoodLeafCursorInner::Scalar(cursor),
-                    super::leaf::RuntimeNeighborhoodLeafStreamState::Scalar(state),
+                    super::leaf::RuntimeNeighborhoodLeafStreamState::Scalar(Some(state)),
                 ) => cursor.reclaim_stream(state),
                 _ if ROW_CLOSE => {}
                 (

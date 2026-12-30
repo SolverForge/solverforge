@@ -14,7 +14,7 @@ use super::providers::{
     compile_conflict_repair, scalar_group_provider_slots, unscoped_dynamic_provider_slots,
 };
 use super::slots::{compile_list_leaf, compile_scalar_leaf, ListTarget};
-use super::types::{RuntimeCompileError, RuntimeCompileErrorKind, RuntimeSlotId};
+use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 
 mod grouped;
 use grouped::{compile_candidate_metric, compile_grouped_or_provider_selector};
@@ -48,7 +48,7 @@ pub(super) fn compile_selector_with_slots<S, V, DM, IDM>(
     path: &str,
     descriptor: &SolutionDescriptor,
     model: &RuntimeModel<S, V, DM, IDM>,
-    default_slots: Option<&[RuntimeSlotId]>,
+    default: Option<&super::default_local_search::DefaultLocalSearchSelectorDeclaration>,
 ) -> Result<CompiledSelectorGraph<S, V, DM, IDM>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
@@ -59,8 +59,14 @@ where
     let candidate_order = config.selection_order().unwrap_or(default_candidate_order);
     let candidate_metric = compile_candidate_metric(config, candidate_order, path, model)?;
     let mut builder = SelectorGraphBuilder::default();
+    let scalar_target = |target| match default {
+        Some(declaration) => super::slots::ScalarTarget::Exact(
+            declaration.scalar.expect("default scalar declaration"),
+        ),
+        None => super::slots::ScalarTarget::Configured(target),
+    };
     let list_leaf = |kind, candidate_metric, target: &solverforge_config::VariableTargetConfig| {
-        let target = match default_slots {
+        let target = match default.map(|d| d.slots.as_slice()) {
             Some([id]) => ListTarget::Exact(id),
             Some(_) => unreachable!("each default list declaration selects exactly one slot"),
             None => ListTarget::Configured(target),
@@ -82,7 +88,7 @@ where
             config,
             candidate_order,
             candidate_metric,
-            &selector.target,
+            scalar_target(&selector.target),
             path,
             model,
         )?),
@@ -91,7 +97,7 @@ where
             config,
             candidate_order,
             candidate_metric,
-            &selector.target,
+            scalar_target(&selector.target),
             path,
             model,
         )?),
@@ -101,7 +107,7 @@ where
                 config,
                 candidate_order,
                 candidate_metric,
-                &selector.target,
+                scalar_target(&selector.target),
                 path,
                 model,
             )?)
@@ -111,7 +117,7 @@ where
             config,
             candidate_order,
             candidate_metric,
-            &selector.target,
+            scalar_target(&selector.target),
             path,
             model,
         )?),
@@ -121,7 +127,7 @@ where
                 config,
                 candidate_order,
                 candidate_metric,
-                &selector.target,
+                scalar_target(&selector.target),
                 path,
                 model,
             )?)
@@ -131,7 +137,7 @@ where
             config,
             candidate_order,
             candidate_metric,
-            &selector.target,
+            scalar_target(&selector.target),
             path,
             model,
         )?),
@@ -141,7 +147,7 @@ where
                 config,
                 candidate_order,
                 candidate_metric,
-                &selector.target,
+                scalar_target(&selector.target),
                 path,
                 model,
             )?)

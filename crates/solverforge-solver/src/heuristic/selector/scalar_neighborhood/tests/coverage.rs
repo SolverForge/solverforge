@@ -29,9 +29,9 @@ fn scalar_change_coverage_across_all_selection_orders_matches_drained_size() {
             Some(0x50 + mode_index as u64),
         )
         .expect("test slot supplies the change capability");
-        let expected_size = leaf.size(&director);
-        let mut state = leaf.new_stream_state();
-        let mut cursor = leaf.open_cursor_with_stream_state(
+        let expected_size = leaf.view().size(&director);
+        let mut state = leaf.view().new_stream_state();
+        let mut cursor = leaf.view().open_cursor_with_stream_state(
             &mut state,
             &director,
             MoveStreamContext::default().with_selection_order(*mode),
@@ -126,7 +126,7 @@ fn canonical_rows_resume_after_partial_domain_or_diagonal_scan() {
         let leaf =
             ScalarNeighborhoodLeaf::from_spec(spec, RuntimeScalarSlot::Dynamic(slot()), Some(17))
                 .unwrap();
-        let mut cursor = leaf.open_cursor(&director);
+        let mut cursor = leaf.view().open_cursor(&director);
         let mut work = Cut(Cost::default(), Some(stop));
         let mut actual = Vec::new();
         loop {

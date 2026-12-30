@@ -426,11 +426,13 @@ where
 
     fn defers_initial_best_solution_publication(&self) -> bool {
         !self.mandatory_bindings.list_slots.is_empty()
-            || self
-                .mandatory_bindings
-                .scalar_slots
-                .iter()
-                .any(|binding| !binding.assignment_owned && !binding.slot.allows_unassigned())
+            || self.mandatory_bindings.scalar_slots.iter().any(|binding| {
+                !binding.assignment_owned
+                    && !binding
+                        .slot
+                        .bind(self.source.providers())
+                        .allows_unassigned()
+            })
             || !self.mandatory_bindings.assignment_groups.is_empty()
     }
 

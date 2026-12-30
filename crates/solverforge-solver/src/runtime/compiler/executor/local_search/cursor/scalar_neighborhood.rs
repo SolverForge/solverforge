@@ -28,12 +28,14 @@ impl Observe for Control {
 }
 
 fn open<'a>(
-    leaf: &'a ScalarNeighborhoodLeaf<Plan>,
+    leaf: &'a ScalarNeighborhoodLeaf<RuntimeScalarSlot<Plan>>,
     director: &ScoreDirector<Plan, ()>,
 ) -> RuntimeNeighborhoodFlatCursor<'a, Plan, usize, Meter, Meter> {
     let context = MoveStreamContext::default().with_selection_order(SelectionOrder::Shuffled);
-    let mut state = leaf.new_stream_state();
-    let scalar = leaf.open_cursor_with_stream_state(&mut state, director, context);
+    let mut state = leaf.view().new_stream_state();
+    let scalar = leaf
+        .view()
+        .open_cursor_with_stream_state(&mut state, director, context);
     let union = ResourceVecUnionMoveCursor::new(
         vec![RuntimeNeighborhoodLeafCursor::scalar(scalar)],
         UnionSelectionOrder::Sequential,
@@ -51,7 +53,16 @@ fn ruin(moves_per_step: usize) -> Spec {
         recreate_heuristic_type: RecreateHeuristicType::FirstFit,
     }
 }
-fn leaf(spec: Spec) -> ScalarNeighborhoodLeaf<Plan> {
+fn compiled_leaf(
+    spec: Spec,
+) -> ScalarNeighborhoodLeaf<crate::builder::context::scalar_access::CompiledScalarSlot> {
+    ScalarNeighborhoodLeaf::for_test(
+        spec,
+        crate::builder::context::scalar_access::CompiledScalarSlot(0),
+        Some(17),
+    )
+}
+fn leaf(spec: Spec) -> ScalarNeighborhoodLeaf<RuntimeScalarSlot<Plan>> {
     ScalarNeighborhoodLeaf::from_spec(spec, RuntimeScalarSlot::Dynamic(slot()), Some(17)).unwrap()
 }
 
@@ -79,7 +90,7 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
 
     let flat = |spec| {
         Node::Flat(RuntimeNeighborhoodFlat::new(
-            vec![RuntimeNeighborhoodLeaf::Scalar(leaf(spec))],
+            vec![RuntimeNeighborhoodLeaf::Scalar(compiled_leaf(spec))],
             UnionSelectionOrder::Sequential,
             SelectionOrder::Original,
             None,
@@ -114,7 +125,8 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
         }
         let mut state = RuntimeNeighborhoodState::new(graph);
         let mut director = scalar_director(vec![Some(0); 7], vec![0, 1, 2]);
-        let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
+        let registry = crate::RuntimeModel::new(vec![crate::VariableSlot::DynamicScalar(slot())])
+            .into_providers();
         let mut provider_state = ProviderExecutionState::default();
         let seed = scoped_seed(Some(17), 0, "value", "scalar_ruin_recreate_move_selector").unwrap();
         let mut rng = SmallRng::seed_from_u64(seed);

@@ -10,9 +10,9 @@ use solverforge_config::ConstructionHeuristicConfig;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 
+use crate::builder::{RuntimeScalarSlot, VariableSlot};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
-use crate::runtime::compiler::types::CompiledScalarSlot;
 
 use super::super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
 use super::super::{PreparedConstruction, PreparedRuntimePhase};
@@ -23,7 +23,7 @@ use crate::runtime::compiler::RuntimeSource;
 /// The frozen input of one descriptor-placement scalar construction phase.
 pub(crate) struct ScalarConstructionHandoff<S> {
     pub(crate) config: ConstructionHeuristicConfig,
-    pub(crate) scalar_slots: Vec<CompiledScalarSlot<S>>,
+    pub(crate) scalar_slots: Vec<RuntimeScalarSlot<S>>,
     pub(crate) slot_order: Vec<ScalarOrMixedSlotOrder>,
 }
 
@@ -82,14 +82,37 @@ where
             PreparedRuntimePhase::Construction(PreparedConstruction::ScalarOrMixed {
                 config,
                 schedule: ScalarConstructionSchedule::DescriptorPlacement,
-                scalar_slots,
                 slot_order,
                 ..
-            }) => Some(ScalarConstructionHandoff {
-                config,
-                scalar_slots,
-                slot_order,
-            }),
+            }) => {
+                let mut variables = self.source.into_providers().into_variables().into_iter();
+                let mut next = 0;
+                let scalar_slots = slot_order
+                    .iter()
+                    .map(|entry| {
+                        let ScalarOrMixedSlotOrder::Scalar {
+                            construction_slot_index: index,
+                        } = *entry
+                        else {
+                            unreachable!("descriptor placement contains only scalar declarations")
+                        };
+                        let variable = variables
+                            .nth(index - next)
+                            .expect("ordered scalar declaration");
+                        next = index + 1;
+                        match variable {
+                            VariableSlot::Scalar(slot) => RuntimeScalarSlot::Static(slot),
+                            VariableSlot::DynamicScalar(slot) => RuntimeScalarSlot::Dynamic(slot),
+                            _ => unreachable!("scalar declaration"),
+                        }
+                    })
+                    .collect();
+                Some(ScalarConstructionHandoff {
+                    config,
+                    scalar_slots,
+                    slot_order,
+                })
+            }
             _ => None,
         }
     }

@@ -33,7 +33,7 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
         ))
     };
     let left = graph.push(flat(
-        RuntimeNeighborhoodLeaf::Scalar(leaf(Spec::Change {
+        RuntimeNeighborhoodLeaf::Scalar(compiled_leaf(Spec::Change {
             value_candidate_limit: None,
         })),
         SelectionOrder::Original,
@@ -88,7 +88,11 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
     let undo = trial.do_move(&mut director);
     let scalar = RuntimeScalarSlot::Dynamic(slot());
     let values = |director: &ScoreDirector<Plan, ()>| {
-        [0, 1].map(|i| scalar.current_value(director.working_solution(), i))
+        [0, 1].map(|i| {
+            scalar
+                .as_ref()
+                .current_value(director.working_solution(), i)
+        })
     };
     assert_eq!(values(&director), [Some(1), Some(2)]);
     trial.undo_move(&mut director, undo);
@@ -127,7 +131,7 @@ fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
     };
     let change = || {
         flat(
-            RuntimeNeighborhoodLeaf::Scalar(leaf(Spec::Change {
+            RuntimeNeighborhoodLeaf::Scalar(compiled_leaf(Spec::Change {
                 value_candidate_limit: None,
             })),
             SelectionOrder::Original,
@@ -160,8 +164,9 @@ fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
     });
     let mut state = RuntimeNeighborhoodState::new(graph);
     let scalar = RuntimeScalarSlot::Dynamic(slot());
-    let values =
-        |d: &ScoreDirector<Plan, ()>| [0, 1].map(|i| scalar.current_value(d.working_solution(), i));
+    let values = |d: &ScoreDirector<Plan, ()>| {
+        [0, 1].map(|i| scalar.as_ref().current_value(d.working_solution(), i))
+    };
     let mut cursor = state.open_cursor_with_resources(&mut resources, &director, draws(2, [1, 1]));
     let mut ids = Vec::new();
     let mut storage = None;
@@ -273,7 +278,9 @@ fn retained_callback_flat_releases_first_before_borrowing_second() {
     cursor.apply_owned_candidate(second, &mut director);
     assert!(cursor.candidate(second).is_none());
     assert_eq!(
-        RuntimeScalarSlot::Dynamic(slot()).current_value(director.working_solution(), 1),
+        RuntimeScalarSlot::Dynamic(slot())
+            .as_ref()
+            .current_value(director.working_solution(), 1),
         Some(2)
     );
     assert_eq!(pulls.load(Ordering::SeqCst), 1);

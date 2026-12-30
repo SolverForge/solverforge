@@ -251,6 +251,7 @@ fn push_list(
     slots: Vec<RuntimeScalarSlotId>,
 ) {
     declarations.push(DefaultLocalSearchSelectorDeclaration {
+        scalar: None,
         family,
         capability_policy,
         config,

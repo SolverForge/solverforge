@@ -1,9 +1,9 @@
 use super::super::spec::RuntimeScalarRecipe;
 use super::{
-    slot_identity, MoveStreamContext, Observe, ScalarNeighborhoodLeaf, ScalarNeighborhoodSpec,
+    slot_identity, BoundScalarLeaf, MoveStreamContext, Observe, ScalarNeighborhoodSpec,
     ScalarRuinStreamState, Scan,
 };
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use rand::rngs::SmallRng;
 use rand::RngExt;
 use solverforge_config::{RecreateHeuristicType, SelectionOrder};
@@ -116,7 +116,7 @@ struct RuinSnapshot {
 }
 
 pub(super) struct RuinRecreateCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     opening: Option<Box<Stream>>,
     context: MoveStreamContext,
     min: usize,
@@ -132,7 +132,7 @@ pub(super) struct RuinRecreateCursor<'a, S> {
 
 impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
     pub(super) fn new(
-        leaf: &'a ScalarNeighborhoodLeaf<S>,
+        leaf: &BoundScalarLeaf<'a, S>,
         stream: &mut ScalarRuinStreamState,
         entities: usize,
         context: MoveStreamContext,
@@ -143,13 +143,13 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             moves_per_step,
             value_candidate_limit,
             recreate_heuristic_type,
-        } = leaf.spec
+        } = *leaf.spec
         else {
             unreachable!()
         };
         let len = if entities == 0 { 0 } else { moves_per_step };
         Self {
-            slot: &leaf.slot,
+            slot: leaf.slot,
             opening: (len != 0).then(|| {
                 let mut opening = stream
                     .stream

@@ -30,7 +30,7 @@ impl Observe for Work {
 #[test]
 fn callback_draws_share_storage_and_release_independent_occurrences() {
     let scalar = slot();
-    let plan = callback_group_plan_with_limit(scalar.id(), Some(2));
+    let plan = callback_group_plan_with_limit(scalar.as_ref().id(), Some(2));
     let (registry, pulls) = registry_for(scalar);
     let mut solution = CursorSolution {
         score: None,
@@ -73,7 +73,7 @@ fn callback_draws_share_storage_and_release_independent_occurrences() {
 #[test]
 fn releasing_first_draw_before_next_pull_preserves_the_sample() {
     let scalar = slot();
-    let plan = callback_group_plan_with_limit(scalar.id(), Some(2));
+    let plan = callback_group_plan_with_limit(scalar.as_ref().id(), Some(2));
     let (registry, pulls) = registry_for(scalar);
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
@@ -121,7 +121,7 @@ fn repairs(_: &CursorSolution, _: RepairLimits) -> Vec<RepairCandidate<CursorSol
 #[test]
 fn repair_draws_cap_before_normalization_and_never_resample_drops() {
     let scalar = slot();
-    let plan = static_repair_plan(scalar.id());
+    let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
         registry,
@@ -171,7 +171,7 @@ fn repair_draws_cap_before_normalization_and_never_resample_drops() {
 #[test]
 fn cancelled_group_does_not_retry_until_reopened() {
     let scalar = slot();
-    let plan = static_group_plan(scalar.id());
+    let plan = static_group_plan(scalar.as_ref().id());
     let RuntimeScalarSlot::Static(ref slot) = scalar else {
         unreachable!()
     };
@@ -228,7 +228,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
 #[should_panic(expected = "entity_index `99` is out of bounds")]
 fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
     let scalar = slot();
-    let plan = static_repair_plan(scalar.id());
+    let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
         registry,
@@ -253,7 +253,7 @@ fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
 #[test]
 fn provider_cursor_lends_the_activation_solution_without_snapshotting() {
     let scalar = slot();
-    let allowed_slot = scalar.id();
+    let allowed_slot = scalar.as_ref().id();
     let (registry, pulls) = registry_for(scalar);
     let plan = callback_group_plan(allowed_slot);
     let solution = CursorSolution {
@@ -323,7 +323,7 @@ impl RuntimeHostCompoundProvider<Plan> for CountingGroupProvider {
 pub(in crate::runtime) fn pair_fixture(
     scalar: RuntimeScalarSlot<Plan>,
 ) -> (CompiledProviderPlan, Providers<Plan>, Arc<AtomicUsize>) {
-    let plan = callback_group_plan_with_limit(scalar.id(), Some(2));
+    let plan = callback_group_plan_with_limit(scalar.as_ref().id(), Some(2));
     let (registry, pulls) = callbacks();
     let RuntimeScalarSlot::Dynamic(slot) = scalar else {
         panic!()

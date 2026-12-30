@@ -1,7 +1,7 @@
 use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::selector::entity::EntityReference;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::pillar::SubPillarConfig;
@@ -25,7 +25,7 @@ fn sub_pillar_config(minimum_size: usize, maximum_size: usize) -> SubPillarConfi
 }
 
 fn collect_groups<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'_, S>,
     solution: &S,
     minimum_size: usize,
     maximum_size: usize,
@@ -60,7 +60,7 @@ struct PillarChangeInput {
 /// salt schedule, and yields owned recipes. Enumerated inputs, values, and
 /// orders are identical to the historical eager collection.
 pub(super) struct PillarChangeCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     inputs: Vec<PillarChangeInput>,
     current_values: Vec<usize>,
     legal_value_scratch: Vec<usize>,
@@ -76,7 +76,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         minimum_sub_pillar_size: usize,
@@ -184,7 +184,7 @@ where
 /// order. Yielded pairs are identical to the eager walk; the per-open
 /// collector of full index vecs is gone.
 pub(super) struct PillarSwapCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     groups: Vec<PillarGroup<usize>>,
     pair_grid: Vec<(usize, usize)>,
     grid_offset: usize,
@@ -195,7 +195,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         minimum_sub_pillar_size: usize,
@@ -262,7 +262,7 @@ where
 }
 
 fn groups_are_swap_compatible<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'_, S>,
     solution: &S,
     left: &PillarGroup<usize>,
     right: &PillarGroup<usize>,

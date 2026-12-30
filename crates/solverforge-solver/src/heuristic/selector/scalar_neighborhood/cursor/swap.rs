@@ -1,7 +1,8 @@
 use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::{RuntimeScalarSlot, ValueSource};
+use crate::builder::context::scalar_access::ScalarSlotRef;
+use crate::builder::ValueSource;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::nearby_support::{NearbyTopK, RankedNearbyCandidate};
 
@@ -21,7 +22,7 @@ const ENTITY_STRIDE_MIX: u64 = 0xD1B5_4A32_D192_ED03;
 /// scheduler observes the same work. Other native streams snapshot all rows
 /// on first pull. Native range bounds remain frozen at open in either case.
 pub(super) struct SwapCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     current_values: Option<Vec<Option<usize>>>,
     legality: Option<StaticSwapLegality>,
     context: MoveStreamContext,
@@ -63,7 +64,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         legality: Option<StaticSwapLegality>,
@@ -93,7 +94,7 @@ where
     }
 
     fn guided_entity_order(
-        slot: &RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'_, S>,
         solution: &S,
         context: &MoveStreamContext,
         scan: &mut Scan<impl Observe>,
@@ -239,7 +240,7 @@ where
 /// before this cursor is constructed; an empty row is simply an empty row,
 /// never an all-entity substitute.
 pub(super) struct NearbySwapCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     max_nearby: usize,
     orientation: NearbyOrientation,
     entity_count: usize,
@@ -255,7 +256,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         max_nearby: usize,

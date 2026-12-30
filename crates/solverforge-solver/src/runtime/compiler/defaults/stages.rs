@@ -15,7 +15,7 @@ use crate::builder::context::list_access::ListAccess;
 use crate::builder::RuntimeScalarSlotId;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-use super::{DefaultRuntimeBindings, DefaultScalarBinding};
+use super::DefaultRuntimeBindings;
 use crate::builder::context::RuntimeListSlot;
 
 /// Ordered default construction boundaries. The runner resolves each boundary
@@ -197,7 +197,7 @@ where
             .iter()
             .enumerate()
             .filter(|(_, binding)| !binding.assignment_owned)
-            .map(|(index, binding)| scalar_first_fit_step(index, binding))
+            .map(|(index, binding)| scalar_first_fit_step(index, binding.slot.bind(providers).id()))
             .collect(),
     };
 
@@ -265,14 +265,10 @@ where
     }
 }
 
-fn scalar_first_fit_step<S>(
+fn scalar_first_fit_step(
     binding_index: usize,
-    binding: &DefaultScalarBinding<S>,
-) -> ResolvedDefaultConstructionStep
-where
-    S: PlanningSolution,
-{
-    let target = binding.slot.id();
+    target: RuntimeScalarSlotId,
+) -> ResolvedDefaultConstructionStep {
     ResolvedDefaultConstructionStep {
         kind: DefaultConstructionStepKind::ScalarFirstFit,
         reason: DefaultConstructionReason::UngroupedScalarSlot,

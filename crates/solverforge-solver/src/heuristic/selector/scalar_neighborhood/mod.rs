@@ -1,6 +1,6 @@
 //! Canonical typed/dynamic scalar neighborhood leaf kernel.
 //!
-//! A leaf owns one frozen `RuntimeScalarSlot` and one family spec. It produces
+//! A compiled leaf stores one declaration index and one family spec. It produces
 //! owned recipes through one streamed cursor; typed public selectors only
 //! project move payloads and never enumerate candidates independently.
 

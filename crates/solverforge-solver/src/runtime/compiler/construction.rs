@@ -1,7 +1,7 @@
 use solverforge_config::{ConstructionHeuristicConfig, ConstructionHeuristicType};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 
-use crate::builder::{RuntimeModel, ScalarGroupBinding, VariableSlot};
+use crate::builder::{RuntimeModel, ScalarGroupBinding};
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
 use super::graph::{CompiledConstruction, ListConstructionKind};
@@ -159,13 +159,18 @@ where
         ConstructionHeuristicType::FirstFit | ConstructionHeuristicType::CheapestInsertion
     ) {
         let scalar_matches = matching_scalar_slots(model, &config.target);
-        reject_assignment_owned_scalars(&scalar_matches, path)?;
+        reject_assignment_owned_scalars(model.providers(), &scalar_matches, path)?;
         let scalar_slots = scalar_matches
             .into_iter()
             .map(|(slot, _)| slot)
             .collect::<Vec<_>>();
         if !scalar_slots.is_empty() {
-            require_scalar_capability(&scalar_slots, RuntimeCapability::ScalarCandidates, path)?;
+            require_scalar_capability(
+                model.providers(),
+                &scalar_slots,
+                RuntimeCapability::ScalarCandidates,
+                path,
+            )?;
         }
         let list_slots = matching_list_slots(model, descriptor, &config.target, path)?;
         if list_slots.iter().any(|slot| {
@@ -189,7 +194,7 @@ where
                 ),
             ));
         }
-        return compile_scalar_or_mixed(config, path, model, scalar_slots, list_slots);
+        return compile_scalar_or_mixed(config, path, scalar_slots, list_slots);
     }
 
     let matched = require_scalar_slots(
@@ -197,19 +202,29 @@ where
         &config.target,
         path,
     )?;
-    reject_assignment_owned_scalars(&matched, path)?;
+    reject_assignment_owned_scalars(model.providers(), &matched, path)?;
     let slots = matched
         .into_iter()
         .map(|(slot, _)| slot)
         .collect::<Vec<_>>();
-    require_scalar_capability(&slots, RuntimeCapability::ScalarCandidates, path)?;
+    require_scalar_capability(
+        model.providers(),
+        &slots,
+        RuntimeCapability::ScalarCandidates,
+        path,
+    )?;
     if grouped_requires_entity_order(heuristic)
         || matches!(
             heuristic,
             ConstructionHeuristicType::AllocateEntityFromQueue
         )
     {
-        require_scalar_capability(&slots, RuntimeCapability::ScalarEntityOrder, path)?;
+        require_scalar_capability(
+            model.providers(),
+            &slots,
+            RuntimeCapability::ScalarEntityOrder,
+            path,
+        )?;
     }
     if grouped_requires_value_order(heuristic)
         || matches!(
@@ -217,9 +232,14 @@ where
             ConstructionHeuristicType::AllocateToValueFromQueue
         )
     {
-        require_scalar_capability(&slots, RuntimeCapability::ScalarValueOrder, path)?;
+        require_scalar_capability(
+            model.providers(),
+            &slots,
+            RuntimeCapability::ScalarValueOrder,
+            path,
+        )?;
     }
-    compile_scalar_or_mixed(config, path, model, slots, Vec::new())
+    compile_scalar_or_mixed(config, path, slots, Vec::new())
 }
 
 /// Freezes the scalar-construction schedule together with the
@@ -230,8 +250,7 @@ where
 fn compile_scalar_or_mixed<S, V, DM, IDM>(
     config: &ConstructionHeuristicConfig,
     path: &str,
-    model: &RuntimeModel<S, V, DM, IDM>,
-    scalar_slots: Vec<super::types::CompiledScalarSlot<S>>,
+    scalar_slots: Vec<super::types::CompiledScalarSlot>,
     list_slots: Vec<super::types::CompiledListSlot<S, V, DM, IDM>>,
 ) -> Result<CompiledConstruction<S, V, DM, IDM>, RuntimeCompileError>
 where
@@ -261,63 +280,27 @@ where
         ));
     }
 
-    let entity_class = config.target.entity_class.as_deref();
-    let variable_name = config.target.variable_name.as_deref();
-    let mut scalar_index = 0usize;
-    let mut list_index = 0usize;
+    // Both matches are in model order. Merge their declaration IDs without
+    // repeating target matching or retaining a second scalar index table.
     let mut slot_order = Vec::with_capacity(scalar_slots.len() + list_slots.len());
-    for (construction_slot_index, variable) in model.variables().iter().enumerate() {
-        match variable {
-            VariableSlot::Scalar(slot) if slot.matches_target(entity_class, variable_name) => {
-                slot_order.push(ScalarOrMixedSlotOrder::Scalar {
-                    scalar_index,
-                    construction_slot_index,
-                });
-                scalar_index += 1;
-            }
-            VariableSlot::DynamicScalar(slot)
-                if slot.matches_target(entity_class, variable_name) =>
-            {
-                slot_order.push(ScalarOrMixedSlotOrder::Scalar {
-                    scalar_index,
-                    construction_slot_index,
-                });
-                scalar_index += 1;
-            }
-            VariableSlot::List(slot) if slot.matches_target(entity_class, variable_name) => {
-                slot_order.push(ScalarOrMixedSlotOrder::List {
-                    list_index,
-                    construction_slot_index,
-                });
-                list_index += 1;
-            }
-            VariableSlot::DynamicList(slot) if slot.matches_target(entity_class, variable_name) => {
-                slot_order.push(ScalarOrMixedSlotOrder::List {
-                    list_index,
-                    construction_slot_index,
-                });
-                list_index += 1;
-            }
-            VariableSlot::Scalar(_)
-            | VariableSlot::DynamicScalar(_)
-            | VariableSlot::List(_)
-            | VariableSlot::DynamicList(_) => {}
+    let mut scalars = scalar_slots.into_iter().peekable();
+    for (list_index, list) in list_slots.iter().enumerate() {
+        while let Some(slot) = scalars.next_if(|slot| slot.0 < list.declaration) {
+            slot_order.push(ScalarOrMixedSlotOrder::Scalar {
+                construction_slot_index: slot.0,
+            });
         }
+        slot_order.push(ScalarOrMixedSlotOrder::List {
+            list_index,
+            construction_slot_index: list.declaration,
+        });
     }
-    assert_eq!(
-        scalar_index,
-        scalar_slots.len(),
-        "compiled scalar construction order must contain every matched scalar slot"
-    );
-    assert_eq!(
-        list_index,
-        list_slots.len(),
-        "compiled scalar construction order must contain every matched list slot"
-    );
+    slot_order.extend(scalars.map(|slot| ScalarOrMixedSlotOrder::Scalar {
+        construction_slot_index: slot.0,
+    }));
 
     Ok(CompiledConstruction::ScalarOrMixed {
         schedule,
-        scalar_slots,
         list_slots,
         slot_order,
     })

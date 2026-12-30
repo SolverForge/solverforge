@@ -81,16 +81,16 @@ impl RuntimeProviderSlotResolver {
     }
 }
 
-impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
-    fn slot(&self, index: usize) -> ScalarSlotRef<'_, S> {
+impl<S, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
+    pub(crate) fn slot(&self, index: usize) -> ScalarSlotRef<'_, S> {
         scalar(&self.variables[index]).expect("frozen scalar declaration")
     }
-
+}
+impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
     #[cfg(test)]
     pub(crate) fn frozen_slot(&self, ordinal: usize) -> ScalarSlotRef<'_, S> {
         self.slot(self.registry.resolver().indexes[ordinal])
     }
-
     fn resolve_index(
         &self,
         allowed: &[RuntimeScalarSlotId],

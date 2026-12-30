@@ -58,7 +58,7 @@ fn ruin_batches_match_the_full_reset_reference() {
                 };
                 let mut reference = SmallRng::seed_from_u64(seed);
                 let mut cursor = super::RuinRecreateCursor::new(
-                    &leaf,
+                    &leaf.view(),
                     &mut stream,
                     entity_count,
                     MoveStreamContext::default(),
@@ -84,7 +84,7 @@ fn ruin_batches_match_the_full_reset_reference() {
     }
 }
 
-fn leaf(min: usize, max: usize, batches: usize) -> ScalarNeighborhoodLeaf<Plan> {
+fn leaf(min: usize, max: usize, batches: usize) -> ScalarNeighborhoodLeaf<RuntimeScalarSlot<Plan>> {
     ScalarNeighborhoodLeaf::from_spec(
         ScalarNeighborhoodSpec::RuinRecreate {
             min_ruin_count: min,
@@ -117,9 +117,12 @@ impl Observe for Control {
 fn rejected_ruin_opening_charges_draws_once_without_a_policy() {
     let director = scalar_director(vec![Some(1); 5], vec![]);
     let leaf = leaf(2, 2, 7);
-    let mut state = leaf.new_stream_state();
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut state = leaf.view().new_stream_state();
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
     let mut control = Control {
         stop: Some(5),
         ..Default::default()
@@ -152,7 +155,7 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
         SelectionOrder::Random,
     ] {
         let context = MoveStreamContext::new(4, 321, None).with_selection_order(order);
-        let mut state = leaf.new_stream_state();
+        let mut state = leaf.view().new_stream_state();
         let mut rng = SmallRng::seed_from_u64(42);
         let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &mut state else {
             unreachable!()
@@ -164,7 +167,9 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
             let expected = (0..batches.len()).map(|offset| {
                 &batches[context.selection_index(offset, batches.len(), 0x5CA1_A2C0_7A11_0001)]
             });
-            let mut cursor = leaf.open_cursor_with_stream_state(&mut state, &director, context);
+            let mut cursor = leaf
+                .view()
+                .open_cursor_with_stream_state(&mut state, &director, context);
             if step == 0 {
                 cursor.reclaim_stream(&mut state);
                 continue;
@@ -221,9 +226,12 @@ fn wide_domains_charge_only_one_witness_per_row_and_keep_exact_batches() {
         ValueSource::CountableRange { from: 0, to: N },
         false,
     ));
-    let mut state = leaf.new_stream_state();
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut state = leaf.view().new_stream_state();
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
     let mut control = Control::default();
     let mut draws = 0u128;
     for _ in 0..N {
@@ -264,9 +272,12 @@ fn zero_source_limit_does_not_admit_a_witness() {
         unreachable!()
     };
     *value_candidate_limit = Some(0);
-    let mut state = leaf.new_stream_state();
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut state = leaf.view().new_stream_state();
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
     let mut control = Control::default();
     assert!(cursor
         .pull_move(director.working_solution(), &mut control)

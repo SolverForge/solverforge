@@ -28,14 +28,11 @@ where
 {
     let (kind, config, target_count) = match construction {
         PreparedConstruction::ScalarOrMixed {
-            config,
-            scalar_slots,
-            list_slots,
-            ..
+            config, slot_order, ..
         } => (
             "solverforge.runtime.construction.scalar_or_mixed",
             config,
-            scalar_slots.len() + list_slots.len(),
+            slot_order.len(),
         ),
         PreparedConstruction::RoundRobin { config, slots } => (
             "solverforge.runtime.construction.round_robin",

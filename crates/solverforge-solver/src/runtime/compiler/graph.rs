@@ -117,7 +117,7 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
         config: MoveSelectorConfig,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-        slots: Vec<CompiledScalarSlot<S>>,
+        slots: Vec<CompiledScalarSlot>,
     },
     List {
         kind: ListLeafKind,
@@ -324,12 +324,9 @@ pub(crate) enum CompiledConstruction<S, V, DM, IDM> {
         /// directly instead of rediscovering typed/dynamic shape from a
         /// model or solution.
         schedule: ScalarConstructionSchedule,
-        scalar_slots: Vec<CompiledScalarSlot<S>>,
         list_slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
         /// Original declaration order plus the construction-frontier slot
-        /// identity for each carrier. Scalar and list payloads are stored in
-        /// compact separate vectors, but their execution order is never
-        /// reconstructed from those vectors.
+        /// identity for each carrier. Scalars address the declaration table directly.
         slot_order: Vec<ScalarOrMixedSlotOrder>,
     },
     List {

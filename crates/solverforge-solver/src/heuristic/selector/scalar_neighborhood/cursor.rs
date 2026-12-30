@@ -15,6 +15,11 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
+use crate::builder::context::{
+    scalar_access::{CompiledScalarSlot, ScalarSlotRef},
+    ProviderStorage,
+};
+#[cfg(test)]
 use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
@@ -34,33 +39,79 @@ use swap::{NearbySwapCursor, SwapCursor};
 
 /// One frozen scalar leaf. The generic composed tree owns composition and
 /// per-solve state; this type only opens one family cursor for one slot.
-pub(crate) struct ScalarNeighborhoodLeaf<S> {
+#[derive(Debug)]
+pub(crate) struct ScalarNeighborhoodLeaf<T> {
     spec: ScalarNeighborhoodSpec,
-    slot: RuntimeScalarSlot<S>,
+    slot: T,
     random_seed: Option<u64>,
     automatic_plan: bool,
 }
 
-impl<S> ScalarNeighborhoodLeaf<S>
-where
-    S: PlanningSolution,
-{
+pub(crate) struct BoundScalarLeaf<'a, S> {
+    spec: &'a ScalarNeighborhoodSpec,
+    slot: ScalarSlotRef<'a, S>,
+    random_seed: Option<u64>,
+    automatic_plan: bool,
+}
+
+impl<T> ScalarNeighborhoodLeaf<T> {
+    fn with_slot<'a, S>(&'a self, slot: ScalarSlotRef<'a, S>) -> BoundScalarLeaf<'a, S> {
+        BoundScalarLeaf {
+            spec: &self.spec,
+            slot,
+            random_seed: self.random_seed,
+            automatic_plan: self.automatic_plan,
+        }
+    }
+}
+
+impl ScalarNeighborhoodLeaf<CompiledScalarSlot> {
     pub(crate) fn new(
         kind: ScalarNeighborhoodKind,
         config: &MoveSelectorConfig,
-        slot: RuntimeScalarSlot<S>,
+        slot: CompiledScalarSlot,
         random_seed: Option<u64>,
     ) -> Result<Self, ScalarNeighborhoodBindingError> {
-        let spec = ScalarNeighborhoodSpec::from_config(kind, config)?;
-        Self::from_spec(spec, slot, random_seed)
+        Ok(Self {
+            spec: ScalarNeighborhoodSpec::from_config(kind, config)?,
+            slot,
+            random_seed,
+            automatic_plan: false,
+        })
     }
+    pub(crate) fn with_automatic_plan(mut self, automatic: bool) -> Self {
+        self.automatic_plan = automatic;
+        self
+    }
+    pub(crate) fn bind<'a, S, V, DM, IDM>(
+        &'a self,
+        providers: &'a ProviderStorage<S, V, DM, IDM>,
+    ) -> BoundScalarLeaf<'a, S> {
+        self.with_slot(self.slot.bind(providers))
+    }
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        spec: ScalarNeighborhoodSpec,
+        slot: CompiledScalarSlot,
+        random_seed: Option<u64>,
+    ) -> Self {
+        Self {
+            spec,
+            slot,
+            random_seed,
+            automatic_plan: false,
+        }
+    }
+}
 
+#[cfg(test)]
+impl<S: PlanningSolution> ScalarNeighborhoodLeaf<RuntimeScalarSlot<S>> {
     pub(crate) fn from_spec(
         spec: ScalarNeighborhoodSpec,
         slot: RuntimeScalarSlot<S>,
         random_seed: Option<u64>,
     ) -> Result<Self, ScalarNeighborhoodBindingError> {
-        ScalarNeighborhoodBindingError::validate_slot(spec.kind(), &slot)?;
+        ScalarNeighborhoodBindingError::validate_slot(spec.kind(), slot.as_ref())?;
         Ok(Self {
             spec,
             slot,
@@ -68,16 +119,16 @@ where
             automatic_plan: false,
         })
     }
-
-    pub(crate) fn with_automatic_plan(mut self, automatic: bool) -> Self {
-        self.automatic_plan = automatic;
-        self
+    pub(crate) fn view(&self) -> BoundScalarLeaf<'_, S> {
+        self.with_slot(self.slot.as_ref())
     }
+}
 
+impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
     pub(crate) fn new_stream_state(&self) -> ScalarNeighborhoodStreamState {
-        match self.spec {
+        match *self.spec {
             ScalarNeighborhoodSpec::RuinRecreate { .. } => ScalarNeighborhoodStreamState::Ruin(
-                ScalarRuinStreamState::new(self.random_seed, &self.slot),
+                ScalarRuinStreamState::new(self.random_seed, self.slot),
             ),
             _ => ScalarNeighborhoodStreamState::Stateless,
         }
@@ -88,13 +139,13 @@ where
         state: &mut ScalarNeighborhoodStreamState,
         director: &D,
         context: MoveStreamContext,
-    ) -> RuntimeScalarNeighborhoodCursor<'_, S>
+    ) -> RuntimeScalarNeighborhoodCursor<'a, S>
     where
         D: Director<S>,
         S::Score: Score,
     {
         let solution = director.working_solution();
-        let state = match self.spec {
+        let state = match *self.spec {
             ScalarNeighborhoodSpec::RuinRecreate { .. } => {
                 let ScalarNeighborhoodStreamState::Ruin(stream) = state else {
                     panic!("ruin/recreate scalar leaf requires its matching mutable stream state");
@@ -107,10 +158,12 @@ where
                 ))
             }
             _ => RuntimeScalarCursorState::Pending(
-                self,
+                self.spec,
+                self.slot,
+                self.automatic_plan,
                 context,
-                match (&self.spec, &self.slot) {
-                    (ScalarNeighborhoodSpec::Swap, RuntimeScalarSlot::Static(slot)) => {
+                match (self.spec, self.slot) {
+                    (ScalarNeighborhoodSpec::Swap, ScalarSlotRef::Static(slot)) => {
                         Some(swap::StaticSwapLegality::of(&slot.value_source, solution))
                     }
                     _ => None,
@@ -122,35 +175,16 @@ where
             state,
         }
     }
-}
 
-impl<S> fmt::Debug for ScalarNeighborhoodLeaf<S>
-where
-    S: PlanningSolution,
-{
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ScalarNeighborhoodLeaf")
-            .field("kind", &self.spec.kind())
-            .field("slot", &self.slot.id())
-            .finish()
-    }
-}
-
-impl<S> ScalarNeighborhoodLeaf<S>
-where
-    S: PlanningSolution,
-    S::Score: Score,
-{
     pub(crate) fn open_cursor<D: Director<S>>(
         &self,
         director: &D,
-    ) -> RuntimeScalarNeighborhoodCursor<'_, S> {
+    ) -> RuntimeScalarNeighborhoodCursor<'a, S> {
         self.open_cursor_with_context(director, MoveStreamContext::default())
     }
 
-    pub(crate) fn open_cursor_with_context<'a, D: Director<S>>(
-        &'a self,
+    pub(crate) fn open_cursor_with_context<D: Director<S>>(
+        &self,
         director: &D,
         context: MoveStreamContext,
     ) -> RuntimeScalarNeighborhoodCursor<'a, S> {
@@ -164,7 +198,7 @@ where
     }
 
     pub(crate) fn size<D: Director<S>>(&self, director: &D) -> usize {
-        match self.spec {
+        match *self.spec {
             ScalarNeighborhoodSpec::RuinRecreate { moves_per_step, .. } => {
                 usize::from(self.slot.entity_count(director.working_solution()) > 0)
                     .saturating_mul(moves_per_step)
@@ -188,7 +222,7 @@ pub(crate) struct ScalarRuinStreamState {
 }
 
 impl ScalarRuinStreamState {
-    fn new<S>(random_seed: Option<u64>, slot: &RuntimeScalarSlot<S>) -> Self {
+    fn new<S>(random_seed: Option<u64>, slot: ScalarSlotRef<'_, S>) -> Self {
         let rng = match scoped_seed(
             random_seed,
             slot.descriptor_index(),
@@ -244,7 +278,9 @@ where
     S: PlanningSolution,
 {
     Pending(
-        &'a ScalarNeighborhoodLeaf<S>,
+        &'a ScalarNeighborhoodSpec,
+        ScalarSlotRef<'a, S>,
+        bool,
         MoveStreamContext,
         Option<swap::StaticSwapLegality>,
     ),
@@ -269,15 +305,15 @@ where
         scan.check()?;
         // Prepare only a reached leaf. Publish a snapshot only once complete;
         // the ruin stream position and counted swap bounds stay fixed at open.
-        if let Self::Pending(leaf, context, legality) = *self {
+        if let Self::Pending(spec, slot, automatic_plan, context, legality) = *self {
             // Only a fully implicit plan unifies draws and read patterns across
             // backends. Configured phases can also omit their selector.
-            let automatic = context.adaptive_defaults && leaf.automatic_plan;
-            *self = match leaf.spec {
+            let automatic = context.adaptive_defaults && automatic_plan;
+            *self = match *spec {
                 ScalarNeighborhoodSpec::Change {
                     value_candidate_limit,
                 } => RuntimeScalarCursorState::Change(ChangeCursor::new(
-                    &leaf.slot,
+                    slot,
                     solution,
                     context,
                     value_candidate_limit,
@@ -285,13 +321,13 @@ where
                     scan,
                 )?),
                 ScalarNeighborhoodSpec::Swap => RuntimeScalarCursorState::Swap(SwapCursor::new(
-                    &leaf.slot, solution, context, legality, automatic, scan,
+                    slot, solution, context, legality, automatic, scan,
                 )?),
                 ScalarNeighborhoodSpec::NearbyChange {
                     max_nearby,
                     value_candidate_limit,
                 } => RuntimeScalarCursorState::NearbyChange(NearbyChangeCursor::new(
-                    &leaf.slot,
+                    slot,
                     solution,
                     context,
                     max_nearby,
@@ -299,7 +335,7 @@ where
                 )),
                 ScalarNeighborhoodSpec::NearbySwap { max_nearby } => {
                     RuntimeScalarCursorState::NearbySwap(NearbySwapCursor::new(
-                        &leaf.slot, solution, context, max_nearby,
+                        slot, solution, context, max_nearby,
                     ))
                 }
                 ScalarNeighborhoodSpec::PillarChange {
@@ -307,7 +343,7 @@ where
                     maximum_sub_pillar_size,
                     value_candidate_limit,
                 } => RuntimeScalarCursorState::PillarChange(PillarChangeCursor::new(
-                    &leaf.slot,
+                    slot,
                     solution,
                     context,
                     minimum_sub_pillar_size,
@@ -319,7 +355,7 @@ where
                     minimum_sub_pillar_size,
                     maximum_sub_pillar_size,
                 } => RuntimeScalarCursorState::PillarSwap(PillarSwapCursor::new(
-                    &leaf.slot,
+                    slot,
                     solution,
                     context,
                     minimum_sub_pillar_size,
@@ -400,11 +436,11 @@ where
     }
 }
 
-pub(super) fn slot_identity<S>(slot: &RuntimeScalarSlot<S>) -> u64 {
+pub(super) fn slot_identity<S>(slot: ScalarSlotRef<'_, S>) -> u64 {
     match slot {
-        RuntimeScalarSlot::Static(slot) => {
+        ScalarSlotRef::Static(slot) => {
             ((slot.descriptor_index as u64) << 32) ^ slot.variable_index as u64
         }
-        RuntimeScalarSlot::Dynamic(slot) => ((slot.entity.0 as u64) << 32) ^ slot.variable.0 as u64,
+        ScalarSlotRef::Dynamic(slot) => ((slot.entity.0 as u64) << 32) ^ slot.variable.0 as u64,
     }
 }

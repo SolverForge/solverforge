@@ -259,7 +259,7 @@ fn provider_candidate_contract() -> ProviderCandidateContract {
 #[test]
 fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
     let scalar = slot();
-    let allowed_slot = scalar.id();
+    let allowed_slot = scalar.as_ref().id();
     let pulls = Arc::new(AtomicUsize::new(0));
     let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
@@ -315,7 +315,7 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
         ),
         std::slice::from_ref(static_scalar),
     );
-    let plan = static_group_plan(scalar.id());
+    let plan = static_group_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(registry, scalar, vec![group], &[]);
     let solution = CursorSolution {
@@ -353,7 +353,7 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
 fn static_repair_stays_on_the_typed_candidate_path() {
     STATIC_REPAIR_PULLS.store(0, Ordering::SeqCst);
     let scalar = slot();
-    let plan = static_repair_plan(scalar.id());
+    let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
         registry,
@@ -398,7 +398,7 @@ fn static_repair_stays_on_the_typed_candidate_path() {
 #[test]
 fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
     let scalar = slot();
-    let allowed_slot = scalar.id();
+    let allowed_slot = scalar.as_ref().id();
     let pulls = Arc::new(AtomicUsize::new(0));
     let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
@@ -443,7 +443,7 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
 #[test]
 fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borrow() {
     let scalar = slot();
-    let allowed_slot = scalar.id();
+    let allowed_slot = scalar.as_ref().id();
     let pulls = Arc::new(AtomicUsize::new(0));
     let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {

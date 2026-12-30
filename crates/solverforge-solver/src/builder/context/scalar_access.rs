@@ -1,9 +1,6 @@
 //! Shared typed/dynamic scalar access carrier for runtime graph compilation.
 //!
-//! This is deliberately below selector/provider policy.  A graph node carries
-//! one `RuntimeScalarSlot`; scalar leaves and generic provider moves use
-//! the same identity, legality, and metadata dispatch rather than rebuilding
-//! typed and dynamic selector trees.
+//! Compiled leaves retain declaration indices; all scalar kernels borrow the payload.
 
 use std::fmt;
 use std::sync::Arc;
@@ -68,43 +65,44 @@ pub(crate) enum ScalarAccessCapability {
     SearchValueOrder,
 }
 
-/// Physical payload carrier.  This is the only typed/dynamic distinction
-/// retained by the shared scalar/provider kernels.
+/// Selected payloads moved into the standalone construction placer.
 pub(crate) enum RuntimeScalarSlot<S> {
     Static(ScalarVariableSlot<S>),
     Dynamic(DynamicScalarVariableSlot<S>),
 }
 
-impl<S> Clone for RuntimeScalarSlot<S> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Static(slot) => Self::Static(*slot),
-            Self::Dynamic(slot) => Self::Dynamic(slot.clone()),
-        }
-    }
-}
-
 impl<S> fmt::Debug for RuntimeScalarSlot<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeScalarSlot")
-            .field("id", &self.id())
-            .field("dynamic", &self.is_dynamic())
+            .field("id", &self.as_ref().id())
+            .field("dynamic", &self.as_ref().is_dynamic())
             .finish()
     }
 }
 
 impl<S> RuntimeScalarSlot<S> {
-    fn as_ref(&self) -> ScalarSlotRef<'_, S> {
+    pub(crate) fn as_ref(&self) -> ScalarSlotRef<'_, S> {
         match self {
             Self::Static(slot) => ScalarSlotRef::Static(slot),
             Self::Dynamic(slot) => ScalarSlotRef::Dynamic(slot),
         }
     }
+}
 
-    pub(crate) fn id(&self) -> RuntimeScalarSlotId {
-        self.as_ref().id()
+/// Position in the complete, mixed declaration table, not a scalar ordinal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompiledScalarSlot(pub(crate) usize);
+
+impl CompiledScalarSlot {
+    pub(crate) fn bind<S, V, DM, IDM>(
+        self,
+        providers: &super::ProviderStorage<S, V, DM, IDM>,
+    ) -> ScalarSlotRef<'_, S> {
+        providers.slot(self.0)
     }
+}
 
+impl<S> ScalarSlotRef<'_, S> {
     pub(crate) fn has_capability(&self, capability: ScalarAccessCapability) -> bool {
         match (self, capability) {
             // Every scalar binding exposes an ordinary stream, even when a
@@ -144,29 +142,6 @@ impl<S> RuntimeScalarSlot<S> {
         }
     }
 
-    /// Descriptor coordinate without materializing an owned identity. Runtime
-    /// moves use this in their hot apply/undo and tabu paths.
-    pub(crate) fn descriptor_index(&self) -> usize {
-        self.as_ref().descriptor_index()
-    }
-
-    /// Descriptor-local scalar coordinate without materializing an owned
-    /// identity.
-    pub(crate) fn variable_index(&self) -> usize {
-        self.as_ref().variable_index()
-    }
-
-    /// Stable slot name held by the frozen model. Callback reasons remain
-    /// owned separately; this accessor is only the planning-variable identity
-    /// needed by existing core telemetry/tabu primitives.
-    pub(crate) fn variable_name(&self) -> &'static str {
-        self.as_ref().variable_name()
-    }
-
-    pub(crate) fn entity_count(&self, solution: &S) -> usize {
-        self.as_ref().entity_count(solution)
-    }
-
     /// Whether a construction placement may retain an unassigned value. This
     /// is immutable slot metadata, shared by the descriptor-placement and
     /// global runtime-slot construction schedules.
@@ -175,23 +150,6 @@ impl<S> RuntimeScalarSlot<S> {
             Self::Static(slot) => slot.allows_unassigned,
             Self::Dynamic(slot) => slot.allows_unassigned,
         }
-    }
-
-    pub(crate) fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
-        self.as_ref().current_value(solution, entity_index)
-    }
-
-    pub(crate) fn set_value(&self, solution: &mut S, entity_index: usize, value: Option<usize>) {
-        self.as_ref().set_value(solution, entity_index, value)
-    }
-
-    pub(crate) fn value_is_legal(
-        &self,
-        solution: &S,
-        entity_index: usize,
-        value: Option<usize>,
-    ) -> bool {
-        self.as_ref().value_is_legal(solution, entity_index, value)
     }
 
     /// Applies scalar-swap legality through the shared carrier. Native empty
@@ -391,10 +349,17 @@ impl<S> RuntimeScalarSlot<S> {
     }
 }
 
-/// A provider edit borrows the payload, independent of list-variable types.
+/// A scalar consumer borrows the payload, independent of list-variable types.
 pub(crate) enum ScalarSlotRef<'a, S> {
     Static(&'a ScalarVariableSlot<S>),
     Dynamic(&'a DynamicScalarVariableSlot<S>),
+}
+
+impl<S> Copy for ScalarSlotRef<'_, S> {}
+impl<S> Clone for ScalarSlotRef<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl<S> fmt::Debug for ScalarSlotRef<'_, S> {

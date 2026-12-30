@@ -2,13 +2,9 @@ use std::fmt;
 
 use solverforge_config::VariableTargetConfig;
 
+pub(crate) use crate::builder::context::scalar_access::CompiledScalarSlot;
 pub(crate) use crate::builder::context::CompiledListSlot;
-use crate::builder::{RuntimeScalarSlot, RuntimeScalarSlotId};
-
-/// One canonical scalar carrier and identity across selector compilation and
-/// generic provider normalization.  No typed/dynamic selector tree may grow
-/// beside this shared access boundary.
-pub(crate) type CompiledScalarSlot<S> = RuntimeScalarSlot<S>;
+use crate::builder::RuntimeScalarSlotId;
 pub(crate) type RuntimeSlotId = RuntimeScalarSlotId;
 
 /// Extension declaration family selected by a configured runtime phase.

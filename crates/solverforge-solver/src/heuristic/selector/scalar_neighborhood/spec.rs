@@ -1,9 +1,12 @@
 use std::fmt;
 
 use solverforge_config::{MoveSelectorConfig, RecreateHeuristicType};
+#[cfg(test)]
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::{RuntimeScalarSlot, RuntimeScalarSlotId, ScalarAccessCapability};
+use crate::builder::context::scalar_access::ScalarSlotRef;
+#[cfg(test)]
+use crate::builder::{RuntimeScalarSlotId, ScalarAccessCapability};
 
 /// One non-grouped scalar neighborhood family.
 ///
@@ -22,6 +25,7 @@ pub(crate) enum ScalarNeighborhoodKind {
 }
 
 impl ScalarNeighborhoodKind {
+    #[cfg(test)]
     pub(crate) fn required_capability(self) -> Option<ScalarAccessCapability> {
         match self {
             Self::Change | Self::PillarChange | Self::PillarSwap | Self::RuinRecreate => {
@@ -142,6 +146,7 @@ impl ScalarNeighborhoodSpec {
         Ok(spec)
     }
 
+    #[cfg(test)]
     pub(crate) fn kind(self) -> ScalarNeighborhoodKind {
         match self {
             Self::Change { .. } => ScalarNeighborhoodKind::Change,
@@ -160,27 +165,27 @@ impl ScalarNeighborhoodSpec {
 #[derive(Debug)]
 pub(crate) enum RuntimeScalarRecipe<'a, S> {
     Change {
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         entity_index: usize,
         to_value: Option<usize>,
     },
     Swap {
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         left_entity_index: usize,
         right_entity_index: usize,
     },
     PillarChange {
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         entity_indices: Vec<usize>,
         to_value: Option<usize>,
     },
     PillarSwap {
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         left_indices: Vec<usize>,
         right_indices: Vec<usize>,
     },
     RuinRecreate {
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         entity_indices: Vec<usize>,
         value_candidate_limit: Option<usize>,
         recreate_heuristic_type: RecreateHeuristicType,
@@ -195,6 +200,7 @@ pub(crate) enum ScalarNeighborhoodBindingError {
     ConfigFamilyMismatch {
         kind: ScalarNeighborhoodKind,
     },
+    #[cfg(test)]
     MissingCapability {
         slot: RuntimeScalarSlotId,
         capability: ScalarAccessCapability,
@@ -205,10 +211,11 @@ pub(crate) enum ScalarNeighborhoodBindingError {
     },
 }
 
+#[cfg(test)]
 impl ScalarNeighborhoodBindingError {
     pub(crate) fn validate_slot<S>(
         kind: ScalarNeighborhoodKind,
-        slot: &RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'_, S>,
     ) -> Result<(), Self>
     where
         S: PlanningSolution,
@@ -237,6 +244,7 @@ impl fmt::Display for ScalarNeighborhoodBindingError {
                     kind.selector_name()
                 )
             }
+#[cfg(test)]
             Self::MissingCapability { slot, capability } => {
                 write!(
                     f,
@@ -257,6 +265,7 @@ impl fmt::Display for ScalarNeighborhoodBindingError {
 
 impl std::error::Error for ScalarNeighborhoodBindingError {}
 
+#[cfg(test)]
 fn capability_label(capability: ScalarAccessCapability) -> &'static str {
     match capability {
         ScalarAccessCapability::Candidates => "scalar candidate source",

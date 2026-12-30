@@ -11,7 +11,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::{scalar_access::ScalarSlotRef, ProviderStorage};
 use crate::heuristic::r#move::Move;
 use crate::phase::construction::decision::{is_first_fit_improvement, keep_current_allowed};
 use crate::phase::construction::evaluation::evaluate_trial_move;
@@ -34,7 +34,7 @@ use first_fit::first_fit_iteration;
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
     config: &ConstructionHeuristicConfig,
-    scalar_slots: &[RuntimeScalarSlot<S>],
+    providers: &ProviderStorage<S, V, DM, IDM>,
     mut list_slots: Vec<FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>>,
     slot_order: Vec<ScalarOrMixedSlotOrder>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -77,7 +77,7 @@ where
             let progress = match config.construction_heuristic_type {
                 ConstructionHeuristicType::FirstFit => first_fit_iteration(
                     &mut list_pass,
-                    scalar_slots,
+                    providers,
                     &mut list_slots,
                     &slot_order,
                     config.value_candidate_limit,
@@ -85,7 +85,7 @@ where
                     phase_scope,
                 ),
                 ConstructionHeuristicType::CheapestInsertion => cheapest_iteration(
-                    scalar_slots,
+                    providers,
                     &mut list_slots,
                     &slot_order,
                     config.value_candidate_limit,
@@ -178,7 +178,7 @@ where
 }
 
 fn candidate_values<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'_, S>,
     solution: &S,
     entity: usize,
     limit: Option<usize>,

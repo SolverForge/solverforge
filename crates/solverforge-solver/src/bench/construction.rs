@@ -40,7 +40,10 @@ where
         score_director: &D,
     ) -> CompiledScalarPlacementCursor<'_, S> {
         CompiledScalarPlacementCursor {
-            cursor: self.placer.bind(&self.slots).open_cursor(score_director),
+            cursor: self
+                .placer
+                .bind(self.slots.as_slice())
+                .open_cursor(score_director),
         }
     }
 }
@@ -58,7 +61,7 @@ pub struct CompiledScalarPlacementCursor<'a, S>
 where
     S: PlanningSolution,
 {
-    cursor: RuntimeScalarConstructionCursor<'a, S>,
+    cursor: RuntimeScalarConstructionCursor<'a, S, [crate::builder::RuntimeScalarSlot<S>]>,
 }
 
 impl<'a, S> CompiledScalarPlacementCursor<'a, S>

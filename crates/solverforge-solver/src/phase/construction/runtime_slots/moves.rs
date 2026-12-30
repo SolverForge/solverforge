@@ -6,7 +6,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
-use crate::builder::context::{RuntimeListElement, RuntimeListSlot, RuntimeScalarSlot};
+use crate::builder::context::{scalar_access::ScalarSlotRef, RuntimeListElement, RuntimeListSlot};
 use crate::heuristic::r#move::metadata::{
     encode_option_debug, encode_usize, hash_str, MoveTabuScope,
 };
@@ -19,17 +19,13 @@ use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 /// candidate providers are authoritative, while dynamic slots retain their
 /// backend legality check.
 pub(crate) struct RuntimeScalarConstructionMove<'slots, S> {
-    slot: &'slots RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'slots, S>,
     entity_index: usize,
     value: usize,
 }
 
 impl<'slots, S> RuntimeScalarConstructionMove<'slots, S> {
-    pub(super) fn new(
-        slot: &'slots RuntimeScalarSlot<S>,
-        entity_index: usize,
-        value: usize,
-    ) -> Self {
+    pub(super) fn new(slot: ScalarSlotRef<'slots, S>, entity_index: usize, value: usize) -> Self {
         Self {
             slot,
             entity_index,
@@ -37,7 +33,7 @@ impl<'slots, S> RuntimeScalarConstructionMove<'slots, S> {
         }
     }
 
-    pub(super) fn slot(&self) -> &'slots RuntimeScalarSlot<S> {
+    pub(crate) fn slot(&self) -> ScalarSlotRef<'slots, S> {
         self.slot
     }
 
@@ -75,8 +71,8 @@ where
             return false;
         }
         match slot {
-            RuntimeScalarSlot::Static(_) => true,
-            RuntimeScalarSlot::Dynamic(_) => {
+            ScalarSlotRef::Static(_) => true,
+            ScalarSlotRef::Dynamic(_) => {
                 slot.value_is_legal(solution, self.entity_index, Some(self.value))
             }
         }
@@ -123,8 +119,8 @@ where
     fn telemetry_label(&self) -> &'static str {
         let slot = self.slot;
         match slot {
-            RuntimeScalarSlot::Static(_) => "move",
-            RuntimeScalarSlot::Dynamic(_) => "dynamic_scalar_change",
+            ScalarSlotRef::Static(_) => "move",
+            ScalarSlotRef::Dynamic(_) => "dynamic_scalar_change",
         }
     }
 
@@ -165,8 +161,8 @@ where
             // Preserve the established descriptor/static trace contract: it
             // has no cross-representation identity rather than inventing one
             // during this refactor.
-            RuntimeScalarSlot::Static(_) => None,
-            RuntimeScalarSlot::Dynamic(_) => Some(CandidateTraceIdentity::logical_move(
+            ScalarSlotRef::Static(_) => None,
+            ScalarSlotRef::Dynamic(_) => Some(CandidateTraceIdentity::logical_move(
                 slot.descriptor_index(),
                 slot.variable_name(),
                 "scalar_change",

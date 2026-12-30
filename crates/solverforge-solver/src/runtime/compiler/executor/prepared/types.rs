@@ -12,7 +12,7 @@ use solverforge_core::domain::PlanningSolution;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
 use super::super::super::graph::{CompiledConstruction, ListConstructionKind};
-use super::super::super::types::{CompiledListSlot, CompiledScalarSlot, RuntimeSlotId};
+use super::super::super::types::{CompiledListSlot, RuntimeSlotId};
 use super::RuntimeInstantiationError;
 use crate::builder::context::{
     bind_runtime_list_source, RuntimeListElement, RuntimeListSourceIndex,
@@ -52,7 +52,6 @@ pub(crate) enum PreparedConstruction<S, V, DM, IDM> {
     ScalarOrMixed {
         config: solverforge_config::ConstructionHeuristicConfig,
         schedule: ScalarConstructionSchedule,
-        scalar_slots: Vec<CompiledScalarSlot<S>>,
         list_slots: Vec<PreparedListSlot>,
         slot_order: Vec<ScalarOrMixedSlotOrder>,
     },
@@ -298,13 +297,11 @@ pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM
     match construction {
         CompiledConstruction::ScalarOrMixed {
             schedule,
-            scalar_slots,
             list_slots: _,
             slot_order,
         } => PreparedConstruction::ScalarOrMixed {
             config,
             schedule,
-            scalar_slots,
             list_slots: registered,
             slot_order,
         },

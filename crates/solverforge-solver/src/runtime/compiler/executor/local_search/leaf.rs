@@ -127,14 +127,14 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
-    Scalar(ScalarNeighborhoodLeaf<S>),
+    Scalar(ScalarNeighborhoodLeaf<crate::builder::context::scalar_access::CompiledScalarSlot>),
     List(RuntimeListNeighborhoodLeaf<S, V, DM, IDM>),
     Grouped(GroupedScalarSelector),
     Provider(RuntimeProviderNeighborhoodLeaf),
 }
 
 pub(crate) enum RuntimeNeighborhoodLeafStreamState {
-    Scalar(ScalarNeighborhoodStreamState),
+    Scalar(Option<ScalarNeighborhoodStreamState>),
     List(RuntimeListNeighborhoodStreamState),
     /// Solve-owned retained assignment base for one grouped-assignment leaf;
     /// `None` until the leaf's first bound open builds it. Boxed: the state is
@@ -153,9 +153,7 @@ where
 {
     pub(super) fn new_stream_state(&self) -> RuntimeNeighborhoodLeafStreamState {
         match self {
-            Self::Scalar(leaf) => {
-                RuntimeNeighborhoodLeafStreamState::Scalar(leaf.new_stream_state())
-            }
+            Self::Scalar(_) => RuntimeNeighborhoodLeafStreamState::Scalar(None),
             Self::List(leaf) => RuntimeNeighborhoodLeafStreamState::List(leaf.new_stream_state()),
             Self::Grouped(_) => RuntimeNeighborhoodLeafStreamState::Grouped(None),
             Self::Provider(_) => RuntimeNeighborhoodLeafStreamState::Provider,
@@ -171,6 +169,8 @@ where
     ) -> RuntimeNeighborhoodLeafCursor<'a, S, V, DM, IDM> {
         match (self, stream_state) {
             (Self::Scalar(leaf), RuntimeNeighborhoodLeafStreamState::Scalar(state)) => {
+                let leaf = leaf.bind(providers);
+                let state = state.get_or_insert_with(|| leaf.new_stream_state());
                 RuntimeNeighborhoodLeafCursor::scalar(leaf.open_cursor_with_stream_state(
                     state,
                     score_director,
@@ -206,7 +206,7 @@ where
         score_director: &D,
     ) -> usize {
         match self {
-            Self::Scalar(leaf) => leaf.size(score_director),
+            Self::Scalar(leaf) => leaf.bind(providers).size(score_director),
             Self::List(leaf) => leaf.size(providers, score_director),
             Self::Grouped(selector) => selector.size(&providers.scalar_groups, score_director),
             Self::Provider(_) => 0,

@@ -1,4 +1,4 @@
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 
@@ -38,7 +38,7 @@ impl<'a, W: Observe> Scan<'a, W> {
     /// actually delivered under the source limit.
     pub(super) fn domain<S: PlanningSolution>(
         &mut self,
-        slot: &RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'_, S>,
         solution: &S,
         entity: usize,
         limit: Option<usize>,

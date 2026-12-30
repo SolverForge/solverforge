@@ -277,12 +277,10 @@ pub(super) fn with_default_construction<S, V, DM, IDM, R>(
         DefaultConstructionStepKind::ScalarFirstFit => {
             let binding = &bindings.scalar_slots[index];
             order = ScalarOrMixedSlotOrder::Scalar {
-                scalar_index: 0,
-                construction_slot_index: binding.construction_slot_index,
+                construction_slot_index: binding.slot.0,
             };
             BorrowedConstruction::ScalarOrMixed {
                 schedule: binding.schedule,
-                scalar_slots: std::slice::from_ref(&binding.slot),
                 list_slots: &[],
                 slot_order: std::slice::from_ref(&order),
             }

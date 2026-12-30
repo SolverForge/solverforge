@@ -1,6 +1,6 @@
 //! Global scalar/list construction must transfer the declared payloads.
 use super::*;
-use crate::builder::{RuntimeScalarSlot, ScalarVariableSlot, ValueSource};
+use crate::builder::{ScalarVariableSlot, ValueSource, VariableSlot};
 use crate::phase::construction::{
     FrozenRuntimeListConstructionSlot, FrozenScalarOrMixedConstruction, ScalarConstructionSchedule,
     ScalarOrMixedSlotOrder,
@@ -24,17 +24,7 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
     ] {
         FROZEN_CLONES.store(0, Ordering::SeqCst);
         DECLARATION_CALLS.store(0, Ordering::SeqCst);
-        let slot = keyed_slot();
-        let slot = slot.access();
-        let mut plan = KeyedPlan {
-            score: None,
-            elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
-            routes: vec![vec![], vec![]],
-        };
-        let (mut source, unassigned) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
-        // Reuse the now inaccessible declaration storage for the scalar assignment.
-        plan.elements.clear();
-        let scalar = RuntimeScalarSlot::Static(ScalarVariableSlot::new(
+        let scalar = VariableSlot::Scalar(ScalarVariableSlot::new(
             1,
             0,
             "Task",
@@ -50,6 +40,18 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
             },
             false,
         ));
+        let list = keyed_variable();
+        let binding = crate::builder::context::CompiledListSlot::from_static(&list, 0, 0, 0);
+        let model = crate::RuntimeModel::new(vec![VariableSlot::List(list), scalar]);
+        let slot = binding.bind(model.providers());
+        let mut plan = KeyedPlan {
+            score: None,
+            elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
+            routes: vec![vec![], vec![]],
+        };
+        let (mut source, unassigned) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
+        // Reuse the now inaccessible declaration storage for the scalar assignment.
+        plan.elements.clear();
         let descriptor = SolutionDescriptor::new("KeyedPlan", TypeId::of::<KeyedPlan>());
         let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
         let mut scope = SolverScope::new(director);
@@ -73,7 +75,7 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
         let phase = FrozenScalarOrMixedConstruction::new(
             ScalarConstructionSchedule::GlobalRuntimeSlotScan,
             &config,
-            std::slice::from_ref(&scalar),
+            model.providers(),
             vec![FrozenRuntimeListConstructionSlot {
                 slot,
                 source_index: &mut source,
@@ -85,7 +87,6 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
                     construction_slot_index: 0,
                 },
                 ScalarOrMixedSlotOrder::Scalar {
-                    scalar_index: 0,
                     construction_slot_index: 1,
                 },
             ],

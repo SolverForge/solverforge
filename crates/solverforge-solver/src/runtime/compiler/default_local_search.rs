@@ -164,9 +164,10 @@ impl DefaultSelectorCapabilityPolicy {
 pub(crate) struct DefaultLocalSearchSelectorDeclaration {
     pub family: DefaultLocalSearchSelectorFamily,
     pub capability_policy: DefaultSelectorCapabilityPolicy,
-    /// List configs carry only move settings; `slots` supplies the exact target.
+    /// Generated configs carry only move settings; `slots` supplies the exact target.
     pub config: MoveSelectorConfig,
     pub slots: Vec<RuntimeScalarSlotId>,
+    pub scalar: Option<super::types::CompiledScalarSlot>,
 }
 
 /// One default move family withheld from one slot.

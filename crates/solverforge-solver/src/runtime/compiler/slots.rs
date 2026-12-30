@@ -18,7 +18,7 @@ use super::types::{
 pub(crate) fn matching_scalar_slots<S, V, DM, IDM>(
     model: &RuntimeModel<S, V, DM, IDM>,
     target: &VariableTargetConfig,
-) -> Vec<(CompiledScalarSlot<S>, bool)>
+) -> Vec<(CompiledScalarSlot, bool)>
 where
     S: PlanningSolution + 'static,
 {
@@ -28,7 +28,8 @@ where
     model
         .variables()
         .iter()
-        .filter_map(|variable| match variable {
+        .enumerate()
+        .filter_map(|(index, variable)| match variable {
             VariableSlot::Scalar(slot)
                 if slot.matches_target(
                     target.entity_class.as_deref(),
@@ -36,7 +37,7 @@ where
                 ) =>
             {
                 let assignment_owned = model.assignment_group_covers_scalar_variable(slot);
-                Some((CompiledScalarSlot::Static(*slot), assignment_owned))
+                Some((CompiledScalarSlot(index), assignment_owned))
             }
             VariableSlot::DynamicScalar(slot)
                 if slot.matches_target(
@@ -45,7 +46,7 @@ where
                 ) =>
             {
                 let assignment_owned = model.assignment_group_covers_dynamic_scalar_variable(slot);
-                Some((CompiledScalarSlot::Dynamic(slot.clone()), assignment_owned))
+                Some((CompiledScalarSlot(index), assignment_owned))
             }
             VariableSlot::List(_)
             | VariableSlot::DynamicList(_)
@@ -225,11 +226,11 @@ pub(super) fn typed_list_variable_index<S, V, DM, IDM>(
     Ok(variable_index)
 }
 
-pub(super) fn require_scalar_slots<S>(
-    slots: Vec<(CompiledScalarSlot<S>, bool)>,
+pub(super) fn require_scalar_slots(
+    slots: Vec<(CompiledScalarSlot, bool)>,
     target: &VariableTargetConfig,
     path: &str,
-) -> Result<Vec<(CompiledScalarSlot<S>, bool)>, RuntimeCompileError> {
+) -> Result<Vec<(CompiledScalarSlot, bool)>, RuntimeCompileError> {
     if slots.is_empty() {
         return Err(RuntimeCompileError {
             path: path.to_string(),
@@ -257,21 +258,25 @@ pub(super) fn require_list_slots<S, V, DM, IDM>(
     Ok(slots)
 }
 
-pub(super) fn reject_assignment_owned_scalars<S>(
-    slots: &[(CompiledScalarSlot<S>, bool)],
+pub(super) fn reject_assignment_owned_scalars<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    slots: &[(CompiledScalarSlot, bool)],
     path: &str,
 ) -> Result<(), RuntimeCompileError> {
     if let Some((slot, _)) = slots.iter().find(|(_, assignment_owned)| *assignment_owned) {
         return Err(RuntimeCompileError {
             path: path.to_string(),
-            kind: RuntimeCompileErrorKind::AssignmentOwnedScalar { slot: slot.id() },
+            kind: RuntimeCompileErrorKind::AssignmentOwnedScalar {
+                slot: slot.bind(providers).id(),
+            },
         });
     }
     Ok(())
 }
 
-pub(super) fn require_scalar_capability<S>(
-    slots: &[CompiledScalarSlot<S>],
+pub(super) fn require_scalar_capability<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    slots: &[CompiledScalarSlot],
     capability: RuntimeCapability,
     path: &str,
 ) -> Result<(), RuntimeCompileError> {
@@ -285,12 +290,12 @@ pub(super) fn require_scalar_capability<S>(
     };
     if let Some(slot) = slots
         .iter()
-        .find(|slot| !slot.has_capability(scalar_capability))
+        .find(|slot| !slot.bind(providers).has_capability(scalar_capability))
     {
         return Err(RuntimeCompileError {
             path: path.to_string(),
             kind: RuntimeCompileErrorKind::MissingCapability {
-                slot: slot.id(),
+                slot: slot.bind(providers).id(),
                 capability,
             },
         });
@@ -332,24 +337,34 @@ pub(super) fn require_list_capability<S, V, DM, IDM>(
     Ok(())
 }
 
+pub(super) enum ScalarTarget<'a> {
+    Configured(&'a VariableTargetConfig),
+    Exact(CompiledScalarSlot),
+}
+
 pub(super) fn compile_scalar_leaf<S, V, DM, IDM>(
     kind: ScalarLeafKind,
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-    target: &VariableTargetConfig,
+    target: ScalarTarget<'_>,
     path: &str,
     model: &RuntimeModel<S, V, DM, IDM>,
 ) -> Result<CompiledSelectorNode<S, V, DM, IDM>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
 {
-    let matched = require_scalar_slots(matching_scalar_slots(model, target), target, path)?;
-    reject_assignment_owned_scalars(&matched, path)?;
-    let slots = matched
-        .into_iter()
-        .map(|(slot, _)| slot)
-        .collect::<Vec<_>>();
+    let slots = match target {
+        ScalarTarget::Exact(slot) => vec![slot],
+        ScalarTarget::Configured(target) => {
+            let matched = require_scalar_slots(matching_scalar_slots(model, target), target, path)?;
+            reject_assignment_owned_scalars(model.providers(), &matched, path)?;
+            matched
+                .into_iter()
+                .map(|(slot, _)| slot)
+                .collect::<Vec<_>>()
+        }
+    };
 
     let required = match kind {
         ScalarLeafKind::Change
@@ -361,7 +376,7 @@ where
         ScalarLeafKind::Swap => None,
     };
     if let Some(capability) = required {
-        require_scalar_capability(&slots, capability, path)?;
+        require_scalar_capability(model.providers(), &slots, capability, path)?;
     }
 
     Ok(CompiledSelectorNode::Scalar {

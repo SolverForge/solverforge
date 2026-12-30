@@ -9,7 +9,7 @@ use solverforge_config::{SolverConfig, VariableTargetConfig};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::ParseableScore;
 
-use crate::builder::{RuntimeModel, RuntimeScalarSlot, VariableSlot};
+use crate::builder::{RuntimeModel, VariableSlot};
 use crate::phase::construction::ScalarConstructionSchedule;
 
 use super::default_local_search::{
@@ -33,12 +33,9 @@ pub(crate) use stages::{
 
 /// One scalar slot frozen for default construction/local-search expansion.
 #[derive(Clone, Debug)]
-pub(crate) struct DefaultScalarBinding<S> {
-    pub slot: CompiledScalarSlot<S>,
+pub(crate) struct DefaultScalarBinding {
+    pub slot: CompiledScalarSlot,
     pub assignment_owned: bool,
-    /// Frozen construction-frontier coordinate in runtime-model declaration
-    /// order, shared by typed and dynamic scalar construction.
-    pub construction_slot_index: usize,
     pub schedule: ScalarConstructionSchedule,
 }
 
@@ -48,7 +45,7 @@ pub(crate) struct DefaultScalarBinding<S> {
 #[derive(Clone, Debug)]
 pub(crate) struct DefaultRuntimeBindings<S, V, DM, IDM> {
     pub list_slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
-    pub scalar_slots: Vec<DefaultScalarBinding<S>>,
+    pub scalar_slots: Vec<DefaultScalarBinding>,
     /// Descriptor-resolved scalar bindings used by every grouped construction
     /// child. They are compiled once instead of being reconstructed at the
     /// execution boundary.
@@ -133,15 +130,13 @@ where
     for (construction_slot_index, variable) in model.variables().iter().enumerate() {
         let binding = match variable {
             VariableSlot::Scalar(slot) => DefaultScalarBinding {
-                slot: RuntimeScalarSlot::Static(*slot),
+                slot: CompiledScalarSlot(construction_slot_index),
                 assignment_owned: model.assignment_group_covers_scalar_variable(slot),
-                construction_slot_index,
                 schedule: ScalarConstructionSchedule::DescriptorPlacement,
             },
             VariableSlot::DynamicScalar(slot) => DefaultScalarBinding {
-                slot: RuntimeScalarSlot::Dynamic(slot.clone()),
+                slot: CompiledScalarSlot(construction_slot_index),
                 assignment_owned: model.assignment_group_covers_dynamic_scalar_variable(slot),
-                construction_slot_index,
                 schedule: ScalarConstructionSchedule::DescriptorPlacement,
             },
             VariableSlot::List(_) | VariableSlot::DynamicList(_) => continue,

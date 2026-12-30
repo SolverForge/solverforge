@@ -1,7 +1,7 @@
 use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::nearby_support::{NearbyTopK, RankedNearbyCandidate};
 
@@ -24,7 +24,7 @@ const NEARBY_CHANGE_VALUE_SALT: u64 = 0xC4A4_6E00_AAAA_0003;
 /// their order are identical to the historical eager collection because the
 /// per-row callbacks run in the same entity order with the same salts.
 pub(super) struct ChangeCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     context: MoveStreamContext,
     identity: u64,
     entity_order: Vec<usize>,
@@ -44,7 +44,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         value_candidate_limit: Option<usize>,
@@ -189,7 +189,7 @@ where
 /// into a reusable ranked scratch. Ranking, ordering, recipe ownership, and
 /// the no-substitution behavior are shared by both carriers.
 pub(super) struct NearbyChangeCursor<'a, S> {
-    slot: &'a RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'a, S>,
     max_nearby: usize,
     source_limit: usize,
     context: MoveStreamContext,
@@ -206,7 +206,7 @@ where
     S: PlanningSolution,
 {
     pub(super) fn new(
-        slot: &'a RuntimeScalarSlot<S>,
+        slot: ScalarSlotRef<'a, S>,
         solution: &S,
         context: MoveStreamContext,
         max_nearby: usize,
@@ -283,7 +283,7 @@ where
 }
 
 fn rank_nearby_values<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: ScalarSlotRef<'_, S>,
     solution: &S,
     entity_index: usize,
     max_nearby: usize,

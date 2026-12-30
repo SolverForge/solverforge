@@ -87,7 +87,7 @@ where
 {
     match runtime_move.into_recipe() {
         RuntimeScalarRecipe::Change {
-            slot: RuntimeScalarSlot::Dynamic(slot),
+            slot: crate::builder::context::scalar_access::ScalarSlotRef::Dynamic(slot),
             entity_index,
             to_value,
         } => DynamicScalarChangeMove::new(slot.clone(), entity_index, to_value),
@@ -103,7 +103,7 @@ where
 {
     match runtime_move.into_recipe() {
         RuntimeScalarRecipe::Swap {
-            slot: RuntimeScalarSlot::Dynamic(slot),
+            slot: crate::builder::context::scalar_access::ScalarSlotRef::Dynamic(slot),
             left_entity_index,
             right_entity_index,
         } => DynamicScalarSwapMove::new(slot.clone(), left_entity_index, right_entity_index),

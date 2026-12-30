@@ -63,12 +63,13 @@ pub(super) fn list_exclusions<S, V, DM, IDM>(
     }
 }
 
-pub(super) fn scalar_exclusions<S>(
-    scalar_slots: &[DefaultScalarBinding<S>],
+pub(super) fn scalar_exclusions<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    scalar_slots: &[DefaultScalarBinding],
     excluded: &mut Vec<DefaultExcludedFamily>,
 ) {
     for binding in scalar_slots {
-        let slot = binding.slot.id();
+        let slot = binding.slot.bind(providers).id();
         if binding.assignment_owned {
             excluded.push(DefaultExcludedFamily {
                 family: "scalar_change_and_swap",
@@ -89,7 +90,7 @@ pub(super) fn scalar_exclusions<S>(
                 "nearby_entity",
             ),
         ] {
-            if !binding.slot.has_capability(capability) {
+            if !binding.slot.bind(providers).has_capability(capability) {
                 excluded.push(DefaultExcludedFamily {
                     family,
                     slot: slot.clone(),

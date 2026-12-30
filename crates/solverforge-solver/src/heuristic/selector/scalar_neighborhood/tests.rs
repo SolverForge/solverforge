@@ -253,10 +253,13 @@ fn scalar_cursor_open_and_enumeration_never_copy_the_solution_or_retain_access()
             ScalarNeighborhoodLeaf::from_spec(spec, RuntimeScalarSlot::Dynamic(slot), Some(17))
                 .expect("test slot supplies the family capability");
         let baseline = Arc::strong_count(&access);
-        let mut state = leaf.new_stream_state();
+        let mut state = leaf.view().new_stream_state();
         SOLUTION_CLONES.with(|count| count.set(0));
-        let mut cursor =
-            leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+        let mut cursor = leaf.view().open_cursor_with_stream_state(
+            &mut state,
+            &director,
+            MoveStreamContext::default(),
+        );
         assert_eq!(Arc::strong_count(&access), baseline, "{spec:?} cursor open");
         let mut moves = Vec::new();
         while let Some(candidate) = cursor.next_owned_candidate(director.working_solution()) {
@@ -421,14 +424,17 @@ fn ordinary_change_stream_visits_row_values_lazily_one_row_at_a_time() {
         Some(17),
     )
     .expect("counting slot supplies the change capability");
-    let mut state = leaf.new_stream_state();
+    let mut state = leaf.view().new_stream_state();
     assert_eq!(
         visits.load(Ordering::SeqCst),
         0,
         "cursor open must not visit any row's candidate values"
     );
-    let mut cursor =
-        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut cursor = leaf.view().open_cursor_with_stream_state(
+        &mut state,
+        &director,
+        MoveStreamContext::default(),
+    );
 
     assert_eq!(
         visits.load(Ordering::SeqCst),

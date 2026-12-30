@@ -10,23 +10,25 @@ use crate::builder::{RuntimeModel, ScalarAccessCapability};
 use super::super::super::defaults::DefaultScalarBinding;
 use super::super::super::types::RuntimeCompileError;
 use super::super::{
-    target_for, DefaultLocalSearchSelectorDeclaration, DefaultLocalSearchSelectorFamily,
+    DefaultLocalSearchSelectorDeclaration, DefaultLocalSearchSelectorFamily,
     DefaultSelectorCapabilityPolicy,
 };
 use super::default_selector_error;
 
 const DEFAULT_SCALAR_NEARBY_LIMIT: usize = 10;
 
-pub(super) fn append_nearby_scalar_policy<S>(
-    scalar_slots: &[DefaultScalarBinding<S>],
+pub(super) fn append_nearby_scalar_policy<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    scalar_slots: &[DefaultScalarBinding],
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
 ) {
     for dynamic in [false, true] {
         for binding in scalar_slots.iter().filter(|binding| {
             !binding.assignment_owned
-                && binding.slot.is_dynamic() == dynamic
+                && binding.slot.bind(providers).is_dynamic() == dynamic
                 && binding
                     .slot
+                    .bind(providers)
                     .has_capability(ScalarAccessCapability::NearbyValue)
         }) {
             push_scalar(
@@ -37,16 +39,18 @@ pub(super) fn append_nearby_scalar_policy<S>(
                     selection_metric: None,
                     max_nearby: DEFAULT_SCALAR_NEARBY_LIMIT,
                     value_candidate_limit: None,
-                    target: target_for(&binding.slot.id()),
+                    target: Default::default(),
                 }),
-                &binding.slot,
+                binding.slot,
+                providers,
             );
         }
         for binding in scalar_slots.iter().filter(|binding| {
             !binding.assignment_owned
-                && binding.slot.is_dynamic() == dynamic
+                && binding.slot.bind(providers).is_dynamic() == dynamic
                 && binding
                     .slot
+                    .bind(providers)
                     .has_capability(ScalarAccessCapability::NearbyEntity)
         }) {
             push_scalar(
@@ -56,25 +60,26 @@ pub(super) fn append_nearby_scalar_policy<S>(
                     selection_order: Some(SelectionOrder::Random),
                     selection_metric: None,
                     max_nearby: DEFAULT_SCALAR_NEARBY_LIMIT,
-                    target: target_for(&binding.slot.id()),
+                    target: Default::default(),
                 }),
-                &binding.slot,
+                binding.slot,
+                providers,
             );
         }
     }
 }
 
-pub(super) fn append_ordinary_scalar_policy<S>(
-    scalar_slots: &[DefaultScalarBinding<S>],
+pub(super) fn append_ordinary_scalar_policy<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    scalar_slots: &[DefaultScalarBinding],
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
 ) {
     // The established typed order is retained. Dynamic scalar slots receive
     // the same ordinary change/swap pair instead of silently losing swap.
     for dynamic in [false, true] {
-        for binding in scalar_slots
-            .iter()
-            .filter(|binding| !binding.assignment_owned && binding.slot.is_dynamic() == dynamic)
-        {
+        for binding in scalar_slots.iter().filter(|binding| {
+            !binding.assignment_owned && binding.slot.bind(providers).is_dynamic() == dynamic
+        }) {
             push_scalar(
                 declarations,
                 DefaultLocalSearchSelectorFamily::ScalarChange,
@@ -82,24 +87,25 @@ pub(super) fn append_ordinary_scalar_policy<S>(
                     selection_order: Some(SelectionOrder::Random),
                     selection_metric: None,
                     value_candidate_limit: None,
-                    target: target_for(&binding.slot.id()),
+                    target: Default::default(),
                 }),
-                &binding.slot,
+                binding.slot,
+                providers,
             );
         }
-        for binding in scalar_slots
-            .iter()
-            .filter(|binding| !binding.assignment_owned && binding.slot.is_dynamic() == dynamic)
-        {
+        for binding in scalar_slots.iter().filter(|binding| {
+            !binding.assignment_owned && binding.slot.bind(providers).is_dynamic() == dynamic
+        }) {
             push_scalar(
                 declarations,
                 DefaultLocalSearchSelectorFamily::ScalarSwap,
                 MoveSelectorConfig::SwapMoveSelector(SwapMoveConfig {
                     selection_order: Some(SelectionOrder::Random),
                     selection_metric: None,
-                    target: target_for(&binding.slot.id()),
+                    target: Default::default(),
                 }),
-                &binding.slot,
+                binding.slot,
+                providers,
             );
         }
     }
@@ -126,6 +132,7 @@ where
                 require_hard_improvement: false,
             });
         declarations.push(DefaultLocalSearchSelectorDeclaration {
+            scalar: None,
             family: DefaultLocalSearchSelectorFamily::GroupedScalar,
             capability_policy: DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
             config,
@@ -175,6 +182,7 @@ where
         },
     );
     declarations.push(DefaultLocalSearchSelectorDeclaration {
+        scalar: None,
         family: DefaultLocalSearchSelectorFamily::CompoundConflictRepair,
         capability_policy: DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
         config,
@@ -183,16 +191,18 @@ where
     Ok(())
 }
 
-fn push_scalar<S>(
+fn push_scalar<S, V, DM, IDM>(
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
     family: DefaultLocalSearchSelectorFamily,
     config: MoveSelectorConfig,
-    slot: &crate::builder::RuntimeScalarSlot<S>,
+    slot: crate::builder::context::scalar_access::CompiledScalarSlot,
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
 ) {
     declarations.push(DefaultLocalSearchSelectorDeclaration {
+        scalar: Some(slot),
         family,
         capability_policy: DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
         config,
-        slots: vec![slot.id()],
+        slots: vec![slot.bind(providers).id()],
     });
 }

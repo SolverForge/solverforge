@@ -480,16 +480,16 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
                     ));
                 }
                 BorrowedConstruction::ScalarOrMixed {
-                    scalar_slots: [slot],
                     slot_order:
                         [ScalarOrMixedSlotOrder::Scalar {
-                            scalar_index: 0,
                             construction_slot_index: 2,
                         }],
                     ..
                 } => {
                     assert_eq!(stage, ScalarFirstFit);
-                    assert!(std::ptr::eq(slot, &bindings.scalar_slots[2].slot));
+                    let slot = bindings.scalar_slots[2].slot.bind(model.providers());
+                    assert_eq!(slot.variable_name(), "other");
+                    assert_eq!(slot.variable_index(), 2);
                 }
                 _ => panic!("unexpected default work at {stage:?}"),
             },

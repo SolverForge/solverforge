@@ -223,21 +223,17 @@ where
     }
 
     for binding in &bindings.scalar_slots {
-        if binding.assignment_owned || binding.slot.allows_unassigned() {
+        let slot = binding.slot.bind(providers);
+        if binding.assignment_owned || slot.allows_unassigned() {
             continue;
         }
-        let unassigned = (0..binding.slot.entity_count(solution))
-            .filter(|entity_index| {
-                binding
-                    .slot
-                    .current_value(solution, *entity_index)
-                    .is_none()
-            })
+        let unassigned = (0..slot.entity_count(solution))
+            .filter(|entity_index| slot.current_value(solution, *entity_index).is_none())
             .count();
         if unassigned > 0 {
             return Ok(Some(format!(
                 "scalar variable {} has {unassigned} unassigned entity row(s)",
-                binding.slot.id()
+                slot.id()
             )));
         }
     }

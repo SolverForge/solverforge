@@ -6,7 +6,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 
 use super::super::spec::RuntimeScalarRecipe;
 use super::{recipe_slot, RuntimeScalarMoveUndo};
@@ -215,12 +215,12 @@ pub(super) fn undo_move<S, D>(
     }
 }
 
-fn entity_exists<S>(slot: &RuntimeScalarSlot<S>, solution: &S, entity_index: usize) -> bool {
+fn entity_exists<S>(slot: &ScalarSlotRef<'_, S>, solution: &S, entity_index: usize) -> bool {
     entity_index < slot.entity_count(solution)
 }
 
 pub(super) fn change_is_legal<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     solution: &S,
     entity_index: usize,
     value: Option<usize>,
@@ -233,7 +233,7 @@ pub(super) fn change_is_legal<S>(
 }
 
 fn swap_is_legal<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     solution: &S,
     left_entity_index: usize,
     right_entity_index: usize,
@@ -252,7 +252,7 @@ fn swap_is_legal<S>(
 }
 
 fn pillar_swap_is_legal<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     solution: &S,
     left_indices: &[usize],
     right_indices: &[usize],
@@ -278,7 +278,7 @@ fn pillar_swap_is_legal<S>(
 }
 
 fn has_recreate_candidate<S>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     solution: &S,
     entity_index: usize,
     limit: Option<usize>,
@@ -289,7 +289,7 @@ fn has_recreate_candidate<S>(
 }
 
 pub(super) fn apply_one<S, D>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_index: usize,
     value: Option<usize>,
@@ -306,7 +306,7 @@ where
 }
 
 fn apply_many<S, D, I>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     edits: I,
 ) -> SmallVec<[(usize, Option<usize>); 8]>
@@ -340,7 +340,7 @@ where
 }
 
 fn run_ruin_recreate<S, D>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_indices: &[usize],
     value_candidate_limit: Option<usize>,
@@ -378,7 +378,7 @@ where
 }
 
 fn choose_first_fit<S, D>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_index: usize,
     value_candidate_limit: Option<usize>,
@@ -407,7 +407,7 @@ where
 }
 
 fn choose_cheapest_insertion<S, D>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_index: usize,
     value_candidate_limit: Option<usize>,
@@ -448,7 +448,7 @@ where
 /// sees only one value leaving and the next arriving, so a trial costs one
 /// retraction and one insertion of the entity rather than two of each.
 fn trial_values<S, D>(
-    slot: &RuntimeScalarSlot<S>,
+    slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_index: usize,
     value_candidate_limit: Option<usize>,

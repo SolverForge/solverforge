@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use smallvec::SmallVec;
 
-use crate::builder::RuntimeScalarSlot;
+use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::r#move::{Move, MoveAffectedEntity, MoveTabuSignature};
 use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 
@@ -51,7 +51,7 @@ impl<'a, S> RuntimeScalarMove<'a, S> {
         self.recipe
     }
 
-    pub(crate) fn slot(&self) -> &RuntimeScalarSlot<S> {
+    pub(crate) fn slot(&self) -> &ScalarSlotRef<'_, S> {
         recipe_slot(&self.recipe)
     }
 }
@@ -197,7 +197,9 @@ where
     }
 }
 
-pub(super) fn recipe_slot<'a, S>(recipe: &RuntimeScalarRecipe<'a, S>) -> &'a RuntimeScalarSlot<S> {
+pub(super) fn recipe_slot<'a, S>(
+    recipe: &'a RuntimeScalarRecipe<'_, S>,
+) -> &'a ScalarSlotRef<'a, S> {
     match recipe {
         RuntimeScalarRecipe::Change { slot, .. }
         | RuntimeScalarRecipe::Swap { slot, .. }

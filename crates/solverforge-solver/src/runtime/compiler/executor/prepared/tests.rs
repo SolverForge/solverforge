@@ -49,9 +49,7 @@ static EXTENSION_BUILD_CALLS: AtomicUsize = AtomicUsize::new(0);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn reset_source_calls() -> std::sync::MutexGuard<'static, ()> {
-    let guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     guard
 }
@@ -162,7 +160,11 @@ fn feasible(_: &Plan, _: usize, _: &[usize]) -> bool {
 }
 
 fn model() -> Model {
-    let slot = ListVariableSlot::new(
+    RuntimeModel::new(vec![VariableSlot::List(list_slot())])
+}
+
+fn list_slot() -> ListVariableSlot<Plan, usize, Meter, Meter> {
+    ListVariableSlot::new(
         "Vehicle",
         element_count,
         assigned,
@@ -193,8 +195,7 @@ fn model() -> Model {
         Some(distance),
         Some(feasible),
     )
-    .with_savings_node_fn(|node| *node);
-    RuntimeModel::new(vec![VariableSlot::List(slot)])
+    .with_savings_node_fn(|node| *node)
 }
 
 fn construction(heuristic: ConstructionHeuristicType) -> PhaseConfig {

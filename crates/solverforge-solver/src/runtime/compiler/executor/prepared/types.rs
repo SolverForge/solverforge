@@ -15,7 +15,7 @@ use super::super::super::graph::{CompiledConstruction, ListConstructionKind};
 use super::super::super::types::{CompiledListSlot, RuntimeSlotId};
 use super::RuntimeInstantiationError;
 use crate::builder::context::{
-    bind_runtime_list_source, RuntimeListElement, RuntimeListSourceIndex,
+    bind_runtime_list_source, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
@@ -175,12 +175,45 @@ where
         let catalog_index = self
             .list_source_catalog
             .index_for(phase_index, slot.identity())?;
-        self.current_list_source_work(
-            PreparedListSlot::new(phase_index, catalog_index),
-            slot,
-            solution,
-        )
-        .map(|unassigned| unassigned.len())
+        let target = slot.identity();
+        let count = |source: &RuntimeListSourceIndex<RuntimeListElement<V>>| match slot {
+            RuntimeListSlot::Static { slot, .. } => {
+                if let (Some(generated), Some(field)) = (slot.generated, slot.list_field) {
+                    let key = generated(slot).source_key;
+                    let owners = 0..(slot.entity_count)(solution);
+                    source.unassigned_count_from_keys(
+                        owners
+                            .flat_map(|owner| field(solution, owner))
+                            .map(|value| key(solution, value)),
+                    )
+                } else {
+                    let assigned = (slot.assigned_elements)(solution);
+                    source.unassigned_count_from_keys(
+                        assigned
+                            .iter()
+                            .map(|value| (slot.element_source_key)(solution, value)),
+                    )
+                }
+            }
+            RuntimeListSlot::Dynamic(slot) => {
+                source.unassigned_count_from_keys(slot.assigned_elements(solution))
+            }
+        };
+        let cached = &mut self.list_source_indices[catalog_index];
+        if let Some(source) = cached {
+            return count(source).map_err(|error| RuntimeInstantiationError {
+                phase_index,
+                kind: super::RuntimeInstantiationErrorKind::SourceRefresh { target, error },
+            });
+        }
+        let binding_error = |error| RuntimeInstantiationError {
+            phase_index,
+            kind: super::RuntimeInstantiationErrorKind::SourceBinding { target, error },
+        };
+        let source = RuntimeListSourceIndex::bind(slot, solution).map_err(binding_error)?;
+        let remaining = count(&source).map_err(binding_error)?;
+        *cached = Some(source);
+        Ok(remaining)
     }
 
     /// Lends unassigned payloads to a single construction kernel.

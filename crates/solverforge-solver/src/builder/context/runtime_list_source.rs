@@ -8,6 +8,9 @@
 use super::list_access::ListAccess;
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod tests;
+
 /// The source-stream operations required by a construction binder.
 ///
 /// `ListAccess` implements this automatically. The public Clarke-Wright
@@ -99,6 +102,8 @@ pub(crate) enum ListConstructionKernelError {
 /// owned by a trial or committed route; source identity survives the transfer.
 #[derive(Debug)]
 pub(crate) struct RuntimeListSourceIndex<E> {
+    // Keys before the first non-identity declaration are their own indexes.
+    identity_prefix: usize,
     source_index_by_key: HashMap<usize, usize>,
     elements: Vec<Option<E>>,
 }
@@ -135,14 +140,26 @@ impl<E> RuntimeListSourceIndex<E> {
         A: ListSourceAccess<S, Element = E>,
     {
         let source_count = access.element_count(solution);
-        let mut source_index_by_key = HashMap::with_capacity(source_count);
+        let mut identity_prefix = 0;
+        let mut source_index_by_key = HashMap::new();
         let mut elements = Vec::with_capacity(source_count);
         for source_index in 0..source_count {
             let element = access
                 .index_to_element(solution, source_index)
                 .ok_or(ListConstructionKernelError::MissingDeclaredElement { source_index })?;
             let key = access.element_source_key(solution, &element);
-            if let Some(first_source_index) = source_index_by_key.insert(key, source_index) {
+            let duplicate = if key < identity_prefix {
+                Some(key)
+            } else if key == source_index && source_index == identity_prefix {
+                identity_prefix += 1;
+                None
+            } else {
+                if source_index == identity_prefix {
+                    source_index_by_key.reserve(source_count - identity_prefix);
+                }
+                source_index_by_key.insert(key, source_index)
+            };
+            if let Some(first_source_index) = duplicate {
                 return Err(ListConstructionKernelError::DuplicateDeclaredElement {
                     first_source_index,
                     duplicate_source_index: source_index,
@@ -151,13 +168,23 @@ impl<E> RuntimeListSourceIndex<E> {
             elements.push(Some(element));
         }
         Ok(Self {
+            identity_prefix,
             source_index_by_key,
             elements,
         })
     }
 
     pub(crate) fn source_index_for_key(&self, key: usize) -> Option<usize> {
-        self.source_index_by_key.get(&key).copied()
+        if key < self.identity_prefix {
+            Some(key)
+        } else {
+            self.source_index_by_key.get(&key).copied()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hashed_key_capacity(&self) -> usize {
+        self.source_index_by_key.capacity()
     }
 
     pub(crate) fn source_count(&self) -> usize {
@@ -215,27 +242,13 @@ pub(crate) fn unassigned_from_current_assignment<S, A>(
 where
     A: AssignedListSourceAccess<S>,
 {
-    source_index
-        .unassigned_from_keys(
-            access
-                .assigned_elements(solution)
-                .into_iter()
-                .map(|value| access.element_source_key(solution, &value)),
-        )
-        .map(|(sources, _)| sources)
+    let indices = access.assigned_elements(solution).into_iter().map(|value| {
+        source_index.source_index_for_key(access.element_source_key(solution, &value))
+    });
+    RuntimeListSourceIndex::<A::Element>::resolve(source_index.source_count(), indices)
 }
 
 impl<E> RuntimeListSourceIndex<E> {
-    pub(crate) fn unassigned_from_keys(
-        &self,
-        keys: impl IntoIterator<Item = usize>,
-    ) -> Result<(Vec<usize>, Vec<usize>), ListConstructionKernelError> {
-        Self::resolve(
-            self.source_count(),
-            keys.into_iter().map(|key| self.source_index_for_key(key)),
-        )
-    }
-
     /// Reuse values already supplied by the assignment reader for metadata on
     /// committed rows. Only an external removal can leave an unassigned hole.
     /// In that case recover only the withdrawn payload, validating its frozen
@@ -252,7 +265,7 @@ impl<E> RuntimeListSourceIndex<E> {
             self.elements[index].get_or_insert(value);
             Some(index)
         });
-        let (unassigned, _) = Self::resolve(count, assigned)?;
+        let unassigned = Self::resolve(count, assigned)?;
         let mut declaration_count = None;
         for &source_index in &unassigned {
             if self.elements[source_index].is_none() {
@@ -276,11 +289,22 @@ impl<E> RuntimeListSourceIndex<E> {
         Ok(unassigned)
     }
 
-    fn resolve(
+    /// Count without taking back committed payloads or materializing pending work.
+    pub(crate) fn unassigned_count_from_keys(
+        &self,
+        keys: impl IntoIterator<Item = usize>,
+    ) -> Result<usize, ListConstructionKernelError> {
+        let indices = keys.into_iter().map(|key| self.source_index_for_key(key));
+        let (_, assigned) = Self::validate(self.source_count(), indices)?;
+        Ok(self.source_count() - assigned)
+    }
+
+    fn validate(
         count: usize,
         indices: impl Iterator<Item = Option<usize>>,
-    ) -> Result<(Vec<usize>, Vec<usize>), ListConstructionKernelError> {
-        let mut first_assigned_occurrence = vec![usize::MAX; count + 1];
+    ) -> Result<(Vec<usize>, usize), ListConstructionKernelError> {
+        let mut first_assigned_occurrence = vec![usize::MAX; count];
+        let mut assigned = 0;
         for (assigned_occurrence, index) in indices.enumerate() {
             let Some(resolved_source_index) = index else {
                 return Err(ListConstructionKernelError::AssignedElementNotDeclared {
@@ -295,17 +319,23 @@ impl<E> RuntimeListSourceIndex<E> {
                 });
             }
             first_assigned_occurrence[resolved_source_index] = assigned_occurrence;
+            assigned += 1;
         }
+        Ok((first_assigned_occurrence, assigned))
+    }
 
-        let mut elements = Vec::with_capacity(count);
-        for (declared_source_index, &occurrence) in
-            first_assigned_occurrence[..count].iter().enumerate()
-        {
+    fn resolve(
+        count: usize,
+        indices: impl Iterator<Item = Option<usize>>,
+    ) -> Result<Vec<usize>, ListConstructionKernelError> {
+        let (first_assigned_occurrence, assigned) = Self::validate(count, indices)?;
+        let mut elements = Vec::with_capacity(count - assigned);
+        for (declared_source_index, &occurrence) in first_assigned_occurrence.iter().enumerate() {
             if occurrence == usize::MAX {
                 elements.push(declared_source_index);
             }
         }
-        Ok((elements, first_assigned_occurrence))
+        Ok(elements)
     }
 }
 

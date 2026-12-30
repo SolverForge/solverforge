@@ -117,6 +117,7 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
 }
 
 pub(crate) struct GeneratedListHooks<S> {
+    pub(crate) source_key: fn(&S, &usize) -> usize,
     pub(crate) index_to_element: fn(&S, usize) -> usize,
     pub(crate) owner: Option<fn(&S, &usize) -> Option<usize>>,
     pub(crate) successors: Option<fn(&S, &usize, &mut Vec<usize>)>,
@@ -135,6 +136,7 @@ impl<S, DM, IDM> ListVariableSlot<S, usize, DM, IDM> {
     #[doc(hidden)]
     pub fn with_generated_list_access(mut self) -> Self {
         self.generated = Some(|slot| GeneratedListHooks {
+            source_key: slot.element_source_key,
             index_to_element: slot.index_to_element,
             owner: slot.element_owner_fn,
             successors: slot.precedence_successors_fn(),

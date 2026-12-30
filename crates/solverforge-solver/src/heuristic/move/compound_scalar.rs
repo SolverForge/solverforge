@@ -188,21 +188,8 @@ impl<'a, S> CompoundScalarMove<'a, S> {
         variable_label: &'static str,
         edits: Vec<CompoundScalarEdit<'a, S>>,
     ) -> Self {
-        let single_entity = edits.split_first().is_none_or(|(first, rest)| {
-            rest.iter()
-                .all(|edit| edit.entity_index == first.entity_index)
-        });
-        let entity_indices = if single_entity {
-            Vec::new()
-        } else {
-            let mut entity_indices = edits
-                .iter()
-                .map(|edit| edit.entity_index)
-                .collect::<Vec<_>>();
-            entity_indices.sort_unstable();
-            entity_indices.dedup();
-            entity_indices
-        };
+        let mut entity_indices = Vec::new();
+        Self::index_entities(&edits, &mut entity_indices);
         Self {
             reason,
             variable_label,
@@ -272,12 +259,21 @@ impl<'a, S> CompoundScalarMove<'a, S> {
     pub(crate) fn select_prefix(&mut self, end: usize) {
         assert!(self.pending_prefix && self.indices.binary_search(&end).is_ok());
         self.edits.truncate(end);
-        self.indices.clear();
-        self.indices
-            .extend(self.edits.iter().map(|e| e.entity_index));
-        self.indices.sort_unstable();
-        self.indices.dedup();
+        Self::index_entities(&self.edits, &mut self.indices);
         self.pending_prefix = false;
+    }
+
+    fn index_entities(edits: &[CompoundScalarEdit<'a, S>], indices: &mut Vec<usize>) {
+        indices.clear();
+        if edits.split_first().is_none_or(|(first, rest)| {
+            rest.iter()
+                .all(|edit| edit.entity_index == first.entity_index)
+        }) {
+            return;
+        }
+        indices.extend(edits.iter().map(|edit| edit.entity_index));
+        indices.sort_unstable();
+        indices.dedup();
     }
 
     pub(crate) fn is_doable_on(&self, solution: &S) -> bool

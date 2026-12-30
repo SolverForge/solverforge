@@ -56,6 +56,19 @@ fn fresh(s: &CompoundSolution) -> SoftScore {
 }
 
 #[test]
+fn selected_single_row_lends_the_original_edit_index() {
+    let edits = [2, 4].map(|row| compound_edit(0, row, 0, "left", Some(1), get_left, set_left));
+    let mut trial = CompoundScalarMove::interval_trial("interval", edits.into(), vec![1, 2]);
+    assert!(trial.entity_indices().is_empty());
+    trial.select_prefix(1);
+    assert_eq!(trial.entity_indices(), &[2]);
+    assert!(std::ptr::eq(
+        &trial.entity_indices()[0],
+        &trial.edits()[0].entity_index
+    ));
+}
+
+#[test]
 fn cutoff_settles_best_complete_prefix_and_commit_matches_fresh_score() {
     // The second endpoint loses to the first, the third beats both.
     for (limit, score, end, edits, inner) in [

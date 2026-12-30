@@ -81,8 +81,12 @@ where
         config: &mut SolverConfig,
         context: SearchContext<S, V, DM, IDM>,
     ) -> RuntimeBuildResult<Self> {
-        compile_runtime_runner(std::mem::take(config), context, NoTypedExtensions, |_| ())
-            .map(|(runner, ())| Self { runner })
+        compile_runtime_runner(
+            std::mem::take(config),
+            RuntimeGraphInput::new(context, NoTypedExtensions),
+            |_| (),
+        )
+        .map(|(runner, ())| Self { runner })
     }
 }
 

@@ -203,16 +203,20 @@ fn test_constraints(_solution: &TestSolution) -> ScoreFromSolutionConstraints {
 fn zero_variable_run_builds_the_normal_graph_and_search_declaration() {
     let declarations = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&declarations);
+    let mut descriptor = test_descriptor();
+    descriptor.entity_descriptors.reserve(1);
+    let original = descriptor.entity_descriptors.as_ptr();
     let result = try_run_solver_with_config_and_search(
         TestSolution { score: None },
         test_constraints,
-        test_descriptor(),
+        descriptor,
         test_entity_count,
         SolverRuntime::detached(),
         SolverConfig::default(),
         noop_log_scale,
         None,
         move |config, descriptor| {
+            assert_eq!(descriptor.entity_descriptors.as_ptr(), original);
             observed.fetch_add(1, Ordering::SeqCst);
             let model = RuntimeModel::<
                 TestSolution,

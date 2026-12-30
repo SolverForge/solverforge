@@ -14,14 +14,16 @@ use solverforge_scoring::{
 };
 use tracing::info;
 
-use crate::builder::{RuntimeExtensionRegistry, Search, SearchContext};
+use crate::builder::{RuntimeExtensionRegistry, Search};
 use crate::constraint_weights::validate_constraint_weights;
 use crate::manager::{SolverRuntime, SolverTerminalReason};
 use crate::phase::Phase;
 use crate::runtime::compiler::executor::{
     take_runtime_execution_failure, CompiledRuntimePhaseRunner,
 };
-use crate::runtime::compiler::{compile_runtime_graph, CompiledRuntimeExecutor, RuntimeGraphInput};
+use crate::runtime::compiler::{
+    compile_runtime_graph, CompiledRuntimeExecutor, RuntimeGraphInput, RuntimeSource,
+};
 use crate::runtime_build_error::{RuntimeBuildError, RuntimeBuildResult};
 use crate::scope::{ProgressCallback, SolverProgressKind, SolverProgressRef, SolverScope};
 use crate::solver::Solver;
@@ -217,106 +219,6 @@ where
     Declaration::Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>,
     BuildSearch: FnOnce(&SolverConfig, SolutionDescriptor) -> RuntimeBuildResult<Declaration>,
 {
-    try_run_solver_with_candidate_trace_request::<S, C, M, _, _>(
-        solution,
-        constraints,
-        descriptor,
-        entity_count_by_descriptor,
-        runtime,
-        config,
-        log_scale,
-        qualified_candidate_trace_provenance,
-        move |config, descriptor| {
-            let declaration = build_search(&config, descriptor.clone())?;
-            let (context, extensions) = declaration.into_runtime_parts();
-            compile_runtime_runner(
-                config,
-                context,
-                extensions,
-                weight_modes::SolveSettings::from_validated,
-            )
-        },
-    )
-}
-
-/// Compiles one search declaration into the retained phase runner a
-/// configured solve executes. The selector benchmark builds its runners here
-/// too, so it measures the cursors this exact compilation produces.
-pub(crate) fn compile_runtime_runner<S, V, DM, IDM, Registry, Setup>(
-    config: SolverConfig,
-    context: SearchContext<S, V, DM, IDM>,
-    extensions: Registry,
-    setup: impl FnOnce(&SolverConfig) -> Setup,
-) -> RuntimeBuildResult<(
-    CompiledRuntimePhaseRunner<S, V, DM, IDM, RuntimeGraphInput<S, V, DM, IDM, Registry>>,
-    Setup,
-)>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
-        + Clone
-        + Send
-        + Sync
-        + fmt::Debug
-        + 'static,
-    IDM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
-        + Clone
-        + Send
-        + Sync
-        + fmt::Debug
-        + 'static,
-    Registry: RuntimeExtensionRegistry<S, V, DM, IDM>,
-{
-    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, extensions))
-        .map_err(|error| {
-            let message = error.to_string();
-            RuntimeBuildError::Compilation {
-                path: error.path,
-                message,
-            }
-        })?;
-    let settings = setup(graph.config());
-    CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
-        .map(|runner| (runner, settings))
-}
-
-/// Shared configured solve. `W` is the mode a solution whose weights require
-/// weighting scores in: `WeightedMode` for the weighted entrypoint, which then
-/// starts each solve in the mode its weights need and switches modes when a
-/// problem change needs the other; `UnweightedMode` for the plain entrypoint,
-/// which instantiates only the unweighted solver and fails weights it cannot
-/// apply.
-#[allow(clippy::too_many_arguments)]
-fn try_run_solver_with_candidate_trace_request<S, C, W, Runner, BuildRunner>(
-    solution: S,
-    constraints: fn(&S) -> C,
-    descriptor: SolutionDescriptor,
-    entity_count_by_descriptor: fn(&S, usize) -> usize,
-    runtime: SolverRuntime<S>,
-    config: SolverConfig,
-    log_scale: fn(&S),
-    qualified_candidate_trace_provenance: Option<QualifiedCandidateTraceRunProvenance>,
-    build_runner: BuildRunner,
-) -> RuntimeBuildResult<S>
-where
-    S: PlanningSolution,
-    S::Score: Score + ParseableScore,
-    C: ConstraintSet<S, S::Score>,
-    W: WeightMode,
-    Runner: for<'d> Phase<
-            S,
-            ScoreDirector<S, C, &'d SolutionDescriptor, UnweightedMode>,
-            ChannelProgressCallback<S>,
-        > + for<'d> Phase<S, ScoreDirector<S, C, &'d SolutionDescriptor, W>, ChannelProgressCallback<S>>
-        + Send
-        + std::fmt::Debug,
-    BuildRunner: FnOnce(
-        SolverConfig,
-        &SolutionDescriptor,
-    ) -> RuntimeBuildResult<(Runner, weight_modes::SolveSettings<S>)>,
-{
     // Every configured run entry point arrives here, so a retained job's
     // override applies to generated, weighted and bridge solves alike.
     let config = runtime.apply_config_override(config);
@@ -326,7 +228,7 @@ where
         runtime.emit_failed(error.to_string());
         return Err(error);
     }
-    if !W::WEIGHTED && requires_weighted_mode(&solution) {
+    if !M::WEIGHTED && requires_weighted_mode(&solution) {
         let error = RuntimeBuildError::ConstraintWeights {
             message: "this solution type carries constraint weights; solve it through \
                       `try_run_weighted_solver_with_config_and_search`"
@@ -336,21 +238,32 @@ where
         return Err(error);
     }
 
-    let (runner, settings) = match build_runner(config, &descriptor) {
-        Ok(runner) => runner,
+    let declaration = match build_search(&config, descriptor) {
+        Ok(declaration) => declaration,
         Err(error) => {
             runtime.emit_failed(error.to_string());
             return Err(error);
         }
     };
+    let (context, extensions) = declaration.into_runtime_parts();
+    // The declaration owns the descriptor for both scoring and child graph compilation.
+    let input = RuntimeGraphInput::new(context, extensions);
+    let (runner, settings) =
+        match compile_runtime_runner(config, &input, weight_modes::SolveSettings::from_validated) {
+            Ok(runner) => runner,
+            Err(error) => {
+                runtime.emit_failed(error.to_string());
+                return Err(error);
+            }
+        };
 
     let result = match catch_unwind(AssertUnwindSafe(|| {
-        weight_modes::solve_in_weight_modes::<S, C, W, Runner>(
+        weight_modes::solve_in_weight_modes::<S, C, M, _>(
             weight_modes::ModeSolve {
                 solution,
                 constraints: main_constraints,
                 constraint_builder: constraints,
-                descriptor: &descriptor,
+                descriptor: input.context().descriptor(),
                 entity_count_by_descriptor,
                 runtime,
                 settings,
@@ -415,6 +328,44 @@ where
         acceptance_rate = format!("{:.1}%", stats.acceptance_rate() * 100.0),
     );
     Ok(solution)
+}
+
+/// Compiles one search declaration into the retained phase runner a
+/// configured solve executes. The selector benchmark builds its runners here
+/// too, so it measures the cursors this exact compilation produces.
+pub(crate) fn compile_runtime_runner<S, V, DM, IDM, H, Setup>(
+    config: SolverConfig,
+    input: H,
+    setup: impl FnOnce(&SolverConfig) -> Setup,
+) -> RuntimeBuildResult<(CompiledRuntimePhaseRunner<S, V, DM, IDM, H>, Setup)>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score + Copy + Ord + ParseableScore,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
+        + Clone
+        + Send
+        + Sync
+        + fmt::Debug
+        + 'static,
+    IDM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
+        + Clone
+        + Send
+        + Sync
+        + fmt::Debug
+        + 'static,
+    H: RuntimeSource<S, V, DM, IDM>,
+{
+    let graph = compile_runtime_graph(config, input).map_err(|error| {
+        let message = error.to_string();
+        RuntimeBuildError::Compilation {
+            path: error.path,
+            message,
+        }
+    })?;
+    let settings = setup(graph.config());
+    CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
+        .map(|runner| (runner, settings))
 }
 
 pub(crate) mod weight_modes;

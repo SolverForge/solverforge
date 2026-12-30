@@ -157,8 +157,8 @@ fn config() -> SolverConfig {
 
 #[test]
 fn conflict_repair_solve_counts_each_outcome_where_it_is_decided() {
-    let mut runner =
-        CompiledRuntimeRunner::compile(&config(), context()).expect("the configuration compiles");
+    let mut runner = CompiledRuntimeRunner::compile(&mut config(), context())
+        .expect("the configuration compiles");
     let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
     scope.start_solving();
     runner.solve(&mut scope);
@@ -192,8 +192,12 @@ fn grouped_construction_and_two_omitted_searches_execute_in_order() {
     use crate::planning::ScalarGroup;
     use solverforge_config::MoveThreadCount;
 
-    let mut config = SolverConfig::from_toml_str(
-        r#"
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        let mut config = SolverConfig::from_toml_str(
+            r#"
 random_seed = 7
 [[phases]]
 type = "construction_heuristic"
@@ -209,12 +213,8 @@ type = "local_search"
 [phases.termination]
 step_count_limit = 20
 "#,
-    )
-    .unwrap();
-    for threads in [
-        MoveThreadCount::None,
-        MoveThreadCount::Count(2.try_into().unwrap()),
-    ] {
+        )
+        .unwrap();
         config.move_thread_count = threads;
         let slot = shift_slot().with_candidate_values(|plan, _, _| &plan.candidates);
         let groups = bind_scalar_groups(
@@ -228,7 +228,7 @@ step_count_limit = 20
         let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
         let context: SearchContext<Shifts, usize, Meter, Meter> =
             SearchContext::new(descriptor(), model, Some(7)).unwrap();
-        let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&mut config, context).unwrap();
         let mut scope = SolverScope::new(ShiftDirector::new(vec![None; 3]));
         enable_work_trace(&mut scope);
         scope.start_solving();
@@ -320,7 +320,7 @@ fn union_solve(
     };
     phase.move_selector = Some(selector);
     phase.forager = Some(ForagerConfig::FirstAccepted {});
-    let mut runner = CompiledRuntimeRunner::compile(&config, with_repairs(providers)).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut config, with_repairs(providers)).unwrap();
     let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]));
     enable_work_trace(&mut scope);
     scope.start_solving();

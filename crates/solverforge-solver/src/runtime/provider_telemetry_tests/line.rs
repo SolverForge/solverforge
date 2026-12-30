@@ -121,7 +121,7 @@ step_count_limit=128
     let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(vec![group]);
     let context: SearchContext<Schedule, usize, Meter, Meter> =
         SearchContext::new(schedule_descriptor(), model, Some(7)).unwrap();
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let descriptor = schedule_descriptor();
     let initial = Schedule {
         slots: vec![

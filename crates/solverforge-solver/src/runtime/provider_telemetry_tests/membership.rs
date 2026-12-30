@@ -81,9 +81,9 @@ fn other_writers_cannot_target_assignment_owned_slots() {
         (Writer::Scalar, "is assignment-owned"),
         (Writer::Provider, "no scalar planning slot matches"),
     ] {
-        let (cfg, context) = compile_input(writer, false, MoveThreadCount::None);
-        let error =
-            CompiledRuntimeRunner::compile(&cfg, context).expect_err("grouped slot is excluded");
+        let (mut cfg, context) = compile_input(writer, false, MoveThreadCount::None);
+        let error = CompiledRuntimeRunner::compile(&mut cfg, context)
+            .expect_err("grouped slot is excluded");
         assert!(error.to_string().contains(reason), "{error}");
     }
 }
@@ -93,8 +93,8 @@ fn run(
     validate_all: bool,
     threads: MoveThreadCount,
 ) -> (Vec<Option<usize>>, crate::stats::choice::WorkReport) {
-    let (cfg, context) = compile_input(writer, validate_all, threads);
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let (mut cfg, context) = compile_input(writer, validate_all, threads);
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 18])).with_seed(7);
     enable_work_trace(&mut scope);
     scope.start_solving();

@@ -272,7 +272,7 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
         context,
         CustomPhaseNode::new(NoTypedExtensions, "marker", build_marker),
     );
-    let graph = compile_runtime_graph(&config, input).expect("extension name is declared");
+    let graph = compile_runtime_graph(config, input).expect("extension name is declared");
     let executor = CompiledRuntimeExecutor::new(graph);
 
     let (mut prepared, mut phases, bindings, providers) =

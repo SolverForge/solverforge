@@ -157,7 +157,7 @@ fn run(enabled: bool, shadow: bool) -> ([Option<usize>; 2], HardSoftScore, u128)
         require_hard_improvement: false,
     });
     let steps = if enabled { 1 } else { 2 };
-    let config = SolverConfig {
+    let mut config = SolverConfig {
         random_seed: Some(7),
         search_policy: Some(SearchPolicy::Adaptive),
         move_thread_count: MoveThreadCount::None,
@@ -179,7 +179,7 @@ fn run(enabled: bool, shadow: bool) -> ([Option<usize>; 2], HardSoftScore, u128)
         })],
         ..Default::default()
     };
-    let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut config, context).unwrap();
     let penalty = |name, descriptor, rows: fn(&Schedule) -> &[Option<usize>], desired, weight| {
         IncrementalUniConstraint::new(
             ConstraintRef::new("", name),

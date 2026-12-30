@@ -109,8 +109,8 @@ pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
     ProgressCb: ProgressCallback<S>,
 {
     let solve_children = |child_scope: &mut SolverScope<'_, S, D>| {
-        let graph =
-            compile_subgraph(&instance.child_config, input, &mut false).unwrap_or_else(|error| {
+        let graph = compile_subgraph(instance.child_config.clone(), input, &mut false)
+            .unwrap_or_else(|error| {
                 let message = error.to_string();
                 panic_runtime_execution_error(RuntimeBuildError::Compilation {
                     path: error.path,

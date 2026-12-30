@@ -61,7 +61,7 @@ variable_name = "visits"
     };
     let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
     let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let descriptor = descriptor();
     let scored = solverforge_scoring::ScoreDirector::with_replicas(
         initial_plan(),
@@ -201,7 +201,7 @@ variable_name = "visits"
         };
         let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
         let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
-        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
         let descriptor = descriptor();
         let scored = solverforge_scoring::ScoreDirector::with_replicas(
             initial_plan(),
@@ -273,8 +273,9 @@ fn vnd_repair_charges_inner_scores_and_discards_incomplete_trials() {
     use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
     use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
     use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
-    let cfg = SolverConfig::from_toml_str(
-        r#"random_seed = 11
+    for limit in (3..=10).map(Some).chain([None]) {
+        let mut cfg = SolverConfig::from_toml_str(
+            r#"random_seed = 11
 [[phases]]
 type = "local_search"
 local_search_type = "variable_neighborhood_descent"
@@ -288,12 +289,11 @@ moves_per_step = 8
 entity_class = "Vehicle"
 variable_name = "visits"
 "#,
-    )
-    .unwrap();
-    for limit in (3..=10).map(Some).chain([None]) {
+        )
+        .unwrap();
         let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
         let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
-        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
         let penalty = IncrementalUniConstraint::new(
             ConstraintRef::new("", "ascending pairs"),
             ImpactType::Penalty,

@@ -20,7 +20,7 @@ fn fleet_search_runner(policy: solverforge_config::SearchPolicy) -> FleetRunner 
         ..Default::default()
     }));
     config.move_thread_count = solverforge_config::MoveThreadCount::None;
-    FleetRunner::compile(&config, fleet_context()).expect("fleet search must compile")
+    FleetRunner::compile(&mut config, fleet_context()).expect("fleet search must compile")
 }
 
 fn fleet_search_result(runner: &mut FleetRunner) -> (usize, u64) {

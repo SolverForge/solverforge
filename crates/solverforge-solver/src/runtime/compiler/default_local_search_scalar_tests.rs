@@ -308,15 +308,12 @@ fn default_plan(model: Model) -> DefaultLocalSearchPlan {
 fn default_plan_with_config(model: Model, config: SolverConfig) -> DefaultLocalSearchPlan {
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("default scalar graph compiles")
-    .default_bindings()
-    .local_search_plan
-    .clone()
-    .expect("default scalar graph has an omitted-local-search plan")
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("default scalar graph compiles")
+        .default_bindings()
+        .local_search_plan
+        .clone()
+        .expect("default scalar graph has an omitted-local-search plan")
 }
 
 fn trace_value(plan: &DefaultLocalSearchPlan, key: &str) -> Option<String> {
@@ -435,11 +432,8 @@ fn omitted_explicit_acceptor_forager_phase_refs_the_compiled_default_declaration
         config.resolved_random_seed(),
     )
     .expect("search context should bind");
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("omitted selector compiles as an exact default-declaration reference");
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("omitted selector compiles as an exact default-declaration reference");
 
     assert!(graph.default_bindings().local_search_plan.is_some());
     let [CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {

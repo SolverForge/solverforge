@@ -31,7 +31,7 @@ fn assignment_search_runner() -> Runner {
             ..Default::default()
         }),
     ];
-    Runner::compile(&config, assignment_context()).expect("adaptive assignment must compile")
+    Runner::compile(&mut config, assignment_context()).expect("adaptive assignment must compile")
 }
 
 fn assignment_search_result(runner: &mut Runner, check_work: bool) -> (usize, u64) {

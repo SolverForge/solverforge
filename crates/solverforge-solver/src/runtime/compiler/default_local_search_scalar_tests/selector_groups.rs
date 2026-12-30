@@ -22,11 +22,8 @@ fn omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
         config.resolved_random_seed(),
     )
     .expect("search context should bind");
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("explicit policy with an omitted selector compiles");
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("explicit policy with an omitted selector compiles");
     let expected_selector_count = graph
         .default_bindings()
         .local_search_plan
@@ -151,7 +148,7 @@ fn inherited_default_policy_requires_a_reachable_choice_in_this_partition() {
             SearchContext::new(descriptor(), model, config.resolved_random_seed()).unwrap();
         let mut found = true; // An eligible sibling already consumed the request.
         let mut graph = super::super::compile::compile_subgraph(
-            &config,
+            config.clone(),
             RuntimeGraphInput::new(context, NoDynamicExtensions),
             &mut found,
         )

@@ -118,7 +118,7 @@ type = "first_accepted"
     .with_element_owner_fn(Some(|p, i| owner(p, *i)));
     let model = RuntimeModel::new(vec![VariableSlot::List(slot)]);
     let context = SearchContext::new(descriptor(), model, cfg.resolved_random_seed()).unwrap();
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let descriptor = descriptor();
     let plan = Plan {
         tasks: durations

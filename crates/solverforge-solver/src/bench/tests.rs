@@ -180,23 +180,23 @@ fn first_fit_counts_rejected_fixed_owners_against_the_move_limit() {
     use crate::{Phase, SolverScope};
     use solverforge_config::{ConstructionHeuristicConfig, ConstructionHeuristicType};
 
-    let config = SolverConfig {
-        random_seed: Some(7),
-        phases: vec![PhaseConfig::ConstructionHeuristic(
-            ConstructionHeuristicConfig {
-                construction_heuristic_type: ConstructionHeuristicType::FirstFit,
-                ..ConstructionHeuristicConfig::default()
-            },
-        )],
-        ..SolverConfig::default()
-    };
     for limit in 1..=4 {
+        let mut config = SolverConfig {
+            random_seed: Some(7),
+            phases: vec![PhaseConfig::ConstructionHeuristic(
+                ConstructionHeuristicConfig {
+                    construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+                    ..ConstructionHeuristicConfig::default()
+                },
+            )],
+            ..SolverConfig::default()
+        };
         // Only the fourth stop can be inserted: the first three require a pinned route.
         let slot =
             route_slot().with_element_owner_fn(Some(|_, stop| Some(usize::from(*stop == 3))));
         let model = RuntimeModel::new(vec![VariableSlot::List(slot)]);
         let context = SearchContext::new(descriptor(), model, Some(7)).unwrap();
-        let mut runner = CompiledRuntimeRunner::compile(&config, context).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&mut config, context).unwrap();
         let plan = Routes {
             routes: vec![vec![], vec![]],
             pinned: Some(0),
@@ -247,7 +247,7 @@ impl CandidateVisitor<Routes> for Identity {
 #[test]
 fn compiled_list_change_cursor_matches_the_standalone_oracle() {
     let mut director = director();
-    let mut neighborhood = CompiledRuntimeRunner::compile(&list_change_config(), context())
+    let mut neighborhood = CompiledRuntimeRunner::compile(&mut list_change_config(), context())
         .expect("the configuration compiles")
         .into_local_search_neighborhood()
         .expect("the first phase is an acceptor/forager local search");
@@ -286,7 +286,7 @@ fn compiled_list_change_cursor_matches_the_standalone_oracle() {
 
 #[test]
 fn handoffs_reject_a_phase_of_the_other_kind() {
-    let runner = CompiledRuntimeRunner::compile(&list_change_config(), context())
+    let runner = CompiledRuntimeRunner::compile(&mut list_change_config(), context())
         .expect("the configuration compiles");
     assert!(runner.into_scalar_construction_placer().is_none());
 }

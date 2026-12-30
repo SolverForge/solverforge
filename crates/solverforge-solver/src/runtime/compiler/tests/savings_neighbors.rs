@@ -29,11 +29,7 @@ fn compile_bounded(
     };
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .map(|_| ())
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions)).map(|_| ())
 }
 
 fn neighbor_model() -> RuntimeModel<Plan, usize, Meter, Meter> {

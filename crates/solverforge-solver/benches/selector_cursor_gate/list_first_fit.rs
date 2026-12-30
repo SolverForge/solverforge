@@ -17,7 +17,7 @@ fn list_first_fit() {
                 Some(SEED),
             )
             .unwrap();
-            FleetRunner::compile(&construction_config(), context).unwrap()
+            FleetRunner::compile(&mut construction_config(), context).unwrap()
         })
         .collect::<Vec<_>>();
     emit("list_first_fit", STOPS, || {

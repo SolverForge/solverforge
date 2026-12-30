@@ -40,7 +40,7 @@ impl CandidateVisitor<FleetPlan> for FleetTraceFold<'_> {
 }
 
 fn fleet_neighborhood(move_selector: MoveSelectorConfig) -> FleetNeighborhood {
-    FleetRunner::compile(&local_search_config(move_selector), fleet_context())
+    FleetRunner::compile(&mut local_search_config(move_selector), fleet_context())
         .expect("the fleet configuration must compile")
         .into_local_search_neighborhood()
         .expect("the fleet configuration's first phase is a local search")
@@ -95,7 +95,7 @@ fn list_precedence() {
             target: VariableTargetConfig::default(),
         },
     );
-    let neighborhood = FleetRunner::compile(&local_search_config(selector), context)
+    let neighborhood = FleetRunner::compile(&mut local_search_config(selector), context)
         .expect("the precedence selector must compile")
         .into_local_search_neighborhood()
         .expect("the first phase must be local search");

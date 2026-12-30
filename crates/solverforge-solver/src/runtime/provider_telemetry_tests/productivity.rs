@@ -27,17 +27,15 @@ fn solve(cfg: SolverConfig) -> crate::stats::choice::WorkReport {
     run_observed(cfg).0
 }
 
-fn run_observed(cfg: SolverConfig) -> (crate::stats::choice::WorkReport, Vec<Option<usize>>) {
+fn run_observed(mut cfg: SolverConfig) -> (crate::stats::choice::WorkReport, Vec<Option<usize>>) {
+    let seed = cfg.random_seed;
     let mut runner = CompiledRuntimeRunner::compile(
-        &cfg,
-        seeded_repairs(
-            cfg.random_seed,
-            vec![ConflictRepair::new("empty", |_, _| vec![])],
-        ),
+        &mut cfg,
+        seeded_repairs(seed, vec![ConflictRepair::new("empty", |_, _| vec![])]),
     )
     .unwrap();
     let mut scope =
-        SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(cfg.random_seed.unwrap());
+        SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(seed.unwrap());
     enable_work_trace(&mut scope);
     scope.start_solving();
     runner.solve(&mut scope);
@@ -97,7 +95,7 @@ fn unsupported_combination_has_path_error() {
     phase.search_policy = Some(SearchPolicy::Adaptive);
     let compile = |cfg: &SolverConfig| {
         CompiledRuntimeRunner::compile(
-            cfg,
+            &mut cfg.clone(),
             with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
         )
     };
@@ -162,8 +160,14 @@ fn both_live_branches_receive_fractional_credit() {
 fn single_group_changes_family_share() {
     use crate::builder::context::scalar::group::bind_scalar_groups;
     use crate::planning::ScalarGroup;
-    let mut cfg = SolverConfig::from_toml_str(
-        r#"
+
+    let mut serial = None;
+    for threads in [
+        MoveThreadCount::None,
+        MoveThreadCount::Count(2.try_into().unwrap()),
+    ] {
+        let mut cfg = SolverConfig::from_toml_str(
+            r#"
 random_seed = 7
 search_policy = "adaptive"
 [[phases]]
@@ -171,13 +175,8 @@ type = "local_search"
 [phases.termination]
 step_count_limit = 80
 "#,
-    )
-    .unwrap();
-    let mut serial = None;
-    for threads in [
-        MoveThreadCount::None,
-        MoveThreadCount::Count(2.try_into().unwrap()),
-    ] {
+        )
+        .unwrap();
         cfg.move_thread_count = threads;
         let slot = shift_slot().with_candidate_values(|plan, _, _| &plan.candidates);
         let groups = bind_scalar_groups(
@@ -191,7 +190,7 @@ step_count_limit = 80
         let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
         let context: SearchContext<Shifts, usize, Meter, Meter> =
             SearchContext::new(descriptor(), model, Some(7)).unwrap();
-        let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+        let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
         let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 18])).with_seed(7);
         enable_work_trace(&mut scope);
         scope.start_solving();
@@ -244,7 +243,7 @@ fn policy_precedence_reaches_the_compiled_runner() {
     };
     last.search_policy = Some(SearchPolicy::Static);
     let mut runner = CompiledRuntimeRunner::compile(
-        &cfg,
+        &mut cfg,
         with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
     )
     .unwrap();
@@ -278,7 +277,7 @@ fn no_phase_static_preserves_default_construction() {
         (Some(SearchPolicy::Static), "static", "solver_request"),
         (Some(SearchPolicy::Adaptive), "adaptive", "solver_request"),
     ] {
-        let cfg = SolverConfig {
+        let mut cfg = SolverConfig {
             random_seed: Some(7),
             search_policy: policy,
             termination: Some(TerminationConfig {
@@ -288,10 +287,11 @@ fn no_phase_static_preserves_default_construction() {
             move_thread_count: MoveThreadCount::None,
             ..Default::default()
         };
-        let mut runner = CompiledRuntimeRunner::compile(&cfg, with_repairs(vec![])).unwrap();
+        let limit = cfg.termination.as_ref().unwrap().step_count_limit;
+        let mut runner = CompiledRuntimeRunner::compile(&mut cfg, with_repairs(vec![])).unwrap();
         let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0); 64])).with_seed(7);
         // This fixture invokes the runner directly, without the solver manager.
-        scope.inphase_step_count_limit = cfg.termination.as_ref().unwrap().step_count_limit;
+        scope.inphase_step_count_limit = limit;
         enable_work_trace(&mut scope);
         scope.start_solving();
         runner.solve(&mut scope);
@@ -320,7 +320,7 @@ fn trace_toggle_preserves_solution_and_reports_committed_choices() {
         cfg.move_thread_count = workers;
         let run = |trace| {
             let mut runner = CompiledRuntimeRunner::compile(
-                &cfg,
+                &mut cfg.clone(),
                 with_repairs(vec![ConflictRepair::new("empty", |_, _| vec![])]),
             )
             .unwrap();
@@ -377,7 +377,7 @@ fn candidate_count_rejects_providers_hidden_inside_a_union() {
         },
     ));
     let result = CompiledRuntimeRunner::compile(
-        &cfg,
+        &mut cfg,
         with_repairs(vec![ConflictRepair::new("empty", |_, _| {
             panic!("a size probe called the provider")
         })]),
@@ -457,7 +457,7 @@ fn consecutive_repairs_on_the_same_row_keep_direct_credit() {
         };
         u.selectors = vec![branch("left"), branch("right")];
         let mut runner = CompiledRuntimeRunner::compile(
-            &cfg,
+            &mut cfg,
             with_repairs(vec![
                 ConflictRepair::new("left", chain),
                 ConflictRepair::new("right", chain),

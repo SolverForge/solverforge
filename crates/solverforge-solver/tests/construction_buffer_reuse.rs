@@ -43,7 +43,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn a_recycled_placement_lends_its_buffers_to_the_next() {
-    let config = SolverConfig {
+    let mut config = SolverConfig {
         random_seed: Some(7),
         phases: vec![PhaseConfig::ConstructionHeuristic(
             ConstructionHeuristicConfig {
@@ -53,7 +53,7 @@ fn a_recycled_placement_lends_its_buffers_to_the_next() {
         )],
         ..SolverConfig::default()
     };
-    let placer = CompiledRuntimeRunner::compile(&config, support::context())
+    let placer = CompiledRuntimeRunner::compile(&mut config, support::context())
         .expect("the runner compiles")
         .into_scalar_construction_placer()
         .expect("the first phase is a scalar construction");

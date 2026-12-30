@@ -58,7 +58,7 @@ fn run(steps: usize, threads: MoveThreadCount) -> WorkReport {
     let model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
     let context: SearchContext<Shifts, usize, Meter, Meter> =
         SearchContext::new(descriptor(), model, Some(7)).unwrap();
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let desc = descriptor();
     let initial = Shifts {
         workers: [vec![Some(0); N], vec![None; N]].concat(),

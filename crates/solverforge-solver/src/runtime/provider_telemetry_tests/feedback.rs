@@ -28,7 +28,7 @@ fn same_label_different_children_and_accepted_loser_gets_no_commit() {
             union(vec![branch("left"), branch("right")]),
         ]));
         let mut runner = CompiledRuntimeRunner::compile(
-            &cfg,
+            &mut cfg,
             with_repairs(vec![
                 ConflictRepair::new("empty", |_, _| Vec::new()),
                 ConflictRepair::new("left", |_, _| repairs_for(0)),
@@ -85,15 +85,16 @@ fn two_repairs(threads: MoveThreadCount) -> SolverConfig {
 }
 
 fn run_pair(
-    cfg: SolverConfig,
+    mut cfg: SolverConfig,
     observe: Option<fn(&Shifts)>,
     stop: Option<&AtomicBool>,
     budget: Option<u64>,
 ) -> crate::stats::choice::WorkReport {
+    let seed = cfg.random_seed;
     let mut runner = CompiledRuntimeRunner::compile(
-        &cfg,
+        &mut cfg,
         seeded_repairs(
-            cfg.random_seed,
+            seed,
             vec![
                 ConflictRepair::new("left", |_, _| repairs_for(0)),
                 ConflictRepair::new("right", |_, _| repairs_for(1)),
@@ -104,7 +105,7 @@ fn run_pair(
     let mut director = ShiftDirector::new(vec![Some(0), Some(0), Some(1)]);
     director.observe_score = observe;
     let mut scope = SolverScope::new(director)
-        .with_seed(cfg.random_seed.unwrap())
+        .with_seed(seed.unwrap())
         .with_terminate(stop);
     scope.inphase_move_count_limit = budget;
     enable_work_trace(&mut scope);
@@ -226,7 +227,7 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         };
         union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
         let mut runner = CompiledRuntimeRunner::compile(
-            &cfg,
+            &mut cfg,
             seeded_repairs(
                 Some(seed),
                 vec![
@@ -299,7 +300,7 @@ fn cancelled_repair_does_not_invoke_the_next_provider() {
                 ConflictRepair::new("left", provider),
                 ConflictRepair::new("right", provider),
             ]);
-            let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+            let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
             let initial = [Some(0), Some(0), Some(1)];
             let mut scope =
                 SolverScope::new(ShiftDirector::new(initial.to_vec())).with_terminate(Some(&STOP));
@@ -324,25 +325,27 @@ fn disabled_path_has_no_learning_storage() {
     use solverforge_config::SearchPolicy;
 
     for adaptive in [false, true] {
-        let mut cfg = two_repairs(MoveThreadCount::None);
-        cfg.search_policy = Some(if adaptive {
-            SearchPolicy::Adaptive
-        } else {
-            SearchPolicy::Static
-        });
-        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
-            unreachable!()
-        };
-        let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut phase.move_selector else {
-            unreachable!()
-        };
-        union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
         let run = |trace| {
+            let mut cfg = two_repairs(MoveThreadCount::None);
+            cfg.search_policy = Some(if adaptive {
+                SearchPolicy::Adaptive
+            } else {
+                SearchPolicy::Static
+            });
+            let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+                unreachable!()
+            };
+            let Some(MoveSelectorConfig::UnionMoveSelector(union)) = &mut phase.move_selector
+            else {
+                unreachable!()
+            };
+            union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
             Ledger::take_feedback_storage();
+            let seed = cfg.random_seed;
             let mut runner = CompiledRuntimeRunner::compile(
-                &cfg,
+                &mut cfg,
                 seeded_repairs(
-                    cfg.random_seed,
+                    seed,
                     vec![
                         ConflictRepair::new("left", |_, _| repairs_for(0)),
                         ConflictRepair::new("right", |_, _| repairs_for(1)),
@@ -351,7 +354,7 @@ fn disabled_path_has_no_learning_storage() {
             )
             .unwrap();
             let mut scope = SolverScope::new(ShiftDirector::new(vec![Some(0), Some(0), Some(1)]))
-                .with_seed(cfg.random_seed.unwrap());
+                .with_seed(seed.unwrap());
             if trace {
                 enable_work_trace(&mut scope);
             }

@@ -18,7 +18,7 @@ fn construction_config() -> SolverConfig {
 
 fn construction_runner() -> Runner {
     Runner::compile(
-        &construction_config(),
+        &mut construction_config(),
         scalar_context(vec![first_slot(10..74)]),
     )
     .expect("the gate construction configuration must compile")

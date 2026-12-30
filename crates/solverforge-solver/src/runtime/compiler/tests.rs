@@ -239,10 +239,7 @@ fn compile(
     };
     let context = SearchContext::new(descriptor(), model(shape), config.resolved_random_seed())
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
 }
 
 fn compile_construction(
@@ -269,10 +266,7 @@ fn compile_construction(
     };
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
 }
 
 #[test]
@@ -469,8 +463,5 @@ fn compile_policy(
     };
     let context = SearchContext::new(descriptor(), model(PrecedenceShape::Absent), None)
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
 }

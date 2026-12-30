@@ -26,7 +26,7 @@ fn thread_count() -> usize {
 
 #[test]
 fn compiling_an_auto_local_search_starts_no_threads() {
-    let config = SolverConfig {
+    let mut config = SolverConfig {
         random_seed: Some(7),
         move_thread_count: MoveThreadCount::Auto,
         phases: vec![PhaseConfig::LocalSearch(LocalSearchConfig {
@@ -38,8 +38,8 @@ fn compiling_an_auto_local_search_starts_no_threads() {
         ..SolverConfig::default()
     };
     let before = thread_count();
-    let runner =
-        CompiledRuntimeRunner::compile(&config, support::context()).expect("the runner compiles");
+    let runner = CompiledRuntimeRunner::compile(&mut config, support::context())
+        .expect("the runner compiles");
     assert_eq!(thread_count(), before);
     drop(runner);
 }

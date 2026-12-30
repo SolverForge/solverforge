@@ -214,7 +214,7 @@ fn a_cheap_gain_cannot_hide_a_better_repair_from_best_score() {
             u.selectors = vec![branch("cheap"), branch("joint")];
             u.weights = vec![20, 1];
             let mut runner = CompiledRuntimeRunner::compile(
-                &cfg,
+                &mut cfg,
                 with_repairs(vec![
                     ConflictRepair::new("cheap", cheap),
                     ConflictRepair::new("joint", joint),

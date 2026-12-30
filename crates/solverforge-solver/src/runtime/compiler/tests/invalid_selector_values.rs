@@ -260,13 +260,11 @@ fn runtime_graph_compilation_rejects_selector_values_before_any_phase() {
         local_search("type = \"list_ruin_move_selector\"\nmin_ruin_count = 3\nmax_ruin_count = 2");
     let context = SearchContext::new(descriptor(), model(PrecedenceShape::Absent), None)
         .expect("search context should bind");
-    let error = match compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    ) {
-        Ok(_) => panic!("min_ruin_count > max_ruin_count must fail compilation"),
-        Err(error) => error,
-    };
+    let error =
+        match compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions)) {
+            Ok(_) => panic!("min_ruin_count > max_ruin_count must fail compilation"),
+            Err(error) => error,
+        };
     assert_eq!(error.path, format!("{SELECTOR}.min_ruin_count"));
     assert!(
         matches!(error.kind, RuntimeCompileErrorKind::InvalidValue { .. }),

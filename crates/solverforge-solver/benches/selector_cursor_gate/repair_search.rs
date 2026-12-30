@@ -60,7 +60,7 @@ fn repair_runner<const COUNT: bool>() -> FleetRunner {
         ..Default::default()
     }));
     config.move_thread_count = MoveThreadCount::None;
-    FleetRunner::compile(&config, context).expect("adaptive repair search must compile")
+    FleetRunner::compile(&mut config, context).expect("adaptive repair search must compile")
 }
 
 fn repair_result(runner: &mut FleetRunner) -> (usize, u64) {

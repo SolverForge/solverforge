@@ -75,7 +75,7 @@ fn trajectory(
         AcceptorConfig, ForagerConfig, LocalSearchConfig, PhaseConfig, SearchPolicy, SolverConfig,
         TerminationConfig,
     };
-    let cfg = SolverConfig {
+    let mut cfg = SolverConfig {
         random_seed: Some(7),
         move_thread_count: threads,
         search_policy: Some(SearchPolicy::Adaptive),
@@ -92,7 +92,7 @@ fn trajectory(
     };
     let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
     let ctx = SearchContext::new(super::super::support::descriptor(), model, Some(7)).unwrap();
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, ctx).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, ctx).unwrap();
     let descriptor = super::super::support::descriptor();
     let scored = solverforge_scoring::ScoreDirector::with_replicas(
         initial_plan(),

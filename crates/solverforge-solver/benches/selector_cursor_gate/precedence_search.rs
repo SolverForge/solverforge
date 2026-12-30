@@ -57,7 +57,7 @@ fn precedence_runner(slot: PrecedenceSlot) -> FleetRunner {
         ..Default::default()
     }));
     config.move_thread_count = solverforge_config::MoveThreadCount::None;
-    FleetRunner::compile(&config, context).expect("adaptive precedence search must compile")
+    FleetRunner::compile(&mut config, context).expect("adaptive precedence search must compile")
 }
 
 fn precedence_result(runner: &mut FleetRunner) -> (usize, u64) {

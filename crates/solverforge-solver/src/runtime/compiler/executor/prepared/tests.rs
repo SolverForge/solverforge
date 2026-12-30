@@ -223,8 +223,11 @@ fn executor(
 > {
     let context = SearchContext::new(descriptor(), model(), config.resolved_random_seed())
         .expect("search context should bind");
-    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
-        .expect("test graph compiles");
+    let graph = compile_runtime_graph(
+        config.clone(),
+        RuntimeGraphInput::new(context, NoDynamicExtensions),
+    )
+    .expect("test graph compiles");
     CompiledRuntimeExecutor::new(graph)
 }
 

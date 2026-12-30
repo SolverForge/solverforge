@@ -346,7 +346,7 @@ mod tests {
         let context =
             SearchContext::new(descriptor, model, None).expect("search context should bind");
         let graph = compile_runtime_graph(
-            &SolverConfig::default(),
+            SolverConfig::default(),
             RuntimeGraphInput::new(context, crate::builder::search::custom::NoDynamicExtensions),
         )
         .expect("scalar completion graph compiles");

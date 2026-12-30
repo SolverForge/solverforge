@@ -122,7 +122,7 @@ fn assignment_config() -> SolverConfig {
 }
 
 fn assignment_runner() -> Runner {
-    Runner::compile(&assignment_config(), assignment_context())
+    Runner::compile(&mut assignment_config(), assignment_context())
         .expect("the assignment gate configuration must compile")
 }
 

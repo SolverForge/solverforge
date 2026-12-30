@@ -67,7 +67,7 @@ fn measure(
             },
         ));
     }
-    let mut runner = CompiledRuntimeRunner::compile(&cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg, context).unwrap();
     let initial = [Some(0), Some(0), Some(1)];
     let mut scope = SolverScope::new(ShiftDirector::new(initial.to_vec()))
         .with_seed(7)

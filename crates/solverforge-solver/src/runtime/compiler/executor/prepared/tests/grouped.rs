@@ -67,7 +67,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
     let assignment = std::ptr::from_ref(&groups[1]);
     let model: Model =
         RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
-    let config = SolverConfig {
+    let fixture = || SolverConfig {
         phases: ["seed", "fill", "seed", "fill"]
             .into_iter()
             .map(|name| {
@@ -82,12 +82,11 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
             .collect(),
         ..Default::default()
     };
+    let config = fixture();
     let context =
         SearchContext::new(scalar_descriptor(), model, config.resolved_random_seed()).unwrap();
     let input = RuntimeGraphInput::new(context, NoDynamicExtensions);
-    let graph = compile_runtime_graph(&config, &input).unwrap();
-    let names: Vec<_> = graph
-        .config()
+    let names: Vec<_> = config
         .phases
         .iter()
         .map(|phase| {
@@ -97,6 +96,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
             config.group_name.as_ref().unwrap().as_ptr()
         })
         .collect();
+    let graph = compile_runtime_graph(config, &input).unwrap();
     let table = graph.default_bindings().group_scalar_bindings.as_slice();
     assert_eq!(table.len(), 1);
     let table = std::ptr::from_ref(table);
@@ -148,7 +148,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
     else {
         panic!()
     };
-    let graph = compile_runtime_graph(&config, input).unwrap();
+    let graph = compile_runtime_graph(fixture(), input).unwrap();
     let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     let crate::runtime::compiler::input::RunnerSource::Providers(storage) =
         runner.source_for_test()
@@ -182,6 +182,6 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         assert!(!winner.edits().is_empty());
         assert!(std::ptr::eq(cursor.group_for_test(), assignment));
     }
-    let result = Solver::new(runner).solve(director, Some(&config));
+    let result = Solver::new(runner).solve(director, Some(&fixture()));
     assert_eq!(result.solution.routes, [vec![1], vec![0]]);
 }

@@ -64,7 +64,7 @@ fn solve(
     context: SearchContext<Shifts, usize, Meter, Meter>,
     initial: Rows,
 ) -> (Outcome, Vec<Event>) {
-    let mut runner = CompiledRuntimeRunner::compile(cfg, context).unwrap();
+    let mut runner = CompiledRuntimeRunner::compile(&mut cfg.clone(), context).unwrap();
     let (tx, rx) = mpsc::channel();
     let mut director = ShiftDirector::new(initial.into());
     director.recorder = Some(Recorder(tx));

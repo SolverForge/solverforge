@@ -126,13 +126,7 @@ step_count_limit = 2
     };
     let meter = std::ptr::from_ref(&original.cross_distance_meter);
     let context = SearchContext::new(descriptor(), model, Some(11)).unwrap();
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .unwrap();
-    assert!(!graph.default_bindings().local_search_nodes.is_empty());
-    let solverforge_config::PhaseConfig::LocalSearch(explicit) = &graph.config().phases[1] else {
+    let solverforge_config::PhaseConfig::LocalSearch(explicit) = &config.phases[1] else {
         unreachable!()
     };
     let limit = explicit
@@ -143,6 +137,9 @@ step_count_limit = 2
         .as_ref()
         .unwrap()
         .as_ptr();
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .unwrap();
+    assert!(!graph.default_bindings().local_search_nodes.is_empty());
     let binding = &graph.default_bindings().list_slots[0];
     let crate::builder::context::RuntimeListSlot::Static { slot, .. } =
         binding.bind(graph.context().model().providers())
@@ -214,11 +211,8 @@ type="list_swap_move_selector"
     };
     let original = std::ptr::from_ref(slot);
     let context = SearchContext::new(descriptor(), model, Some(11)).unwrap();
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .unwrap();
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .unwrap();
     assert_eq!(std::sync::Arc::strong_count(&access), owners);
     let [binding] = graph.default_bindings().list_slots.as_slice() else {
         panic!("one list")

@@ -164,9 +164,10 @@ fn runner(steps: u64) -> CompiledRuntimeRunner<Plan, usize, Meter, Meter> {
         unreachable!()
     };
     union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
+    let seed = cfg.random_seed;
     CompiledRuntimeRunner::compile(
-        &cfg,
-        SearchContext::new(descriptor(), model, cfg.random_seed).unwrap(),
+        &mut cfg,
+        SearchContext::new(descriptor(), model, seed).unwrap(),
     )
     .unwrap()
 }

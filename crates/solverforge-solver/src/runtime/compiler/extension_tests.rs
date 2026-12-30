@@ -115,7 +115,7 @@ fn partitioned(name: Option<&str>) -> PhaseConfig {
 fn typed_extensions_lower_names_without_invoking_builders_and_freeze_config() {
     let _guard = EXTENSION_BUILD_LOCK.lock().expect("test lock");
     EXTENSION_BUILD_CALLS.store(0, Ordering::SeqCst);
-    let mut config = SolverConfig {
+    let config = SolverConfig {
         random_seed: Some(41),
         phases: vec![custom("repair"), partitioned(Some("by_task"))],
         ..SolverConfig::default()
@@ -133,7 +133,12 @@ fn typed_extensions_lower_names_without_invoking_builders_and_freeze_config() {
     let (context, extensions) = declaration.into_runtime_parts();
     let input = RuntimeGraphInput::new(context, extensions);
 
-    let graph = compile_runtime_graph(&config, input)
+    let phases = config.phases.as_ptr();
+    let PhaseConfig::PartitionedSearch(original) = &config.phases[1] else {
+        panic!()
+    };
+    let children = original.child_phases.as_ptr();
+    let graph = compile_runtime_graph(config, input)
         .expect("registered typed extensions compile into graph declarations");
     assert_eq!(EXTENSION_BUILD_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(graph.context().seed(), Some(41));
@@ -161,16 +166,8 @@ fn typed_extensions_lower_names_without_invoking_builders_and_freeze_config() {
     assert!(frozen.log_progress);
     assert_eq!(frozen.child_phases.len(), 1);
 
-    let PhaseConfig::PartitionedSearch(live) = &mut config.phases[1] else {
-        panic!("test configuration should retain its partitioned phase");
-    };
-    live.partitioner = Some("mutated_after_compile".to_string());
-    live.thread_count = MoveThreadCount::None;
-    assert_eq!(frozen.partitioner.as_deref(), Some("by_task"));
-    assert_eq!(
-        frozen.thread_count,
-        MoveThreadCount::Count(std::num::NonZeroUsize::new(3).unwrap())
-    );
+    assert_eq!(phases, graph.config().phases.as_ptr());
+    assert_eq!(children, frozen.child_phases.as_ptr());
 }
 
 #[test]
@@ -189,7 +186,7 @@ fn typed_extensions_instantiate_fresh_once_per_solve_after_graph_compilation() {
         });
     let (context, extensions) = declaration.into_runtime_parts();
     let input = RuntimeGraphInput::new(context, extensions);
-    let graph = compile_runtime_graph(&config, input)
+    let graph = compile_runtime_graph(config, input)
         .expect("registered typed extension compiles without builder work");
     assert_eq!(EXTENSION_BUILD_CALLS.load(Ordering::SeqCst), 0);
 
@@ -219,11 +216,9 @@ fn typed_extension_name_errors_are_precise() {
         phases: vec![custom("")],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &missing_custom,
-        RuntimeGraphInput::new(context(missing_custom.random_seed), NoTypedExtensions),
-    )
-    .expect_err("an empty custom extension name is invalid");
+    let input = RuntimeGraphInput::new(context(missing_custom.random_seed), NoTypedExtensions);
+    let error = compile_runtime_graph(missing_custom, input)
+        .expect_err("an empty custom extension name is invalid");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::MissingCustomExtensionName
@@ -233,11 +228,9 @@ fn typed_extension_name_errors_are_precise() {
         phases: vec![custom("missing")],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &unknown_custom,
-        RuntimeGraphInput::new(context(unknown_custom.random_seed), NoTypedExtensions),
-    )
-    .expect_err("unregistered typed custom name is invalid");
+    let input = RuntimeGraphInput::new(context(unknown_custom.random_seed), NoTypedExtensions);
+    let error = compile_runtime_graph(unknown_custom, input)
+        .expect_err("unregistered typed custom name is invalid");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::UnregisteredTypedCustomExtension { ref name }
@@ -248,11 +241,9 @@ fn typed_extension_name_errors_are_precise() {
         phases: vec![partitioned(None)],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &missing_partitioner,
-        RuntimeGraphInput::new(context(missing_partitioner.random_seed), NoTypedExtensions),
-    )
-    .expect_err("a partitioned extension needs an explicit partitioner name");
+    let input = RuntimeGraphInput::new(context(missing_partitioner.random_seed), NoTypedExtensions);
+    let error = compile_runtime_graph(missing_partitioner, input)
+        .expect_err("a partitioned extension needs an explicit partitioner name");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::MissingPartitionerName
@@ -262,11 +253,9 @@ fn typed_extension_name_errors_are_precise() {
         phases: vec![partitioned(Some("missing"))],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &unknown_partitioner,
-        RuntimeGraphInput::new(context(unknown_partitioner.random_seed), NoTypedExtensions),
-    )
-    .expect_err("unregistered typed partitioner is invalid");
+    let input = RuntimeGraphInput::new(context(unknown_partitioner.random_seed), NoTypedExtensions);
+    let error = compile_runtime_graph(unknown_partitioner, input)
+        .expect_err("unregistered typed partitioner is invalid");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::UnregisteredTypedPartitioner { ref name }
@@ -280,11 +269,9 @@ fn dynamic_extensions_reject_without_any_extension_builder_work() {
         phases: vec![custom("repair")],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &custom_config,
-        RuntimeGraphInput::new(context(custom_config.random_seed), NoDynamicExtensions),
-    )
-    .expect_err("dynamic custom extensions are not emulated");
+    let input = RuntimeGraphInput::new(context(custom_config.random_seed), NoDynamicExtensions);
+    let error = compile_runtime_graph(custom_config, input)
+        .expect_err("dynamic custom extensions are not emulated");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::UnsupportedDynamicExtension {
@@ -296,11 +283,10 @@ fn dynamic_extensions_reject_without_any_extension_builder_work() {
         phases: vec![partitioned(Some("by_task"))],
         ..SolverConfig::default()
     };
-    let error = compile_runtime_graph(
-        &partitioned_config,
-        RuntimeGraphInput::new(context(partitioned_config.random_seed), NoDynamicExtensions),
-    )
-    .expect_err("dynamic partitioned extensions are not emulated");
+    let input =
+        RuntimeGraphInput::new(context(partitioned_config.random_seed), NoDynamicExtensions);
+    let error = compile_runtime_graph(partitioned_config, input)
+        .expect_err("dynamic partitioned extensions are not emulated");
     assert!(matches!(
         error.kind,
         RuntimeCompileErrorKind::UnsupportedDynamicExtension {
@@ -316,7 +302,7 @@ fn compiler_rejects_a_context_seed_that_diverges_from_config() {
         ..SolverConfig::default()
     };
     let error = compile_runtime_graph(
-        &config,
+        config,
         RuntimeGraphInput::new(context(Some(42)), NoTypedExtensions),
     )
     .expect_err("config remains authoritative for extension context seed");
@@ -353,7 +339,7 @@ fn partition_child_phases_compile_with_their_path() {
         .phase("repair", |_| MarkerExtension)
         .partitioner("by_task", |_| MarkerPartitioner);
     let (context, extensions) = declaration.into_runtime_parts();
-    let error = compile_runtime_graph(&config, RuntimeGraphInput::new(context, extensions))
+    let error = compile_runtime_graph(config, RuntimeGraphInput::new(context, extensions))
         .expect_err("an unregistered child phase is a compile error");
     assert_eq!(error.path, "phases[0].partitioned_search.child_phases[1]");
     assert!(matches!(
@@ -384,7 +370,7 @@ fn partitioned_termination_rejects_limits_on_the_merged_score() {
             .defaults()
             .partitioner("by_task", |_| MarkerPartitioner);
         let (context, extensions) = declaration.into_runtime_parts();
-        let error = compile_runtime_graph(&config, RuntimeGraphInput::new(context, extensions))
+        let error = compile_runtime_graph(config, RuntimeGraphInput::new(context, extensions))
             .expect_err("a partition cannot check a merged-score limit");
         assert_eq!(
             error.path,
@@ -438,7 +424,7 @@ fn a_partitioned_runner_keeps_its_declaration_for_child_phases() {
             .phase("repair", |_| MarkerExtension)
             .partitioner("by_task", |_| MarkerPartitioner);
         let (context, extensions) = declaration.into_runtime_parts();
-        let graph = compile_runtime_graph(&config, RuntimeGraphInput::new(context, extensions))
+        let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, extensions))
             .expect("registered extensions compile");
         let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
             .expect("the runner prepares");
@@ -486,7 +472,7 @@ fn a_partitioned_runner_keeps_its_declaration_for_child_phases() {
         phases: vec![custom("repair")],
         ..SolverConfig::default()
     };
-    let graph = compile_runtime_graph(&config, input.as_ref()).unwrap();
+    let graph = compile_runtime_graph(config, input.as_ref()).unwrap();
     let child = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     let RunnerSource::Providers(registry) = child.source_for_test() else {
         panic!("a non-partitioned child only needs its parent's registry");

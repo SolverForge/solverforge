@@ -105,7 +105,7 @@ impl CandidateVisitor<RoutePlan> for RouteTraceFold<'_> {
 }
 
 fn group_ruin_neighborhood() -> RouteNeighborhood {
-    let config = local_search_config(MoveSelectorConfig::ListRuinMoveSelector(
+    let mut config = local_search_config(MoveSelectorConfig::ListRuinMoveSelector(
         ListRuinMoveSelectorConfig {
             min_ruin_count: 4,
             max_ruin_count: 8,
@@ -116,7 +116,7 @@ fn group_ruin_neighborhood() -> RouteNeighborhood {
             ..ListRuinMoveSelectorConfig::default()
         },
     ));
-    RouteRunner::compile(&config, route_context())
+    RouteRunner::compile(&mut config, route_context())
         .expect("the group ruin configuration must compile")
         .into_local_search_neighborhood()
         .expect("the group ruin configuration's first phase is a local search")

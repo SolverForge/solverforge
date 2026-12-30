@@ -327,7 +327,7 @@ fn local_search_config(move_selector: MoveSelectorConfig) -> SolverConfig {
 }
 
 fn compile_neighborhood(context: Context, move_selector: MoveSelectorConfig) -> Neighborhood {
-    Runner::compile(&local_search_config(move_selector), context)
+    Runner::compile(&mut local_search_config(move_selector), context)
         .expect("the gate local-search configuration must compile")
         .into_local_search_neighborhood()
         .expect("the gate configuration's first phase is an acceptor/forager local search")

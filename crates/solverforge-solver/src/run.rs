@@ -227,9 +227,14 @@ where
         log_scale,
         qualified_candidate_trace_provenance,
         move |config, descriptor| {
-            let declaration = build_search(config, descriptor.clone())?;
+            let declaration = build_search(&config, descriptor.clone())?;
             let (context, extensions) = declaration.into_runtime_parts();
-            compile_runtime_runner(config, context, extensions)
+            compile_runtime_runner(
+                config,
+                context,
+                extensions,
+                weight_modes::SolveSettings::from_validated,
+            )
         },
     )
 }
@@ -237,13 +242,15 @@ where
 /// Compiles one search declaration into the retained phase runner a
 /// configured solve executes. The selector benchmark builds its runners here
 /// too, so it measures the cursors this exact compilation produces.
-pub(crate) fn compile_runtime_runner<S, V, DM, IDM, Registry>(
-    config: &SolverConfig,
+pub(crate) fn compile_runtime_runner<S, V, DM, IDM, Registry, Setup>(
+    config: SolverConfig,
     context: SearchContext<S, V, DM, IDM>,
     extensions: Registry,
-) -> RuntimeBuildResult<
+    setup: impl FnOnce(&SolverConfig) -> Setup,
+) -> RuntimeBuildResult<(
     CompiledRuntimePhaseRunner<S, V, DM, IDM, RuntimeGraphInput<S, V, DM, IDM, Registry>>,
->
+    Setup,
+)>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
@@ -270,7 +277,9 @@ where
                 message,
             }
         })?;
+    let settings = setup(graph.config());
     CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
+        .map(|runner| (runner, settings))
 }
 
 /// Shared configured solve. `W` is the mode a solution whose weights require
@@ -303,7 +312,10 @@ where
         > + for<'d> Phase<S, ScoreDirector<S, C, &'d SolutionDescriptor, W>, ChannelProgressCallback<S>>
         + Send
         + std::fmt::Debug,
-    BuildRunner: FnOnce(&SolverConfig, &SolutionDescriptor) -> RuntimeBuildResult<Runner>,
+    BuildRunner: FnOnce(
+        SolverConfig,
+        &SolutionDescriptor,
+    ) -> RuntimeBuildResult<(Runner, weight_modes::SolveSettings<S>)>,
 {
     // Every configured run entry point arrives here, so a retained job's
     // override applies to generated, weighted and bridge solves alike.
@@ -324,7 +336,7 @@ where
         return Err(error);
     }
 
-    let runner = match build_runner(&config, &descriptor) {
+    let (runner, settings) = match build_runner(config, &descriptor) {
         Ok(runner) => runner,
         Err(error) => {
             runtime.emit_failed(error.to_string());
@@ -341,7 +353,7 @@ where
                 descriptor: &descriptor,
                 entity_count_by_descriptor,
                 runtime,
-                settings: weight_modes::SolveSettings::from_validated(&config),
+                settings,
                 qualified_candidate_trace_provenance,
             },
             runner,

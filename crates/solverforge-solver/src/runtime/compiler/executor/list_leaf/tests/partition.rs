@@ -125,7 +125,7 @@ name="end"
         .phase("start", |_| Record(true))
         .phase("end", |_| Record(false))
         .into_runtime_parts();
-    let graph = compile_runtime_graph(&cfg, RuntimeGraphInput::new(context, extensions)).unwrap();
+    let graph = compile_runtime_graph(cfg, RuntimeGraphInput::new(context, extensions)).unwrap();
     let mut runner =
         CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     let descriptor = descriptor();
@@ -188,7 +188,7 @@ type="list_change_move_selector"
 type="list_swap_move_selector"
 "#;
     let cfg = SolverConfig::from_toml_str(&format!("{child}{sibling}")).unwrap();
-    let graph = compile_runtime_graph(&cfg, &input).unwrap();
+    let graph = compile_runtime_graph(cfg, &input).unwrap();
     let mut runner =
         CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     let descriptor = descriptor();
@@ -204,7 +204,7 @@ type="list_swap_move_selector"
     runner.solve(&mut scope);
     assert!(scope.stats().moves_applied() > 0);
     let only_static = SolverConfig::from_toml_str(child).unwrap();
-    let error = compile_runtime_graph(&only_static, &input).err().unwrap();
+    let error = compile_runtime_graph(only_static, &input).err().unwrap();
     assert_eq!(error.path, "search_policy");
 }
 

@@ -76,12 +76,13 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     /// Compiles, prepares, and lowers `config` over `context` exactly as a
-    /// configured solve does.
+    /// configured solve does. Takes the configuration, leaving its default in place.
     pub fn compile(
-        config: &SolverConfig,
+        config: &mut SolverConfig,
         context: SearchContext<S, V, DM, IDM>,
     ) -> RuntimeBuildResult<Self> {
-        compile_runtime_runner(config, context, NoTypedExtensions).map(|runner| Self { runner })
+        compile_runtime_runner(std::mem::take(config), context, NoTypedExtensions, |_| ())
+            .map(|(runner, ())| Self { runner })
     }
 }
 

@@ -20,7 +20,7 @@ use super::types::{RuntimeCompileError, RuntimeCompileErrorKind, RuntimeExtensio
 /// This is intentionally side-effect free: no solution import, host callback,
 /// selector cursor, score calculation, random draw, or trace work occurs here.
 pub(crate) fn compile_runtime_graph<S, V, DM, IDM, H>(
-    config: &SolverConfig,
+    config: SolverConfig,
     source: H,
 ) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H>, RuntimeCompileError>
 where
@@ -33,7 +33,7 @@ where
 {
     let mut found = false;
     let graph = compile_subgraph(config, source, &mut found)?;
-    if config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
+    if graph.config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
         return Err(super::local_search::local_search_shape(
             "search_policy",
             "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static",
@@ -45,7 +45,7 @@ where
 // A solver-wide request needs one eligible phase across the whole tree.
 // A partition may opt out while a sibling still consumes that request.
 pub(super) fn compile_subgraph<S, V, DM, IDM, H>(
-    config: &SolverConfig,
+    owned: SolverConfig,
     source: H,
     found: &mut bool,
 ) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H>, RuntimeCompileError>
@@ -57,6 +57,7 @@ where
     IDM: Clone,
     H: RuntimeSource<S, V, DM, IDM>,
 {
+    let config = &owned;
     validate_best_score_limits::<S::Score>(config)?;
     validate_selector_values(config)?;
     let context = source.input().context();
@@ -127,7 +128,7 @@ where
 
     Ok(CompiledRuntimeGraph {
         source,
-        config: config.clone(),
+        config: owned,
         _model: std::marker::PhantomData,
         default_bindings,
         phases,
@@ -154,7 +155,7 @@ where
         let PhaseConfig::PartitionedSearch(partitioned) = phase else {
             continue;
         };
-        compile_subgraph(&partition_child_config(config, partitioned), input, found).map_err(
+        compile_subgraph(partition_child_config(config, partitioned), input, found).map_err(
             |error| RuntimeCompileError {
                 path: match error.path.strip_prefix("phases") {
                     Some(rest) => format!("phases[{index}].partitioned_search.child_phases{rest}"),

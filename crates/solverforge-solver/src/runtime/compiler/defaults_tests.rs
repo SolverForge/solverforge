@@ -267,11 +267,8 @@ fn resolved_preconstruction_steps(
 ) {
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("default graph compiles for its declared capabilities");
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("default graph compiles for its declared capabilities");
     let resolved = super::defaults::resolve_default_preconstruction_stage(
         graph.default_bindings(),
         graph.context().model().providers(),
@@ -295,11 +292,8 @@ fn resolved_postconstruction_kinds(
 ) -> (DefaultConstructionStage, Vec<DefaultConstructionStepKind>) {
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("default graph compiles for its declared capabilities");
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("default graph compiles for its declared capabilities");
     let resolved = super::defaults::resolve_default_postconstruction_kopt(
         graph.default_bindings(),
         graph.context().model().providers(),
@@ -317,30 +311,24 @@ fn default_local_search_eligibility(
 ) -> DefaultLocalSearchEligibility {
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    let graph = compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("default graph compiles for its declared capabilities");
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("default graph compiles for its declared capabilities");
     graph
         .default_bindings()
         .local_search_policy
-        .eligibility::<Plan>(&config)
+        .eligibility::<Plan>(graph.config())
 }
 
 fn default_local_search_plan(model: Model) -> DefaultLocalSearchPlan {
     let config = SolverConfig::default();
     let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
         .expect("search context should bind");
-    compile_runtime_graph(
-        &config,
-        RuntimeGraphInput::new(context, NoDynamicExtensions),
-    )
-    .expect("default graph compiles for its declared capabilities")
-    .default_bindings()
-    .local_search_plan
-    .clone()
-    .expect("empty phase configuration must compile one omitted-local-search plan")
+    compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .expect("default graph compiles for its declared capabilities")
+        .default_bindings()
+        .local_search_plan
+        .clone()
+        .expect("empty phase configuration must compile one omitted-local-search plan")
 }
 
 fn selector_signature(

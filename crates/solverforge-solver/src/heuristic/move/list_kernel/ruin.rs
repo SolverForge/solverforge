@@ -232,14 +232,14 @@ pub(super) fn placements_restore_sources(
 pub(crate) fn ruin_undo_move<S, A, D>(
     access: &A,
     sources: &RuinSources,
-    placements: RuinUndo,
+    placements: &RuinUndo,
     score_director: &mut D,
 ) where
     S: PlanningSolution,
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    let mut current_positions = final_positions_after_ordered_insertions(&placements);
+    let mut current_positions = final_positions_after_ordered_insertions(placements);
     let mut values = SmallVec::<[(usize, usize, A::Element); 8]>::with_capacity(placements.len());
     let descriptor_index = access.descriptor_index();
     for i in (0..placements.len()).rev() {

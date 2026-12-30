@@ -43,13 +43,13 @@ fn a_long_terminal_cannot_exhaust_the_first_intermediate_placement() {
             let undo = m.trial(&mut d, &mut budget);
             assert_eq!(budget.record.scores, limit);
             if limit < 64 {
-                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert!(budget.interrupted && m.placements(&undo).unwrap().is_empty());
                 assert_eq!(d.working_solution().routes, initial.routes);
             } else {
                 assert_eq!(d.calculate_score(), SoftScore::of(0));
                 assert_eq!(d.working_solution().routes[1], expected);
                 let mut replica = director(initial.clone());
-                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
                 assert_eq!(
                     replica.working_solution().routes,
                     d.working_solution().routes
@@ -94,7 +94,7 @@ fn single_closure_branches_rotate_legal_terminals() {
     assert_eq!(d.calculate_score(), SoftScore::of(0));
     assert_eq!(d.working_solution().routes[3], [1, 66]);
     let mut replica = director(initial.clone());
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(
         replica.working_solution().routes,
         d.working_solution().routes
@@ -141,7 +141,7 @@ fn full_owners_can_rotate_without_a_spare_slot() {
             let undo = m.trial(&mut d, &mut budget);
             assert_eq!(budget.record.scores, limit);
             if limit < trials {
-                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert!(budget.interrupted && m.placements(&undo).unwrap().is_empty());
                 assert_eq!(d.working_solution().routes, initial.routes);
             } else {
                 assert_eq!(d.calculate_score(), SoftScore::of(0));
@@ -150,7 +150,7 @@ fn full_owners_can_rotate_without_a_spare_slot() {
                     [vec![0, 5], vec![2, 1], vec![4, 3], vec![6, 7]][..count]
                 );
                 let mut replica = director(initial.clone());
-                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
                 assert_eq!(
                     replica.working_solution().routes,
                     d.working_solution().routes
@@ -196,7 +196,7 @@ fn a_single_remaining_trial_can_fill_an_interior_vacancy() {
     assert_eq!(budget.record.scores, 64);
     assert_eq!(d.calculate_score(), SoftScore::of(0));
     let mut replica = director(initial.clone());
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(
         replica.working_solution().routes,
         d.working_solution().routes
@@ -295,7 +295,7 @@ fn widened_exchange_reinserts_both_stops_away_from_their_vacancies() {
             let undo = m.trial(&mut d, &mut budget);
             assert_eq!(budget.record.scores, limit);
             if limit < 17 {
-                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert!(budget.interrupted && m.placements(&undo).unwrap().is_empty());
                 assert_eq!(d.working_solution().routes, initial.routes);
             } else {
                 assert_eq!(d.calculate_score(), SoftScore::of(0));
@@ -304,7 +304,7 @@ fn widened_exchange_reinserts_both_stops_away_from_their_vacancies() {
                     [vec![1, 2, 3], vec![4, 0, 5], vec![6, 7]]
                 );
                 let mut replica = director(initial.clone());
-                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
                 assert_eq!(
                     replica.working_solution().routes,
                     d.working_solution().routes

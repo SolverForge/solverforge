@@ -50,11 +50,37 @@ where
             };
         if let Some(steps) = self.placements(&undo) {
             budget.incomplete = steps.is_empty();
-            if !budget.incomplete {
-                budget.record.placements = Some(RuinUndo::from_slice(steps));
-            }
+            budget.has_placements = !budget.incomplete;
         }
         undo
+    }
+    pub(crate) fn undo_trial<D: Director<S>>(
+        &self,
+        director: &mut D,
+        undo: RuntimeListMoveUndo,
+        retained: &mut Option<RuinUndo>,
+    ) {
+        if let RuntimeListMoveUndo::Ruin(steps) = undo {
+            self.undo_repair(director, &steps);
+            if !steps.is_empty() {
+                *retained = Some(steps);
+            }
+        } else {
+            self.undo_move(director, undo);
+        }
+    }
+    pub(super) fn undo_repair<D: Director<S>>(&self, director: &mut D, steps: &RuinUndo) {
+        match &self.recipe {
+            RuntimeListRecipe::Ruin {
+                access, sources, ..
+            } => {
+                ruin_move!(*access, ruin_undo_move, sources, steps, director)
+            }
+            RuntimeListRecipe::GroupRuin { access, plan } => {
+                ruin_move!(*access, group_ruin_undo_move, plan, steps, director)
+            }
+            _ => unreachable!("only a ruin trial has placements"),
+        }
     }
     pub(crate) fn replay<D: Director<S>>(&self, placements: &RuinUndo, director: &mut D) {
         match &self.recipe {

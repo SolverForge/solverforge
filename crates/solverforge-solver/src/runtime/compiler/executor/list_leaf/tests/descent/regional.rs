@@ -135,7 +135,7 @@ fn check(
     replay_placements(&slot, &plan.removed, &plan.unit_ends, &steps, &mut replica);
     assert_eq!(replica.working_solution().routes, expected);
     assert_eq!(replica.calculate_score(), SoftScore::of(final_score));
-    group_ruin_undo_move(&slot, &plan, steps, &mut d);
+    group_ruin_undo_move(&slot, &plan, &steps, &mut d);
     assert_eq!(d.working_solution().routes, initial.routes);
     assert_eq!(d.calculate_score(), before);
     for limit in 0..budget.record.scores {

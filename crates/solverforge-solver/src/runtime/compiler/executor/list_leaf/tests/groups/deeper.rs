@@ -47,7 +47,7 @@ fn third_displacement_beats_every_two_link_closure() {
             // Each of nine partial paths also closes on the original vacancy.
             assert_eq!(budget.record.scores, 36);
             let mut replica = director(initial.clone());
-            m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+            m.replay(m.placements(&undo).unwrap(), &mut replica);
             assert_eq!(
                 replica.working_solution().routes,
                 d.working_solution().routes
@@ -59,7 +59,7 @@ fn third_displacement_beats_every_two_link_closure() {
         for limit in 0..budget.record.scores {
             let mut cut = RepairBudget::new(&|| false, Some(limit));
             let undo = m.trial(&mut d, &mut cut);
-            assert!(cut.interrupted && cut.record.placements.is_none());
+            assert!(cut.interrupted && m.placements(&undo).unwrap().is_empty());
             assert_eq!(cut.record.scores, limit);
             m.undo_move(&mut d, undo);
             assert_eq!(d.working_solution().routes, initial.routes);
@@ -191,7 +191,7 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
                 assert_eq!(cut.scores, full.record.scores);
                 assert_eq!(d.working_solution().routes, expected);
             }
-            group_ruin_undo_move(access, &plan, undo, &mut d);
+            group_ruin_undo_move(access, &plan, &undo, &mut d);
             assert_eq!(d.working_solution().routes, initial.routes);
         }
     }
@@ -260,7 +260,7 @@ fn mixed_owners_offer_only_complete_movable_chain_units() {
             assert_pairs_together(routes, 3);
         }
         let mut replica = director(initial.clone());
-        m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+        m.replay(m.placements(&undo).unwrap(), &mut replica);
         assert_eq!(&replica.working_solution().routes, routes);
         m.undo_move(&mut d, undo);
         assert_eq!(d.working_solution().routes, initial.routes);
@@ -306,7 +306,7 @@ fn destinations_compete_in_either_order_when_their_combined_gaps_exceed_budget()
             assert_eq!(budget.record.scores, 512);
             assert_eq!(d.calculate_score(), SoftScore::of(0));
             let mut replica = director(initial.clone());
-            m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+            m.replay(m.placements(&undo).unwrap(), &mut replica);
             assert_eq!(
                 replica.working_solution().routes,
                 d.working_solution().routes
@@ -357,13 +357,13 @@ fn long_terminal_does_not_hide_later_closures_or_change_tie_order() {
             let undo = m.trial(&mut d, &mut budget);
             assert_eq!(budget.record.scores, limit);
             if limit < 64 {
-                assert!(budget.interrupted && budget.record.placements.is_none());
+                assert!(budget.interrupted && m.placements(&undo).unwrap().is_empty());
                 assert_eq!(d.working_solution().routes, initial.routes);
             } else {
                 assert_eq!(d.calculate_score(), SoftScore::of(0));
                 assert_eq!(d.working_solution().routes, expected);
                 let mut replica = director(initial.clone());
-                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
                 assert_eq!(replica.working_solution().routes, expected);
             }
             m.undo_move(&mut d, undo);
@@ -409,7 +409,7 @@ fn two_link_rounds_reach_every_ordered_owner_pair() {
                 seen[receiver] = true;
                 assert_eq!(budget.record.scores, 2 * (count - 2) as u64);
                 let mut replica = director(initial.clone());
-                m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
                 assert_eq!(&replica.working_solution().routes, routes);
                 m.undo_move(&mut d, undo);
                 assert_eq!(d.working_solution().routes, initial.routes);

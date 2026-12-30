@@ -310,6 +310,14 @@ where
     ) -> M::Undo {
         mov.trial(director, budget)
     }
+    fn undo_trial<D: Director<S>>(
+        mov: &M,
+        director: &mut D,
+        undo: M::Undo,
+        retained: &mut Option<RuinUndo>,
+    ) {
+        mov.undo_trial(director, undo, retained);
+    }
     fn replay<D: Director<S>>(mov: &M, steps: &RuinUndo, director: &mut D) {
         mov.replay(steps, director);
     }

@@ -91,7 +91,7 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
                 assert_eq!(d.working_solution().routes, routes);
             }
             let mut replica = super::super::support::director(initial.clone());
-            m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+            m.replay(m.placements(&undo).unwrap(), &mut replica);
             assert_eq!(
                 replica.working_solution().routes,
                 d.working_solution().routes
@@ -104,7 +104,7 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
                     let mut cut = RepairBudget::new(&|| false, Some(limit));
                     let undo = m.trial(&mut d, &mut cut);
                     assert_eq!(cut.record.scores, limit);
-                    assert!(cut.interrupted && cut.record.placements.is_none());
+                    assert!(cut.interrupted && m.placements(&undo).unwrap().is_empty());
                     assert_eq!(d.working_solution().routes, initial.routes);
                     m.undo_move(&mut d, undo);
                     assert_eq!(d.calculate_score(), SoftScore::of(-10));
@@ -170,7 +170,7 @@ fn a_long_destination_cannot_starve_the_next_repaired_boundary() {
         );
         assert!(budget.record.scores <= 512);
         let mut replica = super::super::support::director(initial.clone());
-        m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+        m.replay(m.placements(&undo).unwrap(), &mut replica);
         assert_eq!(
             replica.working_solution().routes,
             d.working_solution().routes

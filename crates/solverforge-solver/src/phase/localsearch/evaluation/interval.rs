@@ -16,7 +16,7 @@ where
 {
     let candidate = match mov {
         MoveCandidateRef::Borrowed(m) if C::is_interval(m) => *m,
-        _ => return recorded_trial(mov, director, reference, C::trial, budget),
+        _ => return recorded_trial(mov, director, reference, C::trial, C::undo_trial, budget),
     };
     // The transaction checks pins in order: a pinned suffix cannot invalidate
     // a shorter, independently legal exchange.

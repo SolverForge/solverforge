@@ -33,18 +33,18 @@ pub(crate) fn with_preview<S: PlanningSolution, D: Director<S>, M: Move<S>, T>(
     inspect: impl FnOnce(&mut D, &M::Undo) -> T,
 ) -> T {
     let undo = mov.do_move(director);
-    with_applied_preview(director, mark, mov, undo, inspect)
+    with_applied_preview(director, mark, |d, u| mov.undo_move(d, u), undo, inspect)
 }
 
-pub(crate) fn with_applied_preview<S: PlanningSolution, D: Director<S>, M: Move<S>, T>(
+pub(crate) fn with_applied_preview<S: PlanningSolution, D: Director<S>, U, T>(
     director: &mut D,
     mark: solverforge_scoring::DirectorScoreState<S::Score>,
-    mov: &M,
-    undo: M::Undo,
-    inspect: impl FnOnce(&mut D, &M::Undo) -> T,
+    rollback: impl FnOnce(&mut D, U),
+    undo: U,
+    inspect: impl FnOnce(&mut D, &U) -> T,
 ) -> T {
     let result = inspect(director, &undo);
-    mov.undo_move(director, undo);
+    rollback(director, undo);
     director.restore_score_state(mark);
     result
 }

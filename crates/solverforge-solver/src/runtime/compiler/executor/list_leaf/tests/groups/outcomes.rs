@@ -76,10 +76,13 @@ fn two_hop_chain_unlocks_feasible_transfer_for_every_legal_closure() {
         assert_pairs_together(routes, 3);
         let mut replica = scored();
         assert_eq!(replica.calculate_score(), SoftScore::of(-3));
+        m.undo_trial(&mut d, undo, &mut full.record.placements);
         m.replay(full.record.placements.as_ref().unwrap(), &mut replica);
-        assert_eq!(&replica.working_solution().routes, routes);
+        let replayed = &replica.working_solution().routes;
+        assert!(replayed[0].is_empty());
+        assert_eq!(replayed[1], middle);
+        assert_eq!(replayed[2], terminal);
         assert_eq!(replica.calculate_score(), SoftScore::of(0));
-        m.undo_move(&mut d, undo);
         assert_eq!(d.calculate_score(), SoftScore::of(-3));
         assert_eq!(d.working_solution().routes, start().routes);
     }
@@ -123,8 +126,8 @@ fn pending_group_cannot_escape_and_interruption_at_depth_restores() {
         let discarded = m.trial(&mut d, &mut budget);
         assert!(budget.interrupted && m.left_solution_unchanged(&discarded));
         assert_eq!(budget.record.scores, limit);
+        m.undo_trial(&mut d, discarded, &mut budget.record.placements);
         assert!(budget.record.placements.is_none());
-        m.undo_move(&mut d, discarded);
         assert_eq!(d.calculate_score(), SoftScore::of(-3));
         assert_eq!(d.working_solution().routes, start().routes);
     }

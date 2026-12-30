@@ -52,6 +52,7 @@ fn window_dispatch_makes_no_heap_allocations() {
                     d,
                     score,
                     |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                    |m, d, u, _| crate::heuristic::r#move::Move::undo_move(m, d, u),
                     budget,
                 )
             },
@@ -70,6 +71,7 @@ fn window_dispatch_makes_no_heap_allocations() {
                     d,
                     score,
                     |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                    |m, d, u, _| crate::heuristic::r#move::Move::undo_move(m, d, u),
                     budget,
                 )
             },
@@ -135,6 +137,7 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                             d,
                             score,
                             |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                            |m, d, u, _| crate::heuristic::r#move::Move::undo_move(m, d, u),
                             budget,
                         )
                     },
@@ -165,6 +168,7 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                             d,
                             score,
                             |m, d, _| crate::heuristic::r#move::Move::do_move(m, d),
+                            |m, d, u, _| crate::heuristic::r#move::Move::undo_move(m, d, u),
                             budget,
                         )
                     },

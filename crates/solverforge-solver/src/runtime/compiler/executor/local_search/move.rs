@@ -139,18 +139,7 @@ where
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        match undo {
-            RuntimeNeighborhoodMoveUndo::Leaf(undo) => self.undo_leaf(score_director, undo),
-            RuntimeNeighborhoodMoveUndo::Sequential(mut trail) => {
-                if !trail.is_empty() {
-                    self.undo_from_trail(score_director, &mut trail);
-                }
-                assert!(
-                    trail.is_empty(),
-                    "compiled runtime undo trail must be exhausted"
-                );
-            }
-        }
+        self.rollback(score_director, undo, None);
     }
 
     fn descriptor_index(&self) -> usize {
@@ -307,7 +296,7 @@ where
                 return false;
             }
             if budget.interrupted || !right.trial_to_trail(director, trail, budget) {
-                left.undo_from_trail(director, trail);
+                left.undo_from_trail(director, trail, None);
                 return false;
             }
         } else {
@@ -338,19 +327,43 @@ where
         }
     }
 
+    fn rollback<D: Director<S>>(
+        &self,
+        score_director: &mut D,
+        undo: <Self as Move<S>>::Undo,
+        retained: Option<&mut Option<RuinUndo>>,
+    ) {
+        match undo {
+            RuntimeNeighborhoodMoveUndo::Leaf(undo) => {
+                self.undo_leaf(score_director, undo, retained)
+            }
+            RuntimeNeighborhoodMoveUndo::Sequential(mut trail) => {
+                if !trail.is_empty() {
+                    self.undo_from_trail(score_director, &mut trail, retained);
+                }
+                assert!(
+                    trail.is_empty(),
+                    "compiled runtime undo trail must be exhausted"
+                );
+            }
+        }
+    }
+
     fn undo_from_trail<D: Director<S>>(
         &self,
         director: &mut D,
         trail: &mut Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>,
+        retained: Option<&mut Option<RuinUndo>>,
     ) {
         if let Self::Sequential(mov) = self {
-            for child in mov.children().iter().rev() {
-                child.undo_from_trail(director, trail);
-            }
+            let [left, right] = mov.children();
+            right.undo_from_trail(director, trail, retained);
+            left.undo_from_trail(director, trail, None);
         } else {
             self.undo_leaf(
                 director,
                 trail.pop().expect("every applied leaf has an undo"),
+                retained,
             );
         }
     }
@@ -372,13 +385,18 @@ where
         &self,
         director: &mut D,
         undo: RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>,
+        retained: Option<&mut Option<RuinUndo>>,
     ) {
         match (self, undo) {
             (Self::Scalar(mov), RuntimeNeighborhoodLeafUndo::Scalar(undo)) => {
                 mov.undo_move(director, undo)
             }
             (Self::List(mov), RuntimeNeighborhoodLeafUndo::List(undo)) => {
-                mov.undo_move(director, undo)
+                if let Some(retained) = retained {
+                    mov.undo_trial(director, undo, retained);
+                } else {
+                    mov.undo_move(director, undo);
+                }
             }
             (Self::Grouped(mov), RuntimeNeighborhoodLeafUndo::Grouped(undo)) => {
                 mov.undo_move(director, undo)
@@ -435,6 +453,14 @@ where
             return RuntimeNeighborhoodMoveUndo::Sequential(trail);
         }
         self.do_move(director)
+    }
+    fn undo_trial<D: Director<S>>(
+        &self,
+        director: &mut D,
+        undo: Self::Undo,
+        retained: &mut Option<RuinUndo>,
+    ) {
+        self.rollback(director, undo, Some(retained));
     }
     fn replay<D: Director<S>>(&self, steps: &RuinUndo, director: &mut D) {
         match self {

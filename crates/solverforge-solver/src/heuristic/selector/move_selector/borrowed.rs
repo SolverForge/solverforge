@@ -1,4 +1,3 @@
-
 use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
 impl<S, M> Move<S> for &M
 where
@@ -296,7 +295,10 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
     /// solution. The default simply forwards to [`MoveCursor::next_candidate`]
     /// with `director.working_solution()`; cursors that never mutate keep
     /// paying nothing.
-    fn next_candidate_with_director<D: Director<S>>(&mut self, director: &mut D) -> Option<CandidateId> {
+    fn next_candidate_with_director<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+    ) -> Option<CandidateId> {
         self.next_candidate(director.working_solution())
     }
 
@@ -354,7 +356,11 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
 
     /// Pulls candidates until `inspect` returns metadata for one and takes it
     /// with that metadata, releasing the rejected ones.
-    fn next_owned_candidate_inspected<T, F>(&mut self, solution: &S, mut inspect: F) -> Option<(M, T)>
+    fn next_owned_candidate_inspected<T, F>(
+        &mut self,
+        solution: &S,
+        mut inspect: F,
+    ) -> Option<(M, T)>
     where
         F: for<'a> FnMut(MoveCandidateRef<'a, S, M>) -> Option<T>,
     {
@@ -412,16 +418,38 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
         unreachable!("cursor does not produce interval trials")
     }
     /// Whether this move is a grouped interval awaiting scoring.
-    fn is_interval(_mov: &M) -> bool { false }
+    fn is_interval(_mov: &M) -> bool {
+        false
+    }
     /// Scores legal interval ends and restores the working solution.
-    fn trial_interval<D: Director<S>, F: Fn() -> bool>(_mov: &M, _director: &mut D, _budget: &mut RepairBudget<'_, F>) -> Option<(S::Score, usize)> {
+    fn trial_interval<D: Director<S>, F: Fn() -> bool>(
+        _mov: &M,
+        _director: &mut D,
+        _budget: &mut RepairBudget<'_, F>,
+    ) -> Option<(S::Score, usize)> {
         unreachable!("cursor does not produce interval trials")
     }
     /// Whether this trial requires a variable number of score calculations.
-    fn is_repair(_mov: &M) -> bool { false }
+    fn is_repair(_mov: &M) -> bool {
+        false
+    }
     /// Trials a move with evaluator-owned repair control.
-    fn trial<D: Director<S>, F: Fn() -> bool>(mov: &M, director: &mut D, _budget: &mut RepairBudget<'_, F>) -> M::Undo {
+    fn trial<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        _budget: &mut RepairBudget<'_, F>,
+    ) -> M::Undo {
         mov.do_move(director)
+    }
+
+    /// Restores the trial before transferring its placements to the evaluator.
+    fn undo_trial<D: Director<S>>(
+        mov: &M,
+        director: &mut D,
+        undo: M::Undo,
+        _retained: &mut Option<RuinUndo>,
+    ) {
+        mov.undo_move(director, undo);
     }
 
     /// Applies a retained repair without entering placement search again.
@@ -462,4 +490,3 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
     /// Index of the child selector that produced `id`.
     fn selector_index(&self, id: CandidateId) -> Option<usize>;
 }
-

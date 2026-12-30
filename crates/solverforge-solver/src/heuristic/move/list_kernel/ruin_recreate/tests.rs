@@ -129,7 +129,7 @@ fn cancel_during_rejected_insertions_restores_prior_winner() {
     );
     assert_eq!(&steps[..], &[(0, 4, 0), (0, 5, 1)]);
     assert_eq!((retry.record.edits, retry.record.scores), (7, 3));
-    ruin_undo_move(&access, &sources, steps, &mut director);
+    ruin_undo_move(&access, &sources, &steps, &mut director);
     assert_eq!(director.working_solution().route, [0, 1, 2, 3, 4, 5]);
 }
 
@@ -172,7 +172,7 @@ fn interrupt_each_graph_and_cycle_poll_then_retry_in_order() {
             // lookups between neighbor reads, to prove internal polling.
             assert!(build.get() > 12 && walk.get() > 12);
             let before_undo = polls.get();
-            ruin_undo_move(&access, &sources, steps, &mut director);
+            ruin_undo_move(&access, &sources, &steps, &mut director);
             assert_eq!(polls.get(), before_undo);
         } else {
             assert!(budget.interrupted && steps.is_empty(), "poll {cut}");
@@ -215,7 +215,7 @@ fn ordinary_scan_reaches_every_position_up_to_parent_score_limit() {
             assert!(!budget.interrupted);
             assert_eq!(budget.record.edits, 702);
             assert_eq!(&steps[..], &[(0, 0, 0)]);
-            ruin_undo_move(&access, &sources, steps, &mut director);
+            ruin_undo_move(&access, &sources, &steps, &mut director);
         }
         assert!(director.working_solution().route.iter().copied().eq(0..700));
     }

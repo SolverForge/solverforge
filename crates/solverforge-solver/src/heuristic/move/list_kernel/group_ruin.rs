@@ -340,7 +340,7 @@ pub(crate) fn group_ruin_left_solution_unchanged(
 pub(crate) fn group_ruin_undo_move<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
-    placements: RuinUndo,
+    placements: &RuinUndo,
     score_director: &mut D,
 ) where
     S: PlanningSolution,
@@ -353,7 +353,7 @@ pub(crate) fn group_ruin_undo_move<S, A, D>(
     }
     let mut values: SmallVec<[Option<A::Element>; 8]> =
         (0..plan.removed.len()).map(|_| None).collect();
-    restore_unplaced(access, plan, &placements, &mut values, score_director);
+    restore_unplaced(access, plan, placements, &mut values, score_director);
 }
 
 pub(crate) fn group_ruin_tabu_signature<S, A, D>(

@@ -79,7 +79,7 @@ fn waiting_time_descent_trades_travel_for_less_idle_time_and_replays() {
     assert_eq!(d.calculate_score(), SoftScore::of(-25));
     let mut replica = scored();
     assert_eq!(replica.calculate_score(), SoftScore::of(-47));
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(
         replica.working_solution().routes,
         d.working_solution().routes
@@ -93,7 +93,7 @@ fn waiting_time_descent_trades_travel_for_less_idle_time_and_replays() {
         let rejected = m.trial(&mut d, &mut cap);
         assert!(cap.interrupted && m.left_solution_unchanged(&rejected));
         assert_eq!(cap.record.scores, limit);
-        assert!(cap.record.placements.is_none());
+        assert!(m.placements(&rejected).unwrap().is_empty());
         assert_eq!(d.working_solution().routes, [vec![0, 1], vec![2, 3]]);
         assert_eq!(d.calculate_score(), SoftScore::of(-47));
     }

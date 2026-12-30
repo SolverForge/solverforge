@@ -376,12 +376,7 @@ where
             (RuntimeListRecipe::KOpt { access, entity, .. }, RuntimeListMoveUndo::KOpt(values)) => {
                 element_move!(*access, k_opt_undo_move, *entity, values, score_director)
             }
-            (
-                RuntimeListRecipe::Ruin {
-                    access, sources, ..
-                },
-                RuntimeListMoveUndo::Ruin(undo),
-            ) => ruin_move!(*access, ruin_undo_move, sources, undo, score_director),
+            (_, RuntimeListMoveUndo::Ruin(steps)) => self.undo_repair(score_director, &steps),
             (
                 RuntimeListRecipe::MultiSwap {
                     access,
@@ -412,9 +407,6 @@ where
             ) => element_move!(*access, group_swap_undo_move, coordinates, score_director),
             (RuntimeListRecipe::Repartition { access, plan }, RuntimeListMoveUndo::None) => {
                 ruin_move!(*access, repartition_apply, plan, score_director, true)
-            }
-            (RuntimeListRecipe::GroupRuin { access, plan }, RuntimeListMoveUndo::Ruin(undo)) => {
-                ruin_move!(*access, group_ruin_undo_move, plan, undo, score_director)
             }
             _ => panic!("runtime list move undo shape must match recipe"),
         }

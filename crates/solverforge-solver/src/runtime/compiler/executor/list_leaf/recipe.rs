@@ -7,7 +7,7 @@ use crate::heuristic::r#move::list_kernel::{
 use super::move_access::RuntimeListMoveAccess;
 use super::spec::RuntimeListRecipe;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) enum RuntimeListMoveUndo {
     None,
     KOpt(KOptUndo),

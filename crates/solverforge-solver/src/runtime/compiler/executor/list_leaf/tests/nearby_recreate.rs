@@ -156,18 +156,30 @@ fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
         assert!(SEARCH.get(), "placement search during replay");
         None
     }));
-    let selector = ruin_selector(2, 2, Slot::from_static(slot, 0));
+    let long_routes = || {
+        let mut plan = fleet();
+        plan.routes = vec![(0..12).collect(), (12..24).collect(), vec![]];
+        plan
+    };
+    let selector = ruin_selector(10, 10, Slot::from_static(slot, 0));
     let mut state = selector.new_stream_state();
-    let mut d = director(fleet());
+    let mut d = director(long_routes());
     let mut cursor =
         selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
     let first = cursor.next_owned_candidate(d.working_solution()).unwrap();
-    let undo = first.do_move(&mut d);
+    let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = first.trial(&mut d, &mut budget);
+    let steps = first.placements(&undo).unwrap();
+    assert!(steps.spilled());
+    let storage = steps.as_ptr();
+    assert!(budget.record.placements.is_none());
     let expected = d.working_solution().routes.clone();
-    assert_ne!(expected, fleet().routes);
+    assert_ne!(expected, long_routes().routes);
     let expected_score = d.calculate_score();
-    let placements = first.placements(&undo).unwrap().iter().copied().collect();
-    first.undo_move(&mut d, undo);
+    first.undo_trial(&mut d, undo, &mut budget.record.placements);
+    let placements = budget.record.placements.unwrap();
+    assert_eq!(placements.as_ptr(), storage);
+    assert_eq!(d.working_solution().routes, long_routes().routes);
     let mut later = 0;
     while let Some(other) = cursor.next_owned_candidate(d.working_solution()) {
         let undo = other.do_move(&mut d);
@@ -176,7 +188,7 @@ fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
     }
     assert_eq!(later, 59);
     SEARCH.set(false);
-    for replica in [&mut d, &mut director(fleet())] {
+    for replica in [&mut d, &mut director(long_routes())] {
         first.replay(&placements, replica);
         assert_eq!(replica.working_solution().routes, expected);
         assert_eq!(replica.calculate_score(), expected_score);
@@ -209,7 +221,8 @@ fn cancel_mid_repair_is_atomic() {
         if budget.interrupted {
             assert!(candidate.left_solution_unchanged(&undo));
         }
-        candidate.undo_move(d, undo);
+        candidate.undo_trial(d, undo, &mut budget.record.placements);
+        assert_eq!(budget.record.placements.is_none(), budget.interrupted);
         assert_eq!(d.working_solution().routes, fleet().routes);
         assert_eq!(d.calculate_score(), baseline);
         (budget.interrupted, budget.record.scores, polls.get())

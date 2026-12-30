@@ -48,6 +48,14 @@ where
     ) -> Self::Undo {
         self.do_move(director)
     }
+    fn undo_trial<D: Director<S>>(
+        &self,
+        director: &mut D,
+        undo: Self::Undo,
+        _retained: &mut Option<RuinUndo>,
+    ) {
+        self.undo_move(director, undo);
+    }
     fn replay<D: Director<S>>(&self, _steps: &RuinUndo, _director: &mut D) {
         unreachable!("carrier has no retained repair")
     }

@@ -62,7 +62,7 @@ fn repair_then_descent_crosses_valley_and_bounded_descent_replays_exactly() {
     assert_eq!(d.working_solution().routes, [vec![], vec![1, 2, 0, 3]]);
     let mut replica = scored();
     replica.calculate_score();
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(replica.calculate_score(), d.calculate_score());
     assert_eq!(
         replica.working_solution().routes,
@@ -230,7 +230,7 @@ fn verify_redistribution(initial: ListPlan) {
     assert!(budget.record.scores <= 512);
     assert!(d.working_solution().routes[0].is_empty());
     let mut replica = super::support::director(initial.clone());
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(
         replica.working_solution().routes,
         d.working_solution().routes
@@ -277,7 +277,7 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
     assert!(!budget.interrupted);
     assert_eq!(budget.record.scores, 512);
     assert!(budget.incomplete);
-    assert!(budget.record.placements.is_none());
+    assert!(m.placements(&undo).unwrap().is_empty());
     assert_eq!(d.working_solution().routes, initial.routes);
     assert_eq!(
         cursor
@@ -415,7 +415,7 @@ fn improved_boundary_can_exchange_with_an_earlier_settled_route() {
     );
     assert_eq!(d.calculate_score(), SoftScore::of(-2));
     let mut replica = super::support::director(initial.clone());
-    m.replay(budget.record.placements.as_ref().unwrap(), &mut replica);
+    m.replay(m.placements(&undo).unwrap(), &mut replica);
     assert_eq!(
         replica.working_solution().routes,
         d.working_solution().routes

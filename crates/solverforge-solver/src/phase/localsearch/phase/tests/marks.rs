@@ -176,6 +176,7 @@ fn last_score_spent_inside_right_child_rolls_back_both_edits() {
                 }
                 undo
             },
+            |m, d, u, _| m.undo_move(d, u),
             &mut budget,
         );
         assert_eq!(budget.record.scores, 1);
@@ -226,7 +227,14 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
             polls.get() == boundary
         };
         let mut budget = RepairBudget::new(&stop, None);
-        let outcome = recorded_trial(&pair, &mut d, baseline, Carrier::trial, &mut budget);
+        let outcome = recorded_trial(
+            &pair,
+            &mut d,
+            baseline,
+            Carrier::trial,
+            Carrier::undo_trial,
+            &mut budget,
+        );
         assert_eq!(d.working_solution().rows, [Some(1); 3]);
         assert_eq!(d.snapshot_score_state().committed_score, Some(baseline));
         assert_eq!(d.calculate_score(), SoftScore::of(-3));

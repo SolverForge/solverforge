@@ -200,7 +200,7 @@ where
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        ruin_undo_move(&self.access, &self.sources, undo, score_director);
+        ruin_undo_move(&self.access, &self.sources, &undo, score_director);
     }
 
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {

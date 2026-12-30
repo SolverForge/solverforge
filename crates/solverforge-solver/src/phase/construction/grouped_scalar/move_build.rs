@@ -1,8 +1,54 @@
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
-use crate::heuristic::r#move::CompoundScalarMove;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use crate::planning::ScalarEdit;
+
+pub(super) trait AssignmentEdit<'a, S> {
+    fn from_binding(
+        group: &'a ScalarAssignmentBinding<S>,
+        row: usize,
+        value: Option<usize>,
+    ) -> Self;
+    fn entity_index(&self) -> usize;
+    fn to_value(&self) -> Option<usize>;
+}
+
+impl<'a, S> AssignmentEdit<'a, S> for ScalarEdit<S> {
+    fn from_binding(
+        group: &'a ScalarAssignmentBinding<S>,
+        row: usize,
+        value: Option<usize>,
+    ) -> Self {
+        group.edit(row, value)
+    }
+
+    fn entity_index(&self) -> usize {
+        self.entity_index()
+    }
+
+    fn to_value(&self) -> Option<usize> {
+        self.to_value()
+    }
+}
+
+impl<'a, S> AssignmentEdit<'a, S> for CompoundScalarEdit<'a, S> {
+    fn from_binding(
+        group: &'a ScalarAssignmentBinding<S>,
+        row: usize,
+        value: Option<usize>,
+    ) -> Self {
+        group.target().compound_edit(row, value)
+    }
+
+    fn entity_index(&self) -> usize {
+        self.entity_index
+    }
+
+    fn to_value(&self) -> Option<usize> {
+        self.to_value
+    }
+}
 
 pub(crate) fn compound_move_for_group_candidate<'a, S>(
     group: &'a ScalarGroupBinding<S>,

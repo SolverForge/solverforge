@@ -1,5 +1,5 @@
+use super::super::move_build::AssignmentEdit;
 use super::{ScalarAssignmentBinding, ScalarAssignmentState};
-use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 #[derive(Default)]
@@ -23,11 +23,11 @@ impl ScalarAssignmentState {
         self.final_edits_feasible(group, solution, edits.iter().copied())
     }
 
-    pub(in super::super) fn scalar_edits_feasible<S>(
+    pub(in super::super) fn scalar_edits_feasible<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
-        edits: &[ScalarEdit<S>],
+        edits: &[impl AssignmentEdit<'a, S>],
     ) -> bool {
         self.final_edits_feasible(
             group,

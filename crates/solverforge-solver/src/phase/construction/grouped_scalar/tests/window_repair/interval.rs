@@ -66,6 +66,7 @@ fn failed_cut_repairs_only_the_blocker_and_preserves_every_ordinary_end() {
                 interrupted |= polls == cancel;
                 polls == cancel
             });
+            assert_eq!(scratch.capacity(), 0, "interval built scalar scratch edits");
             assert_eq!(before, state.index_snapshot());
             if interrupted {
                 assert!(trial.is_none());

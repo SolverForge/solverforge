@@ -3,7 +3,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_candidate::{AssignmentMoveIntent, ScalarAssignmentMoveOptions};
 use super::assignment_path_overlay::AssignmentPathOverlay;
 use super::assignment_state::ScalarAssignmentState;
-use super::move_build::compound_move_for_assignment_edits;
+use super::move_build::{compound_move_for_assignment_edits, AssignmentEdit};
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
@@ -87,25 +87,25 @@ impl AssignmentRequest {
     }
 }
 
-pub(super) struct AugmentingPathSearch<'a, S> {
+pub(super) struct AugmentingPathSearch<'a, 's, S> {
     group: &'a ScalarAssignmentBinding<S>,
-    solution: &'a S,
+    solution: &'s S,
     allow_optional_displacement: bool,
     value_candidate_limit: Option<usize>,
 }
 
-pub(super) struct AssignmentPathWork<'a, S> {
+pub(super) struct AssignmentPathWork<'a, E> {
     overlay: &'a mut AssignmentPathOverlay,
     visiting: &'a mut FastSet<usize>,
-    edits: &'a mut Vec<ScalarEdit<S>>,
+    edits: &'a mut Vec<E>,
     blockers: &'a mut Vec<usize>,
 }
 
-impl<'a, S> AssignmentPathWork<'a, S> {
+impl<'a, E> AssignmentPathWork<'a, E> {
     pub(super) fn new(
         overlay: &'a mut AssignmentPathOverlay,
         visiting: &'a mut FastSet<usize>,
-        edits: &'a mut Vec<ScalarEdit<S>>,
+        edits: &'a mut Vec<E>,
         blockers: &'a mut Vec<usize>,
     ) -> Self {
         Self {
@@ -117,13 +117,13 @@ impl<'a, S> AssignmentPathWork<'a, S> {
     }
 }
 
-impl<S> AugmentingPathSearch<'_, S> {
-    pub(super) fn new<'a>(
+impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
+    pub(super) fn new(
         group: &'a ScalarAssignmentBinding<S>,
-        solution: &'a S,
+        solution: &'s S,
         options: ScalarAssignmentMoveOptions,
         intent: AssignmentMoveIntent,
-    ) -> AugmentingPathSearch<'a, S> {
+    ) -> Self {
         AugmentingPathSearch {
             group,
             solution,
@@ -132,11 +132,11 @@ impl<S> AugmentingPathSearch<'_, S> {
         }
     }
 
-    pub(super) fn discover<ShouldStop>(
+    pub(super) fn discover<E: AssignmentEdit<'a, S>, ShouldStop>(
         &self,
         state: &ScalarAssignmentState,
         assignment: AssignmentRequest,
-        work: &mut AssignmentPathWork<'_, S>,
+        work: &mut AssignmentPathWork<'_, E>,
         should_stop: &mut ShouldStop,
     ) -> bool
     where
@@ -150,11 +150,11 @@ impl<S> AugmentingPathSearch<'_, S> {
         self.assign(state, assignment, work, should_stop)
     }
 
-    fn assign<ShouldStop>(
+    fn assign<E: AssignmentEdit<'a, S>, ShouldStop>(
         &self,
         state: &ScalarAssignmentState,
         assignment: AssignmentRequest,
-        work: &mut AssignmentPathWork<'_, S>,
+        work: &mut AssignmentPathWork<'_, E>,
         should_stop: &mut ShouldStop,
     ) -> bool
     where
@@ -206,7 +206,7 @@ impl<S> AugmentingPathSearch<'_, S> {
                     continue;
                 }
                 work.overlay.set_value(state, blocker, None);
-                work.edits.push(self.group.edit(blocker, None));
+                work.edits.push(E::from_binding(self.group, blocker, None));
             }
             // Only a displacement invalidates the first blocker set and verdict.
             if work.edits.len() != before {
@@ -238,7 +238,8 @@ impl<S> AugmentingPathSearch<'_, S> {
 
         if work.blockers.is_empty() {
             work.overlay.set_value(state, entity_index, Some(value));
-            work.edits.push(self.group.edit(entity_index, Some(value)));
+            work.edits
+                .push(E::from_binding(self.group, entity_index, Some(value)));
             return true;
         }
 
@@ -304,7 +305,8 @@ impl<S> AugmentingPathSearch<'_, S> {
                     continue;
                 }
                 work.overlay.set_value(state, entity_index, Some(value));
-                work.edits.push(self.group.edit(entity_index, Some(value)));
+                work.edits
+                    .push(E::from_binding(self.group, entity_index, Some(value)));
                 work.visiting.remove(&entity_index);
                 return true;
             }
@@ -330,12 +332,12 @@ where
 }
 /// Stage every arrival before searching: only occupants still blocking the
 /// final window need a path. No speculative state escapes this call.
-pub(super) fn repair_window<S: PlanningSolution>(
-    group: &ScalarAssignmentBinding<S>,
+pub(super) fn repair_window<'a, S: PlanningSolution>(
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
     options: ScalarAssignmentMoveOptions,
-    edits: &mut Vec<ScalarEdit<S>>,
+    edits: &mut Vec<impl AssignmentEdit<'a, S>>,
     stop: &mut impl FnMut() -> bool,
 ) -> bool {
     let anchors = edits.len();

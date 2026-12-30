@@ -4,7 +4,7 @@ use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
-use crate::heuristic::r#move::CompoundScalarMove;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use crate::planning::ScalarEdit;
 use solverforge_core::domain::PlanningSolution;
 
@@ -121,9 +121,10 @@ impl IntervalCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        edits: &mut Vec<ScalarEdit<S>>,
+        _: &mut Vec<ScalarEdit<S>>,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<'a, S>> {
+        let mut edits: Vec<CompoundScalarEdit<'a, S>> = Vec::new();
         let keys = index.sequence_keys.canonical();
         while let Some((a, b)) = self.pairs.current(index.values.canonical()) {
             while self.start < keys.len() {
@@ -164,7 +165,7 @@ impl IntervalCursor {
                             {
                                 break 'points;
                             }
-                            edits.push(group.edit(row, Some(to)));
+                            edits.push(group.target().compound_edit(row, Some(to)));
                         }
                     }
                     if edits.is_empty() {
@@ -176,7 +177,7 @@ impl IntervalCursor {
                         continue;
                     }
                     if mark != edits.len() && self.promoted != Some((offset, edits.len())) {
-                        if state.scalar_edits_feasible(group, solution, edits) {
+                        if state.scalar_edits_feasible(group, solution, &edits) {
                             ends.push(edits.len());
                         } else if probing && state.guide_penalties {
                             // A stopped path is not a failed probe: retry this same cut.
@@ -186,7 +187,7 @@ impl IntervalCursor {
                                 solution,
                                 state,
                                 self.options,
-                                edits,
+                                &mut edits,
                                 &mut || {
                                     cancelled = cancelled || stop();
                                     cancelled
@@ -215,15 +216,7 @@ impl IntervalCursor {
                     }
                     continue;
                 };
-                let mut flat = Vec::with_capacity(last);
-                for edit in &edits[..last] {
-                    check_chunk(flat.len(), stop)?;
-                    flat.push(
-                        group
-                            .target()
-                            .compound_edit(edit.entity_index(), edit.to_value()),
-                    );
-                }
+                edits.truncate(last);
                 self.probe = Probe::Ordinary;
                 if probing {
                     // A repair's edit count names no ordinary prefix.
@@ -235,7 +228,7 @@ impl IntervalCursor {
                 }
                 return Some(CompoundScalarMove::interval_trial(
                     "scalar_assignment_value_long_window_swap",
-                    flat,
+                    edits,
                     ends,
                 ));
             }

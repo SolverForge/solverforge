@@ -53,9 +53,11 @@ pub(crate) use k_opt::{
     k_opt_do_move, k_opt_is_doable, k_opt_tabu_signature, k_opt_undo_move, KOptUndo,
 };
 pub(crate) use mirror::{group_ruin_left_lists_reversed, ruin_left_lists_reversed};
+#[cfg(test)]
+pub(crate) use multi_swap::multi_swap_entity_indices;
 pub(crate) use multi_swap::{
-    multi_swap_do_move, multi_swap_entity_indices, multi_swap_is_doable, multi_swap_tabu_signature,
-    multi_swap_undo_move, MultiSwapCoordinates,
+    multi_swap_do_move, multi_swap_is_doable, multi_swap_tabu_signature, multi_swap_undo_move,
+    MultiSwapCoordinates,
 };
 pub(crate) use permute::{
     permute_candidate_trace_identity, permute_do_move, permute_is_doable, permute_tabu_signature,
@@ -77,13 +79,12 @@ pub(crate) use reverse::{
 };
 #[cfg(test)]
 pub(crate) use ruin::final_positions_after_insertions;
-#[cfg(test)]
-pub(crate) use ruin::ruin_count;
 pub(crate) use ruin::{
-    merged_ruin_sources, ruin_do_move, ruin_entity_indices, ruin_is_doable,
-    ruin_left_solution_unchanged, ruin_tabu_signature, ruin_trial, ruin_undo_move,
-    single_ruin_source, RuinUndo,
+    merged_ruin_sources, ruin_do_move, ruin_is_doable, ruin_left_solution_unchanged,
+    ruin_tabu_signature, ruin_trial, ruin_undo_move, single_ruin_source, RuinUndo,
 };
+#[cfg(test)]
+pub(crate) use ruin::{ruin_count, ruin_entity_indices};
 pub(crate) use ruin_access::ListRuinAccess;
 #[cfg(test)]
 pub(crate) use ruin_access::StaticListRuinAccess;

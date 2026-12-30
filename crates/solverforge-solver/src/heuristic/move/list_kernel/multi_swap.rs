@@ -14,6 +14,7 @@ use super::{ListMoveAccess, ListSwapAccess};
 
 pub(crate) type MultiSwapCoordinates = SmallVec<[(usize, usize, usize); 4]>;
 
+#[cfg(test)]
 /// Returns affected entities in historic first-coordinate order.
 pub(crate) fn multi_swap_entity_indices(
     coordinates: &[(usize, usize, usize)],

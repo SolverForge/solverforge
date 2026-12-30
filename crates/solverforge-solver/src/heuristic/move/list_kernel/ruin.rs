@@ -26,6 +26,7 @@ pub(crate) fn merged_ruin_sources(sources: RuinSources) -> RuinSources {
     sources.canonical()
 }
 
+#[cfg(test)]
 pub(crate) fn ruin_entity_indices(sources: &RuinSources) -> SmallVec<[usize; 8]> {
     sources.iter().map(|(entity, _)| entity).collect()
 }

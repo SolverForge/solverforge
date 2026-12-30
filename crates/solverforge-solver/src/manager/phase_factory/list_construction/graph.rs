@@ -76,9 +76,15 @@ where
     })
 }
 
+pub(super) enum FrontierEvent {
+    Ready(usize),
+    Placed(usize),
+}
+
 pub(super) fn topological_order(
     successors: &[Vec<usize>],
-    mut remaining: Vec<usize>,
+    remaining: &mut [usize],
+    mut observe: impl FnMut(FrontierEvent),
     stopped: impl FnMut() -> bool,
 ) -> Option<Vec<usize>> {
     let mut check = scan_guard(stopped);
@@ -86,17 +92,20 @@ pub(super) fn topological_order(
     for (index, &count) in remaining.iter().enumerate() {
         check()?;
         if count == 0 {
+            observe(FrontierEvent::Ready(index));
             ready.push(index);
         }
     }
     let mut order = Vec::with_capacity(successors.len());
     while let Some(index) = ready.pop() {
         check()?;
+        observe(FrontierEvent::Placed(index));
         order.push(index);
         for &successor in &successors[index] {
             check()?;
             remaining[successor] -= 1;
             if remaining[successor] == 0 {
+                observe(FrontierEvent::Ready(successor));
                 ready.push(successor);
             }
         }
@@ -106,20 +115,22 @@ pub(super) fn topological_order(
 
 pub(super) fn downstream_durations(
     successors: &[Vec<usize>],
-    durations: impl Into<Vec<usize>>,
+    mut downstream: Vec<usize>,
+    mut duration: impl FnMut(usize, usize) -> usize,
+    mut visit_edge: impl FnMut(usize),
     topological_order: &[usize],
     stopped: impl FnMut() -> bool,
 ) -> Option<Vec<usize>> {
     let mut check = scan_guard(stopped);
-    let mut downstream = durations.into();
     for &index in topological_order.iter().rev() {
         check()?;
         let mut tail = 0;
         for &successor in &successors[index] {
             check()?;
+            visit_edge(successor);
             tail = tail.max(downstream[successor]);
         }
-        downstream[index] = downstream[index].saturating_add(tail);
+        downstream[index] = duration(index, downstream[index]).saturating_add(tail);
     }
     Some(downstream)
 }
@@ -137,7 +148,19 @@ where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
 {
-    let graph = build_precedence_graph(access, solution, source_index, entries, &stopped)?;
-    let order = topological_order(&graph.successors, graph.predecessor_counts, &stopped)?;
-    downstream_durations(&graph.successors, graph.durations, &order, stopped)
+    let mut graph = build_precedence_graph(access, solution, source_index, entries, &stopped)?;
+    let order = topological_order(
+        &graph.successors,
+        &mut graph.predecessor_counts,
+        |_| {},
+        &stopped,
+    )?;
+    downstream_durations(
+        &graph.successors,
+        graph.durations,
+        |_, d| d,
+        |_| {},
+        &order,
+        stopped,
+    )
 }

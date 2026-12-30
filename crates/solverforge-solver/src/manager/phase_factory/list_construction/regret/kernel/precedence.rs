@@ -18,7 +18,7 @@ use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken};
 
 use super::super::super::graph::{
     build_precedence_graph, downstream_durations, ranked_durations, topological_order,
-    PrecedenceGraph,
+    FrontierEvent, PrecedenceGraph,
 };
 
 pub(super) fn precedence_downstream_by_source<S, A>(
@@ -76,55 +76,48 @@ where
 #[path = "../tests/frontier.rs"]
 mod tests;
 
-// Track the number of insertion slots across the entire ready frontier.
-// A placement lengthens only its owner's route. The order is the same
-// deterministic topological walk used to calculate downstream durations.
-fn frontier_fits_budget(
-    graph: &PrecedenceGraph,
-    order: &[usize],
+// Charge the ready width during the topological walk. Even if the budget
+// runs out, finish the walk to distinguish a cycle from a wide frontier.
+fn frontier_order(
+    graph: &mut PrecedenceGraph,
     owners: &[usize],
     mut slots: Vec<usize>,
     mut budget: usize,
-    mut stopped: impl FnMut() -> bool,
-) -> Option<bool> {
-    let mut remaining = graph.predecessor_counts.to_vec();
+    stopped: impl FnMut() -> bool,
+) -> Option<(Vec<usize>, bool)> {
     let mut ready = vec![0usize; slots.len()];
     let mut width = 0usize;
-    for (index, &count) in remaining.iter().enumerate() {
-        if index != 0 && index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-            return None;
-        }
-        if count == 0 {
-            ready[owners[index]] += 1;
-            width = width.saturating_add(slots[owners[index]]);
-        }
-    }
-    for &index in order {
-        if stopped() {
-            return None;
-        }
-        if width > budget {
-            return Some(false);
-        }
-        budget -= width;
-        let owner = owners[index];
-        ready[owner] -= 1;
-        width -= slots[owner];
-        slots[owner] += 1;
-        width += ready[owner];
-        for (edge, &successor) in graph.successors[index].iter().enumerate() {
-            if edge != 0 && edge.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-                return None;
+    let mut fits = true;
+    let order = topological_order(
+        &graph.successors,
+        &mut graph.predecessor_counts,
+        |event| {
+            if !fits {
+                return;
             }
-            remaining[successor] -= 1;
-            if remaining[successor] == 0 {
-                let next = owners[successor];
-                ready[next] += 1;
-                width = width.saturating_add(slots[next]);
+            match event {
+                FrontierEvent::Ready(index) => {
+                    let owner = owners[index];
+                    ready[owner] += 1;
+                    width = width.saturating_add(slots[owner]);
+                }
+                FrontierEvent::Placed(index) => {
+                    if width > budget {
+                        fits = false;
+                        return;
+                    }
+                    budget -= width;
+                    let owner = owners[index];
+                    ready[owner] -= 1;
+                    width -= slots[owner];
+                    slots[owner] += 1;
+                    width += ready[owner];
+                }
             }
-        }
-    }
-    Some(true)
+        },
+        stopped,
+    )?;
+    Some((order, fits))
 }
 
 pub(super) enum PrecedenceOutcome {
@@ -164,57 +157,62 @@ where
     ) else {
         return PrecedenceOutcome::Unsupported;
     };
-    let Some(graph) = build_precedence_graph(access, solution, source_index, entries, stopped)
+    let Some(mut graph) = build_precedence_graph(access, solution, source_index, entries, stopped)
     else {
-        return PrecedenceOutcome::Unsupported;
-    };
-    let Some(topological) = topological_order(
-        &graph.successors,
-        graph.predecessor_counts.to_vec(),
-        stopped,
-    ) else {
         return PrecedenceOutcome::Unsupported;
     };
     let entity_count = slots.len();
-    match frontier_fits_budget(
-        &graph,
-        &topological,
+    let mut interrupted = false;
+    let Some((topological, fits)) = frontier_order(
+        &mut graph,
         &owners,
         slots,
         OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET / entries.len(),
-        || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
-    ) {
-        None => return PrecedenceOutcome::Handled,
-        Some(false) => {
-            let mut keys = Vec::with_capacity(entries.len());
-            for (index, &entry) in entries.iter().enumerate() {
-                if index.is_multiple_of(GENERATION_POLL_INTERVAL)
-                    && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
-                {
-                    return PrecedenceOutcome::Handled;
-                }
-                keys.push(access.construction_order_key(
-                    phase_scope.score_director().working_solution(),
-                    source_index.element(entry),
-                ));
+        || {
+            interrupted =
+                control_policy.should_terminate_construction(phase_scope.solver_scope_mut());
+            interrupted
+        },
+    ) else {
+        return if interrupted {
+            PrecedenceOutcome::Handled
+        } else {
+            PrecedenceOutcome::Unsupported
+        };
+    };
+    if !fits {
+        let mut keys = Vec::with_capacity(entries.len());
+        for (index, &entry) in entries.iter().enumerate() {
+            if index.is_multiple_of(GENERATION_POLL_INTERVAL)
+                && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+            {
+                return PrecedenceOutcome::Handled;
             }
-            return precedence_dispatch_order(
-                graph,
-                &topological,
-                &owners,
-                entity_count,
-                &keys,
-                || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
-            )
-            .map_or(PrecedenceOutcome::Handled, PrecedenceOutcome::Append);
+            keys.push(access.construction_order_key(
+                phase_scope.score_director().working_solution(),
+                source_index.element(entry),
+            ));
         }
-        Some(true) => {}
+        return precedence_dispatch_order(
+            graph,
+            &topological,
+            &owners,
+            entity_count,
+            &keys,
+            || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
+        )
+        .map_or(PrecedenceOutcome::Handled, PrecedenceOutcome::Append);
     }
-    let Some(downstream) =
-        downstream_durations(&graph.successors, graph.durations, &topological, || {
-            control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
-        })
-    else {
+    // The topological walk consumed every incoming edge. Restore its count
+    // while visiting that edge for the downstream duration, without a snapshot.
+    let Some(downstream) = downstream_durations(
+        &graph.successors,
+        graph.durations,
+        |_, d| d,
+        |to| graph.predecessor_counts[to] += 1,
+        &topological,
+        || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
+    ) else {
         return PrecedenceOutcome::Handled;
     };
     let mut remaining = graph.predecessor_counts;
@@ -350,7 +348,7 @@ where
 }
 
 fn precedence_dispatch_order(
-    graph: PrecedenceGraph,
+    mut graph: PrecedenceGraph,
     topological: &[usize],
     owners: &[usize],
     entity_count: usize,
@@ -359,7 +357,9 @@ fn precedence_dispatch_order(
 ) -> Option<Vec<(usize, usize)>> {
     let downstream = downstream_durations(
         &graph.successors,
-        graph.durations.as_slice(),
+        vec![0; owners.len()],
+        |index, _| graph.durations[index],
+        |to| graph.predecessor_counts[to] += 1,
         topological,
         &mut stopped,
     )?;

@@ -358,7 +358,7 @@ fn precedence_open_defers_and_interrupts_each_input_scan() {
     assert_eq!(solution_clones(), 0);
 }
 
-fn signature(recipe: RuntimeListRecipe<'_, ListPlan, usize>) -> RecipeSignature {
+fn signature<DM, IDM>(recipe: RuntimeListRecipe<'_, ListPlan, usize, DM, IDM>) -> RecipeSignature {
     match recipe {
         RuntimeListRecipe::Change { coordinates, .. } => RecipeSignature::Change(
             coordinates.source_entity,

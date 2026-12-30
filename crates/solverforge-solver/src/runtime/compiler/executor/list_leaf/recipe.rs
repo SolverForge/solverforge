@@ -14,9 +14,9 @@ pub(crate) enum RuntimeListMoveUndo {
     Ruin(RuinUndo),
 }
 
-pub(super) fn recipe_access<'a, S, V>(
-    recipe: &RuntimeListRecipe<'a, S, V>,
-) -> &'a RuntimeListMoveAccess<S, V> {
+pub(super) fn recipe_access<'a, S, V, DM, IDM>(
+    recipe: &RuntimeListRecipe<'a, S, V, DM, IDM>,
+) -> &'a RuntimeListMoveAccess<S, V, DM, IDM> {
     match recipe {
         RuntimeListRecipe::Change { access, .. }
         | RuntimeListRecipe::Swap { access, .. }
@@ -34,8 +34,8 @@ pub(super) fn recipe_access<'a, S, V>(
     }
 }
 
-pub(super) fn recipe_entity_indices<S, V>(
-    recipe: &RuntimeListRecipe<'_, S, V>,
+pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
 ) -> SmallVec<[usize; 8]> {
     let mut entities = match recipe {
         RuntimeListRecipe::Change { coordinates, .. } => {
@@ -74,7 +74,9 @@ pub(super) fn recipe_entity_indices<S, V>(
     entities
 }
 
-pub(super) fn recipe_family<S, V>(recipe: &RuntimeListRecipe<'_, S, V>) -> &'static str {
+pub(super) fn recipe_family<S, V, DM, IDM>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
+) -> &'static str {
     match recipe {
         RuntimeListRecipe::Change { .. } => "change",
         RuntimeListRecipe::Swap { .. } => "swap",

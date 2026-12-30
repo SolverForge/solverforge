@@ -8,7 +8,7 @@ use solverforge_core::domain::{
 use crate::heuristic::r#move::list_kernel::ListRuinAccess;
 use crate::list_placement::OwnerRestriction;
 
-use super::super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
+use super::super::move_access::{MoveAccessRef, RuntimeListMoveAccess};
 use super::support::{descriptor, dynamic_slot, initial_plan, ListPlan, Slot};
 
 #[derive(Debug)]
@@ -171,30 +171,13 @@ fn successors_only_slot() -> Slot {
     Slot::from_dynamic(slot)
 }
 
-fn dynamic_ruin_access(
-    carrier: &RuntimeListMoveAccess<ListPlan, usize>,
-) -> DynamicRuinAccess<'_, ListPlan> {
-    let RuntimeListMoveAccess::Dynamic {
-        slot,
-        ownership_policy,
-        precedence_policy,
-        ..
-    } = carrier
-    else {
-        panic!("expected a compiled dynamic list accessor");
-    };
-    DynamicRuinAccess {
-        slot,
-        ownership: *ownership_policy,
-        precedence: *precedence_policy,
-    }
-}
-
 #[test]
 fn runtime_list_ruin_access_keeps_absent_owner_unrestricted() {
     let plan = initial_plan();
-    let carrier = RuntimeListMoveAccess::from_slot(&dynamic_slot());
-    let access = dynamic_ruin_access(&carrier);
+    let carrier = RuntimeListMoveAccess::from_slot(dynamic_slot());
+    let MoveAccessRef::Dynamic(access) = carrier.view() else {
+        panic!("expected dynamic hooks")
+    };
     assert!(!access.has_owner_binding());
     assert_eq!(
         access.owner_restriction(&plan, plan.routes.len(), &0),
@@ -205,8 +188,10 @@ fn runtime_list_ruin_access_keeps_absent_owner_unrestricted() {
 #[test]
 fn runtime_list_ruin_access_uses_explicit_owner_and_successors_only_graph() {
     let plan = initial_plan();
-    let carrier = RuntimeListMoveAccess::from_slot(&successors_only_slot());
-    let access = dynamic_ruin_access(&carrier);
+    let carrier = RuntimeListMoveAccess::from_slot(successors_only_slot());
+    let MoveAccessRef::Dynamic(access) = carrier.view() else {
+        panic!("expected dynamic hooks")
+    };
     assert!(access.has_owner_binding());
     assert_eq!(
         access.owner_restriction(&plan, plan.routes.len(), &5),

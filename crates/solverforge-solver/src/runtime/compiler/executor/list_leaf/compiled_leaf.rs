@@ -96,7 +96,7 @@ impl CompiledListNeighborhoodLeafAdapter {
     }
 
     /// Lowers one compiled list leaf from its owned declaration parts. The
-    /// slots vector moves into the runtime plan; the graph never clones it.
+    /// slots move into the runtime plan; the graph never clones it.
     pub(crate) fn lower_compiled_list<S, V, DM, IDM>(
         self,
         kind: ListLeafKind,

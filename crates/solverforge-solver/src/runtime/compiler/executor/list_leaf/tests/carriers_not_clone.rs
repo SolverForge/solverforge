@@ -24,7 +24,7 @@ impl<T: Clone> AmbiguousIfClone<IsClone> for T {}
 
 #[test]
 fn move_carriers_and_borrowed_access_are_not_clone() {
-    <RuntimeListMoveAccess<ListPlan, usize> as AmbiguousIfClone<_>>::check();
+    <RuntimeListMoveAccess<ListPlan, usize, Meter, Meter> as AmbiguousIfClone<_>>::check();
     <RuntimeScalarRecipe<'static, ListPlan> as AmbiguousIfClone<_>>::check();
     <RuntimeScalarMove<'static, ListPlan> as AmbiguousIfClone<_>>::check();
     <RuntimeNeighborhoodMove<'static, ListPlan, usize, Meter, Meter> as AmbiguousIfClone<_>>::check(

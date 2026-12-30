@@ -20,9 +20,14 @@ type RuntimeMove<'a> = RuntimeListMove<'a, ListPlan, usize, PositionMetric, Posi
 fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
     for kind in ALL_KINDS {
         let (slot, access) = super::support::tracked_dynamic_slot(kind);
-        let selector = selector(kind, slot, Some(71));
-        let director = director(initial_plan());
         let baseline = std::sync::Arc::strong_count(&access);
+        let selector = selector(kind, slot, Some(71));
+        let mut director = director(initial_plan());
+        assert_eq!(
+            std::sync::Arc::strong_count(&access),
+            baseline,
+            "{kind:?} freeze"
+        );
         let mut state = selector.new_stream_state();
         let mut cursor =
             selector.open_cursor_with_stream_state(&mut state, &director, Default::default());
@@ -41,6 +46,29 @@ fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
             );
         }
         assert!(!moves.is_empty(), "{kind:?} must exercise its emitter");
+        drop(cursor);
+        let candidate = first_doable(&selector, &mut director);
+        let frozen = &selector.plan().slots()[0];
+        let crate::builder::context::RuntimeListSlot::Dynamic(original) = &frozen.slot else {
+            panic!("expected a dynamic slot")
+        };
+        let check = || {
+            let carrier = super::super::recipe::recipe_access(candidate.recipe());
+            assert!(std::ptr::eq(carrier, frozen));
+            let super::super::move_access::MoveAccessRef::Dynamic(view) = carrier.view() else {
+                panic!("expected dynamic hooks")
+            };
+            assert!(std::ptr::eq(view.slot, &**original));
+            assert_eq!(std::sync::Arc::strong_count(&access), baseline, "{kind:?}");
+        };
+        check();
+        let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+        let undo = candidate.trial(&mut director, &mut budget);
+        check();
+        let mut retained = None;
+        candidate.undo_trial(&mut director, undo, &mut retained);
+        check();
+        assert_eq!(director.working_solution().routes, initial_plan().routes);
     }
 }
 

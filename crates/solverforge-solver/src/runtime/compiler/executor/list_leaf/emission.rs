@@ -1,5 +1,4 @@
 use std::fmt;
-use std::marker::PhantomData;
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
@@ -27,12 +26,12 @@ use super::{RuntimeListMove, RuntimeListRecipe};
 
 /// Recipe-only physical emitter for every shared list cursor.
 ///
-/// It owns the meter-free move access but never performs enumeration,
+/// It borrows the frozen slot but never performs enumeration,
 /// pruning, or mutation. The cursor therefore remains the sole source of
 /// candidate order.
 #[derive(Clone)]
 pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
-    move_access: &'a RuntimeListMoveAccess<S, V>,
+    move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
     variable_name: &'static str,
     /// `hash_str(variable_name)`, resolved once for every emitted K-opt move.
     variable_id: u64,
@@ -40,7 +39,6 @@ pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
     /// The slot whose distance meter ranks the owners a ruin's recreate
     /// trials; `None` lets every ruin trial every owner.
     recreate_scope: Option<&'a RuntimeListSlot<S, V, DM, IDM>>,
-    _phantom: PhantomData<fn() -> (S, DM, IDM)>,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeListEmitter<'a, S, V, DM, IDM>
@@ -51,34 +49,31 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     pub(super) fn new(
-        slot: &RuntimeListSlot<S, V, DM, IDM>,
-        move_access: &'a RuntimeListMoveAccess<S, V>,
+        move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         skip_empty_destinations: bool,
     ) -> Self {
-        let variable_name = slot.variable_name();
+        let variable_name = move_access.slot.variable_name();
         Self {
             move_access,
             variable_name,
             variable_id: hash_str(variable_name),
             skip_empty_destinations,
             recreate_scope: None,
-            _phantom: PhantomData,
         }
     }
 
     /// An emitter for list ruins of `slot`, whose recreate trials only the
     /// owners near the removed elements when the slot allows it.
     pub(super) fn for_ruin(
-        slot: &'a RuntimeListSlot<S, V, DM, IDM>,
-        move_access: &'a RuntimeListMoveAccess<S, V>,
+        move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         skip_empty_destinations: bool,
     ) -> Self
     where
         S: PlanningSolution,
     {
         Self {
-            recreate_scope: recreates_nearby(slot).then_some(slot),
-            ..Self::new(slot, move_access, skip_empty_destinations)
+            recreate_scope: recreates_nearby(&move_access.slot).then_some(&move_access.slot),
+            ..Self::new(move_access, skip_empty_destinations)
         }
     }
 
@@ -94,12 +89,12 @@ where
 
     pub(super) fn move_from_recipe(
         &self,
-        recipe: RuntimeListRecipe<'a, S, V>,
+        recipe: RuntimeListRecipe<'a, S, V, DM, IDM>,
     ) -> RuntimeListMove<'a, S, V, DM, IDM> {
         RuntimeListMove::new(recipe)
     }
 
-    pub(super) fn move_access(&self) -> &'a RuntimeListMoveAccess<S, V> {
+    pub(super) fn move_access(&self) -> &'a RuntimeListMoveAccess<S, V, DM, IDM> {
         self.move_access
     }
 

@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::fmt;
-use std::marker::PhantomData;
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
@@ -22,7 +21,7 @@ use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::stats::CandidateTraceIdentity;
 
-use super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
+use super::move_access::{MoveAccessRef, RuntimeListMoveAccess};
 use super::recipe::{recipe_access, recipe_entity_indices, recipe_family, RuntimeListMoveUndo};
 use super::recipe_identity::{recipe_candidate_trace_identity, recipe_tabu_signature};
 use super::recipe_outcome::{recipe_left_lists_reversed, recipe_left_solution_unchanged};
@@ -31,24 +30,20 @@ use super::spec::RuntimeListRecipe;
 // Select the access type once so a mutation transfers native values by ownership.
 macro_rules! element_move {
     ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
-        match $access {
-            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Dynamic { slot, .. } => $kernel(slot, $($arg),+),
+        match ($access).view() {
+            MoveAccessRef::Static(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Generated(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Dynamic(access) => $kernel(access.slot, $($arg),+),
         }
     };
 }
 
 macro_rules! ruin_move {
     ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
-        match $access {
-            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Dynamic {
-                slot, ownership_policy, precedence_policy, ..
-            } => $kernel(&DynamicRuinAccess {
-                slot, ownership: *ownership_policy, precedence: *precedence_policy,
-            }, $($arg),+),
+        match ($access).view() {
+            MoveAccessRef::Static(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Generated(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Dynamic(access) => $kernel(&access, $($arg),+),
         }
     };
 }
@@ -57,27 +52,25 @@ mod replay;
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
-    recipe: RuntimeListRecipe<'a, S, V>,
+    recipe: RuntimeListRecipe<'a, S, V, DM, IDM>,
     entity_indices: SmallVec<[usize; 8]>,
-    _phantom: PhantomData<fn() -> (DM, IDM)>,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
-    pub(super) fn new(recipe: RuntimeListRecipe<'a, S, V>) -> Self {
+    pub(super) fn new(recipe: RuntimeListRecipe<'a, S, V, DM, IDM>) -> Self {
         let entity_indices = recipe_entity_indices(&recipe);
         Self {
             recipe,
             entity_indices,
-            _phantom: PhantomData,
         }
     }
 
     #[cfg(test)]
-    pub(super) fn into_recipe(self) -> RuntimeListRecipe<'a, S, V> {
+    pub(super) fn into_recipe(self) -> RuntimeListRecipe<'a, S, V, DM, IDM> {
         self.recipe
     }
 
-    pub(super) fn recipe(&self) -> &RuntimeListRecipe<'a, S, V> {
+    pub(super) fn recipe(&self) -> &RuntimeListRecipe<'a, S, V, DM, IDM> {
         &self.recipe
     }
 
@@ -88,7 +81,7 @@ impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
         }
     }
 
-    fn access(&self) -> &RuntimeListMoveAccess<S, V> {
+    fn access(&self) -> &RuntimeListMoveAccess<S, V, DM, IDM> {
         recipe_access(&self.recipe)
     }
 }

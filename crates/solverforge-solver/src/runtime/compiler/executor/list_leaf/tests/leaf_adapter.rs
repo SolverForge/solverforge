@@ -67,7 +67,7 @@ fn adapter_preserves_compiled_declaration_order_without_schema_rediscovery() {
         .plan()
         .slots()
         .iter()
-        .map(|slot| slot.identity())
+        .map(|access| access.slot.identity())
         .collect::<Vec<_>>();
     assert_eq!(identities.len(), 2);
     assert!(identities[0].dynamic_identity.is_none());

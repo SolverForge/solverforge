@@ -75,8 +75,7 @@ where
 
 /// The ruin emitter of a slot with element groups, or `None` without them.
 pub(super) fn runtime_grouped_ruin_emitter<'a, S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
-    move_access: &'a super::super::move_access::RuntimeListMoveAccess<S, V>,
+    move_access: &'a super::super::move_access::RuntimeListMoveAccess<S, V, DM, IDM>,
     solution: &S,
     skip_empty_destinations: bool,
     bounds: JointBounds,
@@ -87,13 +86,14 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    let slot = &move_access.slot;
     let groups: ListElementGroups = slot.element_groups(solution)?;
     let placement: ListGroupPlacement = slot.locate_group_members(&groups, solution);
     let list_lens: Vec<usize> = (0..ListAccess::entity_count(slot, solution))
         .map(|entity| ListAccess::list_len(slot, solution, entity))
         .collect();
     Some(GroupedRuinEmitter::new(
-        RuntimeListEmitter::new(slot, move_access, skip_empty_destinations),
+        RuntimeListEmitter::new(move_access, skip_empty_destinations),
         groups,
         placement,
         &list_lens,

@@ -23,14 +23,12 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::seed::scoped_seed;
 
 use self::slot::{open_slot_cursor, RuntimeListSlotCursor};
-use super::move_access::RuntimeListMoveAccess;
 use super::spec::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSpec};
 use super::RuntimeListMove;
 
 /// A compiled list leaf ready to open a per-step cursor.
 pub(crate) struct RuntimeListNeighborhoodSelector<S, V, DM, IDM> {
     plan: RuntimeListNeighborhoodPlan<S, V, DM, IDM>,
-    move_access: Vec<RuntimeListMoveAccess<S, V>>,
 }
 
 impl<S, V, DM, IDM> RuntimeListNeighborhoodSelector<S, V, DM, IDM>
@@ -42,12 +40,7 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     pub(crate) fn new(plan: RuntimeListNeighborhoodPlan<S, V, DM, IDM>) -> Self {
-        let move_access = plan
-            .slots
-            .iter()
-            .map(RuntimeListMoveAccess::from_slot)
-            .collect();
-        Self { plan, move_access }
+        Self { plan }
     }
 
     pub(crate) fn plan(&self) -> &RuntimeListNeighborhoodPlan<S, V, DM, IDM> {
@@ -91,7 +84,8 @@ where
             .slots
             .iter()
             .enumerate()
-            .map(|(slot_index, slot)| {
+            .map(|(slot_index, access)| {
+                let slot = &access.slot;
                 if self.plan.spec.uses_route_graph() && slot.precedence_policy().has_successors() {
                     pending.push(PendingSlot {
                         selector: self,
@@ -103,8 +97,7 @@ where
                 }
                 open_slot_cursor(
                     self.plan.spec,
-                    slot,
-                    &self.move_access[slot_index],
+                    access,
                     score_director.working_solution(),
                     |entity| {
                         crate::pinning::entity_is_pinned(
@@ -310,7 +303,7 @@ where
                 .plan
                 .slots
                 .iter()
-                .filter(|slot| slot.entity_count(score_director.working_solution()) > 0)
+                .filter(|access| access.slot.entity_count(score_director.working_solution()) > 0)
                 .count()
                 .saturating_mul(moves_per_step),
             _ => {
@@ -371,7 +364,6 @@ where
             let mut cursor = open_slot_cursor(
                 selector.plan.spec,
                 &selector.plan.slots[index],
-                &selector.move_access[index],
                 solution,
                 |_| unreachable!("only ruin opening queries pins"),
                 pending.context,

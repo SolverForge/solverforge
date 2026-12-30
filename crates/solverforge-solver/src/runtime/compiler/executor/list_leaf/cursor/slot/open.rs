@@ -18,8 +18,7 @@ impl RuntimeListNeighborhoodSpec {
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
     spec: RuntimeListNeighborhoodSpec,
-    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
-    move_access: &'a super::super::super::move_access::RuntimeListMoveAccess<S, V>,
+    move_access: &'a super::super::super::move_access::RuntimeListMoveAccess<S, V, DM, IDM>,
     solution: &S,
     is_pinned: impl Fn(usize) -> bool,
     context: MoveStreamContext,
@@ -34,6 +33,7 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    let slot = &move_access.slot;
     let descriptor_index = slot.descriptor_index();
     let mut durations = (matches!(spec, RuntimeListNeighborhoodSpec::Precedence)
         && slot.precedence_policy().is_explicit())
@@ -66,7 +66,7 @@ where
             let owners = runtime_selected_owners(slot, solution, &entities, &route_lens);
             RuntimeListSlotCursor::Change(
                 ChangeCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -88,7 +88,7 @@ where
             let entity_count = ListAccess::entity_count(slot, solution);
             RuntimeListSlotCursor::NearbyChange(
                 NearbyChangeCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     RuntimeNearbyProbe::new(slot, solution),
                     entities,
                     route_lens,
@@ -112,7 +112,7 @@ where
             let owners = runtime_selected_owners(slot, solution, &entities, &route_lens);
             RuntimeListSlotCursor::Swap(
                 SwapCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -136,7 +136,7 @@ where
             let owners = runtime_selected_owners(slot, solution, &entities, &route_lens);
             RuntimeListSlotCursor::Permute(
                 PermuteCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -157,7 +157,7 @@ where
                     durations, graph,
                 ),
                 context,
-                RuntimeListEmitter::new(slot, move_access, false),
+                RuntimeListEmitter::new(move_access, false),
                 descriptor_index,
             ))
         }
@@ -172,7 +172,7 @@ where
             let entity_count = ListAccess::entity_count(slot, solution);
             RuntimeListSlotCursor::NearbySwap(
                 NearbySwapCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     RuntimeNearbyProbe::new(slot, solution),
                     entities,
                     route_lens,
@@ -199,7 +199,7 @@ where
             let owners = runtime_selected_owners(slot, solution, &entities, &route_lens);
             RuntimeListSlotCursor::SublistChange(
                 SublistChangeCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -225,7 +225,7 @@ where
             let owners = runtime_selected_owners(slot, solution, &entities, &route_lens);
             RuntimeListSlotCursor::SublistSwap(
                 SublistSwapCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -246,7 +246,7 @@ where
             );
             RuntimeListSlotCursor::Reverse(
                 ReverseCursor::new(
-                    RuntimeListEmitter::new(slot, move_access, false),
+                    RuntimeListEmitter::new(move_access, false),
                     entities,
                     route_lens,
                     context,
@@ -271,7 +271,7 @@ where
                 RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
             };
             RuntimeListSlotCursor::KOpt(KOptCursor::new(
-                RuntimeListEmitter::new(slot, move_access, false),
+                RuntimeListEmitter::new(move_access, false),
                 entities,
                 k,
                 min_segment_len,
@@ -296,7 +296,7 @@ where
                 RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
             };
             RuntimeListSlotCursor::NearbyKOpt(NearbyKOptCursor::new(
-                RuntimeListEmitter::new(slot, move_access, false),
+                RuntimeListEmitter::new(move_access, false),
                 RuntimeKOptProbe::new(slot),
                 entities,
                 k,
@@ -330,7 +330,6 @@ where
                 let rng = SmallRng::seed_from_u64(seed);
                 let probe = RuntimeRuinProbe::new(slot);
                 if let Some(emitter) = runtime_grouped_ruin_emitter(
-                    slot,
                     move_access,
                     solution,
                     skip_empty_destinations,
@@ -351,7 +350,7 @@ where
                 }
                 return Ok(RuntimeListSlotCursor::ContiguousRuin(
                     ContiguousRuinCursor::new(
-                        RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
+                        RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
                         probe,
                         rng,
                         source_pool,
@@ -363,7 +362,6 @@ where
                 ));
             }
             let grouped = runtime_grouped_ruin_emitter(
-                slot,
                 move_access,
                 solution,
                 skip_empty_destinations,
@@ -409,7 +407,7 @@ where
                 && !(0..ListAccess::entity_count(slot, solution)).any(is_pinned);
             RuntimeListSlotCursor::Ruin(
                 RuinCursor::new(
-                    RuntimeListEmitter::for_ruin(slot, move_access, skip_empty_destinations),
+                    RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
                     SmallRng::seed_from_u64(seed),
                     source_pool,
                     moves_per_step,
@@ -430,7 +428,7 @@ where
                 .map(|entity| ListAccess::list_len(slot, solution, entity))
                 .collect();
             RuntimeListSlotCursor::GroupChange(GroupChangeCursor::new(
-                RuntimeListEmitter::new(slot, move_access, false),
+                RuntimeListEmitter::new(move_access, false),
                 runtime_group_snapshots(slot, solution),
                 entity_lens,
                 context,
@@ -440,7 +438,7 @@ where
         }
         RuntimeListNeighborhoodSpec::GroupSwap => {
             RuntimeListSlotCursor::GroupSwap(GroupSwapCursor::new(
-                RuntimeListEmitter::new(slot, move_access, false),
+                RuntimeListEmitter::new(move_access, false),
                 runtime_group_snapshots(slot, solution),
                 context,
                 descriptor_index,

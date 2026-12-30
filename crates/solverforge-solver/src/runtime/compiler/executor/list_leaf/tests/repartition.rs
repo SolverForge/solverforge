@@ -15,7 +15,7 @@ use crate::heuristic::r#move::list_kernel::Repartition;
 use crate::heuristic::r#move::Move;
 
 fn candidate(
-    access: &RuntimeListMoveAccess<ListPlan, usize>,
+    access: &RuntimeListMoveAccess<ListPlan, usize, PositionMetric, PositionMetric>,
     plan: Repartition,
 ) -> RuntimeListMove<'_, ListPlan, usize, PositionMetric, PositionMetric> {
     RuntimeListMove::new(RuntimeListRecipe::Repartition {
@@ -42,7 +42,7 @@ fn original() -> ListPlan {
 #[test]
 fn group_ruin_retains_distinct_owners_for_effects_legality_and_tabu() {
     use crate::heuristic::r#move::list_kernel::GroupRuinPlan;
-    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let access = RuntimeListMoveAccess::from_slot(static_slot());
     let mut p = initial_plan();
     p.routes = (0..10).map(|i| vec![i, i + 10]).collect();
     p.elements = (0..20).collect();
@@ -98,7 +98,7 @@ fn repartition_inverts_order_boundaries_and_tabu_on_the_result() {
         );
         ScoreDirector::new(original(), (penalty,))
     };
-    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let access = RuntimeListMoveAccess::from_slot(static_slot());
     let mov = candidate(&access, cycle());
     let mut d = scored();
     let mut replica = scored();
@@ -159,7 +159,7 @@ fn repartition_inverts_order_boundaries_and_tabu_on_the_result() {
 
 #[test]
 fn repartition_rejects_malformed_stale_and_unchanged_owners() {
-    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let access = RuntimeListMoveAccess::from_slot(static_slot());
     let d = director(original());
     for plan in [
         Repartition {
@@ -222,7 +222,7 @@ fn repartition_checks_partial_fixed_and_invalid_owners() {
     ];
     for (binding, legal) in cases {
         let slot = Slot::from_static(native_slot().with_element_owner_fn(Some(binding)), 0);
-        let access = RuntimeListMoveAccess::from_slot(&slot);
+        let access = RuntimeListMoveAccess::from_slot(slot);
         assert_eq!(candidate(&access, cycle()).is_doable(&d), legal);
     }
     assert_eq!(d.working_solution().routes, original().routes);
@@ -230,7 +230,7 @@ fn repartition_checks_partial_fixed_and_invalid_owners() {
 
 #[test]
 fn repartition_recognizes_only_whole_list_mirrors() {
-    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let access = RuntimeListMoveAccess::from_slot(static_slot());
     let mut d = director(initial_plan());
     let mov = candidate(
         &access,
@@ -250,7 +250,7 @@ fn repartition_recognizes_only_whole_list_mirrors() {
 
 #[test]
 fn repartition_bounds_twelve_owners_and_sixty_four_values() {
-    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let access = RuntimeListMoveAccess::from_slot(static_slot());
     for (owners, n) in [(6, 64), (12, 64), (13, 64), (12, 65)] {
         let mut p = initial_plan();
         p.elements = (0..n).collect();

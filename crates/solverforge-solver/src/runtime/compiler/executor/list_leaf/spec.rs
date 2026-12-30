@@ -24,11 +24,10 @@ use crate::runtime::compiler::types::CompiledListSlot;
 use super::move_access::RuntimeListMoveAccess;
 
 /// Immutable, capability-validated input for one compiled list leaf.
-#[derive(Clone)]
 pub(crate) struct RuntimeListNeighborhoodPlan<S, V, DM, IDM> {
     pub(super) kind: ListLeafKind,
     pub(super) spec: RuntimeListNeighborhoodSpec,
-    pub(super) slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
+    pub(super) slots: Vec<RuntimeListMoveAccess<S, V, DM, IDM>>,
     pub(super) random_seed: Option<u64>,
     /// Reconnection alternatives are structural compiled data, not cursor or
     /// solve state. Keeping them with the plan makes the selector facade a
@@ -115,65 +114,65 @@ pub(super) enum RuntimeListNeighborhoodSpec {
 /// One owned move recipe emitted by the common list cursor.
 #[derive(Debug)]
 #[cfg_attr(test, derive(Clone))]
-pub(crate) enum RuntimeListRecipe<'a, S, V> {
+pub(crate) enum RuntimeListRecipe<'a, S, V, DM, IDM> {
     Change {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: ChangeCoordinates,
     },
     Swap {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: SwapCoordinates,
     },
     Permute {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: PermuteCoordinates,
         permutation: SmallVec<[usize; MAX_LIST_PERMUTE_WINDOW_SIZE]>,
         inverse_permutation: SmallVec<[usize; MAX_LIST_PERMUTE_WINDOW_SIZE]>,
     },
     Reverse {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: ReverseCoordinates,
     },
     SublistChange {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: SegmentRelocationCoords,
     },
     SublistSwap {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: SegmentSwapCoords,
     },
     KOpt {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         entity: usize,
         cuts: SmallVec<[CutPoint; 5]>,
         reconnection: KOptReconnection,
         variable_id: u64,
     },
     Ruin {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         sources: RuinSources,
         skip_empty_destinations: bool,
         destinations: RecreateDestinations,
     },
     MultiSwap {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: MultiSwapCoordinates,
         require_score_improvement: bool,
     },
     GroupChange {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: GroupChangeCoordinates,
     },
     GroupSwap {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         coordinates: GroupSwapCoordinates,
     },
     Repartition {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         plan: Box<Repartition>,
     },
     GroupRuin {
-        access: &'a RuntimeListMoveAccess<S, V>,
+        access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
         plan: GroupRuinPlan,
     },
 }
@@ -202,7 +201,10 @@ where
         Ok(Self {
             kind,
             spec,
-            slots,
+            slots: slots
+                .into_iter()
+                .map(RuntimeListMoveAccess::from_slot)
+                .collect(),
             random_seed,
             kopt_patterns,
         })
@@ -212,7 +214,7 @@ where
         self.kind
     }
 
-    pub(crate) fn slots(&self) -> &[CompiledListSlot<S, V, DM, IDM>] {
+    pub(crate) fn slots(&self) -> &[RuntimeListMoveAccess<S, V, DM, IDM>] {
         &self.slots
     }
 

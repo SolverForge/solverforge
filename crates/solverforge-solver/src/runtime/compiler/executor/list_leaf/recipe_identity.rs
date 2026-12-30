@@ -20,22 +20,21 @@ use crate::heuristic::r#move::list_kernel::{
 use crate::heuristic::r#move::MoveTabuSignature;
 use crate::stats::CandidateTraceIdentity;
 
-use super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
+use super::move_access::MoveAccessRef;
 use super::spec::RuntimeListRecipe;
 
 macro_rules! identity {
     ($access:expr, $kernel:ident, $($arg:expr),+ $(,)?) => {
-        match $access {
-            RuntimeListMoveAccess::Static(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Generated(access) => $kernel(access, $($arg),+),
-            RuntimeListMoveAccess::Dynamic { slot, ownership_policy, precedence_policy, .. } =>
-                $kernel(&DynamicRuinAccess { slot, ownership: *ownership_policy, precedence: *precedence_policy }, $($arg),+),
+        match ($access).view() {
+            MoveAccessRef::Static(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Generated(access) => $kernel(access, $($arg),+),
+            MoveAccessRef::Dynamic(access) => $kernel(&access, $($arg),+),
         }
     };
 }
 
-pub(super) fn recipe_tabu_signature<S, V, D: Director<S>>(
-    recipe: &RuntimeListRecipe<'_, S, V>,
+pub(super) fn recipe_tabu_signature<S, V, DM, IDM, D: Director<S>>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
     entity_indices: &[usize],
     score_director: &D,
 ) -> MoveTabuSignature
@@ -161,8 +160,8 @@ where
     }
 }
 
-pub(super) fn recipe_candidate_trace_identity<S, V>(
-    recipe: &RuntimeListRecipe<'_, S, V>,
+pub(super) fn recipe_candidate_trace_identity<S, V, DM, IDM>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
 ) -> Option<CandidateTraceIdentity>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,

@@ -1,9 +1,6 @@
-//! Compact list access retained by emitted runtime moves.
-//!
-//! Cursor generation keeps the complete compiled slot, including distance
-//! meters and construction metadata. Emitted moves need only mutation,
-//! identity, tabu, ownership, and ruin-recreate access. The frozen selector
-//! builds one meter-free carrier per slot; its candidates borrow that carrier.
+//! Each frozen slot owns its cursor data and compact static mutation hooks.
+//! Recipes borrow the pair through one pointer. Dynamic moves use the original
+//! slot directly, including its resolved ownership and precedence policies.
 
 mod generated;
 mod ruin;
@@ -14,26 +11,30 @@ pub(super) use ruin::DynamicRuinAccess;
 
 use std::fmt;
 
-use solverforge_core::domain::DynamicListVariableSlot;
 use solverforge_scoring::ListField;
 
-use crate::builder::context::list_access::{ListAccess, ListAccessError};
-use crate::builder::context::{OwnershipPolicy, PrecedencePolicy, RuntimeListSlot};
+use crate::builder::context::list_access::ListAccessError;
+use crate::builder::context::RuntimeListSlot;
 use crate::heuristic::r#move::list_kernel::{
     ListChangeAccess, ListMoveAccess, ListRangeAccess, ListReverseAccess, ListSwapAccess,
     ListWindowAccess,
 };
-use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-pub(crate) enum RuntimeListMoveAccess<S, V> {
+pub(crate) struct RuntimeListMoveAccess<S, V, DM, IDM> {
+    hooks: MoveHooks<S, V>,
+    pub(super) slot: RuntimeListSlot<S, V, DM, IDM>,
+}
+
+enum MoveHooks<S, V> {
     Static(StaticRuntimeListMoveAccess<S, V>),
     Generated(GeneratedListMoveAccess<S>),
-    Dynamic {
-        slot: DynamicListVariableSlot<S>,
-        ownership_policy: OwnershipPolicy,
-        precedence_policy: PrecedencePolicy,
-        variable_name: &'static str,
-    },
+    Dynamic,
+}
+
+pub(super) enum MoveAccessRef<'a, S, V> {
+    Static(&'a StaticRuntimeListMoveAccess<S, V>),
+    Generated(&'a GeneratedListMoveAccess<S>),
+    Dynamic(DynamicRuinAccess<'a, S>),
 }
 
 pub(crate) struct StaticRuntimeListMoveAccess<S, V> {
@@ -56,26 +57,12 @@ pub(crate) struct StaticRuntimeListMoveAccess<S, V> {
     list_field: Option<ListField<S>>,
 }
 
-impl<S, V> Copy for StaticRuntimeListMoveAccess<S, V> {}
-
-impl<S, V> Clone for StaticRuntimeListMoveAccess<S, V> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S, V> RuntimeListMoveAccess<S, V> {
-    pub(super) fn from_slot<DM, IDM>(slot: &RuntimeListSlot<S, V, DM, IDM>) -> Self
-    where
-        S: Clone + Send + Sync + 'static,
-        V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-        DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-        IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    {
-        match slot {
+impl<S, V, DM, IDM> RuntimeListMoveAccess<S, V, DM, IDM> {
+    pub(super) fn from_slot(slot: RuntimeListSlot<S, V, DM, IDM>) -> Self {
+        let hooks = match &slot {
             RuntimeListSlot::Static { slot, .. } if slot.generated.is_some() => {
                 let hooks = slot.generated.expect("generated slot reads its hooks");
-                Self::Generated(GeneratedListMoveAccess {
+                MoveHooks::Generated(GeneratedListMoveAccess {
                     descriptor: slot.descriptor_index,
                     name: slot.variable_name,
                     hooks: hooks(slot),
@@ -83,50 +70,65 @@ impl<S, V> RuntimeListMoveAccess<S, V> {
                     list_field: slot.list_field,
                 })
             }
-            RuntimeListSlot::Static { slot, .. } => Self::Static(StaticRuntimeListMoveAccess {
-                entity_type_name: slot.entity_type_name,
-                variable_name: slot.variable_name,
-                descriptor_index: slot.descriptor_index,
-                entity_count: slot.entity_count,
-                element_count: slot.element_count,
-                index_to_element: slot.index_to_element,
-                list_len: slot.list_len,
-                list_get: slot.list_get,
-                list_remove: slot.list_remove,
-                list_insert: slot.list_insert,
-                list_set: slot.list_set,
-                list_reverse: slot.list_reverse,
-                sublist_remove: slot.sublist_remove,
-                sublist_insert: slot.sublist_insert,
-                element_owner: slot.element_owner_fn,
-                precedence_successors: slot.precedence_successors_fn(),
-                list_field: slot.list_field,
-            }),
-            RuntimeListSlot::Dynamic(dynamic) => Self::Dynamic {
-                slot: (**dynamic).clone(),
-                ownership_policy: slot.ownership_policy(),
-                precedence_policy: slot.precedence_policy(),
-                variable_name: ListAccess::variable_name(slot),
-            },
+            RuntimeListSlot::Static { slot, .. } => {
+                MoveHooks::Static(StaticRuntimeListMoveAccess {
+                    entity_type_name: slot.entity_type_name,
+                    variable_name: slot.variable_name,
+                    descriptor_index: slot.descriptor_index,
+                    entity_count: slot.entity_count,
+                    element_count: slot.element_count,
+                    index_to_element: slot.index_to_element,
+                    list_len: slot.list_len,
+                    list_get: slot.list_get,
+                    list_remove: slot.list_remove,
+                    list_insert: slot.list_insert,
+                    list_set: slot.list_set,
+                    list_reverse: slot.list_reverse,
+                    sublist_remove: slot.sublist_remove,
+                    sublist_insert: slot.sublist_insert,
+                    element_owner: slot.element_owner_fn,
+                    precedence_successors: slot.precedence_successors_fn(),
+                    list_field: slot.list_field,
+                })
+            }
+            RuntimeListSlot::Dynamic(_) => MoveHooks::Dynamic,
+        };
+        Self { hooks, slot }
+    }
+
+    pub(super) fn view(&self) -> MoveAccessRef<'_, S, V> {
+        match &self.hooks {
+            MoveHooks::Static(access) => MoveAccessRef::Static(access),
+            MoveHooks::Generated(access) => MoveAccessRef::Generated(access),
+            MoveHooks::Dynamic => {
+                let RuntimeListSlot::Dynamic(slot) = &self.slot else {
+                    unreachable!("dynamic hooks are bound only to dynamic slots")
+                };
+                MoveAccessRef::Dynamic(DynamicRuinAccess {
+                    slot,
+                    ownership: self.slot.ownership_policy(),
+                    precedence: self.slot.precedence_policy(),
+                })
+            }
         }
     }
 }
 
-impl<S, V> fmt::Debug for RuntimeListMoveAccess<S, V> {
+impl<S, V, DM, IDM> fmt::Debug for RuntimeListMoveAccess<S, V, DM, IDM> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Generated(access) => formatter
+        match self.view() {
+            MoveAccessRef::Generated(access) => formatter
                 .debug_struct("RuntimeListMoveAccess::Generated")
                 .field("variable_name", &access.name)
                 .field("descriptor_index", &access.descriptor)
                 .finish(),
-            Self::Static(access) => formatter
+            MoveAccessRef::Static(access) => formatter
                 .debug_struct("RuntimeListMoveAccess::Static")
                 .field("entity_type_name", &access.entity_type_name)
                 .field("variable_name", &access.variable_name)
                 .field("descriptor_index", &access.descriptor_index)
                 .finish(),
-            Self::Dynamic { slot, .. } => formatter
+            MoveAccessRef::Dynamic(DynamicRuinAccess { slot, .. }) => formatter
                 .debug_tuple("RuntimeListMoveAccess::Dynamic")
                 .field(slot)
                 .finish(),
@@ -134,20 +136,20 @@ impl<S, V> fmt::Debug for RuntimeListMoveAccess<S, V> {
     }
 }
 
-impl<S, V> RuntimeListMoveAccess<S, V> {
+impl<S, V, DM, IDM> RuntimeListMoveAccess<S, V, DM, IDM> {
     pub(super) fn descriptor_index(&self) -> usize {
-        match self {
-            Self::Static(access) => access.descriptor_index,
-            Self::Generated(access) => access.descriptor,
-            Self::Dynamic { slot, .. } => slot.descriptor_index(),
+        match self.view() {
+            MoveAccessRef::Static(access) => access.descriptor_index,
+            MoveAccessRef::Generated(access) => access.descriptor,
+            MoveAccessRef::Dynamic(DynamicRuinAccess { slot, .. }) => slot.descriptor_index(),
         }
     }
 
     pub(super) fn variable_name(&self) -> &'static str {
-        match self {
-            Self::Static(access) => access.variable_name,
-            Self::Generated(access) => access.name,
-            Self::Dynamic { variable_name, .. } => variable_name,
+        match self.view() {
+            MoveAccessRef::Static(access) => access.variable_name,
+            MoveAccessRef::Generated(access) => access.name,
+            MoveAccessRef::Dynamic(access) => access.slot.variable_name,
         }
     }
 }

@@ -121,7 +121,7 @@ fn elimination_needs_two_unpinned_occupied_owners() {
 }
 #[test]
 fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
-    use super::super::super::move_access::RuntimeListMoveAccess;
+    use super::super::super::move_access::MoveAccessRef;
     use crate::heuristic::r#move::list_kernel::{group_ruin_trial, group_ruin_undo_move, Control};
 
     struct Cut {
@@ -165,12 +165,11 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
         let expected = d.working_solution().routes.clone();
         assert_ne!(expected, initial.routes);
         m.undo_move(&mut d, undo);
-        let RuntimeListRecipe::GroupRuin {
-            access: RuntimeListMoveAccess::Static(access),
-            plan,
-        } = m.into_recipe()
-        else {
+        let RuntimeListRecipe::GroupRuin { access, plan } = m.into_recipe() else {
             panic!("expected a static group repair")
+        };
+        let MoveAccessRef::Static(access) = access.view() else {
+            panic!("expected static hooks")
         };
         assert_eq!(plan.chain, step != 0);
         assert_eq!(plan.eliminate, step == 0);

@@ -8,14 +8,14 @@ use crate::heuristic::r#move::list_kernel::{
     ruin_left_lists_reversed, ruin_left_solution_unchanged,
 };
 
-use super::move_access::{DynamicRuinAccess, RuntimeListMoveAccess};
+use super::move_access::MoveAccessRef;
 use super::recipe::RuntimeListMoveUndo;
 use super::spec::RuntimeListRecipe;
 
 /// Whether the application of `recipe` that returned `undo` left the
 /// solution as it was.
-pub(super) fn recipe_left_solution_unchanged<S, V>(
-    recipe: &RuntimeListRecipe<'_, S, V>,
+pub(super) fn recipe_left_solution_unchanged<S, V, DM, IDM>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
     undo: &RuntimeListMoveUndo,
 ) -> bool {
     match (recipe, undo) {
@@ -31,8 +31,8 @@ pub(super) fn recipe_left_solution_unchanged<S, V>(
 
 /// Whether the application of `recipe` that returned `undo` only reversed
 /// whole lists, read after the move.
-pub(super) fn recipe_left_lists_reversed<S, V, D>(
-    recipe: &RuntimeListRecipe<'_, S, V>,
+pub(super) fn recipe_left_lists_reversed<S, V, DM, IDM, D>(
+    recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
     undo: &RuntimeListMoveUndo,
     score_director: &D,
 ) -> bool
@@ -48,15 +48,15 @@ where
                 coordinates,
             },
             RuntimeListMoveUndo::None,
-        ) => match *access {
-            RuntimeListMoveAccess::Static(access) => {
+        ) => match access.view() {
+            MoveAccessRef::Static(access) => {
                 reverse_left_list_reversed(access, *coordinates, score_director)
             }
-            RuntimeListMoveAccess::Generated(access) => {
+            MoveAccessRef::Generated(access) => {
                 reverse_left_list_reversed(access, *coordinates, score_director)
             }
-            RuntimeListMoveAccess::Dynamic { slot, .. } => {
-                reverse_left_list_reversed(slot, *coordinates, score_director)
+            MoveAccessRef::Dynamic(access) => {
+                reverse_left_list_reversed(access.slot, *coordinates, score_director)
             }
         },
         (
@@ -64,53 +64,29 @@ where
                 access, sources, ..
             },
             RuntimeListMoveUndo::Ruin(placements),
-        ) => match *access {
-            RuntimeListMoveAccess::Static(access) => {
+        ) => match access.view() {
+            MoveAccessRef::Static(access) => {
                 ruin_left_lists_reversed(access, sources, placements, score_director)
             }
-            RuntimeListMoveAccess::Generated(access) => {
+            MoveAccessRef::Generated(access) => {
                 ruin_left_lists_reversed(access, sources, placements, score_director)
             }
-            RuntimeListMoveAccess::Dynamic {
-                slot,
-                ownership_policy,
-                precedence_policy,
-                ..
-            } => ruin_left_lists_reversed(
-                &DynamicRuinAccess {
-                    slot,
-                    ownership: *ownership_policy,
-                    precedence: *precedence_policy,
-                },
-                sources,
-                placements,
-                score_director,
-            ),
+            MoveAccessRef::Dynamic(access) => {
+                ruin_left_lists_reversed(&access, sources, placements, score_director)
+            }
         },
         (RuntimeListRecipe::Repartition { plan, .. }, RuntimeListMoveUndo::None) => plan.reversed(),
         (RuntimeListRecipe::GroupRuin { access, plan }, RuntimeListMoveUndo::Ruin(placements)) => {
-            match *access {
-                RuntimeListMoveAccess::Static(access) => {
+            match access.view() {
+                MoveAccessRef::Static(access) => {
                     group_ruin_left_lists_reversed(access, plan, placements, score_director)
                 }
-                RuntimeListMoveAccess::Generated(access) => {
+                MoveAccessRef::Generated(access) => {
                     group_ruin_left_lists_reversed(access, plan, placements, score_director)
                 }
-                RuntimeListMoveAccess::Dynamic {
-                    slot,
-                    ownership_policy,
-                    precedence_policy,
-                    ..
-                } => group_ruin_left_lists_reversed(
-                    &DynamicRuinAccess {
-                        slot,
-                        ownership: *ownership_policy,
-                        precedence: *precedence_policy,
-                    },
-                    plan,
-                    placements,
-                    score_director,
-                ),
+                MoveAccessRef::Dynamic(access) => {
+                    group_ruin_left_lists_reversed(&access, plan, placements, score_director)
+                }
             }
         }
         _ => false,

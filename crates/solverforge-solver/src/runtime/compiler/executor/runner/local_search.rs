@@ -1,7 +1,7 @@
 //! One lowered local-search phase over retained compiled selector state.
 //!
 //! The phase owns its explicit selectors and acceptor/forager policy. The
-//! enclosing runner retains the provider registry/reason arena and lends it
+//! enclosing runner retains the provider storage and reason arena and lends them
 //! to the shared LocalSearch/VND loops at each cursor boundary.
 
 use std::fmt::Debug;
@@ -76,7 +76,7 @@ where
     pub(super) fn solve<'a, D, ProgressCb>(
         &'a mut self,
         omitted: &'a mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
-        resources: &mut ProviderPhase<'a, S>,
+        resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     ) where
         D: Director<S>,

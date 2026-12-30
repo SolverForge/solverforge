@@ -41,14 +41,14 @@ pub(crate) type RuntimeNeighborhoodCursor<'a, S, V, DM, IDM> = SelectorCompositi
     RuntimeNeighborhoodMove<'a, S, V, DM, IDM>,
     RuntimeNeighborhoodFlat<S, V, DM, IDM>,
     RuntimeNeighborhoodFlatStreamState,
-    ProviderExecutionResources<S>,
+    ProviderExecutionResources<S, V, DM, IDM>,
 >;
 
 pub(crate) type RuntimeNeighborhoodState<S, V, DM, IDM> = SelectorCompositionState<
     S,
     RuntimeNeighborhoodFlat<S, V, DM, IDM>,
     RuntimeNeighborhoodFlatStreamState,
-    ProviderExecutionResources<S>,
+    ProviderExecutionResources<S, V, DM, IDM>,
 >;
 
 /// A frozen graph/leaf handoff failed while instantiating one solve. It is not

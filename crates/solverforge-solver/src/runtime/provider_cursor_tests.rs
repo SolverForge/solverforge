@@ -11,10 +11,12 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 
 use crate::builder::context::{
-    ProviderReasonArena, RawProviderCandidate, RuntimeProviderLimits, RuntimeProviderRegistry,
-    RuntimeScalarSlot, ScalarGroupBinding, ScalarVariableSlot, ValueSource,
+    scalar_access::ScalarSlotRef, ProviderReasonArena, ProviderStorage, RawProviderCandidate,
+    RuntimeModel, RuntimeProviderLimits, RuntimeProviderRegistry, RuntimeScalarSlot,
+    ScalarGroupBinding, ScalarVariableSlot, ValueSource, VariableSlot,
 };
 use crate::heuristic::selector::move_selector::MoveStreamContext;
+use crate::heuristic::selector::DefaultCrossEntityDistanceMeter as Meter;
 use crate::runtime::compiler::{
     CompiledProviderPlan, ProviderBindingPlan, ProviderBindingPolicy, ProviderCandidateContract,
     ProviderCandidateDeduplication, ProviderMoveKind, ProviderPullTiming, ProviderReasonStorage,
@@ -26,6 +28,23 @@ use crate::{
     ConflictRepair, RepairCandidate, RepairLimits, ScalarCandidate, ScalarGroup, ScalarGroupLimits,
     ScalarTarget,
 };
+
+type Providers<S> = ProviderStorage<S, usize, Meter, Meter>;
+fn freeze<S: 'static>(
+    registry: RuntimeProviderRegistry<S>,
+    scalar: RuntimeScalarSlot<S>,
+    groups: &[ScalarGroupBinding<S>],
+    repairs: &[ConflictRepair<S>],
+) -> Providers<S> {
+    let RuntimeScalarSlot::Static(slot) = scalar else {
+        unreachable!()
+    };
+    let mut model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)])
+        .with_runtime_provider_registry(registry)
+        .into_providers();
+    model.freeze(groups, repairs).unwrap();
+    model
+}
 
 #[derive(Debug)]
 struct CursorSolution {
@@ -241,7 +260,7 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
     let scalar = slot();
     let allowed_slot = scalar.id();
     let pulls = Arc::new(AtomicUsize::new(0));
-    let mut registry = RuntimeProviderRegistry::new(
+    let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
             declared_index: 0,
             group_name: Arc::from("callbacks"),
@@ -253,7 +272,7 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    registry.freeze(vec![scalar], &[], &[]).unwrap();
+    let registry = freeze(registry, scalar, &[], &[]);
     let plan = callback_group_plan(allowed_slot);
     let solution = CursorSolution {
         score: None,
@@ -284,7 +303,7 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
 fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
     STATIC_GROUP_PULLS.store(0, Ordering::SeqCst);
     let scalar = slot();
-    let RuntimeScalarSlot::Static(static_scalar) = scalar.clone() else {
+    let RuntimeScalarSlot::Static(static_scalar) = &scalar else {
         unreachable!("the fixture uses one static scalar slot")
     };
     let group = ScalarGroupBinding::bind(
@@ -293,11 +312,11 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
             vec![ScalarTarget::from_descriptor_index(0, "worker")],
             static_group_candidates,
         ),
-        &[static_scalar],
+        std::slice::from_ref(static_scalar),
     );
     let plan = static_group_plan(scalar.id());
-    let mut registry = RuntimeProviderRegistry::default();
-    registry.freeze(vec![scalar], &[group], &[]).unwrap();
+    let registry = RuntimeProviderRegistry::default();
+    let registry = freeze(registry, scalar, &[group], &[]);
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -311,7 +330,9 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static candidate");
     let first = cursor.take_candidate(first_id);
-    assert!(std::ptr::eq(first.edit_slot(0), registry.frozen_slot(0)));
+    assert!(
+        matches!((first.edit_slot(0), registry.frozen_slot(0)), (ScalarSlotRef::Static(a),ScalarSlotRef::Static(b)) if std::ptr::eq(*a,b))
+    );
     let first_reason = first.reason_id();
     let second_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
@@ -332,17 +353,16 @@ fn static_repair_stays_on_the_typed_candidate_path() {
     STATIC_REPAIR_PULLS.store(0, Ordering::SeqCst);
     let scalar = slot();
     let plan = static_repair_plan(scalar.id());
-    let mut registry = RuntimeProviderRegistry::default();
-    registry
-        .freeze(
-            vec![scalar],
-            &[],
-            &[ConflictRepair::new(
-                "hard_constraint",
-                static_repair_candidates,
-            )],
-        )
-        .unwrap();
+    let registry = RuntimeProviderRegistry::default();
+    let registry = freeze(
+        registry,
+        scalar,
+        &[],
+        &[ConflictRepair::new(
+            "hard_constraint",
+            static_repair_candidates,
+        )],
+    );
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -356,7 +376,9 @@ fn static_repair_stays_on_the_typed_candidate_path() {
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static repair");
     let first = cursor.take_candidate(first_id);
-    assert!(std::ptr::eq(first.edit_slot(0), registry.frozen_slot(0)));
+    assert!(
+        matches!((first.edit_slot(0), registry.frozen_slot(0)), (ScalarSlotRef::Static(a),ScalarSlotRef::Static(b)) if std::ptr::eq(*a,b))
+    );
     let first_reason = first.reason_id();
     let second_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
@@ -377,7 +399,7 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
     let scalar = slot();
     let allowed_slot = scalar.id();
     let pulls = Arc::new(AtomicUsize::new(0));
-    let mut registry = RuntimeProviderRegistry::new(
+    let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
             declared_index: 0,
             group_name: Arc::from("callbacks"),
@@ -389,7 +411,7 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    registry.freeze(vec![scalar], &[], &[]).unwrap();
+    let registry = freeze(registry, scalar, &[], &[]);
     let plan = callback_group_plan_with_limit(allowed_slot, Some(2));
     let solution = CursorSolution {
         score: None,
@@ -422,7 +444,7 @@ fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borro
     let scalar = slot();
     let allowed_slot = scalar.id();
     let pulls = Arc::new(AtomicUsize::new(0));
-    let mut registry = RuntimeProviderRegistry::new(
+    let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
             declared_index: 0,
             group_name: Arc::from("callbacks"),
@@ -434,7 +456,7 @@ fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borro
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    registry.freeze(vec![scalar], &[], &[]).unwrap();
+    let registry = freeze(registry, scalar, &[], &[]);
     let plan = callback_group_plan(allowed_slot);
     let solution = CursorSolution {
         score: None,

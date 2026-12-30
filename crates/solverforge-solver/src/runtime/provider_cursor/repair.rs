@@ -8,7 +8,7 @@ use std::sync::Arc;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
-    ProviderNormalizationState, ProviderReasonArena, RuntimeProviderLimits, RuntimeProviderRegistry,
+    ProviderNormalizationState, ProviderReasonArena, ProviderStorage, RuntimeProviderLimits,
 };
 use crate::runtime::compiler::ProviderBindingPolicy;
 use crate::runtime::provider_telemetry::ConflictRepairCounts;
@@ -21,10 +21,10 @@ where
     S: PlanningSolution + 'static,
 {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_repair(
+    pub(super) fn prepare_repair<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         constraints: &[String],
         max_matches_per_step: usize,
         max_repairs_per_match: usize,
@@ -44,7 +44,7 @@ where
         let mut provider_invocations = 0usize;
         self.prepare_callback_repairs(
             solution,
-            registry,
+            providers,
             constraints,
             RepairLimits {
                 max_matches_per_step,
@@ -64,7 +64,7 @@ where
             let mut normalization = ProviderNormalizationState::default();
             self.prepare_static_repairs(
                 solution,
-                registry,
+                providers,
                 constraints,
                 RepairLimits {
                     max_matches_per_step,
@@ -82,10 +82,10 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn prepare_callback_repairs(
+    fn prepare_callback_repairs<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         constraints: &[String],
         limits: RepairLimits,
         include_soft_matches: bool,
@@ -136,11 +136,14 @@ where
                 break;
             }
             let binding = &self.plan.bindings[binding_index];
-            if !registry.declares_any_constraint(binding.handle, constraints) {
+            if !providers
+                .registry
+                .declares_any_constraint(binding.handle, constraints)
+            {
                 continue;
             }
             *provider_invocations += 1;
-            let raw = registry.pull_callback_raw(
+            let raw = providers.registry.pull_callback_raw(
                 binding.handle,
                 solution,
                 RuntimeProviderLimits::Repair {
@@ -159,7 +162,7 @@ where
             if let Some(cost) = work.meter() {
                 cost.probes += raw.len() as u128;
             }
-            let mut candidates = registry.normalize_or_raise(
+            let mut candidates = providers.normalize_or_raise(
                 solution,
                 raw,
                 &self.plan.callback_slots,
@@ -180,10 +183,10 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn prepare_static_repairs(
+    fn prepare_static_repairs<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         constraints: &[String],
         limits: RepairLimits,
         provider_invocations: &mut usize,
@@ -233,7 +236,8 @@ where
                 .iter()
                 .copied()
                 .filter(|&binding_index| {
-                    registry
+                    providers
+                        .registry
                         .declares_constraint(self.plan.bindings[binding_index].handle, constraint)
                 })
                 .collect::<Vec<_>>();
@@ -255,7 +259,10 @@ where
                 else {
                     unreachable!("static repair policy must retain a static repair handle")
                 };
-                let native = registry.pull_static_repair(provider_index, solution, limits);
+                let native =
+                    providers
+                        .registry
+                        .pull_static_repair(provider_index, solution, limits);
                 telemetry.provider_generated += native.len() as u64;
                 if work.stopped() {
                     return;
@@ -270,7 +277,7 @@ where
                     max_repairs_per_match,
                     normalization,
                     |batch, state| {
-                        registry.normalize_static_repair(
+                        providers.normalize_static_repair(
                             solution,
                             batch,
                             &self.plan.static_slots,

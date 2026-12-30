@@ -29,7 +29,8 @@ mod runtime_list_route_tests;
 pub(crate) use candidate_metric::{RuntimeCandidateMetricBinding, RuntimeCandidateMetricRegistry};
 pub(crate) use conflict_repair::ConflictRepair;
 pub(crate) use list::ListVariableSlot;
-pub(crate) use model::{RuntimeModel, VariableSlot};
+pub(crate) use model::{ProviderStorage, RuntimeModel, VariableSlot};
+pub(crate) use provider::types::RuntimeScalarEdit;
 pub(crate) use provider::{
     ProviderNormalizationState, ProviderReasonArena, ProviderReasonId, RawProviderCandidate,
     ResolvedProviderCandidate, RuntimeProviderHandle, RuntimeProviderLimits,
@@ -50,6 +51,4 @@ pub(crate) use scalar::{
     ScalarAssignmentBinding, ScalarCandidate, ScalarCandidateProvider, ScalarGroupBinding,
     ScalarGroupBindingKind, ScalarGroupLimits, ScalarVariableSlot, ValueSource,
 };
-pub(crate) use scalar_access::{
-    RuntimeScalarEdit, RuntimeScalarSlot, RuntimeScalarSlotId, ScalarAccessCapability,
-};
+pub(crate) use scalar_access::{RuntimeScalarSlot, RuntimeScalarSlotId, ScalarAccessCapability};

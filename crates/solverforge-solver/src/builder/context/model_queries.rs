@@ -7,12 +7,12 @@ use super::{ListVariableSlot, RuntimeModel, ScalarGroupBinding, ScalarVariableSl
 impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     /// Whether the model declares no variables.
     pub fn is_empty(&self) -> bool {
-        self.variables.is_empty()
+        self.variables().is_empty()
     }
 
     /// Whether any typed or dynamic list variable is declared.
     pub fn has_list_variables(&self) -> bool {
-        self.variables.iter().any(|variable| {
+        self.variables().iter().any(|variable| {
             matches!(
                 variable,
                 VariableSlot::List(_) | VariableSlot::DynamicList(_)
@@ -22,7 +22,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Whether any typed or dynamic scalar variable is declared.
     pub fn has_scalar_variables(&self) -> bool {
-        self.variables.iter().any(|variable| {
+        self.variables().iter().any(|variable| {
             matches!(
                 variable,
                 VariableSlot::Scalar(_) | VariableSlot::DynamicScalar(_)
@@ -32,7 +32,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Whether any dynamic (host-declared) variable is declared.
     pub fn has_dynamic_variables(&self) -> bool {
-        self.variables.iter().any(|variable| {
+        self.variables().iter().any(|variable| {
             matches!(
                 variable,
                 VariableSlot::DynamicScalar(_) | VariableSlot::DynamicList(_)
@@ -42,7 +42,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Whether any dynamic list variable is declared.
     pub fn has_dynamic_list_variables(&self) -> bool {
-        self.variables
+        self.variables()
             .iter()
             .any(|variable| matches!(variable, VariableSlot::DynamicList(_)))
     }
@@ -160,20 +160,26 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Typed scalar variables, in declaration order.
     pub fn scalar_variables(&self) -> impl Iterator<Item = &ScalarVariableSlot<S>> {
-        self.variables.iter().filter_map(|variable| match variable {
-            VariableSlot::Scalar(ctx) => Some(ctx),
-            VariableSlot::List(_)
-            | VariableSlot::DynamicScalar(_)
-            | VariableSlot::DynamicList(_) => None,
-        })
+        self.variables()
+            .iter()
+            .filter_map(|variable| match variable {
+                VariableSlot::Scalar(ctx) => Some(ctx),
+                VariableSlot::List(_)
+                | VariableSlot::DynamicScalar(_)
+                | VariableSlot::DynamicList(_) => None,
+            })
     }
 
     /// Dynamic scalar variables, in declaration order.
     pub fn dynamic_scalar_variables(&self) -> impl Iterator<Item = &DynamicScalarVariableSlot<S>> {
-        self.variables.iter().filter_map(|variable| match variable {
-            VariableSlot::DynamicScalar(ctx) => Some(ctx),
-            VariableSlot::Scalar(_) | VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
-        })
+        self.variables()
+            .iter()
+            .filter_map(|variable| match variable {
+                VariableSlot::DynamicScalar(ctx) => Some(ctx),
+                VariableSlot::Scalar(_) | VariableSlot::List(_) | VariableSlot::DynamicList(_) => {
+                    None
+                }
+            })
     }
 
     /// The one typed scalar variable matching `entity_class` and
@@ -241,21 +247,25 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Typed list variables, in declaration order.
     pub fn list_variables(&self) -> impl Iterator<Item = &ListVariableSlot<S, V, DM, IDM>> {
-        self.variables.iter().filter_map(|variable| match variable {
-            VariableSlot::List(ctx) => Some(ctx),
-            VariableSlot::Scalar(_)
-            | VariableSlot::DynamicScalar(_)
-            | VariableSlot::DynamicList(_) => None,
-        })
+        self.variables()
+            .iter()
+            .filter_map(|variable| match variable {
+                VariableSlot::List(ctx) => Some(ctx),
+                VariableSlot::Scalar(_)
+                | VariableSlot::DynamicScalar(_)
+                | VariableSlot::DynamicList(_) => None,
+            })
     }
 
     /// Dynamic list variables, in declaration order.
     pub fn dynamic_list_variables(&self) -> impl Iterator<Item = &DynamicListVariableSlot<S>> {
-        self.variables.iter().filter_map(|variable| match variable {
-            VariableSlot::DynamicList(ctx) => Some(ctx),
-            VariableSlot::Scalar(_) | VariableSlot::List(_) | VariableSlot::DynamicScalar(_) => {
-                None
-            }
-        })
+        self.variables()
+            .iter()
+            .filter_map(|variable| match variable {
+                VariableSlot::DynamicList(ctx) => Some(ctx),
+                VariableSlot::Scalar(_)
+                | VariableSlot::List(_)
+                | VariableSlot::DynamicScalar(_) => None,
+            })
     }
 }

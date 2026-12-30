@@ -116,8 +116,11 @@ impl<'a, S> RuntimeCompoundMove<'a, S> {
     }
 
     #[cfg(test)]
-    pub(crate) fn edit_slot(&self, index: usize) -> &'a crate::builder::RuntimeScalarSlot<S> {
-        self.edits[index].slot
+    pub(crate) fn edit_slot(
+        &self,
+        index: usize,
+    ) -> &crate::builder::context::scalar_access::ScalarSlotRef<'a, S> {
+        &self.edits[index].slot
     }
 
     #[cfg(test)]

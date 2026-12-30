@@ -42,13 +42,18 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for VariableSlot<S, V, DM
     }
 }
 
+/// The declaration buffer and the registry whose indexes address it.
+pub(crate) struct ProviderStorage<S, V, DM, IDM> {
+    pub(in crate::builder) variables: Vec<VariableSlot<S, V, DM, IDM>>,
+    pub(crate) registry: RuntimeProviderRegistry<S>,
+}
+
 /// Every planning variable of a model plus its scalar groups and conflict
 /// repairs: the input the runtime compiles phases from.
 pub struct RuntimeModel<S, V, DM, IDM> {
-    pub(super) variables: Vec<VariableSlot<S, V, DM, IDM>>,
+    pub(super) providers: ProviderStorage<S, V, DM, IDM>,
     pub(super) scalar_groups: Vec<ScalarGroupBinding<S>>,
     pub(super) conflict_repairs: Vec<ConflictRepair<S>>,
-    pub(super) runtime_provider_registry: RuntimeProviderRegistry<S>,
     pub(super) candidate_metrics: RuntimeCandidateMetricRegistry<S>,
     pub(super) _phantom: PhantomData<(fn() -> S, fn() -> V)>,
 }
@@ -56,10 +61,12 @@ pub struct RuntimeModel<S, V, DM, IDM> {
 impl<S, V, DM: Clone, IDM: Clone> Clone for RuntimeModel<S, V, DM, IDM> {
     fn clone(&self) -> Self {
         Self {
-            variables: self.variables.clone(),
+            providers: ProviderStorage {
+                variables: self.providers.variables.clone(),
+                registry: self.providers.registry.clone(),
+            },
             scalar_groups: self.scalar_groups.clone(),
             conflict_repairs: self.conflict_repairs.clone(),
-            runtime_provider_registry: self.runtime_provider_registry.clone(),
             candidate_metrics: self.candidate_metrics.clone(),
             _phantom: PhantomData,
         }
@@ -71,10 +78,12 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     /// host providers or candidate metrics.
     pub fn new(variables: Vec<VariableSlot<S, V, DM, IDM>>) -> Self {
         Self {
-            variables,
+            providers: ProviderStorage {
+                variables,
+                registry: RuntimeProviderRegistry::default(),
+            },
             scalar_groups: Vec::new(),
             conflict_repairs: Vec::new(),
-            runtime_provider_registry: RuntimeProviderRegistry::default(),
             candidate_metrics: RuntimeCandidateMetricRegistry::default(),
             _phantom: PhantomData,
         }
@@ -99,7 +108,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     /// `solverforge_bridge`.
     #[doc(hidden)]
     pub fn with_runtime_provider_registry(mut self, registry: RuntimeProviderRegistry<S>) -> Self {
-        self.runtime_provider_registry = registry;
+        self.providers.registry = registry;
         self
     }
 
@@ -114,7 +123,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Every variable, in declaration order.
     pub fn variables(&self) -> &[VariableSlot<S, V, DM, IDM>] {
-        &self.variables
+        &self.providers.variables
     }
 
     /// The bound scalar groups.
@@ -128,11 +137,15 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     }
 
     pub(crate) fn runtime_provider_registry(&self) -> &RuntimeProviderRegistry<S> {
-        &self.runtime_provider_registry
+        &self.providers.registry
     }
 
-    pub(crate) fn into_runtime_provider_registry(self) -> RuntimeProviderRegistry<S> {
-        self.runtime_provider_registry
+    pub(crate) fn providers(&self) -> &ProviderStorage<S, V, DM, IDM> {
+        &self.providers
+    }
+
+    pub(crate) fn into_providers(self) -> ProviderStorage<S, V, DM, IDM> {
+        self.providers
     }
 
     pub(crate) fn candidate_metrics(&self) -> &RuntimeCandidateMetricRegistry<S> {
@@ -143,10 +156,10 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeModel<S, V, DM, IDM> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeModel")
-            .field("variables", &self.variables)
+            .field("variables", &self.providers.variables)
             .field("scalar_groups", &self.scalar_groups)
             .field("conflict_repairs", &self.conflict_repairs)
-            .field("runtime_provider_registry", &self.runtime_provider_registry)
+            .field("runtime_provider_registry", &self.providers.registry)
             .field("candidate_metrics", &self.candidate_metrics)
             .finish()
     }

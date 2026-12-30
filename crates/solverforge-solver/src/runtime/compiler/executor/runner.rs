@@ -293,7 +293,7 @@ where
                 {
                     local_search.solve(
                         &mut self.omitted_selector,
-                        &mut provider_state.bind(source.registry()),
+                        &mut provider_state.bind(source.providers()),
                         solver_scope,
                     );
                     *outcome = RunnerPhaseOutcome::Executed;
@@ -357,7 +357,7 @@ where
                     if let Some(local_search) = local_search {
                         local_search.solve(
                             &mut self.omitted_selector,
-                            &mut provider_state.bind(source.registry()),
+                            &mut provider_state.bind(source.providers()),
                             solver_scope,
                         );
                         true
@@ -424,6 +424,7 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     H: RuntimeSource<S, V, DM, IDM> + Send,
+    H::Providers: Send,
     RuntimeGraphInput<S, V, DM, IDM, H::Extensions>: Sync,
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,

@@ -8,8 +8,8 @@ use solverforge_config::SelectionOrder;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
-    ProviderNormalizationState, ProviderReasonArena, ResolvedProviderCandidate,
-    RuntimeProviderLimits, RuntimeProviderRegistry,
+    ProviderNormalizationState, ProviderReasonArena, ProviderStorage, ResolvedProviderCandidate,
+    RuntimeProviderLimits,
 };
 #[cfg(test)]
 use crate::builder::RuntimeScalarEdit;
@@ -69,10 +69,10 @@ where
         }
     }
 
-    fn prepare(
+    fn prepare<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
         work: &mut impl crate::stats::choice::Observe,
@@ -90,7 +90,7 @@ where
                 requested_max_moves_per_step,
             } => self.prepare_group(
                 solution,
-                registry,
+                providers,
                 *value_candidate_limit,
                 *requested_max_moves_per_step,
                 reason_arena,
@@ -104,7 +104,7 @@ where
                 include_soft_matches,
             } => self.prepare_repair(
                 solution,
-                registry,
+                providers,
                 constraints,
                 *max_matches_per_step,
                 *max_repairs_per_match,
@@ -117,10 +117,10 @@ where
         }
     }
 
-    fn prepare_group(
+    fn prepare_group<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         value_candidate_limit: Option<usize>,
         requested_max_moves_per_step: Option<usize>,
         reason_arena: &mut ProviderReasonArena,
@@ -158,14 +158,17 @@ where
                         value_candidate_limit,
                         max_moves_per_step: Some(max_moves),
                     };
-                    let raw = registry.pull_callback_raw(binding.handle, solution, limits);
+                    let raw =
+                        providers
+                            .registry
+                            .pull_callback_raw(binding.handle, solution, limits);
                     if work.stopped() {
                         return;
                     }
                     if let Some(cost) = work.meter() {
                         cost.probes += raw.len() as u128;
                     }
-                    let mut candidates = registry.normalize_or_raise(
+                    let mut candidates = providers.normalize_or_raise(
                         solution,
                         raw,
                         &self.plan.callback_slots,
@@ -201,7 +204,7 @@ where
                     else {
                         unreachable!("static group policy must retain a static group handle")
                     };
-                    let native = registry.pull_static_group(
+                    let native = providers.registry.pull_static_group(
                         provider_index,
                         solution,
                         value_candidate_limit,
@@ -223,7 +226,7 @@ where
                         usize::MAX,
                         &mut normalization,
                         |batch, state| {
-                            registry.normalize_static_group(
+                            providers.normalize_static_group(
                                 solution,
                                 batch,
                                 &self.plan.static_slots,
@@ -320,15 +323,15 @@ where
     /// arena. The arena is borrowed only while a provider is prepared; the
     /// cursor never retains it between pulls. Conflict-repair outcomes are
     /// counted into the caller-owned `telemetry`; group providers count none.
-    pub(crate) fn next_candidate(
+    pub(crate) fn next_candidate<V, DM, IDM>(
         &mut self,
         solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
+        providers: &'p ProviderStorage<S, V, DM, IDM>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
-        self.prepare(solution, registry, reason_arena, telemetry, work);
+        self.prepare(solution, providers, reason_arena, telemetry, work);
         if work.stopped() {
             self.next_index = self.store.len();
             return None;
@@ -397,7 +400,7 @@ fn runtime_move_kind(kind: ProviderMoveKind) -> RuntimeCompoundMoveKind {
 
 // Native draws precede normalization. A second draw of a valid source is
 // necessarily a duplicate; an illegal source stays illegal on every draw.
-// Move each selected payload into the owned registry API exactly once.
+// Move each selected payload into normalization exactly once.
 fn normalize_draws<T, U>(
     context: MoveStreamContext,
     mut native: Vec<T>,

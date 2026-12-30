@@ -147,7 +147,7 @@ fn descriptor_set(entity: &mut dyn std::any::Any, value: Option<usize>) {
         .expect("test entity is an optional value") = value;
 }
 
-fn descriptor() -> SolutionDescriptor {
+pub(crate) fn descriptor() -> SolutionDescriptor {
     SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
         EntityDescriptor::new("Row", TypeId::of::<Option<usize>>(), "values")
             .with_logical_id(EntityClassId(0))
@@ -170,7 +170,7 @@ pub(crate) fn slot() -> DynamicScalarVariableSlot<Plan> {
     tracked_slot().0
 }
 
-fn tracked_slot() -> (
+pub(crate) fn tracked_slot() -> (
     DynamicScalarVariableSlot<Plan>,
     Arc<dyn DynamicScalarAccess<Plan>>,
 ) {

@@ -6,7 +6,17 @@ use solverforge_core::domain::SolutionDescriptor;
 
 use crate::descriptor::collect_bindings;
 
-use super::{RuntimeModel, RuntimeScalarSlot, VariableSlot};
+use super::{ConflictRepair, ProviderStorage, RuntimeModel, ScalarGroupBinding, VariableSlot};
+
+impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
+    pub(crate) fn freeze(
+        &mut self,
+        groups: &[ScalarGroupBinding<S>],
+        repairs: &[ConflictRepair<S>],
+    ) -> Result<(), String> {
+        self.registry.freeze(&self.variables, groups, repairs)
+    }
+}
 
 impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     /// Resolves every dynamic variable and dynamic scalar-group member against
@@ -24,7 +34,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     where
         S: 'static,
     {
-        for variable in &mut self.variables {
+        for variable in &mut self.providers.variables {
             match variable {
                 VariableSlot::DynamicScalar(slot) => slot.resolve_descriptor_index(descriptor)?,
                 VariableSlot::DynamicList(slot) => slot.resolve_descriptor_index(descriptor)?,
@@ -32,29 +42,15 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
             }
         }
         self.canonicalize_dynamic_scalar_groups()?;
-        if !self.runtime_provider_registry.is_empty()
+        if !self.providers.registry.is_empty()
             || !self.conflict_repairs.is_empty()
             || self
                 .scalar_groups
                 .iter()
                 .any(|group| group.assignment().is_none())
         {
-            let provider_scalar_slots = self
-                .variables
-                .iter()
-                .filter_map(|variable| match variable {
-                    VariableSlot::Scalar(slot) => Some(RuntimeScalarSlot::Static(*slot)),
-                    VariableSlot::DynamicScalar(slot) => {
-                        Some(RuntimeScalarSlot::Dynamic(slot.clone()))
-                    }
-                    VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
-                })
-                .collect::<Vec<_>>();
-            self.runtime_provider_registry.freeze(
-                provider_scalar_slots,
-                &self.scalar_groups,
-                &self.conflict_repairs,
-            )?;
+            self.providers
+                .freeze(&self.scalar_groups, &self.conflict_repairs)?;
         }
         self.bind_scalar_group_construction_slots(descriptor)?;
         Ok(self)
@@ -67,7 +63,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     ///
     /// Panics on the first unresolved slot or member.
     pub fn assert_dynamic_descriptor_indexes_resolved(&self) {
-        for variable in &self.variables {
+        for variable in &self.providers.variables {
             match variable {
                 VariableSlot::DynamicScalar(slot) => {
                     let _ = slot.descriptor_index();
@@ -116,14 +112,17 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                 .assignment()
                 .and_then(|assignment| assignment.target().dynamic_identity());
             let slot = target.and_then(|identity| {
-                self.variables.iter().find_map(|variable| match variable {
-                    VariableSlot::DynamicScalar(slot)
-                        if (slot.entity, slot.variable) == identity =>
-                    {
-                        Some(slot)
-                    }
-                    _ => None,
-                })
+                self.providers
+                    .variables
+                    .iter()
+                    .find_map(|variable| match variable {
+                        VariableSlot::DynamicScalar(slot)
+                            if (slot.entity, slot.variable) == identity =>
+                        {
+                            Some(slot)
+                        }
+                        _ => None,
+                    })
             });
             group.canonicalize_dynamic_members(slot.map_or(&[], std::slice::from_ref))?;
             if let Some(assignment) = group.assignment() {
@@ -152,7 +151,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let mut next_dynamic_binding_index = self.variables.len().max(
+        let mut next_dynamic_binding_index = self.providers.variables.len().max(
             typed_binding_indexes
                 .values()
                 .copied()

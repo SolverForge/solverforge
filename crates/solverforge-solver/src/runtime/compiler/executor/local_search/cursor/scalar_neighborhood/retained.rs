@@ -12,7 +12,14 @@ mod stale_sibling;
 
 #[test]
 fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
-    let (plan, registry, pulls) = pair_fixture(RuntimeScalarSlot::Dynamic(slot()));
+    use crate::builder::context::scalar_access::ScalarSlotRef;
+    let (tracked, access) = crate::heuristic::selector::scalar_neighborhood::tests::tracked_slot();
+    let owners = std::sync::Arc::strong_count(&access);
+    let (plan, registry, pulls) = pair_fixture(RuntimeScalarSlot::Dynamic(tracked));
+    let ScalarSlotRef::Dynamic(payload) = registry.frozen_slot(0) else {
+        panic!()
+    };
+    assert_eq!(std::sync::Arc::strong_count(&access), owners);
     let mut provider_state = ProviderExecutionState::default();
     let mut resources = provider_state.bind(&registry);
     let mut director = scalar_director(vec![Some(0); 2], vec![0, 1, 2]);
@@ -61,7 +68,10 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
         let RuntimeNeighborhoodMove::Provider(draw) = pair.second() else {
             unreachable!()
         };
-        assert!(std::ptr::eq(draw.edit_slot(0), registry.frozen_slot(0)));
+        assert!(
+            matches!(draw.edit_slot(0), ScalarSlotRef::Dynamic(slot) if std::ptr::eq(*slot,payload))
+        );
+        assert_eq!(std::sync::Arc::strong_count(&access), owners);
         draw.storage().addr()
     };
     let original = storage(cursor.candidate(first).unwrap());
@@ -93,7 +103,10 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
         panic!("winner must own the sampled payload")
     };
     assert_eq!(mov.storage().addr(), original);
-    assert!(std::ptr::eq(mov.edit_slot(0), registry.frozen_slot(0)));
+    assert!(
+        matches!(mov.edit_slot(0), ScalarSlotRef::Dynamic(slot) if std::ptr::eq(*slot,payload))
+    );
+    assert_eq!(std::sync::Arc::strong_count(&access), owners);
     winner.do_move(&mut director);
     assert_eq!(values(&director), [Some(1), Some(2)]);
 }

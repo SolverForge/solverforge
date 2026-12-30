@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::super::{RuntimeScalarEdit, RuntimeScalarSlot, RuntimeScalarSlotId};
+use super::super::{
+    scalar_access::ScalarSlotRef, ProviderStorage, RuntimeScalarEdit, RuntimeScalarSlotId,
+    VariableSlot,
+};
 use super::types::ProviderCandidateReason;
 use super::{
     ProviderNormalizationState, ProviderReasonArena, ProviderResolutionError, RawProviderCandidate,
@@ -9,10 +12,10 @@ use super::{
 };
 use crate::{RepairCandidate, ScalarCandidate, ScalarEdit};
 
-fn entity_class<S>(slot: &RuntimeScalarSlot<S>) -> &'static str {
+fn entity_class<S>(slot: &ScalarSlotRef<'_, S>) -> &'static str {
     match slot {
-        RuntimeScalarSlot::Static(slot) => slot.entity_type_name,
-        RuntimeScalarSlot::Dynamic(slot) => slot.entity_type_name,
+        ScalarSlotRef::Static(slot) => slot.entity_type_name,
+        ScalarSlotRef::Dynamic(slot) => slot.entity_type_name,
     }
 }
 
@@ -41,114 +44,116 @@ impl<S> ProviderEditAccess for ScalarEdit<S> {
     }
 }
 
-/// Canonical first-match resolver for raw callback names.
-///
-/// Slot order is exactly `RuntimeModel.variables()` scalar order. An
-/// unqualified edit therefore resolves in the allowed model universe rather
-/// than by scanning mutable host schema state.
-#[derive(Debug)]
-pub(crate) struct RuntimeProviderSlotResolver<S> {
-    slots: Vec<RuntimeScalarSlot<S>>,
+/// Declaration indexes skip list variables without renumbering scalar slots.
+#[derive(Clone, Debug)]
+pub(crate) struct RuntimeProviderSlotResolver {
+    indexes: Vec<usize>,
 }
 
-impl<S> Clone for RuntimeProviderSlotResolver<S> {
-    fn clone(&self) -> Self {
-        Self {
-            slots: self.slots.clone(),
-        }
+fn scalar<S, V, DM, IDM>(variable: &VariableSlot<S, V, DM, IDM>) -> Option<ScalarSlotRef<'_, S>> {
+    match variable {
+        VariableSlot::Scalar(slot) => Some(ScalarSlotRef::Static(slot)),
+        VariableSlot::DynamicScalar(slot) => Some(ScalarSlotRef::Dynamic(slot)),
+        VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
     }
 }
 
-impl<S> RuntimeProviderSlotResolver<S> {
-    pub(crate) fn new(slots: Vec<RuntimeScalarSlot<S>>) -> Result<Self, String> {
+impl RuntimeProviderSlotResolver {
+    pub(super) fn new<S, V, DM, IDM>(
+        variables: &[VariableSlot<S, V, DM, IDM>],
+    ) -> Result<Self, String> {
         let mut seen = HashSet::new();
-        for slot in &slots {
+        let mut indexes = Vec::new();
+        for (index, variable) in variables.iter().enumerate() {
+            let Some(slot) = scalar(variable) else {
+                continue;
+            };
             if !seen.insert((slot.descriptor_index(), slot.variable_index())) {
                 return Err(format!(
                     "runtime provider registry has duplicate scalar slot {}.{}",
-                    entity_class(slot),
+                    entity_class(&slot),
                     slot.variable_name()
                 ));
             }
+            indexes.push(index);
         }
-        Ok(Self { slots })
+        Ok(Self { indexes })
+    }
+}
+
+impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
+    fn slot(&self, index: usize) -> ScalarSlotRef<'_, S> {
+        scalar(&self.variables[index]).expect("frozen scalar declaration")
     }
 
     #[cfg(test)]
-    pub(super) fn slot(&self, index: usize) -> &RuntimeScalarSlot<S> {
-        &self.slots[index]
+    pub(crate) fn frozen_slot(&self, ordinal: usize) -> ScalarSlotRef<'_, S> {
+        self.slot(self.registry.resolver().indexes[ordinal])
+    }
+
+    fn resolve_index(
+        &self,
+        allowed: &[RuntimeScalarSlotId],
+        matches: impl Fn(&ScalarSlotRef<'_, S>) -> bool,
+        unknown: impl FnOnce() -> ProviderResolutionError,
+    ) -> Result<usize, ProviderResolutionError> {
+        let mut first = None;
+        for &index in &self.registry.resolver().indexes {
+            let slot = self.slot(index);
+            if !matches(&slot) {
+                continue;
+            }
+            if allowed.iter().any(|id| {
+                id.descriptor_index == slot.descriptor_index()
+                    && id.variable_index == slot.variable_index()
+            }) {
+                return Ok(index);
+            }
+            first.get_or_insert(index);
+        }
+        let id = self.slot(first.ok_or_else(unknown)?).id();
+        Err(ProviderResolutionError::SlotOutsideSelector {
+            entity_class: id.entity_class,
+            variable_name: id.variable_name,
+        })
     }
 
     fn resolve_raw_index(
         &self,
         edit: &RawProviderEdit,
-        allowed_slots: &[RuntimeScalarSlotId],
+        allowed: &[RuntimeScalarSlotId],
     ) -> Result<usize, ProviderResolutionError> {
-        let matches = |slot: &RuntimeScalarSlot<S>| {
-            edit.entity_class
-                .as_deref()
-                .is_none_or(|entity| entity == entity_class(slot))
-                && edit.variable_name.as_ref() == slot.variable_name()
-        };
-        let Some(first_matching_index) = self.slots.iter().position(matches) else {
-            return Err(ProviderResolutionError::UnknownSlot {
+        self.resolve_index(
+            allowed,
+            |slot| {
+                edit.entity_class
+                    .as_deref()
+                    .is_none_or(|entity| entity == entity_class(slot))
+                    && edit.variable_name.as_ref() == slot.variable_name()
+            },
+            || ProviderResolutionError::UnknownSlot {
                 entity_class: edit.entity_class.clone(),
                 variable_name: Arc::clone(&edit.variable_name),
-            });
-        };
-        let is_allowed = |slot: &RuntimeScalarSlot<S>| {
-            allowed_slots.iter().any(|candidate| {
-                candidate.descriptor_index == slot.descriptor_index()
-                    && candidate.variable_index == slot.variable_index()
-            })
-        };
-        let Some(index) = self
-            .slots
-            .iter()
-            .position(|slot| matches(slot) && is_allowed(slot))
-        else {
-            let id = self.slots[first_matching_index].id();
-            return Err(ProviderResolutionError::SlotOutsideSelector {
-                entity_class: id.entity_class,
-                variable_name: id.variable_name,
-            });
-        };
-        Ok(index)
+            },
+        )
     }
 
     fn resolve_static_index(
         &self,
         edit: &ScalarEdit<S>,
-        allowed_slots: &[RuntimeScalarSlotId],
+        allowed: &[RuntimeScalarSlotId],
     ) -> Result<usize, ProviderResolutionError> {
-        let matches = |slot: &RuntimeScalarSlot<S>| {
-            slot.descriptor_index() == edit.descriptor_index()
-                && slot.variable_name() == edit.variable_name()
-        };
-        let Some(first_matching_index) = self.slots.iter().position(matches) else {
-            return Err(ProviderResolutionError::UnknownSlot {
+        self.resolve_index(
+            allowed,
+            |slot| {
+                slot.descriptor_index() == edit.descriptor_index()
+                    && slot.variable_name() == edit.variable_name()
+            },
+            || ProviderResolutionError::UnknownSlot {
                 entity_class: None,
                 variable_name: Arc::from(edit.variable_name()),
-            });
-        };
-        let is_allowed = |slot: &RuntimeScalarSlot<S>| {
-            allowed_slots.iter().any(|candidate| {
-                candidate.descriptor_index == slot.descriptor_index()
-                    && candidate.variable_index == slot.variable_index()
-            })
-        };
-        let Some(index) = self
-            .slots
-            .iter()
-            .position(|slot| matches(slot) && is_allowed(slot))
-        else {
-            let id = self.slots[first_matching_index].id();
-            return Err(ProviderResolutionError::SlotOutsideSelector {
-                entity_class: id.entity_class,
-                variable_name: id.variable_name,
-            });
-        };
-        Ok(index)
+            },
+        )
     }
 
     #[cfg(test)]
@@ -256,11 +261,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
     where
         E: ProviderEditAccess,
         Split: FnMut(C) -> (ProviderCandidateReason, Vec<E>),
-        Resolve: FnMut(
-            &RuntimeProviderSlotResolver<S>,
-            &E,
-            &[RuntimeScalarSlotId],
-        ) -> Result<usize, ProviderResolutionError>,
+        Resolve: FnMut(&Self, &E, &[RuntimeScalarSlotId]) -> Result<usize, ProviderResolutionError>,
     {
         let mut normalized = Vec::new();
         for candidate in candidates {
@@ -274,7 +275,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
             let mut duplicate_target = false;
             for edit in candidate_edits {
                 let slot_index = resolve(self, &edit, allowed_slots)?;
-                let slot = &self.slots[slot_index];
+                let slot = self.slot(slot_index);
                 // Resolve every edit to its frozen numeric target before
                 // duplicate testing. Raw host aliases can therefore never
                 // bypass the same-target rule.

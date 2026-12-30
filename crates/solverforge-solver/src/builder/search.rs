@@ -69,10 +69,13 @@ where
         &self.model
     }
 
-    pub(crate) fn into_runtime_provider_registry(
-        self,
-    ) -> super::context::RuntimeProviderRegistry<S> {
-        self.model.into_runtime_provider_registry()
+    pub(crate) fn into_providers(self) -> super::context::ProviderStorage<S, V, DM, IDM> {
+        let mut providers = self.model.into_providers();
+        // Static bindings are known only after descriptor resolution.
+        if providers.registry.is_empty() {
+            providers.variables = Vec::new();
+        }
+        providers
     }
 
     /// Random seed for the solve; `None` seeds from entropy.

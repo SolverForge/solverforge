@@ -94,11 +94,15 @@ impl<S> fmt::Debug for RuntimeScalarSlot<S> {
 }
 
 impl<S> RuntimeScalarSlot<S> {
-    pub(crate) fn id(&self) -> RuntimeScalarSlotId {
+    fn as_ref(&self) -> ScalarSlotRef<'_, S> {
         match self {
-            Self::Static(slot) => RuntimeScalarSlotId::from_static_slot(slot),
-            Self::Dynamic(slot) => RuntimeScalarSlotId::from_dynamic_slot(slot),
+            Self::Static(slot) => ScalarSlotRef::Static(slot),
+            Self::Dynamic(slot) => ScalarSlotRef::Dynamic(slot),
         }
+    }
+
+    pub(crate) fn id(&self) -> RuntimeScalarSlotId {
+        self.as_ref().id()
     }
 
     pub(crate) fn has_capability(&self, capability: ScalarAccessCapability) -> bool {
@@ -143,36 +147,24 @@ impl<S> RuntimeScalarSlot<S> {
     /// Descriptor coordinate without materializing an owned identity. Runtime
     /// moves use this in their hot apply/undo and tabu paths.
     pub(crate) fn descriptor_index(&self) -> usize {
-        match self {
-            Self::Static(slot) => slot.descriptor_index,
-            Self::Dynamic(slot) => slot.descriptor_index(),
-        }
+        self.as_ref().descriptor_index()
     }
 
     /// Descriptor-local scalar coordinate without materializing an owned
     /// identity.
     pub(crate) fn variable_index(&self) -> usize {
-        match self {
-            Self::Static(slot) => slot.variable_index,
-            Self::Dynamic(slot) => slot.descriptor_variable_index(),
-        }
+        self.as_ref().variable_index()
     }
 
     /// Stable slot name held by the frozen model. Callback reasons remain
     /// owned separately; this accessor is only the planning-variable identity
     /// needed by existing core telemetry/tabu primitives.
     pub(crate) fn variable_name(&self) -> &'static str {
-        match self {
-            Self::Static(slot) => slot.variable_name,
-            Self::Dynamic(slot) => slot.variable_name,
-        }
+        self.as_ref().variable_name()
     }
 
     pub(crate) fn entity_count(&self, solution: &S) -> usize {
-        match self {
-            Self::Static(slot) => (slot.entity_count)(solution),
-            Self::Dynamic(slot) => slot.entity_count(solution),
-        }
+        self.as_ref().entity_count(solution)
     }
 
     /// Whether a construction placement may retain an unassigned value. This
@@ -186,17 +178,11 @@ impl<S> RuntimeScalarSlot<S> {
     }
 
     pub(crate) fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
-        match self {
-            Self::Static(slot) => slot.current_value(solution, entity_index),
-            Self::Dynamic(slot) => slot.current_value(solution, entity_index),
-        }
+        self.as_ref().current_value(solution, entity_index)
     }
 
     pub(crate) fn set_value(&self, solution: &mut S, entity_index: usize, value: Option<usize>) {
-        match self {
-            Self::Static(slot) => slot.set_value(solution, entity_index, value),
-            Self::Dynamic(slot) => slot.set_value(solution, entity_index, value),
-        }
+        self.as_ref().set_value(solution, entity_index, value)
     }
 
     pub(crate) fn value_is_legal(
@@ -205,10 +191,7 @@ impl<S> RuntimeScalarSlot<S> {
         entity_index: usize,
         value: Option<usize>,
     ) -> bool {
-        match self {
-            Self::Static(slot) => slot.value_is_legal(solution, entity_index, value),
-            Self::Dynamic(slot) => slot.value_is_legal(solution, entity_index, value),
-        }
+        self.as_ref().value_is_legal(solution, entity_index, value)
     }
 
     /// Applies scalar-swap legality through the shared carrier. Native empty
@@ -408,36 +391,84 @@ impl<S> RuntimeScalarSlot<S> {
     }
 }
 
-/// A neutral scalar edit used by the shared provider/scalar kernels before it
-/// is lowered to the outer move payload.  The kind/reason policy lives above
-/// this type; apply/undo ownership never needs a second typed/dynamic edit
-/// implementation.
-pub(crate) struct RuntimeScalarEdit<'a, S> {
-    pub slot: &'a RuntimeScalarSlot<S>,
-    pub entity_index: usize,
-    pub to_value: Option<usize>,
+/// A provider edit borrows the payload, independent of list-variable types.
+pub(crate) enum ScalarSlotRef<'a, S> {
+    Static(&'a ScalarVariableSlot<S>),
+    Dynamic(&'a DynamicScalarVariableSlot<S>),
 }
 
-impl<S> fmt::Debug for RuntimeScalarEdit<'_, S> {
+impl<S> fmt::Debug for ScalarSlotRef<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RuntimeScalarEdit")
-            .field("slot", &self.slot)
-            .field("entity_index", &self.entity_index)
-            .field("to_value", &self.to_value)
-            .finish()
+        self.id().fmt(f)
     }
 }
 
-impl<S> RuntimeScalarEdit<'_, S> {
+impl<S> ScalarSlotRef<'_, S> {
+    pub(crate) fn id(&self) -> RuntimeScalarSlotId {
+        match self {
+            Self::Static(slot) => RuntimeScalarSlotId::from_static_slot(slot),
+            Self::Dynamic(slot) => RuntimeScalarSlotId::from_dynamic_slot(slot),
+        }
+    }
+
+    /// Descriptor coordinate without materializing an owned identity. Runtime
+    /// moves use this in their hot apply/undo and tabu paths.
     pub(crate) fn descriptor_index(&self) -> usize {
-        self.slot.descriptor_index()
+        match self {
+            Self::Static(slot) => slot.descriptor_index,
+            Self::Dynamic(slot) => slot.descriptor_index(),
+        }
     }
 
+    /// Descriptor-local scalar coordinate without materializing an owned
+    /// identity.
     pub(crate) fn variable_index(&self) -> usize {
-        self.slot.variable_index()
+        match self {
+            Self::Static(slot) => slot.variable_index,
+            Self::Dynamic(slot) => slot.descriptor_variable_index(),
+        }
     }
 
+    /// Stable slot name held by the frozen model. Callback reasons remain
+    /// owned separately; this accessor is only the planning-variable identity
+    /// needed by existing core telemetry/tabu primitives.
     pub(crate) fn variable_name(&self) -> &'static str {
-        self.slot.variable_name()
+        match self {
+            Self::Static(slot) => slot.variable_name,
+            Self::Dynamic(slot) => slot.variable_name,
+        }
+    }
+
+    pub(crate) fn entity_count(&self, solution: &S) -> usize {
+        match self {
+            Self::Static(slot) => (slot.entity_count)(solution),
+            Self::Dynamic(slot) => slot.entity_count(solution),
+        }
+    }
+
+    pub(crate) fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
+        match self {
+            Self::Static(slot) => slot.current_value(solution, entity_index),
+            Self::Dynamic(slot) => slot.current_value(solution, entity_index),
+        }
+    }
+
+    pub(crate) fn set_value(&self, solution: &mut S, entity_index: usize, value: Option<usize>) {
+        match self {
+            Self::Static(slot) => slot.set_value(solution, entity_index, value),
+            Self::Dynamic(slot) => slot.set_value(solution, entity_index, value),
+        }
+    }
+
+    pub(crate) fn value_is_legal(
+        &self,
+        solution: &S,
+        entity_index: usize,
+        value: Option<usize>,
+    ) -> bool {
+        match self {
+            Self::Static(slot) => slot.value_is_legal(solution, entity_index, value),
+            Self::Dynamic(slot) => slot.value_is_legal(solution, entity_index, value),
+        }
     }
 }

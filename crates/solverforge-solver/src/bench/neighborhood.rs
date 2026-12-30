@@ -27,7 +27,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     state: RuntimeNeighborhoodState<S, V, DM, IDM>,
-    resources: ProviderExecutionResources<S>,
+    resources: ProviderExecutionResources<S, V, DM, IDM>,
 }
 
 impl<S, V, DM, IDM> CompiledNeighborhood<S, V, DM, IDM>
@@ -40,7 +40,7 @@ where
 {
     pub(super) fn new(
         state: RuntimeNeighborhoodState<S, V, DM, IDM>,
-        resources: ProviderExecutionResources<S>,
+        resources: ProviderExecutionResources<S, V, DM, IDM>,
     ) -> Self {
         Self { state, resources }
     }
@@ -52,7 +52,7 @@ where
         context: MoveStreamContext,
     ) -> CompiledNeighborhoodCursor<'_, S, V, DM, IDM> {
         let Self { state, resources } = self;
-        let mut resources = resources.state.bind(&resources.registry);
+        let mut resources = resources.state.bind(&resources.providers);
         let cursor = state.open_cursor_with_resources(&mut resources, score_director, context);
         CompiledNeighborhoodCursor { cursor, resources }
     }
@@ -84,7 +84,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     cursor: RuntimeNeighborhoodCursor<'a, S, V, DM, IDM>,
-    resources: ProviderPhase<'a, S>,
+    resources: ProviderPhase<'a, S, V, DM, IDM>,
 }
 
 impl<S, V, DM, IDM> CompiledNeighborhoodCursor<'_, S, V, DM, IDM>

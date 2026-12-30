@@ -114,7 +114,7 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
         }
         let mut state = RuntimeNeighborhoodState::new(graph);
         let mut director = scalar_director(vec![Some(0); 7], vec![0, 1, 2]);
-        let registry = Default::default();
+        let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
         let mut provider_state = ProviderExecutionState::default();
         let seed = scoped_seed(Some(17), 0, "value", "scalar_ruin_recreate_move_selector").unwrap();
         let mut rng = SmallRng::seed_from_u64(seed);
@@ -183,7 +183,7 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
 #[test]
 fn rejected_batches_charge_one_failed_pull_and_no_reward() {
     let mut director = scalar_director(vec![Some(1)], vec![]);
-    let registry = Default::default();
+    let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
     for batches in [1, 5] {
         let mut resources = provider_state.bind(&registry);
@@ -209,7 +209,7 @@ fn rejected_batches_charge_one_failed_pull_and_no_reward() {
 #[test]
 fn suppressed_child_charges_probes_without_publishing_a_turn() {
     let mut director = scalar_director(vec![Some(1)], vec![]);
-    let registry = Default::default();
+    let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
     let mut resources = provider_state.bind(&registry);
     let leaf = leaf(ruin(5));
@@ -227,7 +227,7 @@ fn suppressed_child_charges_probes_without_publishing_a_turn() {
 #[test]
 fn row_domain_is_charged_at_load_not_again_at_yield() {
     let mut director = scalar_director(vec![Some(0)], vec![1, 2, 3]);
-    let registry = Default::default();
+    let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
     let mut resources = provider_state.bind(&registry);
     let leaf = leaf(Spec::Change {
@@ -251,7 +251,7 @@ fn row_domain_is_charged_at_load_not_again_at_yield() {
 #[test]
 fn interrupted_generation_retries_the_same_seeded_stream() {
     let mut director = scalar_director(vec![Some(0), Some(0), Some(1), Some(1)], vec![0, 1, 2]);
-    let registry = Default::default();
+    let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
     for spec in [
         Spec::Change {

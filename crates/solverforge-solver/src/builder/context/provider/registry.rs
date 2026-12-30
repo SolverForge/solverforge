@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::super::{
-    ConflictRepair, RuntimeScalarSlot, RuntimeScalarSlotId, ScalarGroupBinding,
-    ScalarGroupBindingKind,
+    ConflictRepair, ProviderStorage, RuntimeScalarSlotId, ScalarGroupBinding,
+    ScalarGroupBindingKind, VariableSlot,
 };
 use super::native::{pull_static_group, pull_static_repair};
 use super::types::PanicProviderErrorBoundary;
@@ -26,7 +26,7 @@ pub struct RuntimeProviderRegistry<S> {
     static_groups: Vec<StaticScalarGroupProviderBinding<S>>,
     static_repairs: Vec<StaticConflictRepairProviderBinding<S>>,
     error_boundary: Arc<dyn RuntimeHostProviderErrorBoundary>,
-    resolver: Option<RuntimeProviderSlotResolver<S>>,
+    resolver: Option<RuntimeProviderSlotResolver>,
 }
 
 impl<S> Default for RuntimeProviderRegistry<S> {
@@ -200,9 +200,9 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
             .any(|constraint| self.declares_constraint(handle, constraint))
     }
 
-    pub(crate) fn freeze(
+    pub(in crate::builder::context) fn freeze<V, DM, IDM>(
         &mut self,
-        scalar_slots: Vec<RuntimeScalarSlot<S>>,
+        variables: &[VariableSlot<S, V, DM, IDM>],
         scalar_groups: &[ScalarGroupBinding<S>],
         conflict_repairs: &[ConflictRepair<S>],
     ) -> Result<(), String> {
@@ -230,16 +230,11 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
             self.resolver = None;
             return Ok(());
         }
-        self.resolver = Some(RuntimeProviderSlotResolver::new(scalar_slots)?);
+        self.resolver = Some(RuntimeProviderSlotResolver::new(variables)?);
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn frozen_slot(&self, index: usize) -> &RuntimeScalarSlot<S> {
-        self.resolver().slot(index)
-    }
-
-    fn resolver(&self) -> &RuntimeProviderSlotResolver<S> {
+    pub(super) fn resolver(&self) -> &RuntimeProviderSlotResolver {
         self.resolver.as_ref().unwrap_or_else(|| {
             panic!("runtime provider registry was invoked before descriptor resolution")
         })
@@ -303,9 +298,11 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         });
         pull_static_repair(binding, solution, limits)
     }
+}
 
+impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
     /// Resolves one raw result in the caller-owned deduplication scope.
-    /// Callback panics propagate from [`Self::pull_callback_raw`]; only structured core
+    /// Callback panics propagate from [`RuntimeProviderRegistry::pull_callback_raw`]; only structured core
     /// normalization failures cross the host error boundary here.
     pub(crate) fn normalize_or_raise(
         &self,
@@ -315,15 +312,9 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
     ) -> Vec<ResolvedProviderCandidate<'_, S>> {
-        match self.resolver().resolve_and_normalize_with_state(
-            solution,
-            raw,
-            allowed_slots,
-            state,
-            reasons,
-        ) {
+        match self.resolve_and_normalize_with_state(solution, raw, allowed_slots, state, reasons) {
             Ok(candidates) => candidates,
-            Err(error) => self.error_boundary.raise(error),
+            Err(error) => self.registry.error_boundary.raise(error),
         }
     }
 
@@ -335,15 +326,14 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
     ) -> Vec<ResolvedProviderCandidate<'_, S>> {
-        self.resolver()
-            .resolve_static_group_and_normalize_with_state(
-                solution,
-                candidates,
-                allowed_slots,
-                state,
-                reasons,
-            )
-            .unwrap_or_else(|error| panic!("{error}"))
+        self.resolve_static_group_and_normalize_with_state(
+            solution,
+            candidates,
+            allowed_slots,
+            state,
+            reasons,
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
     }
 
     pub(crate) fn normalize_static_repair(
@@ -354,14 +344,13 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
     ) -> Vec<ResolvedProviderCandidate<'_, S>> {
-        self.resolver()
-            .resolve_static_repair_and_normalize_with_state(
-                solution,
-                candidates,
-                allowed_slots,
-                state,
-                reasons,
-            )
-            .unwrap_or_else(|error| panic!("{error}"))
+        self.resolve_static_repair_and_normalize_with_state(
+            solution,
+            candidates,
+            allowed_slots,
+            state,
+            reasons,
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
     }
 }

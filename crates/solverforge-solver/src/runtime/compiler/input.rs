@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::context::RuntimeProviderRegistry;
+use crate::builder::context::ProviderStorage;
 use crate::builder::{RuntimeExtensionRegistry, SearchContext};
 
 /// One typed or dynamic runtime declaration ready for immutable compilation.
@@ -54,7 +54,7 @@ where
 {
     type Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>;
 
-    type Providers: Borrow<RuntimeProviderRegistry<S>> + Send;
+    type Providers: Borrow<ProviderStorage<S, V, DM, IDM>>;
 
     fn into_providers(self) -> Self::Providers;
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, Self::Extensions>;
@@ -66,10 +66,10 @@ where
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
     type Extensions = E;
-    type Providers = RuntimeProviderRegistry<S>;
+    type Providers = ProviderStorage<S, V, DM, IDM>;
 
     fn into_providers(self) -> Self::Providers {
-        self.context.into_runtime_provider_registry()
+        self.context.into_providers()
     }
 
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, E> {
@@ -83,10 +83,10 @@ where
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
     type Extensions = E;
-    type Providers = &'a RuntimeProviderRegistry<S>;
+    type Providers = &'a ProviderStorage<S, V, DM, IDM>;
 
     fn into_providers(self) -> Self::Providers {
-        self.context.model().runtime_provider_registry()
+        self.context.model().providers()
     }
 
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, E> {
@@ -111,19 +111,75 @@ impl<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>>
         }
     }
 
-    pub(crate) fn registry(&self) -> &RuntimeProviderRegistry<S> {
+    pub(crate) fn providers(&self) -> &ProviderStorage<S, V, DM, IDM> {
         match self {
-            Self::Partitioned(source) => {
-                source.input().context().model().runtime_provider_registry()
-            }
-            Self::Providers(registry) => registry.borrow(),
+            Self::Partitioned(source) => source.input().context().model().providers(),
+            Self::Providers(storage) => storage.borrow(),
         }
     }
 
     pub(crate) fn into_providers(self) -> H::Providers {
         match self {
             Self::Partitioned(source) => source.into_providers(),
-            Self::Providers(registry) => registry,
+            Self::Providers(storage) => storage,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ordinary_runner_releases_variables_without_providers() {
+    use crate::heuristic::selector::scalar_neighborhood::tests::{descriptor, tracked_slot, Plan};
+    use crate::{RuntimeModel, VariableSlot};
+    use std::sync::Arc;
+
+    let (slot, access) = tracked_slot();
+    let owners = Arc::strong_count(&access);
+    let model = RuntimeModel::new(vec![VariableSlot::DynamicScalar(slot)]);
+    let context: SearchContext<Plan> = SearchContext::new(descriptor(), model, None).unwrap();
+    let (context, extensions) = context.defaults().into_runtime_parts();
+    let runner = RunnerSource::new(RuntimeGraphInput::new(context, extensions), false);
+    assert!(runner.providers().registry.is_empty());
+    assert_eq!(Arc::strong_count(&access), owners - 1);
+}
+
+#[cfg(test)]
+#[test]
+fn dynamic_provider_payload_survives_owned_and_child_handoffs() {
+    use crate::builder::context::scalar_access::ScalarSlotRef;
+    use crate::heuristic::selector::scalar_neighborhood::tests::{descriptor, tracked_slot, Plan};
+    use crate::{ConflictRepair, RuntimeModel, VariableSlot};
+    use std::sync::Arc;
+
+    let (slot, access) = tracked_slot();
+    let owners = Arc::strong_count(&access);
+    let model = RuntimeModel::new(vec![VariableSlot::DynamicScalar(slot)])
+        .with_conflict_repairs(vec![ConflictRepair::new("hard", |_, _| Vec::new())]);
+    let VariableSlot::DynamicScalar(slot) = &model.variables()[0] else {
+        panic!()
+    };
+    let original = std::ptr::from_ref(slot);
+    let context: SearchContext<Plan> = SearchContext::new(descriptor(), model, None).unwrap();
+    let (context, extensions) = context.defaults().into_runtime_parts();
+    let input = RuntimeGraphInput::new(context, extensions);
+    let parent = RunnerSource::new(input, true);
+    let RunnerSource::Partitioned(input) = &parent else {
+        panic!()
+    };
+    let child = RunnerSource::new(input.as_ref(), false);
+    assert!(std::ptr::eq(parent.providers(), child.providers()));
+    let ScalarSlotRef::Dynamic(slot) = child.providers().frozen_slot(0) else {
+        panic!()
+    };
+    assert!(std::ptr::eq(original, slot));
+    assert_eq!(Arc::strong_count(&access), owners);
+    let RunnerSource::Partitioned(input) = parent else {
+        panic!()
+    };
+    let ordinary = RunnerSource::new(*input, false);
+    let ScalarSlotRef::Dynamic(slot) = ordinary.providers().frozen_slot(0) else {
+        panic!()
+    };
+    assert!(std::ptr::eq(original, slot));
+    assert_eq!(Arc::strong_count(&access), owners);
 }

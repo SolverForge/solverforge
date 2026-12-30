@@ -4,7 +4,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use super::super::RuntimeScalarEdit;
+use super::super::scalar_access::ScalarSlotRef;
 use crate::{ConflictRepair, ScalarCandidateProvider, ScalarGroupLimits};
 
 /// One raw callback edit. It deliberately has names, not descriptor indexes
@@ -414,4 +414,38 @@ pub(crate) struct ProviderNormalizationState {
     /// Candidates dropped as structurally illegal: no edits, or two edits
     /// on the same entity variable.
     pub(crate) illegal_filtered: u64,
+}
+
+/// A neutral scalar edit used by the shared provider/scalar kernels before it
+/// is lowered to the outer move payload.  The kind/reason policy lives above
+/// this type; apply/undo ownership never needs a second typed/dynamic edit
+/// implementation.
+pub(crate) struct RuntimeScalarEdit<'a, S> {
+    pub slot: ScalarSlotRef<'a, S>,
+    pub entity_index: usize,
+    pub to_value: Option<usize>,
+}
+
+impl<S> fmt::Debug for RuntimeScalarEdit<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuntimeScalarEdit")
+            .field("slot", &self.slot)
+            .field("entity_index", &self.entity_index)
+            .field("to_value", &self.to_value)
+            .finish()
+    }
+}
+
+impl<S> RuntimeScalarEdit<'_, S> {
+    pub(crate) fn descriptor_index(&self) -> usize {
+        self.slot.descriptor_index()
+    }
+
+    pub(crate) fn variable_index(&self) -> usize {
+        self.slot.variable_index()
+    }
+
+    pub(crate) fn variable_name(&self) -> &'static str {
+        self.slot.variable_name()
+    }
 }

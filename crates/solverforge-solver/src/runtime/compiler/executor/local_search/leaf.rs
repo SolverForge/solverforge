@@ -7,7 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::builder::context::{ProviderReasonArena, RuntimeProviderRegistry};
+use crate::builder::context::{ProviderReasonArena, ProviderStorage};
 use crate::builder::selector::types::{ComposedFlat, StatefulComposedFlat};
 use crate::builder::selector::GroupedScalarSelector;
 use crate::builder::RuntimeCandidateMetricBinding;
@@ -37,44 +37,46 @@ pub(crate) struct ProviderExecutionState {
 }
 
 /// The owned handoff for a standalone compiled neighborhood.
-pub(crate) struct ProviderExecutionResources<S> {
-    pub(crate) registry: RuntimeProviderRegistry<S>,
+pub(crate) struct ProviderExecutionResources<S, V, DM, IDM> {
+    pub(crate) providers: ProviderStorage<S, V, DM, IDM>,
     pub(crate) state: ProviderExecutionState,
 }
 
-impl<S> crate::builder::selector::types::ResourceFamily for ProviderExecutionResources<S> {
+impl<S, V, DM: Sync, IDM: Sync> crate::builder::selector::types::ResourceFamily
+    for ProviderExecutionResources<S, V, DM, IDM>
+{
     type View<'a>
-        = ProviderPhase<'a, S>
+        = ProviderPhase<'a, S, V, DM, IDM>
     where
         Self: 'a;
 }
 
 /// A phase lends frozen slots to moves independently of mutable pull state.
-pub(crate) struct ProviderPhase<'a, S> {
-    registry: &'a RuntimeProviderRegistry<S>,
+pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
+    providers: &'a ProviderStorage<S, V, DM, IDM>,
     state: &'a mut ProviderExecutionState,
 }
 
 impl ProviderExecutionState {
-    pub(crate) fn bind<'a, S>(
+    pub(crate) fn bind<'a, S, V, DM, IDM>(
         &'a mut self,
-        registry: &'a RuntimeProviderRegistry<S>,
-    ) -> ProviderPhase<'a, S> {
+        providers: &'a ProviderStorage<S, V, DM, IDM>,
+    ) -> ProviderPhase<'a, S, V, DM, IDM> {
         ProviderPhase {
-            registry,
+            providers,
             state: self,
         }
     }
 }
 
-impl<S> CursorResources for ProviderPhase<'_, S> {
+impl<S, V, DM: Sync, IDM: Sync> CursorResources for ProviderPhase<'_, S, V, DM, IDM> {
     fn flush_step_telemetry(&mut self, stats: &mut PhaseStats) {
         self.state.conflict_repair.flush_into(stats);
     }
 }
 
 /// One retained provider declaration. Its cursor is intentionally uninitialized
-/// at tree-open time so an unreached child cannot observe registry work.
+/// at tree-open time so an unreached child cannot observe provider work.
 pub(super) struct RuntimeProviderNeighborhoodLeaf {
     plan: CompiledProviderPlan,
     require_hard_improvement: bool,
@@ -356,7 +358,7 @@ impl<'a, S, V, DM, IDM>
         S,
         RuntimeNeighborhoodMove<'a, S, V, DM, IDM>,
         RuntimeNeighborhoodFlatStreamState,
-        ProviderPhase<'a, S>,
+        ProviderPhase<'a, S, V, DM, IDM>,
     > for RuntimeNeighborhoodFlat<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -370,7 +372,7 @@ where
     fn open_cursor_with_stream_state<D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeNeighborhoodFlatStreamState,
-        _resources: &mut ProviderPhase<'a, S>,
+        _resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor {
@@ -438,10 +440,10 @@ impl<'a, S> RuntimeProviderNeighborhoodCursor<'a, S>
 where
     S: PlanningSolution + Clone + 'static,
 {
-    pub(super) fn next_candidate(
+    pub(super) fn next_candidate<V, DM, IDM>(
         &mut self,
         solution: &S,
-        resources: &mut ProviderPhase<'a, S>,
+        resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let cursor = self.cursor.get_or_insert_with(|| {
@@ -449,7 +451,7 @@ where
         });
         cursor.next_candidate(
             solution,
-            resources.registry,
+            resources.providers,
             &mut resources.state.reason_arena,
             &mut resources.state.conflict_repair,
             work,

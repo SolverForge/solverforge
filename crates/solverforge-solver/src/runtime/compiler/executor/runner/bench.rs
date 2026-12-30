@@ -39,7 +39,7 @@ where
         V,
         DM,
         IDM,
-        Providers = crate::builder::context::RuntimeProviderRegistry<S>,
+        Providers = crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     >,
 {
     /// Moves out the first phase's lowered acceptor/forager neighborhood and
@@ -49,7 +49,7 @@ where
         self,
     ) -> Option<(
         RuntimeNeighborhoodState<S, V, DM, IDM>,
-        ProviderExecutionResources<S>,
+        ProviderExecutionResources<S, V, DM, IDM>,
     )> {
         match self.phases.into_iter().next()? {
             RunnerPhase::LocalSearch {
@@ -66,7 +66,7 @@ where
                 Some((
                     selector,
                     ProviderExecutionResources {
-                        registry: self.source.into_providers(),
+                        providers: self.source.into_providers(),
                         state: self.provider_state,
                     },
                 ))

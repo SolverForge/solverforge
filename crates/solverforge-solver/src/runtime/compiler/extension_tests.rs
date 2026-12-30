@@ -404,9 +404,26 @@ fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
             phases,
             ..SolverConfig::default()
         };
+        use crate::builder::context::scalar_access::ScalarSlotRef;
+        use crate::{ScalarVariableSlot, ValueSource, VariableSlot};
+        let variables = vec![VariableSlot::Scalar(ScalarVariableSlot::new(
+            0,
+            0,
+            "Task",
+            |_| 0,
+            "worker",
+            |_, _, _| None,
+            |_, _, _, _| {},
+            ValueSource::Empty,
+            false,
+        ))];
+        let VariableSlot::Scalar(slot) = &variables[0] else {
+            panic!()
+        };
+        let original = std::ptr::from_ref(slot);
         let context: SearchContext<Plan> = SearchContext::new(
             SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
-            RuntimeModel::new(Vec::new())
+            RuntimeModel::new(variables)
                 .with_conflict_repairs(vec![crate::ConflictRepair::new("hard", |_, _| Vec::new())]),
             config.resolved_random_seed(),
         )
@@ -426,11 +443,17 @@ fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
         assert_eq!(
             runner
                 .source_for_test()
-                .registry()
+                .providers()
+                .registry
                 .static_repairs()
                 .as_ptr(),
             storage
         );
+        let ScalarSlotRef::Static(slot) = runner.source_for_test().providers().frozen_slot(0)
+        else {
+            panic!()
+        };
+        assert!(std::ptr::eq(original, slot));
         runner
     };
 
@@ -443,12 +466,14 @@ fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
     assert_ne!(
         ordinary
             .source_for_test()
-            .registry()
+            .providers()
+            .registry
             .static_repairs()
             .as_ptr(),
         parent
             .source_for_test()
-            .registry()
+            .providers()
+            .registry
             .static_repairs()
             .as_ptr()
     );
@@ -464,5 +489,8 @@ fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
     let RunnerSource::Providers(registry) = child.source_for_test() else {
         panic!("a non-partitioned child only needs its parent's registry");
     };
-    assert!(std::ptr::eq(*registry, parent.source_for_test().registry()));
+    assert!(std::ptr::eq(
+        *registry,
+        parent.source_for_test().providers()
+    ));
 }

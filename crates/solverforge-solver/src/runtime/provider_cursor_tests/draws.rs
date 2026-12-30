@@ -122,14 +122,13 @@ fn repairs(_: &CursorSolution, _: RepairLimits) -> Vec<RepairCandidate<CursorSol
 fn repair_draws_cap_before_normalization_and_never_resample_drops() {
     let scalar = slot();
     let plan = static_repair_plan(scalar.id());
-    let mut registry = RuntimeProviderRegistry::default();
-    registry
-        .freeze(
-            vec![scalar],
-            &[],
-            &[ConflictRepair::new("hard_constraint", repairs)],
-        )
-        .unwrap();
+    let registry = RuntimeProviderRegistry::default();
+    let registry = freeze(
+        registry,
+        scalar,
+        &[],
+        &[ConflictRepair::new("hard_constraint", repairs)],
+    );
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -190,8 +189,8 @@ fn cancelled_group_does_not_retry_until_reopened() {
         ),
         std::slice::from_ref(slot),
     );
-    let mut registry = RuntimeProviderRegistry::default();
-    registry.freeze(vec![scalar], &[group], &[]).unwrap();
+    let registry = RuntimeProviderRegistry::default();
+    let registry = freeze(registry, scalar, &[group], &[]);
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -230,14 +229,13 @@ fn cancelled_group_does_not_retry_until_reopened() {
 fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
     let scalar = slot();
     let plan = static_repair_plan(scalar.id());
-    let mut registry = RuntimeProviderRegistry::default();
-    registry
-        .freeze(
-            vec![scalar],
-            &[],
-            &[ConflictRepair::new("hard_constraint", repairs)],
-        )
-        .unwrap();
+    let registry = RuntimeProviderRegistry::default();
+    let registry = freeze(
+        registry,
+        scalar,
+        &[],
+        &[ConflictRepair::new("hard_constraint", repairs)],
+    );
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -278,14 +276,18 @@ fn provider_cursor_lends_the_activation_solution_without_snapshotting() {
 
 use crate::heuristic::selector::scalar_neighborhood::tests::Plan;
 
-fn registry_for<S: PlanningSolution + 'static>(
-    scalar: RuntimeScalarSlot<S>,
-) -> (RuntimeProviderRegistry<S>, Arc<AtomicUsize>)
+fn registry_for(
+    scalar: RuntimeScalarSlot<CursorSolution>,
+) -> (Providers<CursorSolution>, Arc<AtomicUsize>) {
+    let (registry, pulls) = callbacks();
+    (freeze(registry, scalar, &[], &[]), pulls)
+}
+fn callbacks<S: PlanningSolution + 'static>() -> (RuntimeProviderRegistry<S>, Arc<AtomicUsize>)
 where
     CountingGroupProvider: RuntimeHostCompoundProvider<S>,
 {
     let pulls = Arc::new(AtomicUsize::new(0));
-    let mut registry = RuntimeProviderRegistry::new(
+    let registry = RuntimeProviderRegistry::new(
         vec![RuntimeScalarGroupProviderBinding {
             declared_index: 0,
             group_name: Arc::from("callbacks"),
@@ -297,7 +299,6 @@ where
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    registry.freeze(vec![scalar], &[], &[]).unwrap();
     (registry, pulls)
 }
 
@@ -321,12 +322,27 @@ impl RuntimeHostCompoundProvider<Plan> for CountingGroupProvider {
 
 pub(in crate::runtime) fn pair_fixture(
     scalar: RuntimeScalarSlot<Plan>,
-) -> (
-    CompiledProviderPlan,
-    RuntimeProviderRegistry<Plan>,
-    Arc<AtomicUsize>,
-) {
+) -> (CompiledProviderPlan, Providers<Plan>, Arc<AtomicUsize>) {
     let plan = callback_group_plan_with_limit(scalar.id(), Some(2));
-    let (registry, pulls) = registry_for(scalar);
-    (plan, registry, pulls)
+    let (registry, pulls) = callbacks();
+    let RuntimeScalarSlot::Dynamic(slot) = scalar else {
+        panic!()
+    };
+    let model = RuntimeModel::new(vec![VariableSlot::DynamicScalar(slot)])
+        .with_runtime_provider_registry(registry);
+    let VariableSlot::DynamicScalar(payload) = &model.variables()[0] else {
+        panic!()
+    };
+    let original = std::ptr::from_ref(payload);
+    let storage = model
+        .resolve_dynamic_descriptor_indexes(
+            &crate::heuristic::selector::scalar_neighborhood::tests::descriptor(),
+        )
+        .unwrap()
+        .into_providers();
+    let ScalarSlotRef::Dynamic(frozen) = storage.frozen_slot(0) else {
+        panic!()
+    };
+    assert!(std::ptr::eq(original, frozen));
+    (plan, storage, pulls)
 }

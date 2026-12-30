@@ -254,7 +254,7 @@ where
         RuntimeNeighborhoodLeafCursor<'a, S, V, DM, IDM>,
     >,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<&'a RuntimeCandidateMetricBinding<S>>,
     candidate_seed: u64,
     ordered_candidates: Option<Vec<CandidateId>>,
     ordered_offset: usize,
@@ -275,7 +275,7 @@ where
             RuntimeNeighborhoodLeafCursor<'a, S, V, DM, IDM>,
         >,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<&'a RuntimeCandidateMetricBinding<S>>,
         context: MoveStreamContext,
     ) -> Self {
         Self {

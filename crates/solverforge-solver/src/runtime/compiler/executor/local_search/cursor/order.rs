@@ -18,7 +18,6 @@ where
         }
         let metric = self
             .candidate_metric
-            .as_ref()
             .expect("sorted and probabilistic selectors must retain their compiled metric");
         let mut candidates = Vec::new();
         // The metric can signal cancellation itself. Do not start another

@@ -399,7 +399,7 @@ where
             )
             .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
             self.candidate_order,
-            self.candidate_metric.clone(),
+            self.candidate_metric.as_ref(),
             candidate_context,
         )
     }

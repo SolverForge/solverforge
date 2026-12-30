@@ -33,16 +33,27 @@ pub(super) fn recipe_access<'a, S, V, DM, IDM>(
 /// Keep eight owners inline without a second word for capacity. Recipes also
 /// borrow dynamic policies, so the owner count shares the enum tag's word.
 pub(super) enum RecipeOwners {
+    Pair { indices: [usize; 2], len: u8 },
     Inline { indices: [usize; 8], len: u8 },
     Spilled(Vec<usize>),
 }
 impl RecipeOwners {
     pub(super) fn as_slice(&self) -> &[usize] {
         match self {
+            Self::Pair { indices, len } => &indices[..usize::from(*len)],
             Self::Inline { indices, len } => &indices[..usize::from(*len)],
             Self::Spilled(indices) => indices,
         }
     }
+    // A same-owner move touches its list once. Ordinary edits need neither
+    // the variable-length deduplication loop nor the eight-owner scratch.
+    fn pair(a: usize, b: usize) -> Self {
+        Self::Pair {
+            indices: [a.min(b), a.max(b)],
+            len: 1 + u8::from(a != b),
+        }
+    }
+
     fn sorted(owners: impl IntoIterator<Item = usize>) -> Self {
         let mut indices = [0; 8];
         let mut len = 0;
@@ -81,26 +92,26 @@ pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
 ) -> RecipeOwners {
     match recipe {
         RuntimeListRecipe::Change { coordinates, .. } => {
-            RecipeOwners::sorted([coordinates.source_entity, coordinates.destination_entity])
+            RecipeOwners::pair(coordinates.source_entity, coordinates.destination_entity)
         }
         RuntimeListRecipe::Swap { coordinates, .. } => {
-            RecipeOwners::sorted([coordinates.first_entity, coordinates.second_entity])
+            RecipeOwners::pair(coordinates.first_entity, coordinates.second_entity)
         }
         RuntimeListRecipe::Permute { coordinates, .. } => {
-            RecipeOwners::sorted([coordinates.entity])
+            RecipeOwners::pair(coordinates.entity, coordinates.entity)
         }
         RuntimeListRecipe::Reverse { coordinates, .. } => {
-            RecipeOwners::sorted([coordinates.entity])
+            RecipeOwners::pair(coordinates.entity, coordinates.entity)
         }
-        RuntimeListRecipe::SublistChange { coordinates, .. } => RecipeOwners::sorted([
+        RuntimeListRecipe::SublistChange { coordinates, .. } => RecipeOwners::pair(
             coordinates.source_entity_index,
             coordinates.dest_entity_index,
-        ]),
-        RuntimeListRecipe::SublistSwap { coordinates, .. } => RecipeOwners::sorted([
+        ),
+        RuntimeListRecipe::SublistSwap { coordinates, .. } => RecipeOwners::pair(
             coordinates.first_entity_index,
             coordinates.second_entity_index,
-        ]),
-        RuntimeListRecipe::KOpt { entity, .. } => RecipeOwners::sorted([*entity]),
+        ),
+        RuntimeListRecipe::KOpt { entity, .. } => RecipeOwners::pair(*entity, *entity),
         RuntimeListRecipe::Ruin { sources, .. } => {
             RecipeOwners::sorted(sources.iter().map(|(owner, _)| owner))
         }
@@ -115,7 +126,7 @@ pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
                 .chain([coordinates.destination_entity]),
         ),
         RuntimeListRecipe::GroupSwap { coordinates, .. } => {
-            RecipeOwners::sorted([coordinates.first_entity, coordinates.second_entity])
+            RecipeOwners::pair(coordinates.first_entity, coordinates.second_entity)
         }
         // The boxed repartition owns the exact slice, even for a malformed plan.
         RuntimeListRecipe::Repartition { .. } => RecipeOwners::sorted([]),

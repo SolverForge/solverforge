@@ -17,6 +17,36 @@ use super::support::{
 type RuntimeMove<'a> = RuntimeListMove<'a, ListPlan, usize, PositionMetric, PositionMetric>;
 
 #[test]
+fn change_owners_are_unique_and_sorted_in_both_directions() {
+    let kind = ListLeafKind::Change;
+    let selector = selector(kind, static_slot_for(kind), Some(71));
+    let director = director(initial_plan());
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &director,
+        Default::default(),
+    );
+    let mut seen = [false; 3];
+    while let Some(candidate) = cursor.next_owned_candidate(director.working_solution()) {
+        let RuntimeListRecipe::Change { coordinates, .. } = candidate.recipe() else {
+            panic!("expected a change");
+        };
+        let a = coordinates.source_entity;
+        let b = coordinates.destination_entity;
+        let expected = match a.cmp(&b) {
+            std::cmp::Ordering::Less => (0, &[a, b][..]),
+            std::cmp::Ordering::Equal => (1, &[a][..]),
+            std::cmp::Ordering::Greater => (2, &[b, a][..]),
+        };
+        seen[expected.0] = true;
+        assert_eq!(candidate.owners(), expected.1);
+    }
+    assert_eq!(seen, [true; 3]);
+}
+
+#[test]
 fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
     for kind in ALL_KINDS {
         let (slot, access) = super::support::tracked_dynamic_slot(kind);

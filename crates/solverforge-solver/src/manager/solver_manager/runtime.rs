@@ -101,14 +101,16 @@ impl<S: PlanningSolution> SolverRuntime<S> {
     /// detached solves.
     ///
     /// [`SolverManager::solve_with_override`]: super::SolverManager::solve_with_override
-    pub(crate) fn apply_config_override(&self, config: SolverConfig) -> SolverConfig {
-        let overrides = self
-            .slot
-            .with_publication(|_, record| record.config_override.clone());
-        match overrides {
-            Some(overrides) => config.with_override(&overrides),
-            None => config,
+    pub(crate) fn apply_config_override(&self, mut config: SolverConfig) -> SolverConfig {
+        // Each job enters the configured run once, before any phase or restart.
+        let overrides = self.slot.record.lock().unwrap().config_override.take();
+        if let Some(solverforge_config::SolverConfigOverride {
+            termination: Some(limits),
+        }) = overrides
+        {
+            config.termination = Some(limits);
         }
+        config
     }
 
     /// Creates a runtime handle for synchronous solves that are not retained by
@@ -468,23 +470,4 @@ pub(super) fn panic_payload_to_string(payload: Box<dyn Any + Send>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{panic_payload_to_string, SolverPanicPayload};
-
-    #[test]
-    fn retained_failure_uses_foreign_runtime_message() {
-        let payload = SolverPanicPayload::new("foreign traceback", 41_u8);
-        assert_eq!(
-            panic_payload_to_string(Box::new(payload)),
-            "foreign traceback"
-        );
-    }
-
-    #[test]
-    fn foreign_runtime_payload_remains_owned() {
-        let payload = SolverPanicPayload::new("foreign traceback", 41_u8);
-        let (message, payload) = payload.into_parts();
-        assert_eq!(message, "foreign traceback");
-        assert_eq!(*payload.downcast::<u8>().expect("u8 payload"), 41);
-    }
-}
+mod tests;

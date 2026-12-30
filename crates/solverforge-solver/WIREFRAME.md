@@ -791,8 +791,8 @@ Static lifetime retained-job manager: `solve()` returns
 `solve_with_qualified_candidate_trace_provenance()` uses the same lifecycle
 while installing an externally validated trace attestation, and
 `solve_with_override(solution, SolverConfigOverride)` while the job's solve
-applies the override to its configuration (`SolverConfig::with_override`). The
-override is stored in the job record and applied by
+applies the same replacement rules as `SolverConfig::with_override`. The
+job record hands the override to the solve once through
 `SolverRuntime::apply_config_override` at the run entry point every
 configured solve reaches (generated, weighted and bridge solves). Other methods are
 `get_status()`, `get_telemetry_detail()`, `pause()`, `resume()`, `cancel()`,

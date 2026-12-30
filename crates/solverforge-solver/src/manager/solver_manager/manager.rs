@@ -134,7 +134,7 @@ where
         };
 
         let slot = &self.slots[slot_idx];
-        slot.with_publication(|_, record| record.config_override = config_override);
+        slot.record.lock().unwrap().config_override = config_override;
         let runtime = SolverRuntime::new(slot_idx, slot);
 
         rayon::spawn(move || {

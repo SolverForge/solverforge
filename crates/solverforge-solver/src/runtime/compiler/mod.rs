@@ -50,6 +50,9 @@ pub(crate) use graph::{
 };
 pub(crate) use input::{RuntimeGraphInput, RuntimeSource};
 use partitioned::{partition_child_config, RuntimeConfig};
+pub(crate) use providers::RepairDeclarations;
+#[cfg(test)]
+pub(crate) use providers::RepairSelector;
 
 #[cfg(test)]
 pub(crate) use default_local_search::{

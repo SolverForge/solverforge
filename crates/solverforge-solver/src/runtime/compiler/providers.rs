@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use solverforge_config::{MoveSelectorConfig, SelectionOrder, VariableTargetConfig};
 use solverforge_core::domain::PlanningSolution;
 
@@ -14,8 +17,65 @@ use super::graph::{
 };
 use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 
+/// Coordinates in the current phase's declaration, never in the lowered arena.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RepairSelector {
+    Default(usize),
+    Configured {
+        neighborhood: Option<usize>,
+        children: Vec<usize>,
+    },
+}
+
+/// The runner lends the current subtree and the generated declarations independently.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RepairDeclarations<'a> {
+    pub config: Option<&'a solverforge_config::LocalSearchConfig>,
+    pub defaults: Option<&'a super::default_local_search::DefaultLocalSearchPlan>,
+}
+
+impl<'a> RepairDeclarations<'a> {
+    pub(crate) fn constraints(self, plan: &CompiledProviderPlan) -> &'a [String] {
+        let ProviderSchedule::Repair { selector, .. } = &plan.schedule else {
+            return &[];
+        };
+        let config = match selector {
+            RepairSelector::Default(index) => {
+                &self.defaults.expect("generated selector plan").selectors[*index].config
+            }
+            RepairSelector::Configured {
+                neighborhood,
+                children,
+            } => {
+                let phase = self.config.expect("configured selector phase");
+                let mut node = match neighborhood {
+                    Some(index) => &phase.neighborhoods[*index],
+                    None => phase.move_selector.as_ref().expect("explicit selector"),
+                };
+                for &index in children {
+                    node = match node {
+                        MoveSelectorConfig::LimitedNeighborhood(limit) => &limit.selector,
+                        MoveSelectorConfig::UnionMoveSelector(union) => &union.selectors[index],
+                        MoveSelectorConfig::CartesianProductMoveSelector(pair) => {
+                            &pair.selectors[index]
+                        }
+                        _ => unreachable!("compiled selector path requires a composite"),
+                    };
+                }
+                node
+            }
+        };
+        match config {
+            MoveSelectorConfig::ConflictRepairMoveSelector(repair) => &repair.constraints,
+            MoveSelectorConfig::CompoundConflictRepairMoveSelector(repair) => &repair.constraints,
+            _ => unreachable!("compiled repair path requires a repair declaration"),
+        }
+    }
+}
+
 pub(super) fn compile_conflict_repair<S, V, DM, IDM>(
     config: &MoveSelectorConfig,
+    selector: RepairSelector,
     candidate_order: SelectionOrder,
     candidate_metric: Option<CandidateMetricId>,
     path: &str,
@@ -132,7 +192,7 @@ where
         plan: CompiledProviderPlan {
             move_kind,
             schedule: ProviderSchedule::Repair {
-                constraints: constraints.clone(),
+                selector,
                 max_matches_per_step,
                 max_repairs_per_match,
                 max_moves_per_step,

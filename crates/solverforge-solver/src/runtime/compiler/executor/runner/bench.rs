@@ -14,11 +14,25 @@ use crate::builder::{RuntimeScalarSlot, VariableSlot};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
-use super::super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
+use super::super::local_search::{
+    ProviderExecutionResources, ProviderPhase, RuntimeNeighborhoodState,
+};
 use super::super::{PreparedConstruction, PreparedRuntimePhase};
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{CompiledRuntimePhaseRunner, RunnerPhase};
-use crate::runtime::compiler::RuntimeSource;
+use crate::runtime::compiler::{RepairDeclarations, RuntimeSource};
+
+impl<S, V, DM, IDM> ProviderExecutionResources<S, V, DM, IDM> {
+    pub(crate) fn bind(&mut self) -> ProviderPhase<'_, S, V, DM, IDM> {
+        self.state.bind(
+            &self.providers,
+            RepairDeclarations {
+                config: Some(&self.config),
+                defaults: self.defaults.as_ref(),
+            },
+        )
+    }
+}
 
 /// The frozen input of one descriptor-placement scalar construction phase.
 pub(crate) struct ScalarConstructionHandoff<S> {
@@ -56,6 +70,11 @@ where
                 local_search: RuntimeLocalSearch::AcceptorForager { selector, .. },
                 ..
             } => {
+                let Some(solverforge_config::PhaseConfig::LocalSearch(config)) =
+                    self.config.phases.into_iter().next()
+                else {
+                    unreachable!("first configured phase was local search")
+                };
                 let selector = match selector {
                     SelectorBinding::Owned(selector) => selector,
                     SelectorBinding::Omitted { policy, .. } => self
@@ -68,6 +87,8 @@ where
                     ProviderExecutionResources {
                         providers: self.source.into_providers(),
                         state: self.provider_state,
+                        defaults: self.mandatory_bindings.local_search_plan,
+                        config,
                     },
                 ))
             }

@@ -41,7 +41,7 @@ fn callback_draws_share_storage_and_release_independent_occurrences() {
     SOLUTION_CLONES.with(|count| count.set(0));
     for (run, order) in [[1, 1], [0, 0], [1, 0]].into_iter().enumerate() {
         solution.values[0] = Some(0);
-        let mut cursor = RuntimeProviderCursor::new(&plan, draws(2, order), false);
+        let mut cursor = RuntimeProviderCursor::new(&plan, &[], draws(2, order), false);
         let mut work = Work::default();
         let mut next =
             || cursor.next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work);
@@ -82,7 +82,7 @@ fn releasing_first_draw_before_next_pull_preserves_the_sample() {
             score: None,
             values: vec![value],
         };
-        let mut cursor = RuntimeProviderCursor::new(&plan, draws(2, [0, 0]), false);
+        let mut cursor = RuntimeProviderCursor::new(&plan, &[], draws(2, [0, 0]), false);
         let mut work = Work::default();
         let first =
             cursor.next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work);
@@ -121,6 +121,7 @@ fn repairs(_: &CursorSolution, _: RepairLimits) -> Vec<RepairCandidate<CursorSol
 #[test]
 fn repair_draws_cap_before_normalization_and_never_resample_drops() {
     let scalar = slot();
+    let constraints = ["hard_constraint".to_string()];
     let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
@@ -142,7 +143,7 @@ fn repair_draws_cap_before_normalization_and_never_resample_drops() {
         let mut reasons = ProviderReasonArena::default();
         let mut counts = ConflictRepairCounts::default();
         let mut work = Work::default();
-        let mut cursor = RuntimeProviderCursor::new(&plan, draws(4, order), false);
+        let mut cursor = RuntimeProviderCursor::new(&plan, &constraints, draws(4, order), false);
         let mut labels = Vec::new();
         while let Some(id) =
             cursor.next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
@@ -201,7 +202,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
         cancel: true,
         ..Work::default()
     };
-    let mut cursor = RuntimeProviderCursor::new(&plan, draws(2, [1, 1]), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], draws(2, [1, 1]), false);
     assert!(cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
         .is_none());
@@ -210,7 +211,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
         .is_none());
     assert_eq!(work.cost.probes, 0);
-    let mut cursor = RuntimeProviderCursor::new(&plan, draws(2, [1, 1]), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], draws(2, [1, 1]), false);
     let id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
         .unwrap();
@@ -228,6 +229,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
 #[should_panic(expected = "entity_index `99` is out of bounds")]
 fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
     let scalar = slot();
+    let constraints = ["hard_constraint".to_string()];
     let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
@@ -240,7 +242,7 @@ fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
         score: None,
         values: vec![Some(0)],
     };
-    let mut cursor = RuntimeProviderCursor::new(&plan, draws(4, [2, 0]), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &constraints, draws(4, [2, 0]), false);
     cursor.next_candidate(
         &solution,
         &registry,
@@ -261,7 +263,7 @@ fn provider_cursor_lends_the_activation_solution_without_snapshotting() {
         values: vec![Some(0)],
     };
     SOLUTION_CLONES.with(|count| count.set(0));
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
     let id = cursor
@@ -287,19 +289,40 @@ where
     CountingGroupProvider: RuntimeHostCompoundProvider<S>,
 {
     let pulls = Arc::new(AtomicUsize::new(0));
-    let registry = RuntimeProviderRegistry::new(
-        vec![RuntimeScalarGroupProviderBinding {
-            declared_index: 0,
-            group_name: Arc::from("callbacks"),
-            callback: Arc::new(CountingGroupProvider {
-                pulls: Arc::clone(&pulls),
-            }),
-        }],
-        Vec::new(),
-        Arc::new(PanicBoundary),
-    )
-    .unwrap();
+    let registry = host_registry(
+        CountingGroupProvider {
+            pulls: Arc::clone(&pulls),
+        },
+        None,
+    );
     (registry, pulls)
+}
+
+pub(in crate::runtime) fn host_registry<S: 'static>(
+    host: impl RuntimeHostCompoundProvider<S> + 'static,
+    repair: Option<Arc<[Arc<str>]>>,
+) -> RuntimeProviderRegistry<S> {
+    use crate::builder::context::provider::types::RuntimeConflictRepairProviderBinding;
+    let callback = Arc::new(host);
+    let (groups, repairs) = match repair {
+        None => (
+            vec![RuntimeScalarGroupProviderBinding {
+                declared_index: 0,
+                group_name: Arc::from("callbacks"),
+                callback,
+            }],
+            vec![],
+        ),
+        Some(declared_constraints) => (
+            vec![],
+            vec![RuntimeConflictRepairProviderBinding {
+                declared_index: 0,
+                declared_constraints,
+                callback,
+            }],
+        ),
+    };
+    RuntimeProviderRegistry::new(groups, repairs, Arc::new(PanicBoundary)).unwrap()
 }
 
 impl RuntimeHostCompoundProvider<Plan> for CountingGroupProvider {

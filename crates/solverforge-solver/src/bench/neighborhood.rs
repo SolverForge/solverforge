@@ -52,7 +52,7 @@ where
         context: MoveStreamContext,
     ) -> CompiledNeighborhoodCursor<'_, S, V, DM, IDM> {
         let Self { state, resources } = self;
-        let mut resources = resources.state.bind(&resources.providers);
+        let mut resources = resources.bind();
         let cursor = state.open_cursor_with_resources(&mut resources, score_director, context);
         CompiledNeighborhoodCursor { cursor, resources }
     }

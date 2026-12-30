@@ -4,7 +4,7 @@ use super::*;
 fn taking_pair_invalidates_sibling_after_preview_closes() {
     let (plan, registry, pulls) = pair_fixture(RuntimeScalarSlot::Dynamic(slot()));
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let mut director = scalar_director(vec![Some(0); 2], vec![0, 1, 2]);
     let mut graph = RuntimeNeighborhoodComposition::<Plan, usize, Meter, Meter>::new();
     let flat = |leaf, order| {

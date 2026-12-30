@@ -42,6 +42,7 @@ where
     S: PlanningSolution + 'static,
 {
     plan: &'p CompiledProviderPlan,
+    constraints: &'p [String],
     context: MoveStreamContext,
     require_hard_improvement: bool,
     store: Samples<'p, S>,
@@ -55,12 +56,13 @@ where
 {
     pub(crate) fn new(
         plan: &'p CompiledProviderPlan,
+        constraints: &'p [String],
         context: MoveStreamContext,
         require_hard_improvement: bool,
     ) -> Self {
         Self {
             plan,
-
+            constraints,
             context,
             require_hard_improvement,
             store: Samples::new(),
@@ -97,7 +99,7 @@ where
                 work,
             ),
             ProviderSchedule::Repair {
-                constraints,
+                selector: _,
                 max_matches_per_step,
                 max_repairs_per_match,
                 max_moves_per_step,
@@ -105,7 +107,7 @@ where
             } => self.prepare_repair(
                 solution,
                 providers,
-                constraints,
+                self.constraints,
                 *max_matches_per_step,
                 *max_repairs_per_match,
                 *max_moves_per_step,

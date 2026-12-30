@@ -6,7 +6,7 @@ use crate::builder::{ConfigValueError, RuntimeModel};
 
 use super::default_local_search::DefaultLocalSearchPlan;
 use super::graph::{CompiledAcceptorForagerSelector, CompiledLocalSearch};
-use super::selector_tree::compile_selector;
+use super::selector_tree::{compile_selector, compile_selector_with_slots, SelectorOrigin};
 use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 
 pub(super) fn compile_local_search<S, V, DM, IDM>(
@@ -81,12 +81,13 @@ where
                 .iter()
                 .enumerate()
                 .map(|(index, selector)| {
-                    compile_selector(
+                    compile_selector_with_slots(
                         selector,
                         SelectionOrder::Original,
                         &format!("{path}.neighborhoods[{index}]"),
                         descriptor,
                         model,
+                        SelectorOrigin::Neighborhood(index),
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;

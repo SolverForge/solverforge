@@ -137,7 +137,7 @@ impl ProviderReasonArena {
 
 /// The immutable callback request supplied by the one shared provider kernel.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RuntimeProviderLimits {
+pub enum RuntimeProviderLimits<'a> {
     /// Limits for a scalar candidate group pull.
     Group {
         /// Most candidate values per entity; `None` means no limit.
@@ -148,7 +148,7 @@ pub enum RuntimeProviderLimits {
     /// Limits for a conflict-repair pull.
     Repair {
         /// Constraints whose matches to repair.
-        constraints: Arc<[Arc<str>]>,
+        constraints: &'a [String],
         /// Most constraint matches to repair per step.
         max_matches_per_step: usize,
         /// Most repairs per match.
@@ -178,7 +178,7 @@ pub(crate) enum RuntimeProviderHandle {
 /// call this method.
 pub trait RuntimeHostCompoundProvider<S>: Send + Sync {
     /// Returns the raw candidates for `solution` within `limits`.
-    fn pull(&self, solution: &S, limits: RuntimeProviderLimits) -> Vec<RawProviderCandidate>;
+    fn pull(&self, solution: &S, limits: RuntimeProviderLimits<'_>) -> Vec<RawProviderCandidate>;
 }
 
 /// Structured core normalization failure. A host-provided error boundary

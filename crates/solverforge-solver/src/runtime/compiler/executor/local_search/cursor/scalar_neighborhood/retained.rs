@@ -21,7 +21,7 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
     };
     assert_eq!(std::sync::Arc::strong_count(&access), owners);
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let mut director = scalar_director(vec![Some(0); 2], vec![0, 1, 2]);
     let mut graph = RuntimeNeighborhoodComposition::<Plan, usize, Meter, Meter>::new();
     let flat = |leaf, order| {
@@ -118,7 +118,7 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
 fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
     let (plan, registry, pulls) = pair_fixture(RuntimeScalarSlot::Dynamic(slot()));
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let mut director = scalar_director(vec![Some(0); 2], vec![0, 1, 2]);
     let mut graph = RuntimeNeighborhoodComposition::<Plan, usize, Meter, Meter>::new();
     let flat = |leaf, order| {
@@ -237,7 +237,7 @@ fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
 fn retained_callback_flat_releases_first_before_borrowing_second() {
     let (plan, registry, pulls) = pair_fixture(RuntimeScalarSlot::Dynamic(slot()));
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let mut director = scalar_director(vec![Some(0); 2], vec![0, 1, 2]);
     let mut graph = RuntimeNeighborhoodComposition::<Plan, usize, Meter, Meter>::new();
     graph.push(Node::Flat(RuntimeNeighborhoodFlat::new(

@@ -69,7 +69,7 @@ pub(crate) enum ProviderSchedule {
         requested_max_moves_per_step: Option<usize>,
     },
     Repair {
-        constraints: Vec<String>,
+        selector: super::super::providers::RepairSelector,
         max_matches_per_step: usize,
         max_repairs_per_match: usize,
         max_moves_per_step: usize,

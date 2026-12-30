@@ -22,7 +22,9 @@ use solverforge_scoring::Director;
 use crate::builder::CustomSearchPhase;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::Phase;
-use crate::runtime::compiler::{RuntimeConfig, RuntimeGraphInput, RuntimeSource};
+use crate::runtime::compiler::{
+    RepairDeclarations, RuntimeConfig, RuntimeGraphInput, RuntimeSource,
+};
 use crate::runtime::finalize_noop_construction;
 use crate::runtime_build_error::RuntimeBuildResult;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -232,6 +234,10 @@ where
             ..
         } = self;
         let (prepared, runner_phase) = (&mut prepared_phases[index], &mut phases[index]);
+        let declarations = |config| RepairDeclarations {
+            config,
+            defaults: mandatory_bindings.local_search_plan.as_ref(),
+        };
         match (prepared, runner_phase) {
             (
                 PreparedRuntimePhase::Construction(construction),
@@ -279,11 +285,12 @@ where
                 )
                 .unwrap_or_else(|error| panic_runtime_execution_error(error))
                 {
+                    let config = Some(self.config.local_search(phase_index));
                     local_search.solve(
                         &self.config.root().move_thread_count,
-                        Some(self.config.local_search(phase_index)),
+                        config,
                         &mut self.omitted_selector,
-                        &mut provider_state.bind(source.providers()),
+                        &mut provider_state.bind(source.providers(), declarations(config)),
                         solver_scope,
                     );
                     *outcome = RunnerPhaseOutcome::Executed;
@@ -358,7 +365,7 @@ where
                             &self.config.root().move_thread_count,
                             None,
                             &mut self.omitted_selector,
-                            &mut provider_state.bind(source.providers()),
+                            &mut provider_state.bind(source.providers(), declarations(None)),
                             solver_scope,
                         );
                         true

@@ -27,6 +27,12 @@ runtime only materializes the selected winning composite move by ownership after
 forager choice. Left children that require full score evaluation during preview
 are rejected up front.
 
+Host bindings implementing `RuntimeHostCompoundProvider` through `solverforge-bridge`
+receive `RuntimeProviderLimits<'_>` in `pull`. Repair constraint names now arrive
+as a borrowed slice rather than an owned array. Convert them directly to host
+values during the call. If a helper returns a host object, tie its lifetime to
+the host context, independently of the request. Solver TOML is unchanged.
+
 Model callbacks may read the whole solution: the `candidate_values`,
 `nearby_value_candidates` / `nearby_entity_candidates`,
 `nearby_value_distance_meter` / `nearby_entity_distance_meter`,

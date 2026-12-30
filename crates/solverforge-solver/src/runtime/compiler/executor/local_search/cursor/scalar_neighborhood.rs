@@ -142,7 +142,7 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
             })
         };
         for rows in [0, 8] {
-            let mut resources = provider_state.bind(&registry);
+            let mut resources = provider_state.bind(&registry, Default::default());
             let mut cursor = state.open_cursor_with_resources(
                 &mut resources,
                 &director,
@@ -159,7 +159,7 @@ fn nested_cartesian_ruin_reclaims_skipped_partial_and_live_streams() {
             reference();
         }
         for _ in 0..2 {
-            let mut resources = provider_state.bind(&registry);
+            let mut resources = provider_state.bind(&registry, Default::default());
             let mut cursor = state.open_cursor_with_resources(
                 &mut resources,
                 &director,
@@ -198,7 +198,7 @@ fn rejected_batches_charge_one_failed_pull_and_no_reward() {
     let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
     for batches in [1, 5] {
-        let mut resources = provider_state.bind(&registry);
+        let mut resources = provider_state.bind(&registry, Default::default());
         let leaf = leaf(ruin(batches));
         let mut cursor = open(&leaf, &director);
         let mut ledger = Ledger::new(vec![vec![0]], 1);
@@ -223,7 +223,7 @@ fn suppressed_child_charges_probes_without_publishing_a_turn() {
     let mut director = scalar_director(vec![Some(1)], vec![]);
     let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let leaf = leaf(ruin(5));
     let mut cursor = open(&leaf, &director);
     let mut ledger = Ledger::new(vec![vec![0]], 1);
@@ -241,7 +241,7 @@ fn row_domain_is_charged_at_load_not_again_at_yield() {
     let mut director = scalar_director(vec![Some(0)], vec![1, 2, 3]);
     let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
     let mut provider_state = ProviderExecutionState::default();
-    let mut resources = provider_state.bind(&registry);
+    let mut resources = provider_state.bind(&registry, Default::default());
     let leaf = leaf(Spec::Change {
         value_candidate_limit: Some(2),
     });
@@ -288,7 +288,7 @@ fn interrupted_generation_retries_the_same_seeded_stream() {
     ] {
         let leaf = leaf(spec);
         let mut run = |stop| {
-            let mut resources = provider_state.bind(&registry);
+            let mut resources = provider_state.bind(&registry, Default::default());
             let mut cursor = open(&leaf, &director);
             let mut control = Control {
                 polls: 0,

@@ -3,8 +3,6 @@
 //! Every conflict-repair outcome is counted here, where the cursor decides
 //! it: raw provider results, normalization drops and not-doable drops.
 
-use std::sync::Arc;
-
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
@@ -118,12 +116,6 @@ where
         else {
             unreachable!();
         };
-        let constraint_limits = Arc::<[Arc<str>]>::from(
-            constraints
-                .iter()
-                .map(|constraint| Arc::from(constraint.as_str()))
-                .collect::<Vec<_>>(),
-        );
         // Rotate the complete callback declaration stream before testing
         // constraint membership. A multi-constraint provider is called once.
         self.context
@@ -147,7 +139,7 @@ where
                 binding.handle,
                 solution,
                 RuntimeProviderLimits::Repair {
-                    constraints: Arc::clone(&constraint_limits),
+                    constraints,
                     max_matches_per_step,
                     max_repairs_per_match,
                     max_moves_per_step,

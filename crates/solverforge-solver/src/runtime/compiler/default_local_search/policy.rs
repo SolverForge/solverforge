@@ -6,7 +6,7 @@ use crate::builder::{RuntimeModel, ScalarAccessCapability};
 
 use super::super::defaults::DefaultScalarBinding;
 use super::super::graph::CompiledSelectorGraph;
-use super::super::selector_tree::compile_selector_with_slots;
+use super::super::selector_tree::{compile_selector_with_slots, SelectorOrigin};
 use super::super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 use super::{
     DefaultLocalSearchAcceptorPolicy, DefaultLocalSearchComponents,
@@ -139,7 +139,7 @@ where
                 &format!("default_runtime.local_search.selectors[{index}]"),
                 descriptor,
                 model,
-                Some(declaration),
+                SelectorOrigin::Default(index, declaration),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;

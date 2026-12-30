@@ -226,7 +226,10 @@ fn static_repair_plan(allowed_slot: crate::builder::RuntimeScalarSlotId) -> Comp
     CompiledProviderPlan {
         move_kind: ProviderMoveKind::ConflictRepair,
         schedule: ProviderSchedule::Repair {
-            constraints: vec!["hard_constraint".to_string()],
+            selector: crate::runtime::compiler::RepairSelector::Configured {
+                neighborhood: None,
+                children: Vec::new(),
+            },
             max_matches_per_step: 1,
             max_repairs_per_match: 2,
             max_moves_per_step: 2,
@@ -282,7 +285,7 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
 
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
     assert_eq!(pulls.load(Ordering::SeqCst), 0);
 
     let id = cursor
@@ -324,7 +327,7 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
     };
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
     assert_eq!(STATIC_GROUP_PULLS.load(Ordering::SeqCst), 0);
 
     let first_id = cursor
@@ -353,6 +356,7 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
 fn static_repair_stays_on_the_typed_candidate_path() {
     STATIC_REPAIR_PULLS.store(0, Ordering::SeqCst);
     let scalar = slot();
+    let constraints = ["hard_constraint".to_string()];
     let plan = static_repair_plan(scalar.as_ref().id());
     let registry = RuntimeProviderRegistry::default();
     let registry = freeze(
@@ -370,7 +374,8 @@ fn static_repair_stays_on_the_typed_candidate_path() {
     };
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut cursor =
+        RuntimeProviderCursor::new(&plan, &constraints, MoveStreamContext::default(), false);
     assert_eq!(STATIC_REPAIR_PULLS.load(Ordering::SeqCst), 0);
 
     let first_id = cursor
@@ -420,7 +425,7 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
     };
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut cursor = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
 
     let first_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
@@ -468,8 +473,8 @@ fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borro
 
     // Both leaves can remain live. The top-level execution owns the only
     // mutable arena and lends it to whichever lazy leaf reaches a pull.
-    let mut first = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
-    let mut second = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
+    let mut first = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
+    let mut second = RuntimeProviderCursor::new(&plan, &[], MoveStreamContext::default(), false);
     assert_eq!(pulls.load(Ordering::SeqCst), 0);
 
     let first_id = first

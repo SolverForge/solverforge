@@ -241,7 +241,7 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     assert_eq!(Arc::strong_count(&access), owners);
     let (mut state, mut resources) = runner.into_first_local_search().unwrap();
-    let mut resources = resources.state.bind(&resources.providers);
+    let mut resources = resources.bind();
     let mut director = scalar_director(vec![Some(0)], vec![1]);
     let mut cursor =
         state.open_cursor_with_resources(&mut resources, &director, MoveStreamContext::default());

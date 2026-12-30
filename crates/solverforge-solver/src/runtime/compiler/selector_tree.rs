@@ -21,6 +21,41 @@ use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 mod grouped;
 use grouped::{compile_candidate_metric, compile_grouped_or_provider_selector};
 
+/// Only repair leaves need to retain a route back to their declaration.
+pub(super) enum SelectorOrigin<'a> {
+    Move,
+    Neighborhood(usize),
+    Default(
+        usize,
+        &'a super::default_local_search::DefaultLocalSearchSelectorDeclaration,
+    ),
+    Child(&'a Self, usize),
+}
+
+impl SelectorOrigin<'_> {
+    fn repair(&self) -> super::providers::RepairSelector {
+        use super::providers::RepairSelector;
+        let mut children = Vec::new();
+        let mut origin = self;
+        let neighborhood = loop {
+            match origin {
+                Self::Default(index, _) => return RepairSelector::Default(*index),
+                Self::Move => break None,
+                Self::Neighborhood(index) => break Some(*index),
+                Self::Child(parent, index) => {
+                    children.push(*index);
+                    origin = parent;
+                }
+            }
+        };
+        children.reverse();
+        RepairSelector::Configured {
+            neighborhood,
+            children,
+        }
+    }
+}
+
 pub(super) fn compile_selector<S, V, DM, IDM>(
     config: &MoveSelectorConfig,
     default_candidate_order: SelectionOrder,
@@ -40,7 +75,7 @@ where
         path,
         descriptor,
         model,
-        None,
+        SelectorOrigin::Move,
     )
 }
 
@@ -50,7 +85,7 @@ pub(super) fn compile_selector_with_slots<S, V, DM, IDM>(
     path: &str,
     descriptor: &SolutionDescriptor,
     model: &RuntimeModel<S, V, DM, IDM>,
-    default: Option<&super::default_local_search::DefaultLocalSearchSelectorDeclaration>,
+    origin: SelectorOrigin<'_>,
 ) -> Result<CompiledSelectorGraph<S, V, DM, IDM>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
@@ -61,6 +96,10 @@ where
     let candidate_order = config.selection_order().unwrap_or(default_candidate_order);
     let candidate_metric = compile_candidate_metric(config, candidate_order, path, model)?;
     let mut builder = SelectorGraphBuilder::default();
+    let default = match origin {
+        SelectorOrigin::Default(_, declaration) => Some(declaration),
+        _ => None,
+    };
     let scalar_target = |target| match default {
         Some(declaration) => super::slots::ScalarTarget::Exact(
             declaration.scalar.expect("default scalar declaration"),
@@ -229,23 +268,25 @@ where
                 &mut builder,
             )?
         }
-        MoveSelectorConfig::ConflictRepairMoveSelector(_) => builder.push(compile_conflict_repair(
-            config,
-            candidate_order,
-            candidate_metric,
-            path,
-            model,
-        )?),
-        MoveSelectorConfig::CompoundConflictRepairMoveSelector(_) => builder.push(
-            compile_conflict_repair(config, candidate_order, candidate_metric, path, model)?,
-        ),
+        MoveSelectorConfig::ConflictRepairMoveSelector(_)
+        | MoveSelectorConfig::CompoundConflictRepairMoveSelector(_) => {
+            builder.push(compile_conflict_repair(
+                config,
+                origin.repair(),
+                candidate_order,
+                candidate_metric,
+                path,
+                model,
+            )?)
+        }
         MoveSelectorConfig::LimitedNeighborhood(limit) => {
-            let selector = compile_selector(
+            let selector = compile_selector_with_slots(
                 limit.selector.as_ref(),
                 default_candidate_order,
                 &format!("{path}.selector"),
                 descriptor,
                 model,
+                SelectorOrigin::Child(&origin, 0),
             )?;
             let selector_root = rebase_graph(&mut builder, selector);
             builder.push(CompiledSelectorNode::Limited {
@@ -265,12 +306,13 @@ where
                 .iter()
                 .enumerate()
                 .map(|(index, child)| {
-                    compile_selector(
+                    compile_selector_with_slots(
                         child,
                         default_candidate_order,
                         &format!("{path}.selectors[{index}]"),
                         descriptor,
                         model,
+                        SelectorOrigin::Child(&origin, index),
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -336,12 +378,13 @@ where
                     },
                 });
             }
-            let left = compile_selector(
+            let left = compile_selector_with_slots(
                 &cartesian.selectors[0],
                 default_candidate_order,
                 &format!("{path}.selectors[0]"),
                 descriptor,
                 model,
+                SelectorOrigin::Child(&origin, 0),
             )?;
             if left.requires_score_during_move_root() {
                 return Err(RuntimeCompileError {
@@ -352,12 +395,13 @@ where
             // Compilation only binds the right child.  The future cursor opens
             // it only after the left preview is legal, preserving deferred
             // provider invocation for nested Cartesian selectors.
-            let right = compile_selector(
+            let right = compile_selector_with_slots(
                 &cartesian.selectors[1],
                 default_candidate_order,
                 &format!("{path}.selectors[1]"),
                 descriptor,
                 model,
+                SelectorOrigin::Child(&origin, 1),
             )?;
             let left_root = rebase_graph(&mut builder, left);
             let right_root = rebase_graph(&mut builder, right);

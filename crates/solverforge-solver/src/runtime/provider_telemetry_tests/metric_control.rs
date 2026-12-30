@@ -192,7 +192,7 @@ fn metric_registry_survives_borrowed_and_owned_lowering_without_extra_owners() {
         original,
         resources.providers.candidate_metrics.get("cost").unwrap()
     ));
-    let mut phase = resources.state.bind(&resources.providers);
+    let mut phase = resources.bind();
     let mut director = ShiftDirector::new(vec![Some(0), Some(0), Some(1)]);
     let mut cursor =
         state.open_cursor_with_resources(&mut phase, &director, MoveStreamContext::default());

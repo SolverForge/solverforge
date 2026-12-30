@@ -245,7 +245,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         &self,
         handle: RuntimeProviderHandle,
         solution: &S,
-        limits: RuntimeProviderLimits,
+        limits: RuntimeProviderLimits<'_>,
     ) -> Vec<RawProviderCandidate> {
         let _ = self.resolver();
         let callback = match handle {

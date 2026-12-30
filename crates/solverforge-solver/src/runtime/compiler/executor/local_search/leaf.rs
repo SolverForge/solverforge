@@ -20,7 +20,9 @@ use crate::heuristic::selector::scalar_neighborhood::{
 };
 use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
 use crate::phase::localsearch::CursorResources;
-use crate::runtime::compiler::graph::CompiledProviderPlan;
+use crate::runtime::compiler::{
+    default_local_search::DefaultLocalSearchPlan, graph::CompiledProviderPlan, RepairDeclarations,
+};
 use crate::runtime::provider_cursor::RuntimeProviderCursor;
 use crate::runtime::provider_telemetry::ConflictRepairCounts;
 use crate::stats::PhaseStats;
@@ -40,6 +42,8 @@ pub(crate) struct ProviderExecutionState {
 pub(crate) struct ProviderExecutionResources<S, V, DM, IDM> {
     pub(crate) providers: ProviderStorage<S, V, DM, IDM>,
     pub(crate) state: ProviderExecutionState,
+    pub(crate) config: solverforge_config::LocalSearchConfig,
+    pub(crate) defaults: Option<DefaultLocalSearchPlan>,
 }
 
 impl<S, V, DM: Sync, IDM: Sync> crate::builder::selector::types::ResourceFamily
@@ -55,16 +59,19 @@ impl<S, V, DM: Sync, IDM: Sync> crate::builder::selector::types::ResourceFamily
 pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
     providers: &'a ProviderStorage<S, V, DM, IDM>,
     state: &'a mut ProviderExecutionState,
+    declarations: RepairDeclarations<'a>,
 }
 
 impl ProviderExecutionState {
     pub(crate) fn bind<'a, S, V, DM, IDM>(
         &'a mut self,
         providers: &'a ProviderStorage<S, V, DM, IDM>,
+        declarations: RepairDeclarations<'a>,
     ) -> ProviderPhase<'a, S, V, DM, IDM> {
         ProviderPhase {
             providers,
             state: self,
+            declarations,
         }
     }
 }
@@ -463,7 +470,12 @@ where
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let cursor = self.cursor.get_or_insert_with(|| {
-            RuntimeProviderCursor::new(self.plan, self.context, self.require_hard_improvement)
+            RuntimeProviderCursor::new(
+                self.plan,
+                resources.declarations.constraints(self.plan),
+                self.context,
+                self.require_hard_improvement,
+            )
         });
         cursor.next_candidate(
             solution,

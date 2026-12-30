@@ -47,9 +47,23 @@ pub use score::{
     active_dynamic_score_family, scoped_dynamic_score_family, DynamicScore, DynamicScoreFamily,
 };
 pub use slots::{DynamicListVariableSlot, DynamicScalarVariableSlot};
+pub use solverforge_solver::__private::{
+    ProviderResolutionError, RawProviderCandidate, RawProviderEdit, RuntimeCandidateMetric,
+    RuntimeCandidateMetricBinding, RuntimeCandidateMetricRegistry,
+    RuntimeConflictRepairProviderBinding, RuntimeHostCompoundProvider,
+    RuntimeHostProviderErrorBoundary, RuntimeProviderLimits, RuntimeProviderRegistry,
+    RuntimeScalarGroupProviderBinding,
+};
 ```
 
 ## Public Types
+
+### Host compound providers
+
+`RuntimeHostCompoundProvider::pull` takes `RuntimeProviderLimits<'_>` by value.
+For repair requests, `constraints` is a borrowed `&[String]` valid for the call.
+Explicit selectors preserve the configured order, including repeated names.
+A host that retains a request must store its own result rather than the borrow.
 
 ### Logical IDs
 

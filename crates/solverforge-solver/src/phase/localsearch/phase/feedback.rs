@@ -281,10 +281,7 @@ impl<Sc: Score> Feedback<Sc> for History<Sc> {
                     completed = true;
                 }
                 #[cfg(test)]
-                self.ledger
-                    .report
-                    .updates
-                    .push((i, policy.weights().to_vec()));
+                self.ledger.report.updates.push((i, policy.weights()));
                 #[cfg(test)]
                 if crate::stats::choice::FREEZE_SHARES.get() {
                     policy.freeze_shares();

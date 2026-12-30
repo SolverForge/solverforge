@@ -4,6 +4,7 @@ use super::{
     CompiledSelectorGraph, CompiledSelectorNode as Node, CompiledSelectorNodeId, SelectionOrder,
     UnionSelectionOrder, UnionWeighting,
 };
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use std::fmt::Write;
 
 fn union_exclusion(
@@ -98,14 +99,14 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
 fn visit_union(
     order: UnionSelectionOrder,
     weighting: UnionWeighting,
-    weights: &[u64],
+    weights: &FixedWeights,
     len: usize,
     trace: Option<&mut Eligibility>,
     visit: impl Fn(usize, Option<&mut Eligibility>) -> bool,
 ) -> bool {
-    let enabled = |i: usize| weighting != UnionWeighting::Fixed || weights[i] != 0;
+    let enabled = |i: usize| weighting != UnionWeighting::Fixed || weights.weight(i) != 0;
     let count = if weighting == UnionWeighting::Fixed {
-        weights.iter().filter(|&&w| w != 0).count()
+        weights.enabled()
     } else {
         len
     };
@@ -146,7 +147,7 @@ impl<S, V, DM, IDM> super::DefaultRuntimeBindings<S, V, DM, IDM> {
         visit_union(
             plan.selection_order,
             UnionWeighting::Equal,
-            &[],
+            &Default::default(),
             nodes.len(),
             trace,
             |i, t| nodes[i].visit_choices(nodes[i].root, t),

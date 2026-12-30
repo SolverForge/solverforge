@@ -26,7 +26,7 @@ fn skipped_legs_share_one_preview_and_terminal_pulls_cost_work() {
     let root = graph.push(SelectorCompositionNode::Union {
         selection_order: UnionSelectionOrder::Sequential,
         weighting: UnionWeighting::Fixed,
-        weights: vec![1],
+        weights: FixedWeights::compile(&[1]),
         children: vec![pair],
     });
     let mut director = create_nqueens_director(&[0, 0]);
@@ -85,7 +85,7 @@ fn nested_choice_is_not_double_counted() {
     let union = graph.push(SelectorCompositionNode::Union {
         selection_order: UnionSelectionOrder::StratifiedRandom,
         weighting: UnionWeighting::Fixed,
-        weights: vec![1, 1],
+        weights: FixedWeights::compile(&[1, 1]),
         children: vec![a, b],
     });
     let right = leaf(&mut graph, 1, vec![-1]);

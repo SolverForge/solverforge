@@ -107,7 +107,7 @@ fn limited_union_resumes_the_reserved_preview_without_spending_its_limit() {
     let union = graph.push(SelectorCompositionNode::Union {
         selection_order: UnionSelectionOrder::StratifiedRandom,
         weighting: UnionWeighting::Equal,
-        weights: vec![],
+        weights: FixedWeights::compile(&[]),
         children,
     });
     graph.push(SelectorCompositionNode::Limited {

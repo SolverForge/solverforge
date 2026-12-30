@@ -1,5 +1,6 @@
 //! One fallible lowering from frozen selector graph nodes to retained state.
 
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use std::fmt;
 
 use solverforge_config::{SelectionOrder, UnionSelectionOrder};
@@ -118,7 +119,7 @@ where
 pub(crate) fn lower_default_selector_union<S, V, DM, IDM>(
     solver_config: &impl RuntimeConfig,
     selection_order: UnionSelectionOrder,
-    family_weights: Option<Vec<u64>>,
+    family_weights: Option<FixedWeights>,
     graphs: Vec<CompiledSelectorGraph<S, V, DM, IDM>>,
 ) -> Result<RuntimeNeighborhoodState<S, V, DM, IDM>, RuntimeLocalSearchLoweringError>
 where

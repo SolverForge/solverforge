@@ -1,3 +1,4 @@
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use crate::heuristic::selector::scalar_neighborhood::spec::ScalarNeighborhoodSpec;
 use solverforge_config::{
     ConstructionHeuristicType, SearchPolicy, SelectionOrder, UnionSelectionOrder, UnionWeighting,
@@ -134,7 +135,7 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
     Union {
         selection_order: UnionSelectionOrder,
         weighting: UnionWeighting,
-        weights: Vec<u64>,
+        weights: FixedWeights,
         children: Vec<CompiledSelectorNodeId>,
     },
     Cartesian {
@@ -215,7 +216,7 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
                 weights,
                 ..
             } => children.iter().enumerate().any(|(i, child)| {
-                (*weighting != UnionWeighting::Fixed || weights[i] != 0)
+                (*weighting != UnionWeighting::Fixed || weights.weight(i) != 0)
                     && self.any_enabled_leaf(*child, test)
             }),
             leaf => test(leaf),

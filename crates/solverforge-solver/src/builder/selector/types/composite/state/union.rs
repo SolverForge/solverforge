@@ -4,17 +4,17 @@ use crate::heuristic::selector::decorator::UnionScheduler;
 use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 use solverforge_config::UnionSelectionOrder;
 
-pub(super) struct SelectorCompositionUnionCursor {
-    pub(super) scheduler: UnionScheduler,
+pub(super) struct SelectorCompositionUnionCursor<'a> {
+    pub(super) scheduler: UnionScheduler<'a>,
     eligible: bool,
     discovered: Vec<(usize, CompositionNodeId, CandidateId)>,
 }
-impl SelectorCompositionUnionCursor {
+impl<'a> SelectorCompositionUnionCursor<'a> {
     pub(super) fn new(
         children: &[CompositionNodeId],
         order: UnionSelectionOrder,
         context: MoveStreamContext,
-        weights: Vec<u64>,
+        weights: crate::heuristic::selector::decorator::vec_union::UnionWeights<'a>,
         eligible: bool,
     ) -> Self {
         Self {

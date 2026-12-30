@@ -363,9 +363,8 @@ impl Ledger {
             } else {
                 self.families[index - rows]
             };
-            let weights = policy.weights();
-            let total = weights.iter().copied().map(u128::from).sum();
-            for (lane, &weight) in weights.iter().enumerate() {
+            let total = policy.shares().map(u128::from).sum();
+            for (lane, weight) in policy.shares().enumerate() {
                 self.report.shares[node][base + lane] = Some((weight, total));
             }
         }

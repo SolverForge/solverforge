@@ -67,7 +67,7 @@ impl DefaultLocalSearchPlan {
             ("selector_count", self.selectors.len().to_string()),
             (
                 "weighting",
-                self.family_weights().map_or_else(
+                self.family_weights::<Vec<_>>().map_or_else(
                     || "equal".to_string(),
                     |weights| format!("fixed:{weights:?}"),
                 ),

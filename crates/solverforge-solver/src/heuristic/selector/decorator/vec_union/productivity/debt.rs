@@ -48,12 +48,12 @@ pub(super) fn center(turns: &mut [Turn], order: &[usize], cap: i128) {
     while remaining != 0 {
         let available = turns
             .iter()
-            .filter(|t| t.weight != 0 && t.debt * direction > -cap)
+            .filter(|t| t.live && t.debt * direction > -cap)
             .count() as u128;
         let share = (remaining / available).max(1);
         for &j in order {
             let t = &mut turns[j];
-            if t.weight == 0 {
+            if !t.live {
                 continue;
             }
             let delta = remaining.min(share).min((cap + direction * t.debt) as u128);
@@ -76,7 +76,7 @@ fn wide_debt_projects_exactly_and_centers_at_maximum_width() {
         Turn {
             debt: cap,
             age: 0,
-            weight: u64::MAX
+            live: true
         };
         65535
     ];

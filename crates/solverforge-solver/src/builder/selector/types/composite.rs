@@ -4,6 +4,7 @@
 //! coordinates; declaration and stream arenas are owned independently.
 
 use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
@@ -156,7 +157,7 @@ pub(crate) enum SelectorCompositionNode<Flat> {
     Union {
         selection_order: UnionSelectionOrder,
         weighting: UnionWeighting,
-        weights: Vec<u64>,
+        weights: FixedWeights,
         children: Vec<CompositionNodeId>,
     },
     Cartesian {
@@ -171,7 +172,7 @@ pub(crate) enum SelectorCompositionNode<Flat> {
 /// cursor state can use the same coordinates without sharing mutable leaves.
 pub(crate) struct SelectorComposition<S, Flat, FlatState> {
     nodes: Vec<SelectorCompositionNode<Flat>>,
-    reconstruction: Vec<usize>,
+    reconstruction: Vec<bool>,
     _marker: PhantomData<fn() -> (S, FlatState)>,
 }
 
@@ -191,21 +192,8 @@ impl<S, Flat, FlatState> SelectorComposition<S, Flat, FlatState> {
     }
 
     pub(crate) fn mark_reconstruction(&mut self, lane: usize) {
-        self.reconstruction.push(lane);
-    }
-
-    // Only the omitted root has reconstruction lanes. In the plateau
-    // context remove their cost discount, leaving disabled lanes alone.
-    fn promote_reconstruction(&self, id: CompositionNodeId, weights: &mut [u64]) {
-        if id != self.root() || self.reconstruction.is_empty() {
-            return;
-        }
-        let peak = weights.iter().copied().max().unwrap_or(0);
-        for &lane in &self.reconstruction {
-            if weights[lane] != 0 {
-                weights[lane] = peak;
-            }
-        }
+        self.reconstruction.resize(lane + 1, false);
+        self.reconstruction[lane] = true;
     }
 
     fn root(&self) -> CompositionNodeId {

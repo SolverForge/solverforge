@@ -365,7 +365,7 @@ fn precision_witness_drives_the_seeded_scheduler() {
             let mut active = scheduler(initial);
             active.activate(0, &mut work);
             let policy = work.policies[0].as_mut().unwrap();
-            assert_eq!(policy.weights().as_ptr(), original);
+            assert_eq!(policy.owned_base().as_ptr(), original);
             for (winner, gain) in [(side, 1), (side ^ 1, 4)] {
                 for lane in 0..2 {
                     policy.observe(lane, 8, 24);

@@ -8,7 +8,7 @@ use solverforge_config::UnionSelectionOrder;
 /// with the caller's cursors, which lets both ordinary and resource-aware
 /// composition cursors use the exact same sequential, round-robin, rotating,
 /// and stratified ordering rules.
-pub(crate) struct UnionScheduler {
+pub(crate) struct UnionScheduler<'a> {
     current_cursor: usize,
     selection_order: UnionSelectionOrder,
     exhausted: Vec<bool>,
@@ -17,18 +17,19 @@ pub(crate) struct UnionScheduler {
     cursor_stride: usize,
     seed: StreamSeed,
     random_draw: u64,
-    weights: Vec<u64>,
+    weights: super::UnionWeights<'a>,
     weighted_current: Vec<i128>,
     total_live_weight: u128,
 }
 
-impl UnionScheduler {
+impl<'a> UnionScheduler<'a> {
     pub(crate) fn new(
         cursor_count: usize,
         selection_order: UnionSelectionOrder,
         context: MoveStreamContext,
-        weights: Vec<u64>,
+        weights: impl Into<super::UnionWeights<'a>>,
     ) -> Self {
+        let weights = weights.into();
         assert_eq!(
             weights.len(),
             cursor_count,
@@ -38,7 +39,7 @@ impl UnionScheduler {
             matches!(
                 selection_order,
                 UnionSelectionOrder::Random | UnionSelectionOrder::StratifiedRandom
-            ) || weights.iter().all(|weight| *weight == 1),
+            ) || weights.iter().all(|weight| weight == 1),
             "union weights require random or stratified_random selection order"
         );
         // A singleton has no scheduling choice. Preserve zero-weight exclusion
@@ -51,10 +52,13 @@ impl UnionScheduler {
         let exhausted = if selection_order == UnionSelectionOrder::Sequential {
             Vec::new()
         } else {
-            weights.iter().map(|weight| *weight == 0).collect()
+            weights.iter().map(|weight| weight == 0).collect()
         };
-        let live_cursor_count = weights.iter().filter(|&&weight| weight != 0).count();
-        let total_live_weight = weights.iter().copied().map(u128::from).sum();
+        let live_cursor_count = match &weights {
+            super::UnionWeights::Fixed(f) => f.enabled(),
+            _ => weights.iter().filter(|&weight| weight != 0).count(),
+        };
+        let total_live_weight = weights.total();
         let cursor_offset = match selection_order {
             UnionSelectionOrder::RotatingRoundRobin | UnionSelectionOrder::StratifiedRandom => {
                 context.random_index(cursor_count, 0xA11C_E5E1_EC70_0001)
@@ -92,6 +96,16 @@ impl UnionScheduler {
             },
             weights,
             total_live_weight,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn intervals(&self) -> &[u128] {
+        match &self.weights {
+            super::UnionWeights::Fixed(f) | super::UnionWeights::Promoted { fixed: f, .. } => {
+                f.intervals()
+            }
+            _ => panic!("expected a fixed union"),
         }
     }
 
@@ -178,7 +192,7 @@ impl UnionScheduler {
             } else {
                 schedule.exhausted[index] = true;
                 schedule.live_cursor_count -= 1;
-                schedule.total_live_weight -= u128::from(schedule.weights[index]);
+                schedule.total_live_weight -= u128::from(schedule.weights.weight(index));
             }
             next = schedule.choose(count, node, work);
         }
@@ -191,8 +205,8 @@ impl UnionScheduler {
             && w.policies[node].is_none()
             && (2..=65535).contains(&self.live_cursor_count)
         {
-            w.policies[node] = Some(super::productivity::Productivity::new(
-                std::mem::take(&mut self.weights),
+            w.policies[node] = Some(super::productivity::Productivity::from_schedule(
+                std::mem::replace(&mut self.weights, super::UnionWeights::Owned(Vec::new())),
                 self.cursor_offset,
                 self.cursor_stride,
             ));
@@ -244,6 +258,11 @@ impl UnionScheduler {
                         (u128::from(high) << 64 | u128::from(low)) % self.total_live_weight
                     };
                     self.random_draw = self.random_draw.wrapping_add(1);
+                    if let super::UnionWeights::Fixed(f) = &self.weights {
+                        if self.live_cursor_count == f.enabled() {
+                            return Some(f.ends.partition_point(|&end| end <= draw));
+                        }
+                    }
                     let mut cumulative = 0;
                     let cursor_index = self
                         .weights
@@ -253,7 +272,7 @@ impl UnionScheduler {
                             if self.exhausted[index] {
                                 return None;
                             }
-                            cumulative += u128::from(*weight);
+                            cumulative += u128::from(weight);
                             (draw < cumulative).then_some(index)
                         })
                         .expect("random union live weights must select one child");
@@ -272,7 +291,7 @@ impl UnionScheduler {
                             continue;
                         }
                         self.weighted_current[cursor_index] +=
-                            i128::from(self.weights[cursor_index]);
+                            i128::from(self.weights.weight(cursor_index));
                         if self.weighted_current[cursor_index] > selected_weight {
                             selected = Some(cursor_index);
                             selected_weight = self.weighted_current[cursor_index];

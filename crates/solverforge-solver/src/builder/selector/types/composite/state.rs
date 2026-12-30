@@ -5,6 +5,7 @@ use super::{
     ComposedFlat, CompositionNodeId, SelectorComposition, SelectorCompositionNode,
     SequentialMoveCarrier, StatefulComposedFlat,
 };
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use crate::heuristic::selector::decorator::{
     resolve_union_weights, union_child_context, LimitedCursorBudget, UnionScheduler,
 };
@@ -52,13 +53,13 @@ where
 
 /// Structural state stays in the arena across union and limited pulls.
 #[allow(clippy::large_enum_variant)]
-enum CursorNode {
+enum CursorNode<'a> {
     Flat,
     Limited {
         child: CompositionNodeId,
         budget: LimitedCursorBudget,
     },
-    Union(SelectorCompositionUnionCursor),
+    Union(SelectorCompositionUnionCursor<'a>),
     Cartesian(SelectorCompositionCartesianCursor),
 }
 
@@ -71,7 +72,7 @@ where
 {
     selector: &'a SelectorComposition<S, Flat, FlatState>,
     stream_state: SelectorCompositionStreamState<FlatState>,
-    nodes: Vec<Option<CursorNode>>,
+    nodes: Vec<Option<CursorNode<'a>>>,
     flats: Vec<Option<Flat::Cursor>>,
     retained: Retained<M>,
     marker: std::marker::PhantomData<fn() -> (M, Resources)>,
@@ -174,17 +175,15 @@ where
                 children,
             } => {
                 let child_context = union_child_context(*selection_order, context);
-                let sizes = match weighting {
-                    solverforge_config::UnionWeighting::CandidateCount => children
-                        .iter()
-                        .map(|&child| self.selector_size(child, resources, director))
-                        .collect(),
-                    _ => vec![0; children.len()],
+                let promoted = if context.escape() && id == self.selector.root() {
+                    self.selector.reconstruction.as_slice()
+                } else {
+                    &[]
                 };
-                let mut resolved = resolve_union_weights(*weighting, weights, &sizes);
-                if context.escape() {
-                    self.selector.promote_reconstruction(id, &mut resolved);
-                }
+                let resolved =
+                    resolve_union_weights(*weighting, weights, children.len(), promoted, |i| {
+                        self.selector_size(children[i], resources, director)
+                    });
                 let union = SelectorCompositionUnionCursor::new(
                     children,
                     *selection_order,
@@ -366,7 +365,12 @@ where
         }
     }
 
-    fn union_at(&mut self, node: usize) -> &mut SelectorCompositionUnionCursor {
+    #[cfg(test)]
+    pub(super) fn intervals(&mut self, node: CompositionNodeId) -> &[u128] {
+        self.union_at(node.index()).scheduler.intervals()
+    }
+
+    fn union_at(&mut self, node: usize) -> &mut SelectorCompositionUnionCursor<'a> {
         let Some(CursorNode::Union(cursor)) = &mut self.nodes[node] else {
             unreachable!()
         };
@@ -459,8 +463,8 @@ where
 /// weighting gives weight `0`, which is disabled.
 fn union_child_enabled(
     weighting: solverforge_config::UnionWeighting,
-    weights: &[u64],
+    weights: &FixedWeights,
     index: usize,
 ) -> bool {
-    !(weighting == solverforge_config::UnionWeighting::Fixed && weights[index] == 0)
+    !(weighting == solverforge_config::UnionWeighting::Fixed && weights.weight(index) == 0)
 }

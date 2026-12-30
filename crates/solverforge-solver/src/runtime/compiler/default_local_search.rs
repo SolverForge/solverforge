@@ -195,16 +195,17 @@ pub(crate) struct DefaultLocalSearchPlan {
 impl DefaultLocalSearchPlan {
     /// One cost weight per selector, or `None` when every family weighs the
     /// same and the union stays equally weighted.
-    pub(crate) fn family_weights(&self) -> Option<Vec<u64>> {
-        let weights: Vec<u64> = self
-            .selectors
+    pub(crate) fn family_weights<T: FromIterator<u64>>(&self) -> Option<T> {
+        let first = self.selectors.first()?.family.cost_weight();
+        self.selectors
             .iter()
-            .map(|selector| selector.family.cost_weight())
-            .collect();
-        weights
-            .windows(2)
-            .any(|pair| pair[0] != pair[1])
-            .then_some(weights)
+            .any(|selector| selector.family.cost_weight() != first)
+            .then(|| {
+                self.selectors
+                    .iter()
+                    .map(|selector| selector.family.cost_weight())
+                    .collect()
+            })
     }
 }
 

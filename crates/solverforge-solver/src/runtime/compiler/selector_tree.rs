@@ -1,3 +1,4 @@
+use crate::heuristic::selector::decorator::vec_union::FixedWeights;
 use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodKind;
 use solverforge_config::{MoveSelectorConfig, SelectionOrder};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
@@ -322,7 +323,7 @@ where
             builder.push(CompiledSelectorNode::Union {
                 selection_order: union.selection_order.unwrap_or_default(),
                 weighting: union.weighting.unwrap_or_default(),
-                weights: union.weights.clone(),
+                weights: FixedWeights::compile(&union.weights),
                 children,
             })
         }

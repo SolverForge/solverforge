@@ -325,10 +325,11 @@ fn arena_union_matches_canonical_scheduler_all_orders_weights_and_seeds() {
                 } else {
                     vec![]
                 };
-                let sizes = vec![2, 3, 4];
-                let resolved = crate::heuristic::selector::decorator::resolve_union_weights(
-                    weighting, &weights, &sizes,
-                );
+                let resolved = match weighting {
+                    UnionWeighting::Fixed => vec![1, 3, 2],
+                    UnionWeighting::Equal => vec![1; 3],
+                    UnionWeighting::CandidateCount => vec![2, 3, 4],
+                };
                 let cursors = children
                     .iter()
                     .map(|id| {
@@ -350,7 +351,7 @@ fn arena_union_matches_canonical_scheduler_all_orders_weights_and_seeds() {
                 graph.push(SelectorCompositionNode::Union {
                     selection_order: order,
                     weighting,
-                    weights,
+                    weights: FixedWeights::compile(&weights),
                     children,
                 });
                 let state = new_stream_state(&graph);

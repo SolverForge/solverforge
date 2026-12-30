@@ -18,41 +18,50 @@ struct Lane {
 struct Turn {
     debt: i128,
     age: u64,
-    weight: u64,
+    live: bool,
 }
 
 #[derive(Default)]
 struct Traversal {
     turns: Vec<Turn>,
     total: u128,
+    needs_restart: bool,
 }
 
 impl Traversal {
-    fn new(weights: &[u64]) -> Self {
+    fn new(weights: Shares<'_>) -> Self {
         Self {
             turns: weights
                 .iter()
-                .map(|&weight| Turn {
-                    weight,
+                .map(|weight| Turn {
+                    live: weight != 0,
                     ..Turn::default()
                 })
                 .collect(),
-            total: weights.iter().copied().map(u128::from).sum(),
+            total: weights.total(),
+            needs_restart: false,
         }
     }
 
-    fn rebase(&mut self, weights: Option<&[u64]>, order: &[usize]) {
+    fn rebase(&mut self, weights: Shares<'_>, order: &[usize], restore: bool) {
+        self.needs_restart = !restore;
         let old = self.total;
-        self.total = weights.map_or_else(
-            || self.turns.iter().map(|t| u128::from(t.weight)).sum(),
-            |w| w.iter().copied().map(u128::from).sum(),
-        );
+        self.total = if restore {
+            weights.total()
+        } else {
+            self.turns
+                .iter()
+                .zip(weights.iter())
+                .filter(|(t, _)| t.live)
+                .map(|(_, w)| u128::from(w))
+                .sum()
+        };
         for (i, t) in self.turns.iter_mut().enumerate() {
-            let returning = t.weight == 0;
-            if let Some(w) = weights {
-                t.weight = w[i];
+            let returning = !t.live;
+            if restore {
+                t.live = weights.weight(i) != 0;
             }
-            t.debt = if returning || t.weight == 0 || old == 0 {
+            t.debt = if returning || !t.live || old == 0 {
                 0
             } else {
                 debt::project(t.debt, old, self.total)
@@ -61,11 +70,17 @@ impl Traversal {
         self.center(order);
     }
 
+    fn restart(&mut self, weights: Shares<'_>, order: &[usize]) {
+        if self.needs_restart {
+            self.rebase(weights, order, true);
+        }
+    }
+
     fn center(&mut self, order: &[usize]) {
         debt::center(&mut self.turns, order, self.total as i128 * TURN);
     }
 
-    fn next(&mut self, order: &[usize]) -> Option<usize> {
+    fn next(&mut self, order: &[usize], weights: Shares<'_>) -> Option<usize> {
         let overdue = 4 * order.len() as u64;
         if self.total == 0 {
             return None;
@@ -74,10 +89,10 @@ impl Traversal {
         let mut key = (0, i128::MIN);
         for &i in order {
             let t = &mut self.turns[i];
-            if t.weight == 0 {
+            if !t.live {
                 continue;
             }
-            t.debt += i128::from(t.weight) * TURN;
+            t.debt += weights.increment(i);
             let score = if t.age >= overdue {
                 (t.age, 0)
             } else {
@@ -104,7 +119,6 @@ impl Traversal {
 #[derive(Default)]
 struct Comparison {
     frozen: Traversal,
-    weights: Vec<u64>,
     updated_after: u64,
     attempts: u64,
     active: bool,
@@ -112,19 +126,12 @@ struct Comparison {
     event: Option<(usize, crate::SearchChoiceRedirect)>,
 }
 
-// A dry or reset window uses the frozen weights directly.
-fn current<'a>(base: &'a [u64], adjusted: &'a [u64]) -> &'a [u64] {
-    if adjusted.is_empty() {
-        base
-    } else {
-        adjusted
-    }
-}
+mod shares;
+use shares::{Base, Schedule, Shares};
 
 pub(crate) struct Productivity {
     comparison: Option<Box<Comparison>>,
-    base: Vec<u64>,
-    adjusted: Vec<u64>,
+    schedule: Schedule,
     order: Vec<usize>,
     lanes: Vec<Lane>,
     active_level: Option<usize>,
@@ -139,19 +146,28 @@ pub(crate) struct Productivity {
 
 impl Productivity {
     pub(crate) fn new(base: Vec<u64>, offset: usize, stride: usize) -> Self {
-        let enabled = base.iter().filter(|&&w| w != 0).count();
+        Self::from_schedule(super::UnionWeights::Owned(base), offset, stride)
+    }
+    pub(super) fn from_schedule(
+        weights: super::UnionWeights<'_>,
+        offset: usize,
+        stride: usize,
+    ) -> Self {
+        let base = Base::new(weights);
+        let initial = base.current(&[]);
+        let enabled = initial.iter().filter(|&w| w != 0).count();
         assert!((2..=65535).contains(&enabled));
         // Filter after seeding: renumbering children would change tie order.
         // Exhaustion is temporary, but a zero base weight never becomes live.
         let mut order = Vec::with_capacity(enabled);
         let mut lane = offset;
-        for _ in 0..base.len() {
-            if base[lane] != 0 {
+        for _ in 0..initial.len() {
+            if initial.weight(lane) != 0 {
                 order.push(lane);
             }
             lane += stride;
-            if lane >= base.len() {
-                lane -= base.len();
+            if lane >= initial.len() {
+                lane -= initial.len();
             }
         }
         debug_assert_eq!(order.len(), enabled);
@@ -159,13 +175,12 @@ impl Productivity {
             comparison: None,
             active_level: None,
             dormant: Vec::new(),
-            adjusted: Vec::new(),
             order,
-            lanes: base.iter().map(|_| Lane::default()).collect(),
+            lanes: initial.iter().map(|_| Lane::default()).collect(),
             attempts: 0,
-            committed: Traversal::new(&base),
-            tentative: Traversal::new(&base),
-            base,
+            committed: Traversal::new(initial),
+            tentative: Traversal::new(initial),
+            schedule: Schedule::new(base),
             shifts: 0,
             failures: 0,
             damaged: false,
@@ -175,15 +190,13 @@ impl Productivity {
     pub(crate) fn turn_order(&self) -> &[usize] {
         &self.order
     }
-    pub(crate) fn weights(&self) -> &[u64] {
-        current(&self.base, &self.adjusted)
-    }
     pub(crate) fn reserve(&mut self) -> Option<usize> {
-        self.tentative.next(&self.order)
+        self.tentative.next(&self.order, self.schedule.active())
     }
     pub(crate) fn exhausted(&mut self, i: usize) {
-        self.tentative.turns[i].weight = 0;
-        self.tentative.rebase(None, &self.order);
+        self.tentative.turns[i].live = false;
+        self.tentative
+            .rebase(self.schedule.active(), &self.order, false);
     }
     pub(crate) fn consume(&mut self, i: usize, yielded: bool) {
         assert_eq!(self.next_consumed(), i);
@@ -194,31 +207,26 @@ impl Productivity {
     pub(crate) fn next_consumed(&mut self) -> usize {
         let actual = self
             .committed
-            .next(&self.order)
+            .next(&self.order, self.schedule.active())
             .expect("a consumed turn must be live");
         if let Some(c) = &mut self.comparison {
             c.attempts += 1;
             if c.active {
                 let other = c
                     .frozen
-                    .next(&self.order)
+                    .next(&self.order, self.schedule.previous())
                     .expect("matching prefixes have identical live lanes");
                 if actual != other {
-                    let weights = current(&self.base, &self.adjusted);
+                    let weights = self.schedule.active();
+                    let before = self.schedule.previous();
                     c.event = Some((
                         actual,
                         crate::SearchChoiceRedirect {
                             updated_after: c.updated_after,
                             attempt: c.attempts,
                             previous_lane: other,
-                            before: (
-                                c.weights[actual],
-                                c.weights.iter().copied().map(u128::from).sum(),
-                            ),
-                            after: (
-                                weights[actual],
-                                weights.iter().copied().map(u128::from).sum(),
-                            ),
+                            before: (before.weight(actual), before.total()),
+                            after: (weights.weight(actual), weights.total()),
                         },
                     ));
                     c.active = false;
@@ -230,11 +238,13 @@ impl Productivity {
     }
     pub(crate) fn drop_consumed(&mut self, i: usize) {
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
-            c.frozen.turns[i].weight = 0;
-            c.frozen.rebase(None, &self.order);
+            c.frozen.turns[i].live = false;
+            c.frozen
+                .rebase(self.schedule.previous(), &self.order, false);
         }
-        self.committed.turns[i].weight = 0;
-        self.committed.rebase(None, &self.order);
+        self.committed.turns[i].live = false;
+        self.committed
+            .rebase(self.schedule.active(), &self.order, false);
     }
     pub(crate) fn restart(&mut self) {
         #[cfg(test)]
@@ -244,30 +254,16 @@ impl Productivity {
                     self.committed
                         .turns
                         .iter()
-                        .map(|turn| (turn.debt, turn.age, turn.weight))
+                        .zip(self.schedule.active().iter())
+                        .map(|(turn, w)| (turn.debt, turn.age, if turn.live { w } else { 0 }))
                         .collect(),
                 );
             }
         });
-        let weights = current(&self.base, &self.adjusted);
-        if self
-            .committed
-            .turns
-            .iter()
-            .zip(weights)
-            .any(|(t, &w)| t.weight != w)
-        {
-            self.committed.rebase(Some(weights), &self.order);
-        }
+        self.committed.needs_restart |= self.schedule.restart();
+        self.committed.restart(self.schedule.current(), &self.order);
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
-            if c.frozen
-                .turns
-                .iter()
-                .zip(&c.weights)
-                .any(|(t, &w)| t.weight != w)
-            {
-                c.frozen.rebase(Some(&c.weights), &self.order);
-            }
+            c.frozen.restart(self.schedule.previous(), &self.order);
         }
         self.tentative.turns.copy_from_slice(&self.committed.turns);
         self.tentative.total = self.committed.total;
@@ -324,10 +320,11 @@ impl Productivity {
     }
     #[cfg(test)]
     pub(crate) fn freeze_shares(&mut self) {
-        self.adjusted.clear();
         if let Some(c) = &mut self.comparison {
             c.active = false;
         }
+        self.schedule.stage();
+        self.schedule.adjusted.clear();
     }
     #[cfg(test)]
     pub(crate) fn finish(&mut self) -> bool {
@@ -351,25 +348,24 @@ impl Productivity {
                 c.frozen.turns.clear();
                 c.frozen.turns.extend_from_slice(&self.committed.turns);
                 c.frozen.total = self.committed.total;
-                c.weights.clear();
-                c.weights
-                    .extend_from_slice(current(&self.base, &self.adjusted));
+                c.frozen.needs_restart = self.committed.needs_restart;
                 c.updated_after = c.attempts;
                 c.active = true;
             }
         }
+        self.schedule.stage();
         if self.damaged || self.update().is_none() {
+            self.schedule.adjusted.clear();
             if let Some(c) = &mut self.comparison {
                 c.active = false;
             }
             self.lanes.fill_with(Lane::default);
             self.dormant.clear();
             self.active_level = None;
-            self.adjusted.clear();
             self.failures += 1;
             self.damaged = false;
         } else if let Some(c) = &mut self.comparison {
-            c.active &= c.weights != current(&self.base, &self.adjusted);
+            c.active &= self.schedule.changed();
         }
         self.attempts = 0;
         true
@@ -440,12 +436,16 @@ impl Productivity {
             self.shifts += 1;
         }
         if gain == 0 || work == 0 {
-            self.adjusted.clear();
+            self.schedule.adjusted.clear();
             return Some(());
         }
         let n = self.order.len() as u128;
         let mut common = 0;
-        for (l, &base) in self.lanes.iter_mut().zip(&self.base) {
+        for (l, base) in self
+            .lanes
+            .iter_mut()
+            .zip(self.schedule.base.current(&[]).iter())
+        {
             // After normalization each product including the Q16 scale is < 2^126.
             let num = (n * l.gain + gain) * work;
             let den = (n * l.work + work) * gain;
@@ -460,8 +460,9 @@ impl Productivity {
         loop {
             let rounded = |v: u128| ((v + scale / 2) / scale).max(u128::from(v != 0));
             if self.lanes.iter().map(|l| rounded(l.raw)).sum::<u128>() <= u128::from(u64::MAX) {
-                self.adjusted.clear();
-                self.adjusted
+                self.schedule.adjusted.clear();
+                self.schedule
+                    .adjusted
                     .extend(self.lanes.iter().map(|lane| rounded(lane.raw) as u64));
                 return Some(());
             }

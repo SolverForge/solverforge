@@ -207,3 +207,33 @@ fn fixed_union_weights_that_are_all_zero_are_rejected() {
         "{error}"
     );
 }
+
+#[test]
+fn borrowed_fixed_union_compiles_wide_draw_intervals_without_consuming_the_declaration() {
+    use crate::runtime::compiler::{graph::CompiledSelectorNode, selector_tree::compile_selector};
+    let weights = vec![u64::MAX, 7];
+    let original = weights.as_ptr();
+    let selector = fixed_union(weights);
+    let model = model(PrecedenceShape::Absent);
+    for _ in 0..2 {
+        let graph = compile_selector(
+            &selector,
+            solverforge_config::SelectionOrder::Original,
+            "selector",
+            &descriptor(),
+            &model,
+        )
+        .unwrap();
+        let (mut nodes, root) = graph.into_parts();
+        let Some(CompiledSelectorNode::Union { weights, .. }) = nodes[root.index()].take() else {
+            panic!("expected a fixed union")
+        };
+        let first = u128::from(u64::MAX);
+        assert_eq!(weights.intervals(), &[first, first + 7]);
+        let MoveSelectorConfig::UnionMoveSelector(config) = &selector else {
+            unreachable!()
+        };
+        assert_eq!(config.weights.as_ptr(), original);
+        assert_eq!(config.weights, [u64::MAX, 7]);
+    }
+}

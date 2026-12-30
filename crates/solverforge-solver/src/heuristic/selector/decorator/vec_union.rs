@@ -24,40 +24,138 @@ pub(crate) fn union_child_context(
     context
 }
 
-pub(crate) fn resolve_union_weights(
+/// Half-open draw intervals in declaration order. Repeated ends disable a
+/// lane. The unretired random schedule uses these boundaries directly.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FixedWeights {
+    ends: Vec<u128>,
+    enabled: usize,
+}
+
+impl FromIterator<u64> for FixedWeights {
+    fn from_iter<I: IntoIterator<Item = u64>>(weights: I) -> Self {
+        let mut total = 0;
+        let mut enabled = 0;
+        let ends = weights
+            .into_iter()
+            .map(|weight| {
+                total += u128::from(weight);
+                enabled += usize::from(weight != 0);
+                total
+            })
+            .collect();
+        Self { ends, enabled }
+    }
+}
+impl FixedWeights {
+    pub(crate) fn compile(weights: &[u64]) -> Self {
+        weights.iter().copied().collect()
+    }
+    #[cfg(test)]
+    pub(crate) fn intervals(&self) -> &[u128] {
+        &self.ends
+    }
+    pub(crate) fn enabled(&self) -> usize {
+        self.enabled
+    }
+    pub(crate) fn weight(&self, i: usize) -> u64 {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        (self.ends[i] - start) as u64
+    }
+}
+
+pub(crate) enum UnionWeights<'a> {
+    Owned(Vec<u64>),
+    Fixed(&'a FixedWeights),
+    Promoted {
+        fixed: &'a FixedWeights,
+        lanes: &'a [bool],
+        peak: u64,
+    },
+}
+impl<'a> From<Vec<u64>> for UnionWeights<'a> {
+    fn from(weights: Vec<u64>) -> Self {
+        Self::Owned(weights)
+    }
+}
+impl UnionWeights<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Owned(v) => v.len(),
+            Self::Fixed(f) | Self::Promoted { fixed: f, .. } => f.ends.len(),
+        }
+    }
+    fn weight(&self, i: usize) -> u64 {
+        match self {
+            Self::Owned(v) => v[i],
+            Self::Fixed(f) => f.weight(i),
+            Self::Promoted { fixed, lanes, peak } => {
+                let w = fixed.weight(i);
+                if w != 0 && lanes.get(i) == Some(&true) {
+                    *peak
+                } else {
+                    w
+                }
+            }
+        }
+    }
+    fn iter(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
+        (0..self.len()).map(|i| self.weight(i))
+    }
+    fn total(&self) -> u128 {
+        match self {
+            Self::Fixed(f) => f.ends.last().copied().unwrap_or_default(),
+            _ => self.iter().map(u128::from).sum(),
+        }
+    }
+}
+
+pub(crate) fn resolve_union_weights<'a>(
     weighting: UnionWeighting,
-    fixed: &[u64],
-    child_sizes: &[usize],
-) -> Vec<u64> {
+    fixed: &'a FixedWeights,
+    count: usize,
+    promoted: &'a [bool],
+    size: impl Fn(usize) -> usize,
+) -> UnionWeights<'a> {
     match weighting {
         UnionWeighting::Equal => {
             assert!(
-                fixed.is_empty(),
+                fixed.ends.is_empty(),
                 "equal union weighting does not accept explicit weights"
             );
-            vec![1; child_sizes.len()]
+            UnionWeights::Owned(vec![1; count])
         }
         UnionWeighting::Fixed => {
             assert_eq!(
-                fixed.len(),
-                child_sizes.len(),
+                fixed.ends.len(),
+                count,
                 "fixed union weight count must match child count"
             );
             assert!(
-                fixed.iter().any(|weight| *weight > 0),
+                fixed.enabled() != 0,
                 "fixed union weights need at least one positive weight"
             );
-            fixed.to_vec()
+            if promoted.is_empty() {
+                UnionWeights::Fixed(fixed)
+            } else {
+                let peak = (0..count).map(|i| fixed.weight(i)).max().unwrap();
+                UnionWeights::Promoted {
+                    fixed,
+                    lanes: promoted,
+                    peak,
+                }
+            }
         }
         UnionWeighting::CandidateCount => {
             assert!(
-                fixed.is_empty(),
+                fixed.ends.is_empty(),
                 "candidate_count union weighting does not accept explicit weights"
             );
-            child_sizes
-                .iter()
-                .map(|size| u64::try_from(*size).unwrap_or(u64::MAX))
-                .collect()
+            UnionWeights::Owned(
+                (0..count)
+                    .map(|i| u64::try_from(size(i)).unwrap_or(u64::MAX))
+                    .collect(),
+            )
         }
     }
 }
@@ -101,7 +199,7 @@ where
     C: MoveCursor<S, M>,
 {
     cursors: Vec<C>,
-    scheduler: UnionScheduler,
+    scheduler: UnionScheduler<'static>,
     discovered: UnionDiscovery,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }
@@ -245,7 +343,7 @@ where
     M: Move<S>,
 {
     cursors: Vec<C>,
-    scheduler: UnionScheduler,
+    scheduler: UnionScheduler<'static>,
     discovered: UnionDiscovery,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }

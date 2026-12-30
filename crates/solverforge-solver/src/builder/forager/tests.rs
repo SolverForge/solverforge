@@ -1,8 +1,8 @@
-use solverforge_config::{ForagerConfig, ScoreTieBreak};
+use solverforge_config::{AcceptedCountForagerConfig, ForagerConfig, ScoreTieBreak};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 
-use crate::builder::{AnyForager, CompiledForager};
+use crate::builder::{local_search_policy::validate_forager, AnyForager};
 use crate::heuristic::r#move::ChangeMove;
 use crate::heuristic::selector::move_selector::CandidateId;
 use crate::phase::localsearch::LocalSearchForager;
@@ -66,9 +66,20 @@ fn tie_picks(forager: &mut AnyForager<Plan>) -> std::collections::BTreeSet<usize
 }
 
 fn build(config: ForagerConfig, score_tie_break: ScoreTieBreak) -> AnyForager<Plan> {
-    CompiledForager::compile(&config)
-        .expect("the forager config is valid")
-        .build(score_tie_break)
+    validate_forager(&config).expect("the forager config is valid");
+    super::build_validated_forager(&config, score_tie_break)
+}
+
+#[test]
+fn accepted_count_stops_at_the_default_or_explicit_limit() {
+    for (limit, expected) in [(None, 1), (Some(2), 2)] {
+        let config = ForagerConfig::AcceptedCount(AcceptedCountForagerConfig { limit });
+        let mut forager = build(config, ScoreTieBreak::First);
+        assert_eq!(
+            forage(&mut forager, -10, -10, 0, &[-12, -5, -1]),
+            (expected - 1, expected)
+        );
+    }
 }
 
 #[test]

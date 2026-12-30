@@ -175,8 +175,6 @@ where
     match local_search {
         CompiledLocalSearch::AcceptorForager {
             resolved_policy,
-            acceptor,
-            forager,
             selector,
         } => {
             config.search_policy = resolved_policy;
@@ -227,8 +225,8 @@ where
                     phase_termination: config.termination,
                     selector,
                     components: mandatory.local_search_components,
-                    acceptor,
-                    forager,
+                    acceptor: config.acceptor,
+                    forager: config.forager,
                     score_tie_break: config.score_tie_break,
                     random_seed: solver_config.resolved_random_seed(),
                 },

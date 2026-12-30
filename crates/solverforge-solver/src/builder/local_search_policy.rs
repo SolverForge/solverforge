@@ -2,19 +2,15 @@
 //! configuration is compiled, so building them when a phase starts cannot fail.
 
 use std::fmt;
-use std::marker::PhantomData;
 
 use solverforge_config::{
-    AcceptorConfig, ForagerConfig, ScoreTieBreak, SimulatedAnnealingCalibrationConfig,
-    SimulatedAnnealingConfig, TabuSearchConfig,
+    AcceptorConfig, ForagerConfig, SimulatedAnnealingCalibrationConfig, SimulatedAnnealingConfig,
+    TabuSearchConfig,
 };
 use solverforge_core::domain::PlanningSolution;
-use solverforge_core::score::{ParseableScore, Score};
+use solverforge_core::score::Score;
 
 use crate::phase::localsearch::SimulatedAnnealingCalibration;
-
-use super::acceptor::{build_validated_acceptor, AnyAcceptor};
-use super::forager::{build_validated_forager, AnyForager};
 
 /// An acceptor or forager setting outside its valid domain.
 ///
@@ -53,82 +49,17 @@ impl fmt::Display for ConfigValueError {
 
 impl std::error::Error for ConfigValueError {}
 
-/// An acceptor configuration whose values are valid for the score type of `S`.
-pub(crate) struct CompiledAcceptor<S> {
-    config: AcceptorConfig,
-    _score: PhantomData<fn() -> S>,
+pub(crate) fn validate_forager(config: &ForagerConfig) -> Result<(), ConfigValueError> {
+    if let ForagerConfig::AcceptedCount(accepted) = config {
+        positive("limit", accepted.limit)?;
+    }
+    Ok(())
 }
 
-impl<S> Clone for CompiledAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            config: self.config.clone(),
-            _score: PhantomData,
-        }
-    }
-}
-
-impl<S> fmt::Debug for CompiledAcceptor<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("CompiledAcceptor")
-            .field(&self.config)
-            .finish()
-    }
-}
-
-impl<S> CompiledAcceptor<S>
-where
-    S: PlanningSolution,
-    S::Score: Score,
-{
-    pub(crate) fn compile(config: &AcceptorConfig) -> Result<Self, ConfigValueError> {
-        validate_acceptor(config, S::Score::levels_count())?;
-        Ok(Self {
-            config: config.clone(),
-            _score: PhantomData,
-        })
-    }
-
-    pub(crate) fn is_tabu_search(&self) -> bool {
-        matches!(self.config, AcceptorConfig::TabuSearch(_))
-    }
-
-    pub(crate) fn build(&self, random_seed: Option<u64>) -> AnyAcceptor<S>
-    where
-        S::Score: ParseableScore,
-    {
-        build_validated_acceptor(&self.config, random_seed)
-    }
-}
-
-/// A forager configuration whose values are valid.
-#[derive(Clone, Debug)]
-pub(crate) struct CompiledForager {
-    config: ForagerConfig,
-}
-
-impl CompiledForager {
-    pub(crate) fn compile(config: &ForagerConfig) -> Result<Self, ConfigValueError> {
-        if let ForagerConfig::AcceptedCount(accepted) = config {
-            positive("limit", accepted.limit)?;
-        }
-        Ok(Self {
-            config: config.clone(),
-        })
-    }
-
-    /// The validated configuration this forager builds from.
-    pub(crate) fn config(&self) -> &ForagerConfig {
-        &self.config
-    }
-
-    pub(crate) fn build<S>(&self, score_tie_break: ScoreTieBreak) -> AnyForager<S>
-    where
-        S: PlanningSolution,
-        S::Score: Score,
-    {
-        build_validated_forager(&self.config, score_tie_break)
-    }
+pub(crate) fn validate_acceptor_for<S: PlanningSolution>(
+    config: &AcceptorConfig,
+) -> Result<(), ConfigValueError> {
+    validate_acceptor(config, S::Score::levels_count())
 }
 
 fn validate_acceptor(config: &AcceptorConfig, level_count: usize) -> Result<(), ConfigValueError> {

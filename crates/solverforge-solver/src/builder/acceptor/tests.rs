@@ -1,5 +1,5 @@
 use super::*;
-use crate::builder::local_search_policy::CompiledAcceptor;
+use crate::builder::local_search_policy::validate_acceptor_for;
 use crate::builder::local_search_policy::ConfigValueError;
 use solverforge_config::{
     AcceptorConfig, DiversifiedLateAcceptanceConfig, GreatDelugeConfig, HardRegressionPolicyConfig,
@@ -16,7 +16,8 @@ fn build_acceptor<S: PlanningSolution>(
 where
     S::Score: Score + ParseableScore,
 {
-    Ok(CompiledAcceptor::<S>::compile(config)?.build(None))
+    validate_acceptor_for::<S>(config)?;
+    Ok(build_validated_acceptor(config, None))
 }
 
 #[derive(Clone, Debug)]
@@ -406,10 +407,9 @@ fn simulated_annealing_hard_regression_policy_decides_hard_regressions() {
         })
     };
     let regresses = |config: &AcceptorConfig| {
+        validate_acceptor_for::<HardSoftTestSolution>(config).unwrap();
         let mut acceptor: AnyAcceptor<HardSoftTestSolution> =
-            CompiledAcceptor::<HardSoftTestSolution>::compile(config)
-                .unwrap()
-                .build(Some(7));
+            build_validated_acceptor(config, Some(7));
         let zero = HardSoftScore::of(0, 0);
         Acceptor::<HardSoftTestSolution>::phase_started(&mut acceptor, &zero);
         (

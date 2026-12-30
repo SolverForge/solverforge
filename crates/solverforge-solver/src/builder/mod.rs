@@ -19,7 +19,6 @@ pub(crate) use context::{
 };
 pub(crate) use forager::AnyForager;
 pub(crate) use local_search_policy::ConfigValueError;
-pub(crate) use local_search_policy::{CompiledAcceptor, CompiledForager};
 pub(crate) use search::{
     CustomSearchPhase, RuntimeExtensionPolicy, RuntimeExtensionRegistry, Search, SearchContext,
 };

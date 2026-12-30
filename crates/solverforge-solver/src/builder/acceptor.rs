@@ -205,8 +205,8 @@ where
 }
 
 /// Builds an acceptor from a configuration that passed
-/// [`CompiledAcceptor::compile`] for `S`, so no constructor precondition can fail.
-pub(super) fn build_validated_acceptor<S: PlanningSolution>(
+/// validation for the score type of `S`.
+pub(crate) fn build_validated_acceptor<S: PlanningSolution>(
     config: &AcceptorConfig,
     random_seed: Option<u64>,
 ) -> AnyAcceptor<S>

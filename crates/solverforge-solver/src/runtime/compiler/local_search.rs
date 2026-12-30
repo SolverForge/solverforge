@@ -1,7 +1,8 @@
 use solverforge_config::{LocalSearchConfig, LocalSearchType, SelectionOrder};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 
-use crate::builder::{CompiledAcceptor, CompiledForager, ConfigValueError, RuntimeModel};
+use crate::builder::local_search_policy::{validate_acceptor_for, validate_forager};
+use crate::builder::{ConfigValueError, RuntimeModel};
 
 use super::default_local_search::DefaultLocalSearchPlan;
 use super::graph::{CompiledAcceptorForagerSelector, CompiledLocalSearch};
@@ -47,22 +48,15 @@ where
                     CompiledAcceptorForagerSelector::OmittedDefault
                 }
             };
-            let acceptor = config
-                .acceptor
-                .as_ref()
-                .map(CompiledAcceptor::compile)
-                .transpose()
-                .map_err(|error| invalid_value(path, "acceptor", error))?;
-            let forager = config
-                .forager
-                .as_ref()
-                .map(CompiledForager::compile)
-                .transpose()
-                .map_err(|error| invalid_value(path, "forager", error))?;
+            if let Some(acceptor) = &config.acceptor {
+                validate_acceptor_for::<S>(acceptor)
+                    .map_err(|error| invalid_value(path, "acceptor", error))?;
+            }
+            if let Some(forager) = &config.forager {
+                validate_forager(forager).map_err(|error| invalid_value(path, "forager", error))?;
+            }
             Ok(CompiledLocalSearch::AcceptorForager {
                 resolved_policy: config.search_policy,
-                acceptor,
-                forager,
                 selector,
             })
         }

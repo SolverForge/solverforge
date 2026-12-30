@@ -4,8 +4,7 @@ use solverforge_config::{
 };
 
 use crate::builder::{
-    CompiledAcceptor, CompiledForager, RuntimeCandidateMetricBinding, RuntimeProviderHandle,
-    RuntimeScalarSlotId, SearchContext,
+    RuntimeCandidateMetricBinding, RuntimeProviderHandle, RuntimeScalarSlotId, SearchContext,
 };
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
@@ -357,10 +356,6 @@ pub(crate) enum CompiledAcceptorForagerSelector<S, V, DM, IDM> {
 pub(crate) enum CompiledLocalSearch<S, V, DM, IDM> {
     AcceptorForager {
         resolved_policy: Option<SearchPolicy>,
-        /// The configured acceptor, validated for this score type.
-        acceptor: Option<CompiledAcceptor<S>>,
-        /// The configured forager, validated.
-        forager: Option<CompiledForager>,
         selector: CompiledAcceptorForagerSelector<S, V, DM, IDM>,
     },
     VariableNeighborhoodDescent {

@@ -11,7 +11,9 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{ParseableScore, Score};
 use solverforge_scoring::Director;
 
-use crate::builder::{AnyAcceptor, AnyForager, CompiledAcceptor, CompiledForager};
+use crate::builder::{
+    acceptor::build_validated_acceptor, forager::build_validated_forager, AnyAcceptor, AnyForager,
+};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::localsearch::vnd::solve_vnd_with_resources;
 use crate::phase::localsearch::{
@@ -23,6 +25,7 @@ use crate::runtime::compiler::{
     DefaultLocalSearchAcceptorPolicy, DefaultLocalSearchComponents, DefaultLocalSearchForagerPolicy,
 };
 use crate::scope::{ProgressCallback, SolverScope};
+use solverforge_config::{AcceptorConfig, ForagerConfig};
 
 use super::super::local_search::{ProviderPhase, RuntimeNeighborhoodState};
 
@@ -50,8 +53,8 @@ where
         phase_termination: Option<solverforge_config::TerminationConfig>,
         selector: SelectorBinding<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         components: DefaultLocalSearchComponents,
-        acceptor: Option<CompiledAcceptor<S>>,
-        forager: Option<CompiledForager>,
+        acceptor: Option<AcceptorConfig>,
+        forager: Option<ForagerConfig>,
         score_tie_break: ScoreTieBreak,
         random_seed: Option<u64>,
     },
@@ -183,8 +186,8 @@ mod tests;
 
 pub(super) fn build_acceptor_and_forager<S>(
     components: DefaultLocalSearchComponents,
-    configured_acceptor: Option<&CompiledAcceptor<S>>,
-    configured_forager: Option<&CompiledForager>,
+    configured_acceptor: Option<&AcceptorConfig>,
+    configured_forager: Option<&ForagerConfig>,
     score_tie_break: ScoreTieBreak,
     random_seed: Option<u64>,
 ) -> (AnyAcceptor<S>, AnyForager<S>)
@@ -195,17 +198,17 @@ where
     let random_ties = matches!(score_tie_break, ScoreTieBreak::Random);
     let acceptor = configured_acceptor.map_or_else(
         || build_default_acceptor(components.acceptor),
-        |acceptor| acceptor.build(random_seed),
+        |acceptor| build_validated_acceptor(acceptor, random_seed),
     );
     let forager = configured_forager.map_or_else(
         || {
-            if configured_acceptor.is_some_and(CompiledAcceptor::is_tabu_search) {
+            if matches!(configured_acceptor, Some(AcceptorConfig::TabuSearch(_))) {
                 AnyForager::BestScore(BestScoreForager::new(random_ties))
             } else {
                 build_default_forager(components.forager, random_ties)
             }
         },
-        |forager| forager.build(score_tie_break),
+        |forager| build_validated_forager(forager, score_tie_break),
     );
     (acceptor, forager)
 }

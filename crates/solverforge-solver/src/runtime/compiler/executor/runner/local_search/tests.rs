@@ -3,7 +3,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 
 use super::build_acceptor_and_forager;
-use crate::builder::{AnyForager, CompiledAcceptor};
+use crate::builder::AnyForager;
 use crate::heuristic::r#move::ChangeMove;
 use crate::heuristic::selector::move_selector::CandidateId;
 use crate::phase::localsearch::LocalSearchForager;
@@ -87,9 +87,7 @@ fn the_default_forager_follows_the_score_tie_break() {
 
 #[test]
 fn the_tabu_search_default_forager_follows_the_score_tie_break() {
-    let tabu =
-        CompiledAcceptor::<Plan>::compile(&AcceptorConfig::TabuSearch(TabuSearchConfig::default()))
-            .expect("the default tabu search config is valid");
+    let tabu = AcceptorConfig::TabuSearch(TabuSearchConfig::default());
 
     let (_, mut random) = build_acceptor_and_forager::<Plan>(
         COMPONENTS,

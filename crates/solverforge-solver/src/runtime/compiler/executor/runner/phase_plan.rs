@@ -104,10 +104,11 @@ where
             forager,
             ..
         } => effective_accepted_count_limit(
-            acceptor
-                .as_ref()
-                .is_some_and(|acceptor| acceptor.is_tabu_search()),
-            forager.as_ref().map(|forager| forager.config()),
+            matches!(
+                acceptor,
+                Some(solverforge_config::AcceptorConfig::TabuSearch(_))
+            ),
+            forager.as_ref(),
             *components,
         ),
         RuntimeLocalSearch::VariableNeighborhoodDescent { .. } => "none".to_string(),

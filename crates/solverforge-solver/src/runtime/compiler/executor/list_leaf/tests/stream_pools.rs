@@ -57,7 +57,7 @@ fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
         let count = std::iter::from_fn(|| cursor.pull_move(solution, &mut ())).count();
         assert!(count > 4);
         state.reclaim(&mut cursor);
-        assert_eq!(state.pool_capacities().1, 0, "no slot union mappings");
+        assert_eq!(state.pool_capacities(), (0, 0), "no transient slot IDs");
     }
 }
 

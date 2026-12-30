@@ -410,16 +410,6 @@ where
         work: &mut impl crate::stats::choice::Observe,
         timing: impl Fn(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        let (slot, id) = self.pull_selected(solution, work, timing)?;
-        Some(slot.take_candidate(id))
-    }
-
-    fn pull_selected<'d>(
-        &mut self,
-        solution: &S,
-        work: &mut impl crate::stats::choice::Observe,
-        timing: impl Fn(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
-    ) -> Option<(&mut RuntimeListSlotCursor<'a, S, V, DM, IDM>, CandidateId)> {
         self.prepare(solution, work)?;
         self.inner
             .pull_slot(work, |slot, work| slot.pull(solution, work, &timing))
@@ -461,11 +451,10 @@ where
         predicate: for<'b> fn(MoveCandidateRef<'b, S, RuntimeListMove<'a, S, V, DM, IDM>>) -> bool,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         loop {
-            let (slot, id) = self.pull_selected(solution, &mut (), |_| None)?;
-            if predicate(slot.candidate(id).expect("new slot candidate must be live")) {
-                return Some(slot.take_candidate(id));
+            let mov = self.next_owned_candidate(solution)?;
+            if predicate(MoveCandidateRef::Borrowed(&mov)) {
+                return Some(mov);
             }
-            assert!(slot.release_candidate(id));
         }
     }
 

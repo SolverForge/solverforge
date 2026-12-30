@@ -107,25 +107,31 @@ where
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
-    ) -> Option<CandidateId> {
+    ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         match self {
-            Self::Change(cursor) => cursor.next_candidate(solution),
-            Self::NearbyChange(cursor) => cursor.next_candidate(solution),
-            Self::Swap(cursor) => cursor.next_candidate(solution),
-            Self::Permute(cursor) => cursor.next_candidate(solution),
-            Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
-            Self::NearbySwap(cursor) => cursor.next_candidate(solution),
-            Self::SublistChange(cursor) => cursor.next_candidate(solution),
-            Self::SublistSwap(cursor) => cursor.next_candidate(solution),
-            Self::Reverse(cursor) => cursor.next_candidate(solution),
-            Self::KOpt(cursor) => cursor.next_candidate(solution),
-            Self::NearbyKOpt(cursor) => cursor.next_candidate(solution),
-            Self::Ruin(cursor) => cursor.pull(solution, work),
-            Self::GroupRuin(cursor) => cursor.next_candidate(solution),
-            Self::ContiguousRuin(cursor) => cursor.next_candidate(solution),
-            Self::ContiguousGroupRuin(cursor) => cursor.next_candidate(solution),
-            Self::GroupChange(cursor) => cursor.next_candidate(solution),
-            Self::GroupSwap(cursor) => cursor.next_candidate(solution),
+            Self::Change(cursor) => cursor.next_owned_candidate(solution),
+            Self::NearbyChange(cursor) => cursor.next_owned_candidate(solution),
+            Self::Swap(cursor) => cursor.next_owned_candidate(solution),
+            Self::Permute(cursor) => cursor.next_owned_candidate(solution),
+            Self::Precedence(cursor) => {
+                let id = cursor.pull_with_timing(work, timing)?;
+                Some(cursor.take_candidate(id))
+            }
+            Self::NearbySwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::SublistChange(cursor) => cursor.next_owned_candidate(solution),
+            Self::SublistSwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::Reverse(cursor) => cursor.next_owned_candidate(solution),
+            Self::KOpt(cursor) => cursor.next_owned_candidate(solution),
+            Self::NearbyKOpt(cursor) => cursor.next_owned_candidate(solution),
+            Self::Ruin(cursor) => {
+                let id = cursor.pull(solution, work)?;
+                Some(cursor.take_candidate(id))
+            }
+            Self::GroupRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::ContiguousRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::GroupChange(cursor) => cursor.next_owned_candidate(solution),
+            Self::GroupSwap(cursor) => cursor.next_owned_candidate(solution),
             Self::Empty => None,
         }
     }
@@ -176,7 +182,26 @@ where
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.pull(solution, &mut (), |_| None)
+        match self {
+            Self::Change(cursor) => cursor.next_candidate(solution),
+            Self::NearbyChange(cursor) => cursor.next_candidate(solution),
+            Self::Swap(cursor) => cursor.next_candidate(solution),
+            Self::Permute(cursor) => cursor.next_candidate(solution),
+            Self::Precedence(cursor) => cursor.next_candidate(solution),
+            Self::NearbySwap(cursor) => cursor.next_candidate(solution),
+            Self::SublistChange(cursor) => cursor.next_candidate(solution),
+            Self::SublistSwap(cursor) => cursor.next_candidate(solution),
+            Self::Reverse(cursor) => cursor.next_candidate(solution),
+            Self::KOpt(cursor) => cursor.next_candidate(solution),
+            Self::NearbyKOpt(cursor) => cursor.next_candidate(solution),
+            Self::Ruin(cursor) => cursor.next_candidate(solution),
+            Self::GroupRuin(cursor) => cursor.next_candidate(solution),
+            Self::ContiguousRuin(cursor) => cursor.next_candidate(solution),
+            Self::ContiguousGroupRuin(cursor) => cursor.next_candidate(solution),
+            Self::GroupChange(cursor) => cursor.next_candidate(solution),
+            Self::GroupSwap(cursor) => cursor.next_candidate(solution),
+            Self::Empty => None,
+        }
     }
 
     fn candidate(

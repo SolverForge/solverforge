@@ -151,14 +151,14 @@ impl<'a> UnionScheduler<'a> {
 
     /// Borrow the scheduler only to reserve a turn or retire a child. During
     /// descent the whole arena is available, including nested schedulers.
-    pub(crate) fn next_in<A, W: crate::stats::choice::Observe>(
+    pub(crate) fn next_in<A, T, W: crate::stats::choice::Observe>(
         arena: &mut A,
         scheduler: impl Fn(&mut A) -> &mut Self,
         count: usize,
         node: usize,
         work: &mut W,
-        mut pull: impl FnMut(&mut A, usize, &mut W) -> Option<CandidateId>,
-    ) -> Option<(usize, CandidateId)> {
+        mut pull: impl FnMut(&mut A, usize, &mut W) -> Option<T>,
+    ) -> Option<(usize, T)> {
         let pending = work.ledger().and_then(|w| w.resume[node].take());
         let mut next = pending.or_else(|| scheduler(arena).choose(count, node, work));
         while let Some(index) = next {

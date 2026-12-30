@@ -250,15 +250,17 @@ where
     pub(crate) fn pull_slot<W: crate::stats::choice::Observe>(
         &mut self,
         work: &mut W,
-        mut pull: impl FnMut(&mut C, &mut W) -> Option<CandidateId>,
-    ) -> Option<(&mut C, CandidateId)> {
-        let (slot, id) = self.scheduler.next_observed(
+        mut pull: impl FnMut(&mut C, &mut W) -> Option<M>,
+    ) -> Option<M> {
+        let (_, mov) = UnionScheduler::next_in(
+            &mut self.scheduler,
+            |scheduler| scheduler,
             self.cursors.len(),
             0,
             &mut crate::stats::choice::ControlOnly(work),
-            |index, control| pull(&mut self.cursors[index], control.0),
+            |_, index, control| pull(&mut self.cursors[index], control.0),
         )?;
-        Some((&mut self.cursors[slot], id))
+        Some(mov)
     }
 
     fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {

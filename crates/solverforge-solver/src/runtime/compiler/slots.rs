@@ -12,7 +12,7 @@ use super::executor::contiguous_source_routes;
 use super::graph::{CompiledSelectorNode, ListLeafKind, ScalarLeafKind};
 use super::types::{
     CompiledListSlot, CompiledScalarSlot, RuntimeCapability, RuntimeCompileError,
-    RuntimeCompileErrorKind,
+    RuntimeCompileErrorKind, RuntimeSlotId,
 };
 
 pub(crate) fn matching_scalar_slots<S, V, DM, IDM>(
@@ -82,35 +82,73 @@ where
     DM: Clone,
     IDM: Clone,
 {
-    // See `matching_scalar_slots`: a mixed typed/dynamic list model also has
-    // one declaration order, and the compiler must retain it exactly.
-    let mut matched = Vec::new();
-    for variable in model.variables() {
-        match variable {
-            VariableSlot::List(slot)
-                if slot.matches_target(
-                    target.entity_class.as_deref(),
-                    target.variable_name.as_deref(),
-                ) =>
-            {
-                let variable_index = typed_list_variable_index(descriptor, slot, path)?;
-                matched.push(CompiledListSlot::from_static(slot.clone(), variable_index));
+    ListTarget::Configured(target).matching_slots(model, descriptor, path)
+}
+
+pub(super) enum ListTarget<'a> {
+    Configured(&'a VariableTargetConfig),
+    Exact(&'a RuntimeSlotId),
+}
+
+impl ListTarget<'_> {
+    fn matching_slots<S, V, DM, IDM>(
+        &self,
+        model: &RuntimeModel<S, V, DM, IDM>,
+        descriptor: &SolutionDescriptor,
+        path: &str,
+    ) -> Result<Vec<CompiledListSlot<S, V, DM, IDM>>, RuntimeCompileError>
+    where
+        S: PlanningSolution + 'static,
+        V: Clone,
+        DM: Clone,
+        IDM: Clone,
+    {
+        let (entity, variable_name) = match self {
+            Self::Configured(target) => (
+                target.entity_class.as_deref(),
+                target.variable_name.as_deref(),
+            ),
+            Self::Exact(id) => (
+                Some(id.entity_class.as_ref()),
+                Some(id.variable_name.as_ref()),
+            ),
+        };
+        // See `matching_scalar_slots`: a mixed typed/dynamic list model also has
+        // one declaration order, and the compiler must retain it exactly.
+        let mut matched = Vec::new();
+        for variable in model.variables() {
+            match variable {
+                VariableSlot::List(slot) if slot.matches_target(entity, variable_name) => {
+                    let variable_index = typed_list_variable_index(descriptor, slot, path)?;
+                    if let Self::Exact(id) = self {
+                        if id.dynamic_identity.is_some()
+                            || id.descriptor_index != slot.descriptor_index
+                            || id.variable_index != variable_index
+                        {
+                            continue;
+                        }
+                    }
+                    matched.push(CompiledListSlot::from_static(slot.clone(), variable_index));
+                }
+                VariableSlot::DynamicList(slot) if slot.matches_target(entity, variable_name) => {
+                    if let Self::Exact(id) = self {
+                        if id.dynamic_identity != Some((slot.entity, slot.variable))
+                            || id.descriptor_index != slot.descriptor_index()
+                            || id.variable_index != slot.descriptor_variable_index()
+                        {
+                            continue;
+                        }
+                    }
+                    matched.push(CompiledListSlot::from_dynamic(slot.clone()))
+                }
+                VariableSlot::Scalar(_)
+                | VariableSlot::DynamicScalar(_)
+                | VariableSlot::List(_)
+                | VariableSlot::DynamicList(_) => {}
             }
-            VariableSlot::DynamicList(slot)
-                if slot.matches_target(
-                    target.entity_class.as_deref(),
-                    target.variable_name.as_deref(),
-                ) =>
-            {
-                matched.push(CompiledListSlot::from_dynamic(slot.clone()))
-            }
-            VariableSlot::Scalar(_)
-            | VariableSlot::DynamicScalar(_)
-            | VariableSlot::List(_)
-            | VariableSlot::DynamicList(_) => {}
         }
+        Ok(matched)
     }
-    Ok(matched)
 }
 
 /// Resolves the real descriptor-local coordinate for a native list slot.
@@ -330,7 +368,7 @@ pub(super) fn compile_list_leaf<S, V, DM, IDM>(
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-    target: &VariableTargetConfig,
+    target: ListTarget<'_>,
     path: &str,
     descriptor: &SolutionDescriptor,
     model: &RuntimeModel<S, V, DM, IDM>,
@@ -341,11 +379,19 @@ where
     DM: Clone,
     IDM: Clone,
 {
-    let slots = require_list_slots(
-        matching_list_slots(model, descriptor, target, path)?,
-        target,
-        path,
-    )?;
+    let slots = target.matching_slots(model, descriptor, path)?;
+    let slots = match target {
+        ListTarget::Configured(config) => require_list_slots(slots, config, path)?,
+        ListTarget::Exact(id) if slots.is_empty() => {
+            return Err(RuntimeCompileError {
+                path: path.to_string(),
+                kind: RuntimeCompileErrorKind::NoMatchingListSlot {
+                    target: super::default_local_search::target_for(id),
+                },
+            })
+        }
+        ListTarget::Exact(_) => slots,
+    };
     let mut required = Vec::new();
     match kind {
         ListLeafKind::Change => {}

@@ -5,7 +5,7 @@ use solverforge_config::{
     ListGroupSwapMoveConfig, ListPermuteMoveConfig, ListPrecedenceMoveConfig,
     ListReverseMoveConfig, ListRuinMoveSelectorConfig, ListSwapMoveConfig, MoveSelectorConfig,
     NearbyListChangeMoveConfig, NearbyListSwapMoveConfig, SelectionOrder, SublistChangeMoveConfig,
-    SublistSwapMoveConfig, VariableTargetConfig,
+    SublistSwapMoveConfig,
 };
 
 use crate::builder::context::list_access::ListAccessCapability;
@@ -14,7 +14,7 @@ use crate::list_groups::{DEFAULT_GROUP_MEMBER_DISTANCE, DEFAULT_GROUP_OWNERS};
 
 use super::super::super::types::CompiledListSlot;
 use super::super::{
-    target_for, DefaultLocalSearchSelectorDeclaration, DefaultLocalSearchSelectorFamily,
+    DefaultLocalSearchSelectorDeclaration, DefaultLocalSearchSelectorFamily,
     DefaultSelectorCapabilityPolicy,
 };
 
@@ -68,14 +68,12 @@ fn append_rule<S, V, DM, IDM>(
                 .iter()
                 .filter(|slot| slot.supports(ListAccessCapability::ElementGroups))
             {
-                let target = target_for(&slot.identity());
                 push_list(
                     declarations,
                     DefaultLocalSearchSelectorFamily::ListGroupChange,
                     DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
                     MoveSelectorConfig::ListGroupChangeMoveSelector(ListGroupChangeMoveConfig {
                         selection_order: Some(SelectionOrder::Random),
-                        target: target.clone(),
                         ..ListGroupChangeMoveConfig::default()
                     }),
                     vec![slot.identity()],
@@ -86,7 +84,6 @@ fn append_rule<S, V, DM, IDM>(
                     DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
                     MoveSelectorConfig::ListGroupSwapMoveSelector(ListGroupSwapMoveConfig {
                         selection_order: Some(SelectionOrder::Random),
-                        target,
                         ..ListGroupSwapMoveConfig::default()
                     }),
                     vec![slot.identity()],
@@ -98,7 +95,6 @@ fn append_rule<S, V, DM, IDM>(
                 .iter()
                 .filter(|slot| supports_precedence_moves(slot))
             {
-                let target = target_for(&slot.identity());
                 push_list(
                     declarations,
                     DefaultLocalSearchSelectorFamily::ListPrecedence,
@@ -106,7 +102,7 @@ fn append_rule<S, V, DM, IDM>(
                     MoveSelectorConfig::ListPrecedenceMoveSelector(ListPrecedenceMoveConfig {
                         selection_order: Some(SelectionOrder::Random),
                         selection_metric: None,
-                        target: target.clone(),
+                        target: Default::default(),
                     }),
                     vec![slot.identity()],
                 );
@@ -114,10 +110,7 @@ fn append_rule<S, V, DM, IDM>(
                     declarations,
                     DefaultLocalSearchSelectorFamily::ListPermute,
                     DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                    MoveSelectorConfig::ListPermuteMoveSelector(ListPermuteMoveConfig {
-                        target,
-                        ..ListPermuteMoveConfig::default()
-                    }),
+                    MoveSelectorConfig::ListPermuteMoveSelector(ListPermuteMoveConfig::default()),
                     vec![slot.identity()],
                 );
             }
@@ -127,12 +120,12 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyListChange,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                |target| {
+                || {
                     MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
                         selection_order: Some(SelectionOrder::Random),
                         selection_metric: None,
                         max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                        target,
+                        target: Default::default(),
                     })
                 },
                 slot_ids_with(list_slots, &[ListAccessCapability::CrossPositionDistance]),
@@ -141,12 +134,7 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::PlainListChange,
                 DefaultSelectorCapabilityPolicy::PlainListChangeWithoutCrossPositionDistance,
-                |target| {
-                    MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig {
-                        target,
-                        ..ListChangeMoveConfig::default()
-                    })
-                },
+                || MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig::default()),
                 slot_ids_where(list_slots, |slot| {
                     !slot.supports(ListAccessCapability::CrossPositionDistance)
                 }),
@@ -157,12 +145,12 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyListSwap,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                |target| {
+                || {
                     MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
                         selection_order: Some(SelectionOrder::Random),
                         selection_metric: None,
                         max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                        target,
+                        target: Default::default(),
                     })
                 },
                 slot_ids_with(
@@ -177,12 +165,7 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::PlainListSwap,
                 DefaultSelectorCapabilityPolicy::PlainListSwapWithoutCrossPositionDistance,
-                |target| {
-                    MoveSelectorConfig::ListSwapMoveSelector(ListSwapMoveConfig {
-                        target,
-                        ..ListSwapMoveConfig::default()
-                    })
-                },
+                || MoveSelectorConfig::ListSwapMoveSelector(ListSwapMoveConfig::default()),
                 slot_ids_where(list_slots, |slot| {
                     !slot.supports(ListAccessCapability::CrossPositionDistance)
                         && slot.supports(ListAccessCapability::Set)
@@ -193,36 +176,21 @@ fn append_rule<S, V, DM, IDM>(
             declarations,
             DefaultLocalSearchSelectorFamily::SublistChange,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            |target| {
-                MoveSelectorConfig::SublistChangeMoveSelector(SublistChangeMoveConfig {
-                    target,
-                    ..SublistChangeMoveConfig::default()
-                })
-            },
+            || MoveSelectorConfig::SublistChangeMoveSelector(SublistChangeMoveConfig::default()),
             slot_ids_with(list_slots, &[ListAccessCapability::Sublist]),
         ),
         DefaultListPolicyRule::SublistSwap => push_list_for_slots(
             declarations,
             DefaultLocalSearchSelectorFamily::SublistSwap,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            |target| {
-                MoveSelectorConfig::SublistSwapMoveSelector(SublistSwapMoveConfig {
-                    target,
-                    ..SublistSwapMoveConfig::default()
-                })
-            },
+            || MoveSelectorConfig::SublistSwapMoveSelector(SublistSwapMoveConfig::default()),
             slot_ids_with(list_slots, &[ListAccessCapability::Sublist]),
         ),
         DefaultListPolicyRule::Reverse => push_list_for_slots(
             declarations,
             DefaultLocalSearchSelectorFamily::ListReverse,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            |target| {
-                MoveSelectorConfig::ListReverseMoveSelector(ListReverseMoveConfig {
-                    target,
-                    ..ListReverseMoveConfig::default()
-                })
-            },
+            || MoveSelectorConfig::ListReverseMoveSelector(ListReverseMoveConfig::default()),
             slot_ids_with(list_slots, &[ListAccessCapability::Reverse]),
         ),
         DefaultListPolicyRule::KOpt => {
@@ -230,10 +198,9 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyKOpt,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                |target| {
+                || {
                     MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
                         max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                        target,
                         ..KOptMoveSelectorConfig::default()
                     })
                 },
@@ -249,12 +216,7 @@ fn append_rule<S, V, DM, IDM>(
                 declarations,
                 DefaultLocalSearchSelectorFamily::UnboundedKOpt,
                 DefaultSelectorCapabilityPolicy::UnboundedKOptWithoutIntraPositionDistance,
-                |target| {
-                    MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
-                        target,
-                        ..KOptMoveSelectorConfig::default()
-                    })
-                },
+                || MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig::default()),
                 slot_ids_where(list_slots, |slot| {
                     slot.supports(ListAccessCapability::Reverse)
                         && !slot.supports(ListAccessCapability::IntraPositionDistance)
@@ -272,7 +234,6 @@ fn append_rule<S, V, DM, IDM>(
                     MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
                         max_member_distance: grouped.then_some(DEFAULT_GROUP_MEMBER_DISTANCE),
                         max_group_owners: grouped.then_some(DEFAULT_GROUP_OWNERS),
-                        target: target_for(&slot.identity()),
                         ..ListRuinMoveSelectorConfig::default()
                     }),
                     vec![slot.identity()],
@@ -301,11 +262,11 @@ fn push_list_for_slots(
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
     family: DefaultLocalSearchSelectorFamily,
     capability_policy: DefaultSelectorCapabilityPolicy,
-    make_config: impl Fn(VariableTargetConfig) -> MoveSelectorConfig,
+    make_config: impl Fn() -> MoveSelectorConfig,
     slots: impl Iterator<Item = RuntimeScalarSlotId>,
 ) {
     for slot in slots {
-        let config = make_config(target_for(&slot));
+        let config = make_config();
         push_list(declarations, family, capability_policy, config, vec![slot]);
     }
 }

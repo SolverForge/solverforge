@@ -13,8 +13,8 @@ use super::graph::{
 use super::providers::{
     compile_conflict_repair, scalar_group_provider_slots, unscoped_dynamic_provider_slots,
 };
-use super::slots::{compile_list_leaf, compile_scalar_leaf};
-use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
+use super::slots::{compile_list_leaf, compile_scalar_leaf, ListTarget};
+use super::types::{RuntimeCompileError, RuntimeCompileErrorKind, RuntimeSlotId};
 
 mod grouped;
 use grouped::{compile_candidate_metric, compile_grouped_or_provider_selector};
@@ -32,9 +32,50 @@ where
     DM: Clone,
     IDM: Clone,
 {
+    compile_selector_with_slots(
+        config,
+        default_candidate_order,
+        path,
+        descriptor,
+        model,
+        None,
+    )
+}
+
+pub(super) fn compile_selector_with_slots<S, V, DM, IDM>(
+    config: &MoveSelectorConfig,
+    default_candidate_order: SelectionOrder,
+    path: &str,
+    descriptor: &SolutionDescriptor,
+    model: &RuntimeModel<S, V, DM, IDM>,
+    default_slots: Option<&[RuntimeSlotId]>,
+) -> Result<CompiledSelectorGraph<S, V, DM, IDM>, RuntimeCompileError>
+where
+    S: PlanningSolution + 'static,
+    V: Clone,
+    DM: Clone,
+    IDM: Clone,
+{
     let candidate_order = config.selection_order().unwrap_or(default_candidate_order);
     let candidate_metric = compile_candidate_metric(config, candidate_order, path, model)?;
     let mut builder = SelectorGraphBuilder::default();
+    let list_leaf = |kind, candidate_metric, target: &solverforge_config::VariableTargetConfig| {
+        let target = match default_slots {
+            Some([id]) => ListTarget::Exact(id),
+            Some(_) => unreachable!("each default list declaration selects exactly one slot"),
+            None => ListTarget::Configured(target),
+        };
+        compile_list_leaf(
+            kind,
+            config,
+            candidate_order,
+            candidate_metric,
+            target,
+            path,
+            descriptor,
+            model,
+        )
+    };
     let root = match config {
         MoveSelectorConfig::ChangeMoveSelector(selector) => builder.push(compile_scalar_leaf(
             ScalarLeafKind::Change,
@@ -105,143 +146,70 @@ where
                 model,
             )?)
         }
-        MoveSelectorConfig::ListChangeMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::ListChangeMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::Change,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::NearbyListChangeMoveSelector(selector) => {
-            builder.push(compile_list_leaf(
-                ListLeafKind::NearbyChange,
-                config,
-                candidate_order,
-                candidate_metric,
-                &selector.target,
-                path,
-                descriptor,
-                model,
-            )?)
-        }
-        MoveSelectorConfig::ListSwapMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::NearbyListChangeMoveSelector(selector) => builder.push(list_leaf(
+            ListLeafKind::NearbyChange,
+            candidate_metric,
+            &selector.target,
+        )?),
+        MoveSelectorConfig::ListSwapMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::Swap,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::ListPermuteMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::ListPermuteMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::Permute,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::ListPrecedenceMoveSelector(selector) => {
-            builder.push(compile_list_leaf(
-                ListLeafKind::Precedence,
-                config,
-                candidate_order,
-                candidate_metric,
-                &selector.target,
-                path,
-                descriptor,
-                model,
-            )?)
-        }
-        MoveSelectorConfig::NearbyListSwapMoveSelector(selector) => {
-            builder.push(compile_list_leaf(
-                ListLeafKind::NearbySwap,
-                config,
-                candidate_order,
-                candidate_metric,
-                &selector.target,
-                path,
-                descriptor,
-                model,
-            )?)
-        }
-        MoveSelectorConfig::SublistChangeMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::ListPrecedenceMoveSelector(selector) => builder.push(list_leaf(
+            ListLeafKind::Precedence,
+            candidate_metric,
+            &selector.target,
+        )?),
+        MoveSelectorConfig::NearbyListSwapMoveSelector(selector) => builder.push(list_leaf(
+            ListLeafKind::NearbySwap,
+            candidate_metric,
+            &selector.target,
+        )?),
+        MoveSelectorConfig::SublistChangeMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::SublistChange,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::SublistSwapMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::SublistSwapMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::SublistSwap,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::ListReverseMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::ListReverseMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::Reverse,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::KOptMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::KOptMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::KOpt,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::ListRuinMoveSelector(selector) => builder.push(compile_list_leaf(
+        MoveSelectorConfig::ListRuinMoveSelector(selector) => builder.push(list_leaf(
             ListLeafKind::Ruin,
-            config,
-            candidate_order,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
         )?),
-        MoveSelectorConfig::ListGroupChangeMoveSelector(selector) => {
-            builder.push(compile_list_leaf(
-                ListLeafKind::GroupChange,
-                config,
-                candidate_order,
-                candidate_metric,
-                &selector.target,
-                path,
-                descriptor,
-                model,
-            )?)
-        }
-        MoveSelectorConfig::ListGroupSwapMoveSelector(selector) => builder.push(compile_list_leaf(
-            ListLeafKind::GroupSwap,
-            config,
-            candidate_order,
+        MoveSelectorConfig::ListGroupChangeMoveSelector(selector) => builder.push(list_leaf(
+            ListLeafKind::GroupChange,
             candidate_metric,
             &selector.target,
-            path,
-            descriptor,
-            model,
+        )?),
+        MoveSelectorConfig::ListGroupSwapMoveSelector(selector) => builder.push(list_leaf(
+            ListLeafKind::GroupSwap,
+            candidate_metric,
+            &selector.target,
         )?),
         MoveSelectorConfig::GroupedScalarMoveSelector(grouped) => {
             compile_grouped_or_provider_selector(

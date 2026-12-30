@@ -9,6 +9,8 @@ use solverforge_config::{MoveSelectorConfig, UnionSelectionOrder, VariableTarget
 use crate::builder::RuntimeScalarSlotId;
 
 mod policy;
+#[cfg(test)]
+mod tests;
 mod trace;
 
 pub(super) use policy::{
@@ -162,6 +164,7 @@ impl DefaultSelectorCapabilityPolicy {
 pub(crate) struct DefaultLocalSearchSelectorDeclaration {
     pub family: DefaultLocalSearchSelectorFamily,
     pub capability_policy: DefaultSelectorCapabilityPolicy,
+    /// List configs carry only move settings; `slots` supplies the exact target.
     pub config: MoveSelectorConfig,
     pub slots: Vec<RuntimeScalarSlotId>,
 }

@@ -114,7 +114,10 @@ impl DefaultLocalSearchSelectorDeclaration {
                     "capability_policy",
                     self.capability_policy.trace_label().to_string(),
                 ),
-                ("config", selector_config_signature(&self.config)),
+                (
+                    "config",
+                    selector_config_signature(&self.config, &self.slots),
+                ),
                 ("family", self.family.trace_label().to_string()),
                 (
                     "slots",
@@ -147,39 +150,39 @@ pub(crate) fn slot_signature(slot: &RuntimeScalarSlotId) -> String {
     )
 }
 
-pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
+fn selector_config_signature(config: &MoveSelectorConfig, slots: &[RuntimeScalarSlotId]) -> String {
     match config {
         MoveSelectorConfig::ChangeMoveSelector(config) => format!(
             "change(value_candidate_limit={:?},target={})",
             config.value_candidate_limit,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::SwapMoveSelector(config) => {
-            format!("swap(target={})", target_signature(&config.target))
+            format!("swap(target={})", target_signature(&config.target, &[]))
         }
         MoveSelectorConfig::NearbyChangeMoveSelector(config) => format!(
             "nearby_change(max_nearby={},value_candidate_limit={:?},target={})",
             config.max_nearby,
             config.value_candidate_limit,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::NearbySwapMoveSelector(config) => format!(
             "nearby_swap(max_nearby={},target={})",
             config.max_nearby,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::PillarChangeMoveSelector(config) => format!(
             "pillar_change(minimum_sub_pillar_size={},maximum_sub_pillar_size={},value_candidate_limit={:?},target={})",
             config.minimum_sub_pillar_size,
             config.maximum_sub_pillar_size,
             config.value_candidate_limit,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::PillarSwapMoveSelector(config) => format!(
             "pillar_swap(minimum_sub_pillar_size={},maximum_sub_pillar_size={},target={})",
             config.minimum_sub_pillar_size,
             config.maximum_sub_pillar_size,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::RuinRecreateMoveSelector(config) => format!(
             "ruin_recreate(min_ruin_count={},max_ruin_count={},moves_per_step={:?},value_candidate_limit={:?},recreate_heuristic_type={:?},target={})",
@@ -188,57 +191,57 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
             config.moves_per_step,
             config.value_candidate_limit,
             config.recreate_heuristic_type,
-            target_signature(&config.target)
+            target_signature(&config.target, &[])
         ),
         MoveSelectorConfig::ListChangeMoveSelector(config) => {
-            format!("list_change(target={})", target_signature(&config.target))
+            format!("list_change(target={})", target_signature(&config.target, slots))
         }
         MoveSelectorConfig::NearbyListChangeMoveSelector(config) => format!(
             "nearby_list_change(max_nearby={},target={})",
             config.max_nearby,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListSwapMoveSelector(config) => {
-            format!("list_swap(target={})", target_signature(&config.target))
+            format!("list_swap(target={})", target_signature(&config.target, slots))
         }
         MoveSelectorConfig::ListPermuteMoveSelector(config) => format!(
             "list_permute(min_window_size={},max_window_size={},target={})",
             config.min_window_size,
             config.max_window_size,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListPrecedenceMoveSelector(config) => {
             format!(
                 "list_precedence(target={})",
-                target_signature(&config.target)
+                target_signature(&config.target, slots)
             )
         }
         MoveSelectorConfig::NearbyListSwapMoveSelector(config) => format!(
             "nearby_list_swap(max_nearby={},target={})",
             config.max_nearby,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::SublistChangeMoveSelector(config) => format!(
             "sublist_change(min_sublist_size={},max_sublist_size={},target={})",
             config.min_sublist_size,
             config.max_sublist_size,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::SublistSwapMoveSelector(config) => format!(
             "sublist_swap(min_sublist_size={},max_sublist_size={},target={})",
             config.min_sublist_size,
             config.max_sublist_size,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListReverseMoveSelector(config) => {
-            format!("list_reverse(target={})", target_signature(&config.target))
+            format!("list_reverse(target={})", target_signature(&config.target, slots))
         }
         MoveSelectorConfig::KOptMoveSelector(config) => format!(
             "k_opt(k={},min_segment_len={},max_nearby={},target={})",
             config.k,
             config.min_segment_len,
             config.max_nearby,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListRuinMoveSelector(config) => format!(
             "list_ruin(min_ruin_count={},max_ruin_count={},moves_per_step={:?},max_source_list_len={:?},skip_empty_destinations={},max_member_distance={:?},max_group_owners={:?},target={})",
@@ -249,20 +252,20 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
             config.skip_empty_destinations,
             config.max_member_distance,
             config.max_group_owners,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListGroupChangeMoveSelector(config) => format!(
             "list_group_change(max_member_distance={:?},target={})",
             config.max_member_distance,
-            target_signature(&config.target)
+            target_signature(&config.target, slots)
         ),
         MoveSelectorConfig::ListGroupSwapMoveSelector(config) => {
-            format!("list_group_swap(target={})", target_signature(&config.target))
+            format!("list_group_swap(target={})", target_signature(&config.target, slots))
         }
         MoveSelectorConfig::LimitedNeighborhood(config) => format!(
             "limited(selected_count_limit={},selector={})",
             config.selected_count_limit,
-            selector_config_signature(&config.selector)
+            selector_config_signature(&config.selector, &[])
         ),
         MoveSelectorConfig::UnionMoveSelector(config) => format!(
             "union(selection_order={},weighting={},weights={:?},selectors=[{}])",
@@ -272,7 +275,7 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
             config
                 .selectors
                 .iter()
-                .map(selector_config_signature)
+                .map(|child| selector_config_signature(child, &[]))
                 .collect::<Vec<_>>()
                 .join("|")
         ),
@@ -282,7 +285,7 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
             config
                 .selectors
                 .iter()
-                .map(selector_config_signature)
+                .map(|child| selector_config_signature(child, &[]))
                 .collect::<Vec<_>>()
                 .join("|")
         ),
@@ -313,10 +316,23 @@ pub(crate) fn selector_config_signature(config: &MoveSelectorConfig) -> String {
     }
 }
 
-fn target_signature(target: &VariableTargetConfig) -> String {
-    format!(
-        "{}:{}",
-        target.entity_class.as_deref().unwrap_or("*"),
-        target.variable_name.as_deref().unwrap_or("*")
-    )
+struct TargetSignature<'a>(&'a str, &'a str);
+
+impl std::fmt::Display for TargetSignature<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.0, self.1)
+    }
+}
+
+fn target_signature<'a>(
+    target: &'a VariableTargetConfig,
+    list_slots: &'a [RuntimeScalarSlotId],
+) -> TargetSignature<'a> {
+    match list_slots {
+        [id] => TargetSignature(&id.entity_class, &id.variable_name),
+        _ => TargetSignature(
+            target.entity_class.as_deref().unwrap_or("*"),
+            target.variable_name.as_deref().unwrap_or("*"),
+        ),
+    }
 }

@@ -16,7 +16,7 @@ use crate::manager::ScoredListConstructionAccess;
 /// and translates precedence successors to frozen source indexes. Individual
 /// construction phase wrappers retain only prepared source state and invoke
 /// their canonical algorithm.
-impl<S, V, DM, IDM> ScoredListConstructionAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ScoredListConstructionAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

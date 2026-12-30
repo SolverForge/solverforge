@@ -13,7 +13,7 @@ use crate::heuristic::selector::precedence_route::{
 };
 
 pub(super) fn runtime_precedence_graph<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     durations: Option<&mut Vec<i64>>,
     work: &mut impl Observe,
@@ -28,7 +28,7 @@ where
         return Ok(None);
     }
     match slot {
-        RuntimeListSlot::Static { slot, .. } => precedence_graph(slot, solution, durations, work),
+        RuntimeListSlot::Static { slot, .. } => precedence_graph(*slot, solution, durations, work),
         RuntimeListSlot::Dynamic(slot) => precedence_graph(&**slot, solution, durations, work),
     }
 }

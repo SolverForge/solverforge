@@ -25,6 +25,7 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
         FROZEN_CLONES.store(0, Ordering::SeqCst);
         DECLARATION_CALLS.store(0, Ordering::SeqCst);
         let slot = keyed_slot();
+        let slot = slot.access();
         let mut plan = KeyedPlan {
             score: None,
             elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
@@ -74,7 +75,7 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
             &config,
             std::slice::from_ref(&scalar),
             vec![FrozenRuntimeListConstructionSlot {
-                slot: &slot,
+                slot,
                 source_index: &mut source,
                 unassigned,
             }],

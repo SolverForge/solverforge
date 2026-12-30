@@ -12,8 +12,8 @@ use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 
 use super::super::super::super::graph::ListLeafKind;
 use super::super::spec::RuntimeListRecipe;
-use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
-use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetric, Slot};
+use super::support::SelectorFixture;
+use super::support::{director, initial_plan, native_slot, ListPlan, Slot};
 
 /// Elements below `GROUPED` pair up as (0, 1), (2, 3); the rest are alone.
 const GROUPED: usize = 8;
@@ -35,13 +35,10 @@ fn grouped_slot(hook: fn(&ListPlan, &usize, &mut Vec<usize>)) -> Slot {
     Slot::from_static(native_slot().with_element_group_fn(Some(hook)), 0)
 }
 
-type Selector = RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>;
+type Selector = SelectorFixture;
 
 fn selector(kind: ListLeafKind, config: MoveSelectorConfig, slot: Slot) -> Selector {
-    RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(kind, &config, vec![slot], Some(7))
-            .expect("test list plan compiles"),
-    )
+    SelectorFixture::new(kind, &config, vec![slot], Some(7))
 }
 
 fn group_change(max_member_distance: Option<u8>) -> MoveSelectorConfig {
@@ -80,9 +77,10 @@ fn assert_pairs_together(routes: &[Vec<usize>], pair_count: usize) {
 fn exercise(selector: &Selector, pair_count: usize, kind: &str) -> usize {
     let mut score_director = director(initial_plan());
     let initial = score_director.working_solution().routes.clone();
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );
@@ -157,15 +155,16 @@ fn grouped_ruin_takes_whole_groups_and_recreates_them_together() {
     );
     let mut score_director = director(initial_plan());
     let initial = score_director.working_solution().routes.clone();
-    let mut stream_state = ruin.new_stream_state();
-    let mut cursor = ruin.open_cursor_with_stream_state(
+    let mut stream_state = ruin.selector.new_stream_state();
+    let mut cursor = ruin.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &ruin.providers,
         &score_director,
         MoveStreamContext::default(),
     );
     let mut grouped_ruins = 0;
     while let Some(candidate) = cursor.next_owned_candidate(score_director.working_solution()) {
-        let RuntimeListRecipe::GroupRuin { plan, .. } = candidate.clone().into_recipe() else {
+        let RuntimeListRecipe::GroupRuin { plan, .. } = candidate.recipe() else {
             panic!("a grouped slot ruins through grouped plans");
         };
         // A ruined member brings its partner along as one unit.
@@ -211,9 +210,10 @@ fn single_element_moves_keep_grouped_elements_on_their_owner() {
         grouped_slot(first_pair_only),
     );
     let score_director = director(initial_plan());
-    let mut stream_state = change.new_stream_state();
-    let mut cursor = change.open_cursor_with_stream_state(
+    let mut stream_state = change.selector.new_stream_state();
+    let mut cursor = change.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &change.providers,
         &score_director,
         MoveStreamContext::default(),
     );
@@ -248,9 +248,10 @@ fn group_cannot_split_and_failed_elimination_restores_all_owners() {
         let mut initial = initial_plan();
         initial.routes.push(Vec::new());
         let mut d = director(initial.clone());
-        let mut stream = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut stream = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut stream,
+            &selector.providers,
             &d,
             MoveStreamContext::default().with_adaptive_defaults(true),
         );
@@ -294,9 +295,10 @@ fn fixed_owner_prevents_elimination() {
         let selector = whole(Slot::from_static(slot, 0));
         let d = director(initial_plan());
         for (step, adaptive) in [(0, true), (1, true), (0, false)] {
-            let mut stream = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(
+            let mut stream = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
                 &mut stream,
+                &selector.providers,
                 &d,
                 MoveStreamContext::new(step, 3, None).with_adaptive_defaults(adaptive),
             );
@@ -331,9 +333,10 @@ fn closed_cycle_terminates_and_owner_hook_is_authoritative() {
     let mut initial = initial_plan();
     initial.routes.push(Vec::new());
     let mut d = director(initial.clone());
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
     );
@@ -355,9 +358,10 @@ fn fully_fixed_source_cannot_start_a_chain() {
     let mut initial = initial_plan();
     initial.routes.push(Vec::new());
     let d = director(initial);
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
     );
@@ -372,9 +376,10 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
     let mut d = director(initial.clone());
     let selector = whole(Slot::from_static(native_slot(), 0));
     let stream = |adaptive| {
-        let mut state = selector.new_stream_state();
-        selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(1, 3, None).with_adaptive_defaults(adaptive),
         )

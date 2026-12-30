@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn absent_typed_metadata_is_bound_to_named_public_policies() {
     let slot = typed_slot(None, None, None);
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![2],
@@ -41,10 +42,11 @@ fn absent_typed_metadata_is_bound_to_named_public_policies() {
 
 #[test]
 fn typed_successors_only_precedence_preserves_list_ruin_metadata() {
-    let slot = RuntimeListSlot::from_static(
+    let slot = ListFixture::from_static(
         typed_list_slot(None, None, None).with_precedence_hooks(None, Some(precedence_successors)),
         0,
     );
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![2, 3],
@@ -72,13 +74,14 @@ fn typed_successors_only_precedence_preserves_list_ruin_metadata() {
 
 #[test]
 fn typed_explicit_metadata_remains_available_to_required_families() {
-    let slot = RuntimeListSlot::from_static(
+    let slot = ListFixture::from_static(
         typed_list_slot(None, None, None)
             .with_element_owner_fn(Some(explicit_owner))
             .with_construction_element_order_key(Some(explicit_order))
             .with_precedence_hooks(Some(precedence_duration), Some(precedence_successors)),
         0,
     );
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![2, 3],

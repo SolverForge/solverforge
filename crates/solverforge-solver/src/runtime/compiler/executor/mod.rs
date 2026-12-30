@@ -9,6 +9,7 @@ mod execute;
 mod execution_record;
 pub(crate) mod list_construction;
 mod list_leaf;
+pub(crate) use list_leaf::ListMoveHooks;
 pub(crate) mod local_search;
 mod partitioned;
 mod prepared;

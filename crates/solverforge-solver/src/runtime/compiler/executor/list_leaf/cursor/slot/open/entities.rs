@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn selected_entities<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     context: MoveStreamContext,
     rotation_salt: Option<u64>,

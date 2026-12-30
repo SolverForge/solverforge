@@ -18,7 +18,7 @@ impl RuntimeListNeighborhoodSpec {
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
     spec: RuntimeListNeighborhoodSpec,
-    move_access: &'a super::super::super::move_access::RuntimeListMoveAccess<S, V, DM, IDM>,
+    move_access: RuntimeListSlot<'a, S, V, DM, IDM>,
     solution: &S,
     is_pinned: impl Fn(usize) -> bool,
     context: MoveStreamContext,
@@ -33,7 +33,7 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    let slot = &move_access.slot;
+    let slot = &move_access;
     let descriptor_index = slot.descriptor_index();
     let mut durations = (matches!(spec, RuntimeListNeighborhoodSpec::Precedence)
         && slot.precedence_policy().is_explicit())
@@ -89,7 +89,7 @@ where
             RuntimeListSlotCursor::NearbyChange(
                 NearbyChangeCursor::new(
                     RuntimeListEmitter::new(move_access, false),
-                    RuntimeNearbyProbe::new(slot, solution),
+                    RuntimeNearbyProbe::new(*slot, solution),
                     entities,
                     route_lens,
                     entity_count,
@@ -173,7 +173,7 @@ where
             RuntimeListSlotCursor::NearbySwap(
                 NearbySwapCursor::new(
                     RuntimeListEmitter::new(move_access, false),
-                    RuntimeNearbyProbe::new(slot, solution),
+                    RuntimeNearbyProbe::new(*slot, solution),
                     entities,
                     route_lens,
                     entity_count,
@@ -267,7 +267,7 @@ where
                         .map(|entity| (entity, generated_length(solution, descriptor, entity)))
                         .collect()
                 }
-                RuntimeListSlot::Static { slot, .. } => entity_lengths(slot, solution),
+                RuntimeListSlot::Static { slot, .. } => entity_lengths(*slot, solution),
                 RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
             };
             RuntimeListSlotCursor::KOpt(KOptCursor::new(
@@ -292,12 +292,12 @@ where
                         .map(|entity| (entity, generated_length(solution, descriptor, entity)))
                         .collect()
                 }
-                RuntimeListSlot::Static { slot, .. } => entity_lengths(slot, solution),
+                RuntimeListSlot::Static { slot, .. } => entity_lengths(*slot, solution),
                 RuntimeListSlot::Dynamic(slot) => entity_lengths(&**slot, solution),
             };
             RuntimeListSlotCursor::NearbyKOpt(NearbyKOptCursor::new(
                 RuntimeListEmitter::new(move_access, false),
-                RuntimeKOptProbe::new(slot),
+                RuntimeKOptProbe::new(*slot),
                 entities,
                 k,
                 min_segment_len,
@@ -328,7 +328,7 @@ where
             if let RuinSourceShape::Contiguous { max_routes } = source {
                 let max_routes = usize::from(max_routes.get());
                 let rng = SmallRng::seed_from_u64(seed);
-                let probe = RuntimeRuinProbe::new(slot);
+                let probe = RuntimeRuinProbe::new(*slot);
                 if let Some(emitter) = runtime_grouped_ruin_emitter(
                     move_access,
                     solution,

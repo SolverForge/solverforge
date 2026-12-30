@@ -52,18 +52,11 @@ fn waiting_time_descent_trades_travel_for_less_idle_time_and_replays() {
     assert_eq!(d.calculate_score(), SoftScore::of(-47));
     let slot: Slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );

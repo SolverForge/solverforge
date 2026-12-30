@@ -30,9 +30,10 @@ fn a_long_terminal_cannot_exhaust_the_first_intermediate_placement() {
         let mut d = ScoreDirector::new(initial.clone(), (penalty,));
         assert_eq!(d.calculate_score(), SoftScore::of(-1));
         let selector = whole(slot);
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
         );
@@ -81,9 +82,10 @@ fn single_closure_branches_rotate_legal_terminals() {
     let mut d = ScoreDirector::new(initial.clone(), (penalty,));
     assert_eq!(d.calculate_score(), SoftScore::of(-1));
     let selector = whole(Slot::from_static(native_slot(), 0));
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
     );
@@ -127,9 +129,10 @@ fn full_owners_can_rotate_without_a_spare_slot() {
         let mut d = ScoreDirector::new(initial.clone(), (penalty,));
         assert_eq!(d.calculate_score(), SoftScore::of(-3));
         let selector = whole(Slot::from_static(native_slot(), 0));
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
         );
@@ -184,9 +187,10 @@ fn a_single_remaining_trial_can_fill_an_interior_vacancy() {
     let mut d = ScoreDirector::new(initial.clone(), (penalty,));
     assert_eq!(d.calculate_score(), SoftScore::of(-3));
     let selector = whole(Slot::from_static(native_slot(), 0));
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(17, 3, None).with_adaptive_defaults(true),
     );
@@ -230,8 +234,13 @@ fn widened_chain_ranks_each_handoff_and_charges_only_consumed_probes() {
         for bias in [Ordinary, Broaden, Escape] {
             let mut context = MoveStreamContext::new(65, 3, None).with_adaptive_defaults(true);
             context.bias = bias;
-            let mut state = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+            let mut state = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
+                &mut state,
+                &selector.providers,
+                &d,
+                context,
+            );
             let mut work = Cut(Ledger::new(vec![], 1), u128::MAX);
             if bias != Ordinary {
                 work.1 = 3;
@@ -282,10 +291,15 @@ fn widened_exchange_reinserts_both_stops_away_from_their_vacancies() {
         let mut d = ScoreDirector::new(initial.clone(), (penalty,));
         assert_eq!(d.calculate_score(), SoftScore::of(-2));
         let selector = whole(slot);
-        let mut state = selector.new_stream_state();
+        let mut state = selector.selector.new_stream_state();
         let mut context = MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true);
         context.bias = SearchBias::Escape;
-        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
+            &mut state,
+            &selector.providers,
+            &d,
+            context,
+        );
         let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
         assert_eq!(m.telemetry_label(), "runtime_list_chain");
         // Three outbound gaps times three spare gaps and three return gaps,

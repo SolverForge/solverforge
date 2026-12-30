@@ -234,14 +234,14 @@ where
 /// The trace recorder and pinning check borrow Move metadata. This view
 /// never owns an executable payload; only the source can supply one.
 pub(super) struct InsertionView<'a, S, V, DM, IDM> {
-    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+    slot: RuntimeListSlot<'a, S, V, DM, IDM>,
     element: &'a RuntimeListElement<V>,
     at: &'a Insertion,
 }
 
 impl<S, V, DM, IDM> fmt::Debug for InsertionView<'_, S, V, DM, IDM>
 where
-    RuntimeListSlot<S, V, DM, IDM>: fmt::Debug,
+    for<'slot> RuntimeListSlot<'slot, S, V, DM, IDM>: fmt::Debug,
     RuntimeListElement<V>: fmt::Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

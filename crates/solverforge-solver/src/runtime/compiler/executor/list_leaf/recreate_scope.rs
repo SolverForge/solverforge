@@ -15,7 +15,7 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 /// Whether ruins of `slot` restrict recreate to nearby owners: the list has
 /// no owner restriction and no precedence, so every owner may take every
 /// element and the cross-position distance alone ranks them.
-pub(super) fn recreates_nearby<S, V, DM, IDM>(slot: &RuntimeListSlot<S, V, DM, IDM>) -> bool
+pub(super) fn recreates_nearby<S, V, DM, IDM>(slot: &RuntimeListSlot<'_, S, V, DM, IDM>) -> bool
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -35,7 +35,7 @@ where
 /// lies at a finite distance, as with a meter that ranks only positions of
 /// one list.
 pub(super) fn nearby_recreate_destinations<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     sources: &RuinSources,
 ) -> RecreateDestinations
@@ -96,7 +96,7 @@ where
 /// Inspect at most `limit` consecutive positions from the rotating draw.
 /// Invalid distances leave the seeded coordinate available to the cursor.
 pub(super) fn neighbor<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     (owner, position): (usize, usize),
     (target, start): (usize, usize),

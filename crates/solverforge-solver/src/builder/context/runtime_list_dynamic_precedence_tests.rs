@@ -17,13 +17,13 @@ use solverforge_core::score::SoftScore;
 
 use super::list_access::ListAccess;
 use super::runtime_list::RuntimeListElement;
-use super::{RuntimeListSlot, RuntimeModel, VariableSlot};
+use super::{ListFixture, RuntimeModel, VariableSlot};
 use crate::builder::SearchContext;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 use crate::runtime::compiler::{compile_runtime_graph, RuntimeGraphInput};
 
 type RuntimeSlot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 #[derive(Clone, Debug)]
 struct Plan {
@@ -193,7 +193,7 @@ fn slot() -> RuntimeSlot {
         Arc::new(SuccessorsOnly),
     )
     .expect("test dynamic metadata identity matches");
-    RuntimeListSlot::from_dynamic(dynamic)
+    ListFixture::from_dynamic(dynamic)
 }
 
 #[test]
@@ -203,6 +203,7 @@ fn dynamic_successors_only_metadata_executes_for_list_ruin_without_duration() {
         routes: vec![vec![0, 1, 2]],
     };
     let slot = slot();
+    let slot = slot.access();
     let mut successors = Vec::new();
 
     slot.extend_precedence_successors(&plan, &RuntimeListElement::Dynamic(0), &mut successors)

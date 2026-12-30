@@ -1,6 +1,6 @@
 //! A greedy first insertion must move after the next insertion is scored.
 use super::super::super::super::graph::ListLeafKind;
-use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
+use super::support::SelectorFixture;
 use super::support::{initial_plan, native_slot, ListPlan, Slot};
 use crate::heuristic::r#move::list_kernel::RepairBudget;
 use crate::heuristic::r#move::Move;
@@ -39,18 +39,11 @@ fn repair_then_descent_crosses_valley_and_bounded_descent_replays_exactly() {
     assert_eq!(d.calculate_score(), SoftScore::of(-1));
     let slot: Slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );
@@ -143,18 +136,11 @@ fn check_bounded_pair(
         max_member_distance,
         ..Default::default()
     });
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );
@@ -208,18 +194,11 @@ fn verify_redistribution(initial: ListPlan) {
     let mut d = super::support::director(initial.clone());
     let slot: Slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );
@@ -255,18 +234,11 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
         0,
     );
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );
@@ -328,18 +300,11 @@ fn asymmetric_segment_cost_and_tight_windows_remain_feasible() {
         0,
     );
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );
@@ -390,18 +355,11 @@ fn improved_boundary_can_exchange_with_an_earlier_settled_route() {
     assert_eq!(d.calculate_score(), SoftScore::of(-20));
     let slot: Slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::default().with_adaptive_defaults(true),
     );

@@ -137,7 +137,7 @@ where
     pub(crate) fn current_list_source_work(
         &mut self,
         slot: PreparedListSlot,
-        declaration: &CompiledListSlot<S, V, DM, IDM>,
+        declaration: &crate::builder::context::RuntimeListSlot<'_, S, V, DM, IDM>,
         solution: &S,
     ) -> Result<Vec<usize>, RuntimeInstantiationError> {
         let target = declaration.identity();
@@ -170,7 +170,7 @@ where
     pub(crate) fn current_list_unassigned_count(
         &mut self,
         phase_index: usize,
-        slot: &CompiledListSlot<S, V, DM, IDM>,
+        slot: &crate::builder::context::RuntimeListSlot<'_, S, V, DM, IDM>,
         solution: &S,
     ) -> Result<usize, RuntimeInstantiationError> {
         let catalog_index = self
@@ -199,6 +199,7 @@ where
     pub(crate) fn mixed_list_sources<'a>(
         &'a mut self,
         declarations: &'a [CompiledListSlot<S, V, DM, IDM>],
+        providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
         mut active: Vec<(usize, PreparedListSlot, Vec<usize>)>,
         compact: &mut [Option<usize>],
     ) -> Vec<crate::phase::construction::FrozenRuntimeListConstructionSlot<'a, S, V, DM, IDM>> {
@@ -216,7 +217,7 @@ where
             compact[old_index] = Some(slots.len());
             slots.push(
                 crate::phase::construction::FrozenRuntimeListConstructionSlot {
-                    slot: &declarations[index],
+                    slot: declarations[index].bind(providers),
                     source_index: source.as_mut().expect("bound mixed construction source"),
                     unassigned,
                 },

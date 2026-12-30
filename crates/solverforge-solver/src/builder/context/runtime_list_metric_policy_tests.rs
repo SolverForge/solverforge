@@ -14,15 +14,15 @@ use super::list_access::{
 };
 use super::runtime_list::RuntimeListElement;
 use super::{
-    ConstructionOrderPolicy, ListVariableSlot, OwnershipPolicy, PrecedencePolicy,
-    RouteFeasibilityPolicy, RouteReadPolicy, RuntimeListSlot, SavingsMetricClassPolicy,
+    ConstructionOrderPolicy, ListFixture, ListVariableSlot, OwnershipPolicy, PrecedencePolicy,
+    RouteFeasibilityPolicy, RouteReadPolicy, SavingsMetricClassPolicy,
 };
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
 mod metadata;
 
 type RuntimeSlot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 #[derive(Clone, Debug)]
 struct Plan {
@@ -202,7 +202,7 @@ fn typed_slot(
     route_read: Option<fn(&Plan, usize) -> Vec<usize>>,
     route_feasible: Option<fn(&Plan, usize, &[usize]) -> bool>,
 ) -> RuntimeSlot {
-    RuntimeListSlot::from_static(typed_list_slot(metric_class, route_read, route_feasible), 0)
+    ListFixture::from_static(typed_list_slot(metric_class, route_read, route_feasible), 0)
 }
 
 #[derive(Debug)]
@@ -266,6 +266,7 @@ impl DynamicListAccess<Plan> for DynamicAccess {
 #[test]
 fn typed_omitted_metric_class_is_the_declared_entity_identity_policy() {
     let slot = typed_slot(None, None, None);
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![0],
@@ -284,6 +285,7 @@ fn typed_omitted_metric_class_is_the_declared_entity_identity_policy() {
 #[test]
 fn typed_explicit_metric_class_remains_an_explicit_provider_policy() {
     let slot = typed_slot(Some(explicit_metric_class), None, None);
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![0],
@@ -299,7 +301,7 @@ fn typed_explicit_metric_class_remains_an_explicit_provider_policy() {
 
 #[test]
 fn dynamic_omitted_savings_metadata_has_no_entity_identity_policy() {
-    let slot: RuntimeSlot = RuntimeListSlot::from_dynamic(
+    let slot: RuntimeSlot = ListFixture::from_dynamic(
         DynamicListVariableSlot::try_with_access(
             EntityClassId(0),
             VariableId(0),
@@ -309,6 +311,7 @@ fn dynamic_omitted_savings_metadata_has_no_entity_identity_policy() {
         )
         .expect("dynamic test access identity matches its slot"),
     );
+    let slot = slot.access();
 
     assert_eq!(
         slot.savings_metric_class_policy(),
@@ -339,6 +342,7 @@ fn typed_route_uses_the_declared_read_and_replace_providers_once() {
     TYPED_ROUTE_READS.store(0, Ordering::SeqCst);
     TYPED_ROUTE_REPLACEMENTS.store(0, Ordering::SeqCst);
     let slot = typed_slot(None, Some(typed_route_read), None);
+    let slot = slot.access();
     let mut plan = Plan {
         score: None,
         elements: vec![1, 2],
@@ -373,7 +377,7 @@ fn typed_route_uses_the_declared_read_and_replace_providers_once() {
 #[test]
 fn dynamic_route_sequence_reads_the_dynamic_base_slot() {
     DYNAMIC_BASE_READS.store(0, Ordering::SeqCst);
-    let slot: RuntimeSlot = RuntimeListSlot::from_dynamic(
+    let slot: RuntimeSlot = ListFixture::from_dynamic(
         DynamicListVariableSlot::try_with_access(
             EntityClassId(0),
             VariableId(0),
@@ -383,6 +387,7 @@ fn dynamic_route_sequence_reads_the_dynamic_base_slot() {
         )
         .expect("dynamic test access identity matches its slot"),
     );
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![3, 4],

@@ -101,7 +101,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
     assert_eq!(table.len(), 1);
     let table = std::ptr::from_ref(table);
     let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
-    let (_, phases, bindings) = runner.into_prepared_parts();
+    let (_, phases, bindings, _) = runner.into_prepared_parts();
     let groups = input.context().model().scalar_groups();
     assert_eq!(groups.as_ptr(), original);
     assert_eq!(bindings.assignment_groups, [1]);

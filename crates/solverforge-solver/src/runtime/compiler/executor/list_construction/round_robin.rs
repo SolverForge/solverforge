@@ -15,7 +15,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// Executes canonical round-robin construction against a borrowed prepared
 /// source binding, without recreating a declaration stream.
 pub(crate) fn execute_runtime_list_round_robin<S, V, DM, IDM, D, ProgressCb>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     source_index: &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     control_policy: StepControlPolicy,

@@ -5,7 +5,9 @@
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
 use crate::heuristic::selector::scalar_neighborhood::spec::RuntimeScalarRecipe;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMove;
-use crate::runtime::compiler::executor::list_leaf::move_access::RuntimeListMoveAccess;
+use crate::runtime::compiler::executor::list_leaf::move_access::{
+    ListMoveHooks, RuntimeListMoveAccess,
+};
 use crate::runtime::compiler::executor::local_search::RuntimeNeighborhoodMove;
 
 use super::support::ListPlan;
@@ -24,7 +26,8 @@ impl<T: Clone> AmbiguousIfClone<IsClone> for T {}
 
 #[test]
 fn move_carriers_and_borrowed_access_are_not_clone() {
-    <RuntimeListMoveAccess<ListPlan, usize, Meter, Meter> as AmbiguousIfClone<_>>::check();
+    <RuntimeListMoveAccess<'static, ListPlan, usize, Meter, Meter> as AmbiguousIfClone<_>>::check();
+    <ListMoveHooks<ListPlan, usize> as AmbiguousIfClone<_>>::check();
     <RuntimeScalarRecipe<'static, ListPlan> as AmbiguousIfClone<_>>::check();
     <RuntimeScalarMove<'static, ListPlan> as AmbiguousIfClone<_>>::check();
     <RuntimeNeighborhoodMove<'static, ListPlan, usize, Meter, Meter> as AmbiguousIfClone<_>>::check(

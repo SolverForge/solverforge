@@ -1,8 +1,4 @@
-use smallvec::SmallVec;
-
-use crate::heuristic::r#move::list_kernel::{
-    multi_swap_entity_indices, ruin_entity_indices, KOptUndo, RuinUndo,
-};
+use crate::heuristic::r#move::list_kernel::{KOptUndo, RuinUndo};
 
 use super::move_access::RuntimeListMoveAccess;
 use super::spec::RuntimeListRecipe;
@@ -15,8 +11,8 @@ pub(crate) enum RuntimeListMoveUndo {
 }
 
 pub(super) fn recipe_access<'a, S, V, DM, IDM>(
-    recipe: &RuntimeListRecipe<'a, S, V, DM, IDM>,
-) -> &'a RuntimeListMoveAccess<S, V, DM, IDM> {
+    recipe: &'a RuntimeListRecipe<'a, S, V, DM, IDM>,
+) -> &'a RuntimeListMoveAccess<'a, S, V, DM, IDM> {
     match recipe {
         RuntimeListRecipe::Change { access, .. }
         | RuntimeListRecipe::Swap { access, .. }
@@ -34,44 +30,97 @@ pub(super) fn recipe_access<'a, S, V, DM, IDM>(
     }
 }
 
+/// Keep eight owners inline without a second word for capacity. Recipes also
+/// borrow dynamic policies, so the owner count shares the enum tag's word.
+pub(super) enum RecipeOwners {
+    Inline { indices: [usize; 8], len: u8 },
+    Spilled(Vec<usize>),
+}
+impl RecipeOwners {
+    pub(super) fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Inline { indices, len } => &indices[..usize::from(*len)],
+            Self::Spilled(indices) => indices,
+        }
+    }
+    fn sorted(owners: impl IntoIterator<Item = usize>) -> Self {
+        let mut indices = [0; 8];
+        let mut len = 0;
+        let mut owners = owners.into_iter();
+        while let Some(owner) = owners.next() {
+            if indices[..len].contains(&owner) {
+                continue;
+            }
+            if len == indices.len() {
+                let mut all = Vec::with_capacity(len + 1 + owners.size_hint().0);
+                all.extend(indices);
+                all.push(owner);
+                all.extend(owners);
+                all.sort_unstable();
+                all.dedup();
+                return Self::Spilled(all);
+            }
+            indices[len] = owner;
+            len += 1;
+        }
+        indices[..len].sort_unstable();
+        Self::Inline {
+            indices,
+            len: len as u8,
+        }
+    }
+}
+
+impl crate::heuristic::r#move::list_kernel::GroupRuinPlan {
+    pub(super) fn sorted_owners(&self) -> RecipeOwners {
+        RecipeOwners::sorted(self.removed.iter().map(|&(owner, _)| owner))
+    }
+}
 pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
     recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
-) -> SmallVec<[usize; 8]> {
-    let mut entities = match recipe {
+) -> RecipeOwners {
+    match recipe {
         RuntimeListRecipe::Change { coordinates, .. } => {
-            SmallVec::from_slice(&[coordinates.source_entity, coordinates.destination_entity])
+            RecipeOwners::sorted([coordinates.source_entity, coordinates.destination_entity])
         }
         RuntimeListRecipe::Swap { coordinates, .. } => {
-            SmallVec::from_slice(&[coordinates.first_entity, coordinates.second_entity])
+            RecipeOwners::sorted([coordinates.first_entity, coordinates.second_entity])
         }
         RuntimeListRecipe::Permute { coordinates, .. } => {
-            SmallVec::from_slice(&[coordinates.entity])
+            RecipeOwners::sorted([coordinates.entity])
         }
         RuntimeListRecipe::Reverse { coordinates, .. } => {
-            SmallVec::from_slice(&[coordinates.entity])
+            RecipeOwners::sorted([coordinates.entity])
         }
-        RuntimeListRecipe::SublistChange { coordinates, .. } => SmallVec::from_slice(&[
+        RuntimeListRecipe::SublistChange { coordinates, .. } => RecipeOwners::sorted([
             coordinates.source_entity_index,
             coordinates.dest_entity_index,
         ]),
-        RuntimeListRecipe::SublistSwap { coordinates, .. } => SmallVec::from_slice(&[
+        RuntimeListRecipe::SublistSwap { coordinates, .. } => RecipeOwners::sorted([
             coordinates.first_entity_index,
             coordinates.second_entity_index,
         ]),
-        RuntimeListRecipe::KOpt { entity, .. } => SmallVec::from_slice(&[*entity]),
-        RuntimeListRecipe::Ruin { sources, .. } => ruin_entity_indices(sources),
-        RuntimeListRecipe::MultiSwap { coordinates, .. } => {
-            multi_swap_entity_indices(coordinates).into_iter().collect()
+        RuntimeListRecipe::KOpt { entity, .. } => RecipeOwners::sorted([*entity]),
+        RuntimeListRecipe::Ruin { sources, .. } => {
+            RecipeOwners::sorted(sources.iter().map(|(owner, _)| owner))
         }
-        RuntimeListRecipe::GroupChange { coordinates, .. } => coordinates.entities(),
-        RuntimeListRecipe::GroupSwap { coordinates, .. } => coordinates.entities(),
-        // The boxed repartition already owns the exact slice, even for a malformed plan.
-        RuntimeListRecipe::Repartition { .. } => return SmallVec::new(),
-        RuntimeListRecipe::GroupRuin { plan, .. } => return plan.sorted_owners(),
-    };
-    entities.sort_unstable();
-    entities.dedup();
-    entities
+        RuntimeListRecipe::MultiSwap { coordinates, .. } => {
+            RecipeOwners::sorted(coordinates.iter().map(|&(owner, _, _)| owner))
+        }
+        RuntimeListRecipe::GroupChange { coordinates, .. } => RecipeOwners::sorted(
+            coordinates
+                .sources
+                .iter()
+                .map(|&(owner, _)| owner)
+                .chain([coordinates.destination_entity]),
+        ),
+        RuntimeListRecipe::GroupSwap { coordinates, .. } => {
+            RecipeOwners::sorted([coordinates.first_entity, coordinates.second_entity])
+        }
+        // The boxed repartition owns the exact slice, even for a malformed plan.
+        RuntimeListRecipe::Repartition { .. } => RecipeOwners::sorted([]),
+        RuntimeListRecipe::GroupRuin { plan, .. } => plan.sorted_owners(),
+    }
 }
 
 pub(super) fn recipe_family<S, V, DM, IDM>(

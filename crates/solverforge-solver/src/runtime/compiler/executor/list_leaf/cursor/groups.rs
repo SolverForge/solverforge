@@ -19,7 +19,7 @@ use super::probe::runtime_owner_at;
 /// Every fully assigned group with its members' coordinates and the owners
 /// every member allows.
 pub(super) fn runtime_group_snapshots<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
 ) -> Vec<GroupSnapshot>
 where
@@ -75,7 +75,7 @@ where
 
 /// The ruin emitter of a slot with element groups, or `None` without them.
 pub(super) fn runtime_grouped_ruin_emitter<'a, S, V, DM, IDM>(
-    move_access: &'a super::super::move_access::RuntimeListMoveAccess<S, V, DM, IDM>,
+    move_access: RuntimeListSlot<'a, S, V, DM, IDM>,
     solution: &S,
     skip_empty_destinations: bool,
     bounds: JointBounds,
@@ -86,7 +86,7 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    let slot = &move_access.slot;
+    let slot = &move_access;
     let groups: ListElementGroups = slot.element_groups(solution)?;
     let placement: ListGroupPlacement = slot.locate_group_members(&groups, solution);
     let list_lens: Vec<usize> = (0..ListAccess::entity_count(slot, solution))
@@ -102,7 +102,7 @@ where
 }
 /// Rotate the first draw across occupied owners; ordinary draws still run on alternate steps.
 pub(in super::super) fn elimination_source<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     pinned: impl Fn(usize) -> bool,
     step: u64,
@@ -153,7 +153,7 @@ where
 /// Sample a pending transfer and a displacement without guessing capacity
 /// from the model. Only the completed chain will be scored.
 pub(super) fn chain_sources<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     pinned: impl Fn(usize) -> bool,
     context: MoveStreamContext,

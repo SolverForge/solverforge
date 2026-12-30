@@ -78,9 +78,6 @@ pub(crate) fn matching_list_slots<S, V, DM, IDM>(
 ) -> Result<Vec<CompiledListSlot<S, V, DM, IDM>>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
-    V: Clone,
-    DM: Clone,
-    IDM: Clone,
 {
     ListTarget::Configured(target).matching_slots(model, descriptor, path)
 }
@@ -99,9 +96,6 @@ impl ListTarget<'_> {
     ) -> Result<Vec<CompiledListSlot<S, V, DM, IDM>>, RuntimeCompileError>
     where
         S: PlanningSolution + 'static,
-        V: Clone,
-        DM: Clone,
-        IDM: Clone,
     {
         let (entity, variable_name) = match self {
             Self::Configured(target) => (
@@ -116,7 +110,15 @@ impl ListTarget<'_> {
         // See `matching_scalar_slots`: a mixed typed/dynamic list model also has
         // one declaration order, and the compiler must retain it exactly.
         let mut matched = Vec::new();
-        for variable in model.variables() {
+        let mut next_policy = 0;
+        for (declaration, variable) in model.variables().iter().enumerate() {
+            let policy = next_policy;
+            if matches!(
+                variable,
+                VariableSlot::List(_) | VariableSlot::DynamicList(_)
+            ) {
+                next_policy += 1;
+            }
             match variable {
                 VariableSlot::List(slot) if slot.matches_target(entity, variable_name) => {
                     let variable_index = typed_list_variable_index(descriptor, slot, path)?;
@@ -128,7 +130,12 @@ impl ListTarget<'_> {
                             continue;
                         }
                     }
-                    matched.push(CompiledListSlot::from_static(slot.clone(), variable_index));
+                    matched.push(CompiledListSlot::from_static(
+                        slot,
+                        variable_index,
+                        declaration,
+                        policy,
+                    ));
                 }
                 VariableSlot::DynamicList(slot) if slot.matches_target(entity, variable_name) => {
                     if let Self::Exact(id) = self {
@@ -139,7 +146,7 @@ impl ListTarget<'_> {
                             continue;
                         }
                     }
-                    matched.push(CompiledListSlot::from_dynamic(slot.clone()))
+                    matched.push(CompiledListSlot::from_dynamic(slot, declaration, policy))
                 }
                 VariableSlot::Scalar(_)
                 | VariableSlot::DynamicScalar(_)
@@ -292,6 +299,7 @@ pub(super) fn require_scalar_capability<S>(
 }
 
 pub(super) fn require_list_capability<S, V, DM, IDM>(
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     slots: &[CompiledListSlot<S, V, DM, IDM>],
     capability: RuntimeCapability,
     path: &str,
@@ -309,7 +317,10 @@ pub(super) fn require_list_capability<S, V, DM, IDM>(
         RuntimeCapability::ListElementGroups => ListAccessCapability::ElementGroups,
         _ => unreachable!("list capability validation received a scalar capability"),
     };
-    if let Some(slot) = slots.iter().find(|slot| !slot.supports(access_capability)) {
+    if let Some(slot) = slots
+        .iter()
+        .find(|slot| !slot.bind(providers).supports(access_capability))
+    {
         return Err(RuntimeCompileError {
             path: path.to_string(),
             kind: RuntimeCompileErrorKind::MissingCapability {
@@ -375,9 +386,6 @@ pub(super) fn compile_list_leaf<S, V, DM, IDM>(
 ) -> Result<CompiledSelectorNode<S, V, DM, IDM>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
-    V: Clone,
-    DM: Clone,
-    IDM: Clone,
 {
     let slots = target.matching_slots(model, descriptor, path)?;
     let slots = match target {
@@ -438,7 +446,7 @@ where
         }
     }
     for capability in required {
-        require_list_capability(&slots, capability, path)?;
+        require_list_capability(model.providers(), &slots, capability, path)?;
     }
 
     Ok(CompiledSelectorNode::List {

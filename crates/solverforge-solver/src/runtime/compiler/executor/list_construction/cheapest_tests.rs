@@ -9,14 +9,21 @@ use solverforge_core::score::SoftScore;
 
 use crate::builder::context::{
     bind_runtime_list_source, unassigned_from_current_assignment, ListConstructionKernelError,
-    RuntimeListElement, RuntimeListSlot,
+    ListFixture, RuntimeListElement,
 };
 use crate::builder::ListVariableSlot;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 use crate::manager::{run_cheapest, CheapestInsertionObserver, CheapestInsertionTrial};
 
+type Access<'a> = crate::builder::context::RuntimeListSlot<
+    'a,
+    Plan,
+    usize,
+    DefaultCrossEntityDistanceMeter,
+    DefaultCrossEntityDistanceMeter,
+>;
 type Slot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 static INSERT_CALLS: AtomicUsize = AtomicUsize::new(0);
 
@@ -93,7 +100,7 @@ fn index_to_element(plan: &Plan, index: usize) -> usize {
 }
 
 fn typed_slot() -> Slot {
-    RuntimeListSlot::from_static(
+    ListFixture::from_static(
         ListVariableSlot::new(
             "Vehicle",
             element_count,
@@ -175,7 +182,7 @@ impl DynamicListAccess<Plan> for DynamicAccess {
 }
 
 fn dynamic_slot() -> Slot {
-    RuntimeListSlot::from_dynamic(
+    ListFixture::from_dynamic(
         DynamicListVariableSlot::try_with_access(
             EntityClassId(0),
             VariableId(0),
@@ -192,7 +199,7 @@ struct NoCandidateObserver {
     candidate_callbacks: usize,
 }
 
-impl CheapestInsertionObserver<Plan, Slot> for NoCandidateObserver {
+impl CheapestInsertionObserver<Plan, Access<'_>> for NoCandidateObserver {
     type Trial = ();
 
     fn solution(&self) -> &Plan {
@@ -214,7 +221,7 @@ impl CheapestInsertionObserver<Plan, Slot> for NoCandidateObserver {
 
     fn evaluate_insertion(
         &mut self,
-        _slot: &Slot,
+        _slot: &Access<'_>,
         element: RuntimeListElement<usize>,
         _trial: CheapestInsertionTrial,
     ) -> (
@@ -236,7 +243,7 @@ impl CheapestInsertionObserver<Plan, Slot> for NoCandidateObserver {
 
     fn commit_insertion(
         &mut self,
-        _slot: &Slot,
+        _slot: &Access<'_>,
         _element: RuntimeListElement<usize>,
         _entity_index: usize,
         _insertion_index: usize,
@@ -256,7 +263,7 @@ impl CheapestInsertionObserver<Plan, Slot> for NoCandidateObserver {
 }
 
 fn assert_rejected_before_candidate_work(
-    slot: &Slot,
+    slot: &Access<'_>,
     plan: Plan,
     expected: ListConstructionKernelError,
 ) {
@@ -284,6 +291,7 @@ fn typed_and_dynamic_duplicate_declared_elements_fail_before_mutation() {
         routes: vec![Vec::new()],
     };
     for slot in [typed_slot(), dynamic_slot()] {
+        let slot = slot.access();
         assert_rejected_before_candidate_work(
             &slot,
             plan.clone(),
@@ -334,6 +342,7 @@ fn fully_assigned_malformed_streams_fail_before_candidate_work() {
     ];
 
     for slot in [typed_slot(), dynamic_slot()] {
+        let slot = slot.access();
         for (plan, expected) in &cases {
             assert_rejected_before_candidate_work(&slot, plan.clone(), expected.clone());
         }
@@ -348,6 +357,7 @@ fn typed_and_dynamic_distinct_elements_preserve_source_order() {
         routes: vec![Vec::new()],
     };
     for slot in [typed_slot(), dynamic_slot()] {
+        let slot = slot.access();
         let binding =
             bind_runtime_list_source(&slot, &plan).expect("distinct elements are unambiguous");
         let source_index = binding.into_source_index();

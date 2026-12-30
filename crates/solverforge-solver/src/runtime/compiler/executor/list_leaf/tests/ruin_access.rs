@@ -8,7 +8,7 @@ use solverforge_core::domain::{
 use crate::heuristic::r#move::list_kernel::ListRuinAccess;
 use crate::list_placement::OwnerRestriction;
 
-use super::super::move_access::{MoveAccessRef, RuntimeListMoveAccess};
+use super::super::move_access::MoveAccessRef;
 use super::support::{descriptor, dynamic_slot, initial_plan, ListPlan, Slot};
 
 #[derive(Debug)]
@@ -174,7 +174,8 @@ fn successors_only_slot() -> Slot {
 #[test]
 fn runtime_list_ruin_access_keeps_absent_owner_unrestricted() {
     let plan = initial_plan();
-    let carrier = RuntimeListMoveAccess::from_slot(dynamic_slot());
+    let fixture = dynamic_slot();
+    let carrier = fixture.access().move_access();
     let MoveAccessRef::Dynamic(access) = carrier.view() else {
         panic!("expected dynamic hooks")
     };
@@ -188,7 +189,8 @@ fn runtime_list_ruin_access_keeps_absent_owner_unrestricted() {
 #[test]
 fn runtime_list_ruin_access_uses_explicit_owner_and_successors_only_graph() {
     let plan = initial_plan();
-    let carrier = RuntimeListMoveAccess::from_slot(successors_only_slot());
+    let fixture = successors_only_slot();
+    let carrier = fixture.access().move_access();
     let MoveAccessRef::Dynamic(access) = carrier.view() else {
         panic!("expected dynamic hooks")
     };
@@ -247,7 +249,8 @@ fn runtime_list_ruin_access_uses_explicit_owner_and_successors_only_graph() {
 
 #[test]
 fn successor_only_metadata_is_not_misrepresented_as_full_precedence() {
-    let slot = successors_only_slot();
+    let fixture = successors_only_slot();
+    let slot = fixture.access();
     assert!(!slot.precedence_policy().is_explicit());
     assert!(slot.precedence_policy().has_successors());
 }

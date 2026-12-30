@@ -38,23 +38,6 @@ pub(crate) struct GroupRuinPlan {
 }
 
 impl GroupRuinPlan {
-    pub(crate) fn sorted_owners<const N: usize>(&self) -> SmallVec<[usize; N]>
-    where
-        [usize; N]: smallvec::Array<Item = usize>,
-    {
-        let mut owners = SmallVec::<[usize; N]>::new();
-        for &(owner, _) in &self.removed {
-            if owners.spilled() || !owners.contains(&owner) {
-                owners.push(owner);
-            }
-        }
-        owners.sort_unstable();
-        if owners.spilled() {
-            owners.dedup();
-        }
-        owners
-    }
-
     fn units(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
         let mut start = 0;
         self.unit_ends.iter().map(move |&end| {

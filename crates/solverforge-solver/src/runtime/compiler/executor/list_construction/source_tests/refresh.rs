@@ -4,6 +4,7 @@ use super::*;
 fn withdrawn_payload_requires_the_original_source_key() {
     let _guard = SOURCE_KEY_TEST_LOCK.lock().unwrap();
     let slot = keyed_slot();
+    let slot = slot.access();
     let mut plan = KeyedPlan {
         score: None,
         elements: vec![KeyedPayload::new(73)],

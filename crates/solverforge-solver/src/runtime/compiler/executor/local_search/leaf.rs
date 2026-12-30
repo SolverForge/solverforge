@@ -180,6 +180,7 @@ where
             (Self::List(leaf), RuntimeNeighborhoodLeafStreamState::List(state)) => {
                 RuntimeNeighborhoodLeafCursor::list(leaf.open_cursor_with_stream_state(
                     state,
+                    providers,
                     score_director,
                     context,
                 ))
@@ -206,7 +207,7 @@ where
     ) -> usize {
         match self {
             Self::Scalar(leaf) => leaf.size(score_director),
-            Self::List(leaf) => leaf.size(score_director),
+            Self::List(leaf) => leaf.size(providers, score_director),
             Self::Grouped(selector) => selector.size(&providers.scalar_groups, score_director),
             Self::Provider(_) => 0,
         }

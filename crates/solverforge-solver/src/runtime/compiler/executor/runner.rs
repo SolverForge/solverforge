@@ -235,7 +235,7 @@ where
                     execution,
                     construction,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     false,
                     None,
                     solver_scope,
@@ -248,7 +248,7 @@ where
                 publish_if_mandatory_complete(
                     execution,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -266,7 +266,7 @@ where
                 if require_mandatory_completion(
                     execution,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -301,7 +301,7 @@ where
                 publish_if_mandatory_complete(
                     execution,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -321,7 +321,7 @@ where
                     execution,
                     default,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     solver_scope,
                 )
                 .unwrap_or_else(|error| panic_execution_error(error));
@@ -333,7 +333,7 @@ where
                 let mandatory_complete = require_mandatory_completion(
                     execution,
                     mandatory_bindings,
-                    &source.providers().scalar_groups,
+                    source.providers(),
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -458,7 +458,7 @@ where
         require_mandatory_completion(
             &mut self.execution,
             &self.mandatory_bindings,
-            &self.source.providers().scalar_groups,
+            self.source.providers(),
             &mut self.mandatory_completion_published,
             phase_index,
             solver_scope,

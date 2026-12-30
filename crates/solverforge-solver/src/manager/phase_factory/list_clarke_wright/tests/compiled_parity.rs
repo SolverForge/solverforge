@@ -14,7 +14,7 @@ use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 
 use crate::builder::context::{
-    bind_runtime_list_source, unassigned_from_current_assignment, RuntimeListSlot,
+    bind_runtime_list_source, unassigned_from_current_assignment, ListFixture,
 };
 use crate::builder::ListVariableSlot;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
@@ -33,7 +33,7 @@ mod ownership;
 mod refresh;
 
 type Slot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 #[derive(Clone, Debug)]
 struct Plan {
@@ -135,7 +135,7 @@ fn feasible(_: &Plan, _: usize, route: &[usize]) -> bool {
 }
 
 fn static_slot() -> Slot {
-    RuntimeListSlot::from_static(
+    ListFixture::from_static(
         ListVariableSlot::new(
             "Vehicle",
             element_count,
@@ -320,7 +320,7 @@ fn dynamic_slot() -> Slot {
     .expect("dynamic test bindings share one logical slot")
     .resolved_against(&descriptor())
     .expect("dynamic test slot resolves against its descriptor");
-    RuntimeListSlot::from_dynamic(dynamic)
+    ListFixture::from_dynamic(dynamic)
 }
 
 fn trace_header() -> CandidateTraceHeader {
@@ -342,6 +342,7 @@ fn round_robin_trace_header() -> CandidateTraceHeader {
 }
 
 fn run(slot: Slot) -> (Vec<Vec<usize>>, CandidateTraceTelemetry) {
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![1, 2, 3, 4],
@@ -413,6 +414,7 @@ fn round_robin_trace(
 }
 
 fn run_runtime_round_robin(slot: Slot) -> (Vec<Vec<usize>>, CandidateTraceTelemetry) {
+    let slot = slot.access();
     let plan = round_robin_plan();
     let binding = bind_runtime_list_source(&slot, &plan)
         .expect("well-formed parity source binds before phase execution");

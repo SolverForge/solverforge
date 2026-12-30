@@ -60,6 +60,7 @@ where
     pub(crate) fn open_cursor_with_stream_state<'a, D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeListNeighborhoodStreamState,
+        providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
@@ -85,10 +86,11 @@ where
             .iter()
             .enumerate()
             .map(|(slot_index, access)| {
-                let slot = &access.slot;
+                let slot = access.bind(providers);
                 if self.plan.spec.uses_route_graph() && slot.precedence_policy().has_successors() {
                     pending.push(PendingSlot {
                         selector: self,
+                        providers,
                         context,
                         index: slot_index,
                         positions: std::mem::take(&mut pools[slot_index]),
@@ -97,7 +99,7 @@ where
                 }
                 open_slot_cursor(
                     self.plan.spec,
-                    access,
+                    slot,
                     score_director.working_solution(),
                     |entity| {
                         crate::pinning::entity_is_pinned(
@@ -170,8 +172,8 @@ impl RuntimeListNeighborhoodStreamState {
                 .map(|slot| {
                     let seed = scoped_seed(
                         plan.random_seed,
-                        slot.descriptor_index(),
-                        slot.variable_name(),
+                        slot.descriptor_index,
+                        slot.variable_name,
                         "list_ruin_move_selector",
                     );
                     match seed {
@@ -276,15 +278,17 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    pub(crate) fn open_cursor<D: Director<S>>(
-        &self,
+    pub(crate) fn open_cursor<'a, D: Director<S>>(
+        &'a self,
+        providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
         score_director: &D,
-    ) -> RuntimeListNeighborhoodCursor<'_, S, V, DM, IDM> {
-        self.open_cursor_with_context(score_director, MoveStreamContext::default())
+    ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
+        self.open_cursor_with_context(providers, score_director, MoveStreamContext::default())
     }
 
     pub(crate) fn open_cursor_with_context<'a, D: Director<S>>(
         &'a self,
+        providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
@@ -294,21 +298,30 @@ where
             );
         }
         let mut stream_state = self.new_stream_state();
-        self.open_cursor_with_stream_state(&mut stream_state, score_director, context)
+        self.open_cursor_with_stream_state(&mut stream_state, providers, score_director, context)
     }
 
-    pub(crate) fn size<D: Director<S>>(&self, score_director: &D) -> usize {
+    pub(crate) fn size<D: Director<S>>(
+        &self,
+        providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+        score_director: &D,
+    ) -> usize {
         match self.plan.spec {
             RuntimeListNeighborhoodSpec::Ruin { moves_per_step, .. } => self
                 .plan
                 .slots
                 .iter()
-                .filter(|access| access.slot.entity_count(score_director.working_solution()) > 0)
+                .filter(|access| {
+                    access
+                        .bind(providers)
+                        .entity_count(score_director.working_solution())
+                        > 0
+                })
                 .count()
                 .saturating_mul(moves_per_step),
             _ => {
                 let solution = score_director.working_solution();
-                let mut cursor = self.open_cursor(score_director);
+                let mut cursor = self.open_cursor(providers, score_director);
                 let mut count = 0;
                 while cursor.next_candidate(solution).is_some() {
                     count += 1;
@@ -320,6 +333,7 @@ where
 }
 
 struct PendingSlot<'a, S, V, DM, IDM> {
+    providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     selector: &'a RuntimeListNeighborhoodSelector<S, V, DM, IDM>,
     context: MoveStreamContext,
     index: usize,
@@ -363,7 +377,7 @@ where
             let index = pending.index;
             let mut cursor = open_slot_cursor(
                 selector.plan.spec,
-                &selector.plan.slots[index],
+                selector.plan.slots[index].bind(pending.providers),
                 solution,
                 |_| unreachable!("only ruin opening queries pins"),
                 pending.context,

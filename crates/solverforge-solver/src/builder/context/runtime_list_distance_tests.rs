@@ -9,7 +9,7 @@ use solverforge_core::domain::{
 use solverforge_core::score::SoftScore;
 
 use super::list_access::ListAccess;
-use super::{ListVariableSlot, RuntimeListSlot};
+use super::{ListFixture, ListVariableSlot};
 use crate::heuristic::selector::k_opt::ListPositionDistanceMeter;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
@@ -124,8 +124,8 @@ fn source_key(_: &Plan, element: &usize) -> usize {
     *element
 }
 
-fn static_slot() -> RuntimeListSlot<Plan, usize, StaticIntraMetric, StaticIntraMetric> {
-    RuntimeListSlot::from_static(
+fn static_slot() -> ListFixture<Plan, usize, StaticIntraMetric, StaticIntraMetric> {
+    ListFixture::from_static(
         ListVariableSlot::new(
             "Route",
             element_count,
@@ -291,9 +291,9 @@ impl DynamicListMetadata<Plan> for DynamicIntraMetadata {
     }
 }
 
-fn dynamic_slot(
-) -> RuntimeListSlot<Plan, usize, DynamicFallbackMustNotRun, DynamicFallbackMustNotRun> {
-    RuntimeListSlot::from_dynamic(
+fn dynamic_slot() -> ListFixture<Plan, usize, DynamicFallbackMustNotRun, DynamicFallbackMustNotRun>
+{
+    ListFixture::from_dynamic(
         DynamicListVariableSlot::with_access_and_metadata(
             EntityClassId(0),
             VariableId(0),
@@ -314,7 +314,9 @@ fn runtime_list_slot_adapts_static_and_dynamic_intra_metrics_without_fallbacks()
     };
     let expected = metric(2, 3, 7) as f64;
     let static_slot = static_slot();
+    let static_slot = static_slot.access();
     let dynamic_slot = dynamic_slot();
+    let dynamic_slot = dynamic_slot.access();
 
     assert_eq!(
         ListAccess::intra_position_distance(&static_slot, &plan, 2, 3, 7),

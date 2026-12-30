@@ -15,8 +15,8 @@ use crate::builder::context::list_access::ListAccess;
 use crate::builder::RuntimeScalarSlotId;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-use super::super::types::CompiledListSlot;
 use super::{DefaultRuntimeBindings, DefaultScalarBinding};
+use crate::builder::context::RuntimeListSlot;
 
 /// Ordered default construction boundaries. The runner resolves each boundary
 /// from the current working solution, executes it, then moves to the next.
@@ -149,7 +149,7 @@ pub(crate) struct ResolvedDefaultConstructionPlan {
 
 pub(crate) fn resolve_default_preconstruction_stage<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     stage: DefaultPreconstructionStage,
     solution: &S,
 ) -> ResolvedDefaultConstructionPlan
@@ -164,7 +164,7 @@ where
             .list_slots
             .iter()
             .enumerate()
-            .map(|(index, binding)| list_construction_step(index, binding))
+            .map(|(index, binding)| list_construction_step(index, &binding.bind(providers)))
             .collect(),
         DefaultPreconstructionStage::ListCompletion => {
             unreachable!("the executor resolves list completion from each slot's source work")
@@ -173,7 +173,7 @@ where
             .assignment_groups
             .iter()
             .filter(|&&index| {
-                groups[index]
+                providers.scalar_groups[index]
                     .assignment()
                     .is_some_and(|assignment| assignment.remaining_required_count(solution) > 0)
             })
@@ -183,10 +183,12 @@ where
             .assignment_groups
             .iter()
             .filter(|&&index| {
-                groups[index].assignment().is_some_and(|assignment| {
-                    assignment.remaining_required_count(solution) == 0
-                        && assignment.unassigned_count(solution) > 0
-                })
+                providers.scalar_groups[index]
+                    .assignment()
+                    .is_some_and(|assignment| {
+                        assignment.remaining_required_count(solution) == 0
+                            && assignment.unassigned_count(solution) > 0
+                    })
             })
             .map(|&index| assignment_step(index, false))
             .collect(),
@@ -207,6 +209,7 @@ where
 
 pub(crate) fn resolve_default_postconstruction_kopt<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     solution: &S,
 ) -> ResolvedDefaultConstructionPlan
 where
@@ -219,11 +222,12 @@ where
         .list_slots
         .iter()
         .enumerate()
+        .map(|(index, slot)| (index, slot.bind(providers)))
         .filter(|(_, slot)| {
             slot.supports(crate::builder::context::list_access::ListAccessCapability::Route)
                 && list_has_content(slot, solution)
         })
-        .map(|(index, binding)| kopt_step(index, binding))
+        .map(|(index, binding)| kopt_step(index, &binding))
         .collect();
 
     ResolvedDefaultConstructionPlan {
@@ -234,7 +238,7 @@ where
 
 fn list_construction_step<S, V, DM, IDM>(
     binding_index: usize,
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -285,7 +289,7 @@ where
 
 fn kopt_step<S, V, DM, IDM>(
     binding_index: usize,
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -308,7 +312,7 @@ where
     }
 }
 
-fn list_has_content<S, V, DM, IDM>(slot: &CompiledListSlot<S, V, DM, IDM>, solution: &S) -> bool
+fn list_has_content<S, V, DM, IDM>(slot: &RuntimeListSlot<'_, S, V, DM, IDM>, solution: &S) -> bool
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -324,7 +328,7 @@ where
 const DEFAULT_SAVINGS_NEIGHBORS: std::num::NonZeroU32 = std::num::NonZeroU32::new(40).unwrap();
 
 fn default_savings_neighbors<S, V, DM, IDM>(
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     heuristic: ConstructionHeuristicType,
 ) -> Option<std::num::NonZeroU32> {
     use crate::builder::context::list_access::ListAccessCapability;
@@ -335,7 +339,7 @@ fn default_savings_neighbors<S, V, DM, IDM>(
 }
 
 fn default_list_construction_heuristic<S, V, DM, IDM>(
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> (ConstructionHeuristicType, DefaultConstructionReason) {
     use crate::builder::context::list_access::ListAccessCapability;
 
@@ -407,7 +411,7 @@ fn default_assignment_heuristic(required_only: bool) -> ConstructionHeuristicTyp
 }
 
 pub(super) fn list_policies<S, V, DM, IDM>(
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> DefaultListPolicyProvenance {
     DefaultListPolicyProvenance {
         route_read: slot.route_read_policy().trace_label(),

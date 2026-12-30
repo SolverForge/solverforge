@@ -16,7 +16,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// Executes canonical regret insertion against a borrowed prepared source
 /// binding and the executor's validated current source work.
 pub(crate) fn execute_runtime_list_regret_insertion<S, V, DM, IDM, D, ProgressCb>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     source_index: &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     bounds: JointBounds,

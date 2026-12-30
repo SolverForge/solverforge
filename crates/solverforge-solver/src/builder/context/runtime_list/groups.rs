@@ -2,7 +2,7 @@ use super::*;
 use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_groups::{ListElementGroups, ListGroupPlacement};
 
-impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -57,7 +57,7 @@ where
         let groups = ListElementGroups::from_hook::<V, E>(
             count(slot),
             |index| element_at(slot, index),
-            |element| ListAccess::element_source_key(slot, solution, element),
+            |element| ListAccess::element_source_key(*slot, solution, element),
             |element, members| element_group(solution, element, members),
         );
         (!groups.is_empty()).then_some(groups)
@@ -70,7 +70,7 @@ where
         solution: &S,
     ) -> ListGroupPlacement {
         match self {
-            Self::Static { slot, .. } => locate_groups(slot, solution, groups),
+            Self::Static { slot, .. } => locate_groups(*slot, solution, groups),
             Self::Dynamic(slot) => locate_groups(&**slot, solution, groups),
         }
     }

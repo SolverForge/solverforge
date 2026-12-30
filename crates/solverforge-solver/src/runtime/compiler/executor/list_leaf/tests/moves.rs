@@ -20,6 +20,10 @@ type RuntimeMove<'a> = RuntimeListMove<'a, ListPlan, usize, PositionMetric, Posi
 fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
     for kind in ALL_KINDS {
         let (slot, access) = super::support::tracked_dynamic_slot(kind);
+        let crate::builder::context::RuntimeListSlot::Dynamic(original) = slot.access() else {
+            panic!("expected a dynamic slot")
+        };
+        let original = std::ptr::from_ref(&*original);
         let baseline = std::sync::Arc::strong_count(&access);
         let selector = selector(kind, slot, Some(71));
         let mut director = director(initial_plan());
@@ -28,9 +32,13 @@ fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
             baseline,
             "{kind:?} freeze"
         );
-        let mut state = selector.new_stream_state();
-        let mut cursor =
-            selector.open_cursor_with_stream_state(&mut state, &director, Default::default());
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
+            &mut state,
+            &selector.providers,
+            &director,
+            Default::default(),
+        );
         assert_eq!(
             std::sync::Arc::strong_count(&access),
             baseline,
@@ -48,17 +56,12 @@ fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
         assert!(!moves.is_empty(), "{kind:?} must exercise its emitter");
         drop(cursor);
         let candidate = first_doable(&selector, &mut director);
-        let frozen = &selector.plan().slots()[0];
-        let crate::builder::context::RuntimeListSlot::Dynamic(original) = &frozen.slot else {
-            panic!("expected a dynamic slot")
-        };
         let check = || {
             let carrier = super::super::recipe::recipe_access(candidate.recipe());
-            assert!(std::ptr::eq(carrier, frozen));
             let super::super::move_access::MoveAccessRef::Dynamic(view) = carrier.view() else {
                 panic!("expected dynamic hooks")
             };
-            assert!(std::ptr::eq(view.slot, &**original));
+            assert!(std::ptr::eq(view.slot, original));
             assert_eq!(std::sync::Arc::strong_count(&access), baseline, "{kind:?}");
         };
         check();
@@ -73,17 +76,13 @@ fn runtime_list_candidates_do_not_retain_dynamic_access_copies() {
 }
 
 fn first_doable<'a>(
-    selector: &'a super::super::RuntimeListNeighborhoodSelector<
-        ListPlan,
-        usize,
-        PositionMetric,
-        PositionMetric,
-    >,
+    selector: &'a super::support::SelectorFixture,
     score_director: &mut solverforge_scoring::ScoreDirector<ListPlan, ()>,
 ) -> RuntimeMove<'a> {
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         score_director,
         crate::heuristic::selector::move_selector::MoveStreamContext::default(),
     );
@@ -103,7 +102,7 @@ fn first_doable<'a>(
 }
 
 fn change_source_value(move_: &RuntimeMove, plan: &ListPlan) -> usize {
-    let RuntimeListRecipe::Change { coordinates, .. } = move_.clone().into_recipe() else {
+    let RuntimeListRecipe::Change { coordinates, .. } = move_.recipe() else {
         panic!("source-key regression must use a change recipe");
     };
     plan.routes[coordinates.source_entity][coordinates.source_position]
@@ -199,9 +198,10 @@ fn borrowed_candidates_release_once_and_selected_moves_outlive_every_cursor() {
         let selector = selector(kind, static_slot_for(kind), Some(71));
         let score_director = director(initial_plan());
         let selected = {
-            let mut stream_state = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(
+            let mut stream_state = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
                 &mut stream_state,
+                &selector.providers,
                 &score_director,
                 crate::heuristic::selector::move_selector::MoveStreamContext::default(),
             );
@@ -228,11 +228,12 @@ fn cursor_setup_and_enumeration_never_clone_solutions() {
     for kind in ALL_KINDS {
         let selector = selector(kind, static_slot_for(kind), Some(71));
         let score_director = director(initial_plan());
-        let mut stream_state = selector.new_stream_state();
+        let mut stream_state = selector.selector.new_stream_state();
         reset_solution_clones();
 
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut stream_state,
+            &selector.providers,
             &score_director,
             crate::heuristic::selector::move_selector::MoveStreamContext::default(),
         );
@@ -255,11 +256,12 @@ fn candidate_enumeration_never_clones_full_slot_meters() {
     for kind in ALL_KINDS {
         let selector = selector(kind, static_slot_for(kind), Some(71));
         let score_director = director(initial_plan());
-        let mut stream_state = selector.new_stream_state();
+        let mut stream_state = selector.selector.new_stream_state();
         reset_meter_clones();
 
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut stream_state,
+            &selector.providers,
             &score_director,
             crate::heuristic::selector::move_selector::MoveStreamContext::default(),
         );

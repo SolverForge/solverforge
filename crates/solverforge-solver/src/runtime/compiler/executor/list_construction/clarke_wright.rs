@@ -20,7 +20,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// runner, so CVRP retains its established candidate
 /// ordering and trace sources without cloning the frozen source index.
 pub(crate) fn execute_runtime_list_clarke_wright<S, V, DM, IDM, D, ProgressCb>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     savings_neighbors: Option<usize>,

@@ -202,7 +202,7 @@ where
 /// Runtime list access reuses the same ruin/recreate mechanics as the static
 /// public facade. Ownership is explicit only when the compiled slot declared
 /// it; successors-only precedence remains sufficient for recreate pruning.
-impl<S, V, DM, IDM> ListRuinAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListRuinAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

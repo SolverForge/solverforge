@@ -64,7 +64,7 @@ pub(crate) trait ListSwapAccess<S>: ListMoveAccess<S> {
 /// follows the bound declaration's logical source stream rather than the
 /// internal `RuntimeListElement` debug wrapper.
 pub(crate) fn runtime_list_tabu_value_id<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     value: Option<&crate::builder::context::RuntimeListElement<V>>,
 ) -> u64
@@ -209,7 +209,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListMoveAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListMoveAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -239,7 +239,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListChangeAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListChangeAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -260,7 +260,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListSwapAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListSwapAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

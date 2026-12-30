@@ -17,7 +17,7 @@ use crate::runtime::compiler::DefaultRuntimeBindings;
 pub(super) fn publish_if_mandatory_complete<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     completion_published: &mut bool,
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -35,7 +35,7 @@ where
         retain_complete_working_solution_after_cancellation(
             execution,
             bindings,
-            groups,
+            providers,
             phase_index,
             solver_scope,
         )?;
@@ -52,7 +52,7 @@ where
     let unresolved = unresolved_mandatory_work(
         execution,
         bindings,
-        groups,
+        providers,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -75,7 +75,7 @@ where
 fn retain_complete_working_solution_after_cancellation<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> RuntimeBuildResult<()>
@@ -91,7 +91,7 @@ where
     let working_unresolved = unresolved_mandatory_work(
         execution,
         bindings,
-        groups,
+        providers,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -103,7 +103,7 @@ where
         return Ok(());
     }
     let best_is_complete = if let Some(best_solution) = solver_scope.best_solution() {
-        unresolved_mandatory_work(execution, bindings, groups, phase_index, best_solution)
+        unresolved_mandatory_work(execution, bindings, providers, phase_index, best_solution)
             .map_err(|error| RuntimeBuildError::Execution {
                 phase_index: error.phase_index,
                 message: error.to_string(),
@@ -121,7 +121,7 @@ where
 pub(super) fn require_mandatory_completion<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     completion_published: &mut bool,
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -139,7 +139,7 @@ where
         retain_complete_working_solution_after_cancellation(
             execution,
             bindings,
-            groups,
+            providers,
             phase_index,
             solver_scope,
         )?;
@@ -156,7 +156,7 @@ where
     let unresolved = unresolved_mandatory_work(
         execution,
         bindings,
-        groups,
+        providers,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -184,7 +184,7 @@ where
 pub(super) fn unresolved_mandatory_work<S, V, DM, IDM, Extension>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     phase_index: usize,
     solution: &S,
 ) -> Result<Option<String>, RuntimeInstantiationError>
@@ -195,7 +195,11 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
     for slot in &bindings.list_slots {
-        let unassigned = execution.current_list_unassigned_count(phase_index, slot, solution)?;
+        let unassigned = execution.current_list_unassigned_count(
+            phase_index,
+            &slot.bind(providers),
+            solution,
+        )?;
         if unassigned > 0 {
             return Ok(Some(format!(
                 "list variable {} has {unassigned} unassigned element(s)",
@@ -205,7 +209,7 @@ where
     }
 
     for &index in &bindings.assignment_groups {
-        let group = &groups[index];
+        let group = &providers.scalar_groups[index];
         let Some(assignment) = group.assignment() else {
             continue;
         };
@@ -348,7 +352,7 @@ mod tests {
         .expect("scalar completion graph compiles");
         let executor = CompiledRuntimeExecutor::new(graph);
         let bindings = executor.graph().default_bindings();
-        let groups = executor.graph().context().model().scalar_groups();
+        let groups = executor.graph().context().model().providers();
         let mut execution = executor.instantiate().expect("scalar graph instantiates");
         unresolved_mandatory_work(&mut execution, bindings, groups, 0, plan)
             .expect("scalar completion check succeeds")

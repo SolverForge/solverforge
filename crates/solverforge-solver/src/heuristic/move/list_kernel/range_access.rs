@@ -187,7 +187,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListRangeAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListRangeAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -217,7 +217,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListReverseAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListReverseAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -235,7 +235,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> ListWindowAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListWindowAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

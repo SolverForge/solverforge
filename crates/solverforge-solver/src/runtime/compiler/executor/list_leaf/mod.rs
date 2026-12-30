@@ -11,6 +11,7 @@ mod emission;
 mod group_emission;
 mod r#move;
 mod move_access;
+pub(crate) use move_access::ListMoveHooks;
 mod recipe;
 mod recipe_identity;
 mod recipe_outcome;

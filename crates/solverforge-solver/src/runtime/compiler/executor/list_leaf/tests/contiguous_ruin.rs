@@ -10,10 +10,10 @@ use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 
 use super::super::super::super::graph::ListLeafKind;
 use super::super::spec::RuntimeListRecipe;
-use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
-use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetric, Slot};
+use super::support::SelectorFixture;
+use super::support::{director, initial_plan, native_slot, ListPlan, Slot};
 
-type Selector = RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>;
+type Selector = SelectorFixture;
 
 fn contiguous(ruin_count: usize, max_source_routes: Option<u8>, slot: Slot) -> Selector {
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
@@ -24,15 +24,7 @@ fn contiguous(ruin_count: usize, max_source_routes: Option<u8>, slot: Slot) -> S
         max_source_routes: max_source_routes.and_then(NonZeroU8::new),
         ..ListRuinMoveSelectorConfig::default()
     });
-    RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(11),
-        )
-        .expect("contiguous list ruin compiles"),
-    )
+    SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(11))
 }
 
 /// Applies and undoes every candidate the selector emits, checking each
@@ -44,15 +36,16 @@ fn exercise(
     let mut score_director = director(initial_plan());
     let initial = score_director.working_solution().routes.clone();
     let initial_score = score_director.calculate_score();
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );
     let mut count = 0;
     while let Some(candidate) = cursor.next_owned_candidate(score_director.working_solution()) {
-        let RuntimeListRecipe::Ruin { sources, .. } = candidate.clone().into_recipe() else {
+        let RuntimeListRecipe::Ruin { sources, .. } = candidate.recipe() else {
             panic!("an ungrouped slot ruins through plain ruin recipes");
         };
         let sources: Vec<(usize, Vec<usize>)> = sources
@@ -175,15 +168,16 @@ fn grouped_slots_ruin_whole_groups_across_both_segments() {
     );
     let mut score_director = director(initial_plan());
     let initial = score_director.working_solution().routes.clone();
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );
     let mut pair_ruins = 0;
     while let Some(candidate) = cursor.next_owned_candidate(score_director.working_solution()) {
-        let RuntimeListRecipe::GroupRuin { plan, .. } = candidate.clone().into_recipe() else {
+        let RuntimeListRecipe::GroupRuin { plan, .. } = candidate.recipe() else {
             panic!("a grouped slot ruins through grouped plans");
         };
         let ruined: Vec<usize> = plan
@@ -209,20 +203,18 @@ fn grouped_slots_ruin_whole_groups_across_both_segments() {
 fn contiguous_removal_can_refill_the_source_but_elimination_cannot() {
     let slot = || Slot::from_static(native_slot().with_element_group_fn(Some(first_pair)), 0);
     let ordinary = contiguous(4, Some(1), slot());
-    let adaptive = Selector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
-            vec![slot()],
-            Some(11),
-        )
-        .unwrap(),
+    let adaptive = SelectorFixture::new(
+        ListLeafKind::Ruin,
+        &MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
+        vec![slot()],
+        Some(11),
     );
     for (selector, eliminate) in [(&ordinary, false), (&adaptive, true)] {
         let mut d = director(initial_plan());
-        let mut stream = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut stream = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut stream,
+            &selector.providers,
             &d,
             MoveStreamContext::default().with_adaptive_defaults(eliminate),
         );

@@ -24,7 +24,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// list slot and must not clone it merely to manufacture a short-lived phase
 /// object.
 pub(crate) fn execute_runtime_list_cheapest_insertion<S, V, DM, IDM, D, ProgressCb>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     source_index: &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     bounds: JointBounds,
@@ -80,6 +80,7 @@ mod tests {
     use solverforge_scoring::ScoreDirector;
 
     use super::*;
+    use crate::builder::context::ListFixture;
     use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
     #[derive(Clone)]
@@ -168,12 +169,13 @@ mod tests {
         .expect("dynamic test access identity matches its slot")
         .resolved_against(&descriptor)
         .expect("dynamic test slot resolves against its descriptor");
-        let slot: RuntimeListSlot<
+        let slot: ListFixture<
             Plan,
             usize,
             DefaultCrossEntityDistanceMeter,
             DefaultCrossEntityDistanceMeter,
-        > = RuntimeListSlot::from_dynamic(dynamic);
+        > = ListFixture::from_dynamic(dynamic);
+        let slot = slot.access();
         let plan = Plan {
             score: None,
             elements: vec![0, 1, 2],

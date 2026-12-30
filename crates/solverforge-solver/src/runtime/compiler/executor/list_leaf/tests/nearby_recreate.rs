@@ -9,12 +9,13 @@ use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 
 use super::super::super::super::graph::ListLeafKind;
 use super::super::spec::RuntimeListRecipe;
-use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
-use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetric, Slot};
+use super::support::SelectorFixture;
+use super::support::{director, initial_plan, native_slot, ListPlan, Slot};
 
 mod regional;
+mod repartition;
 
-type Selector = RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>;
+type Selector = SelectorFixture;
 
 fn ruin_selector(min: usize, max: usize, slot: Slot) -> Selector {
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
@@ -23,15 +24,7 @@ fn ruin_selector(min: usize, max: usize, slot: Slot) -> Selector {
         moves_per_step: Some(60),
         ..ListRuinMoveSelectorConfig::default()
     });
-    RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(5),
-        )
-        .expect("list ruin compiles"),
-    )
+    SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(5))
 }
 
 /// Twelve lists of two stops each and two empty lists. The position metric
@@ -55,9 +48,10 @@ fn exercise(
     let mut score_director = director(fleet());
     let initial = score_director.working_solution().clone();
     let initial_score = score_director.calculate_score();
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );
@@ -67,7 +61,7 @@ fn exercise(
             sources,
             destinations,
             ..
-        } = candidate.clone().into_recipe()
+        } = candidate.recipe()
         else {
             panic!("an ungrouped slot ruins through plain ruin recipes");
         };
@@ -84,7 +78,7 @@ fn exercise(
         elements.sort_unstable();
         assert_eq!(elements, (0..24).collect::<Vec<_>>(), "every stop once");
         check(
-            &destinations,
+            destinations,
             source,
             &initial,
             score_director.working_solution(),
@@ -162,10 +156,14 @@ fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
         plan
     };
     let selector = ruin_selector(10, 10, Slot::from_static(slot, 0));
-    let mut state = selector.new_stream_state();
+    let mut state = selector.selector.new_stream_state();
     let mut d = director(long_routes());
-    let mut cursor =
-        selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &d,
+        MoveStreamContext::default(),
+    );
     let first = cursor.next_owned_candidate(d.working_solution()).unwrap();
     let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
     let undo = first.trial(&mut d, &mut budget);
@@ -204,11 +202,15 @@ fn cancel_mid_repair_is_atomic() {
     use crate::heuristic::r#move::list_kernel::RepairBudget;
     use std::cell::Cell;
     let selector = ruin_selector(2, 2, Slot::from_static(native_slot(), 0));
-    let mut state = selector.new_stream_state();
+    let mut state = selector.selector.new_stream_state();
     let mut d = director(fleet());
     let baseline = d.calculate_score();
-    let mut cursor =
-        selector.open_cursor_with_stream_state(&mut state, &d, MoveStreamContext::default());
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &d,
+        MoveStreamContext::default(),
+    );
     let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
     let run = |limit, interrupt_at, d: &mut solverforge_scoring::ScoreDirector<ListPlan, ()>| {
         let polls = Cell::new(0);

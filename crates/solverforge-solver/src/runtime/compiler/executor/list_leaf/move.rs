@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use smallvec::SmallVec;
+use super::recipe::RecipeOwners;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
@@ -21,7 +21,8 @@ use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::stats::CandidateTraceIdentity;
 
-use super::move_access::{MoveAccessRef, RuntimeListMoveAccess};
+use super::move_access::MoveAccessRef;
+use super::move_access::RuntimeListMoveAccess;
 use super::recipe::{recipe_access, recipe_entity_indices, recipe_family, RuntimeListMoveUndo};
 use super::recipe_identity::{recipe_candidate_trace_identity, recipe_tabu_signature};
 use super::recipe_outcome::{recipe_left_lists_reversed, recipe_left_solution_unchanged};
@@ -50,10 +51,9 @@ macro_rules! ruin_move {
 
 mod replay;
 
-#[cfg_attr(test, derive(Clone))]
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
     recipe: RuntimeListRecipe<'a, S, V, DM, IDM>,
-    entity_indices: SmallVec<[usize; 8]>,
+    entity_indices: RecipeOwners,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
@@ -77,11 +77,11 @@ impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
     pub(super) fn owners(&self) -> &[usize] {
         match &self.recipe {
             RuntimeListRecipe::Repartition { plan, .. } => &plan.owners,
-            _ => &self.entity_indices,
+            _ => self.entity_indices.as_slice(),
         }
     }
 
-    fn access(&self) -> &RuntimeListMoveAccess<S, V, DM, IDM> {
+    fn access(&self) -> &RuntimeListMoveAccess<'_, S, V, DM, IDM> {
         recipe_access(&self.recipe)
     }
 }
@@ -289,7 +289,7 @@ where
                     *access,
                     multi_swap_do_move,
                     coordinates,
-                    &self.entity_indices,
+                    self.entity_indices.as_slice(),
                     score_director
                 );
                 RuntimeListMoveUndo::None
@@ -399,7 +399,7 @@ where
                 *access,
                 multi_swap_undo_move,
                 coordinates,
-                &self.entity_indices,
+                self.entity_indices.as_slice(),
                 score_director
             ),
             (

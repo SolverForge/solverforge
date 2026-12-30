@@ -28,18 +28,17 @@ enum RecipeSignature {
 
 fn signatures(
     kind: ListLeafKind,
-    selector: super::super::RuntimeListNeighborhoodSelector<
-        ListPlan,
-        usize,
-        super::support::PositionMetric,
-        super::support::PositionMetric,
-    >,
+    selector: super::support::SelectorFixture,
     context: MoveStreamContext,
 ) -> Vec<RecipeSignature> {
     let score_director = director(initial_plan());
-    let mut stream_state = selector.new_stream_state();
-    let mut cursor =
-        selector.open_cursor_with_stream_state(&mut stream_state, &score_director, context);
+    let mut stream_state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut stream_state,
+        &selector.providers,
+        &score_director,
+        context,
+    );
     let mut signatures = Vec::new();
     while let Some(move_) = cursor.next_owned_candidate(score_director.working_solution()) {
         signatures.push(signature(move_.into_recipe()));
@@ -165,8 +164,11 @@ fn change_carrier_profiles_keep_candidate_trace_identity() {
         .next_owned_candidate(static_director.working_solution())
         .expect("native static change emits a candidate");
     let static_runtime_selector = selector(ListLeafKind::Change, static_slot(), Some(97));
-    let mut static_runtime_cursor =
-        static_runtime_selector.open_cursor_with_context(&static_director, context);
+    let mut static_runtime_cursor = static_runtime_selector.selector.open_cursor_with_context(
+        &static_runtime_selector.providers,
+        &static_director,
+        context,
+    );
     let static_runtime = static_runtime_cursor
         .next_owned_candidate(static_director.working_solution())
         .expect("runtime static change emits a candidate");
@@ -182,8 +184,11 @@ fn change_carrier_profiles_keep_candidate_trace_identity() {
         .next_owned_candidate(dynamic_director.working_solution())
         .expect("direct dynamic change emits a candidate");
     let dynamic_runtime_selector = selector(ListLeafKind::Change, dynamic_slot(), Some(97));
-    let mut dynamic_runtime_cursor =
-        dynamic_runtime_selector.open_cursor_with_context(&dynamic_director, context);
+    let mut dynamic_runtime_cursor = dynamic_runtime_selector.selector.open_cursor_with_context(
+        &dynamic_runtime_selector.providers,
+        &dynamic_director,
+        context,
+    );
     let dynamic_runtime = dynamic_runtime_cursor
         .next_owned_candidate(dynamic_director.working_solution())
         .expect("runtime dynamic change emits a candidate");
@@ -217,7 +222,9 @@ fn seeded_runtime_ruin_batches_are_reproducible_without_a_second_enumerator() {
 fn direct_list_ruin_open_cannot_reset_the_per_solve_stream() {
     let selector = selector(ListLeafKind::Ruin, static_slot(), Some(1_337));
     let score_director = director(initial_plan());
-    let _ = selector.open_cursor(&score_director);
+    let _ = selector
+        .selector
+        .open_cursor(&selector.providers, &score_director);
 }
 
 #[test]
@@ -283,7 +290,11 @@ fn precedence_retry_after_rejected_swaps_preserves_the_first_legal_move() {
             MoveStreamContext::default(),
             MoveStreamContext::new(5, 89, Some(64)),
         ] {
-            let open = || selector.open_cursor_with_context(&d, context);
+            let open = || {
+                selector
+                    .selector
+                    .open_cursor_with_context(&selector.providers, &d, context)
+            };
             let mut reference = open();
             let expected: Vec<_> = std::iter::from_fn(|| reference.next_owned_candidate(solution))
                 .map(|m| signature(m.into_recipe()))
@@ -344,7 +355,7 @@ fn precedence_open_defers_and_interrupts_each_input_scan() {
     reset_solution_clones();
     for stage in 0..4 {
         READS.set([0; 4]);
-        let mut cursor = selector.open_cursor(&d);
+        let mut cursor = selector.selector.open_cursor(&selector.providers, &d);
         assert_eq!(READS.get(), [0; 4]);
         assert!(cursor
             .pull_move(d.working_solution(), &mut Cut(stage))

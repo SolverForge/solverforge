@@ -7,7 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::builder::context::RuntimeListSlot;
+use crate::builder::context::CompiledListSlot;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::runtime::compiler::ListLeafKind;
 
@@ -53,15 +53,24 @@ where
     pub(crate) fn open_cursor_with_stream_state<'a, D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeListNeighborhoodStreamState,
+        providers: &'a crate::builder::context::ProviderStorage<S, V, DM, IDM>,
         score_director: &D,
         context: crate::heuristic::selector::move_selector::MoveStreamContext,
     ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
-        self.selector
-            .open_cursor_with_stream_state(stream_state, score_director, context)
+        self.selector.open_cursor_with_stream_state(
+            stream_state,
+            providers,
+            score_director,
+            context,
+        )
     }
 
-    pub(crate) fn size<D: Director<S>>(&self, score_director: &D) -> usize {
-        self.selector.size(score_director)
+    pub(crate) fn size<D: Director<S>>(
+        &self,
+        providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+        score_director: &D,
+    ) -> usize {
+        self.selector.size(providers, score_director)
     }
 }
 
@@ -101,7 +110,7 @@ impl CompiledListNeighborhoodLeafAdapter {
         self,
         kind: ListLeafKind,
         config: MoveSelectorConfig,
-        slots: Vec<RuntimeListSlot<S, V, DM, IDM>>,
+        slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     ) -> Result<RuntimeListNeighborhoodLeaf<S, V, DM, IDM>, RuntimeListNeighborhoodLeafError>
     where
         S: PlanningSolution + Clone + Send + Sync + 'static,

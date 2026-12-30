@@ -12,11 +12,11 @@ use crate::builder::context::list_access::ListAccessCapability;
 use crate::builder::RuntimeScalarSlotId;
 use crate::list_groups::{DEFAULT_GROUP_MEMBER_DISTANCE, DEFAULT_GROUP_OWNERS};
 
-use super::super::super::types::CompiledListSlot;
 use super::super::{
     DefaultLocalSearchSelectorDeclaration, DefaultLocalSearchSelectorFamily,
     DefaultSelectorCapabilityPolicy,
 };
+use crate::builder::context::RuntimeListSlot;
 
 const DEFAULT_LIST_NEARBY_LIMIT: usize = 20;
 
@@ -49,7 +49,7 @@ enum DefaultListPolicyRule {
 }
 
 pub(super) fn append_list_policy<S, V, DM, IDM>(
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
 ) {
     for rule in LIST_POLICY_TABLE {
@@ -59,7 +59,7 @@ pub(super) fn append_list_policy<S, V, DM, IDM>(
 
 fn append_rule<S, V, DM, IDM>(
     rule: DefaultListPolicyRule,
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
 ) {
     match rule {
@@ -272,7 +272,7 @@ fn push_list_for_slots(
 }
 
 fn slot_ids_with<'a, S, V, DM, IDM>(
-    list_slots: &'a [CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &'a [RuntimeListSlot<'_, S, V, DM, IDM>],
     required: &'a [ListAccessCapability],
 ) -> impl Iterator<Item = RuntimeScalarSlotId> + 'a {
     slot_ids_where(list_slots, move |slot| {
@@ -281,8 +281,8 @@ fn slot_ids_with<'a, S, V, DM, IDM>(
 }
 
 fn slot_ids_where<'a, S, V, DM, IDM>(
-    list_slots: &'a [CompiledListSlot<S, V, DM, IDM>],
-    predicate: impl Fn(&CompiledListSlot<S, V, DM, IDM>) -> bool + 'a,
+    list_slots: &'a [RuntimeListSlot<'_, S, V, DM, IDM>],
+    predicate: impl Fn(&RuntimeListSlot<'_, S, V, DM, IDM>) -> bool + 'a,
 ) -> impl Iterator<Item = RuntimeScalarSlotId> + 'a {
     list_slots
         .iter()
@@ -291,7 +291,7 @@ fn slot_ids_where<'a, S, V, DM, IDM>(
 }
 
 pub(super) fn supports_precedence_moves<S, V, DM, IDM>(
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> bool {
     [
         ListAccessCapability::Precedence,

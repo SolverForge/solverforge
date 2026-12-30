@@ -19,10 +19,10 @@ use solverforge_scoring::ScoreDirector;
 use super::super::super::super::graph::ListLeafKind;
 use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
 pub(super) use super::clone_tracking::PositionMetric;
-use crate::builder::context::RuntimeListSlot;
+use crate::builder::context::ListFixture;
 use crate::builder::ListVariableSlot;
 
-mod dynamic;
+pub(super) mod dynamic;
 pub(super) use dynamic::{dynamic_slot, dynamic_slot_for, dynamic_variable_slot};
 
 pub(super) fn tracked_dynamic_slot(
@@ -32,7 +32,7 @@ pub(super) fn tracked_dynamic_slot(
     (Slot::from_dynamic(slot), access)
 }
 
-pub(super) type Slot = RuntimeListSlot<ListPlan, usize, PositionMetric, PositionMetric>;
+pub(super) type Slot = ListFixture<ListPlan, usize, PositionMetric, PositionMetric>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ListPlan {
@@ -189,8 +189,8 @@ pub(super) fn slot_with_lengths(
         index_to_element,
         element_source_key,
         entity_count,
-        PositionMetric,
-        PositionMetric,
+        PositionMetric(true),
+        PositionMetric(true),
         "visits",
         0,
         None,
@@ -330,15 +330,8 @@ pub(super) fn config(kind: ListLeafKind) -> MoveSelectorConfig {
     }
 }
 
-pub(super) fn selector(
-    kind: ListLeafKind,
-    slot: Slot,
-    seed: Option<u64>,
-) -> RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric> {
-    RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(kind, &config(kind), vec![slot], seed)
-            .expect("test list plan compiles"),
-    )
+pub(super) fn selector(kind: ListLeafKind, slot: Slot, seed: Option<u64>) -> SelectorFixture {
+    SelectorFixture::new(kind, &config(kind), vec![slot], seed)
 }
 
 pub(super) const ALL_KINDS: [ListLeafKind; 11] = [
@@ -354,3 +347,24 @@ pub(super) const ALL_KINDS: [ListLeafKind; 11] = [
     ListLeafKind::KOpt,
     ListLeafKind::Ruin,
 ];
+pub(super) struct SelectorFixture {
+    pub(super) providers:
+        crate::builder::context::ProviderStorage<ListPlan, usize, PositionMetric, PositionMetric>,
+    pub(super) selector:
+        RuntimeListNeighborhoodSelector<ListPlan, usize, PositionMetric, PositionMetric>,
+}
+impl SelectorFixture {
+    pub(super) fn new(
+        kind: ListLeafKind,
+        config: &MoveSelectorConfig,
+        slots: Vec<Slot>,
+        seed: Option<u64>,
+    ) -> Self {
+        let (providers, handles) = Slot::collect(slots);
+        let plan = RuntimeListNeighborhoodPlan::from_compiled(kind, config, handles, seed).unwrap();
+        Self {
+            providers,
+            selector: RuntimeListNeighborhoodSelector::new(plan),
+        }
+    }
+}

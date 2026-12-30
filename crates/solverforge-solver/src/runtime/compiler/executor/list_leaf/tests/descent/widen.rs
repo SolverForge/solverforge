@@ -55,15 +55,7 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
         let slot = Slot::from_static(native_slot(), 0);
         let config =
             MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-        let selector = RuntimeListNeighborhoodSelector::new(
-            RuntimeListNeighborhoodPlan::from_compiled(
-                ListLeafKind::Ruin,
-                &config,
-                vec![slot],
-                Some(7),
-            )
-            .unwrap(),
-        );
+        let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
         for (bias, target) in [
             (SearchBias::Focus(0, 0), -1),
             (SearchBias::Ordinary, -1),
@@ -72,8 +64,13 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
         ] {
             let mut context = MoveStreamContext::default().with_adaptive_defaults(true);
             context.bias = bias;
-            let mut state = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+            let mut state = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
+                &mut state,
+                &selector.providers,
+                &d,
+                context,
+            );
             let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
             let mut budget = RepairBudget::new(&|| false, None);
             let undo = m.trial(&mut d, &mut budget);
@@ -146,20 +143,17 @@ fn a_long_destination_cannot_starve_the_next_repaired_boundary() {
     assert_eq!(d.calculate_score(), SoftScore::of(-10));
     let slot = Slot::from_static(native_slot(), 0);
     let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default());
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Ruin,
-            &config,
-            vec![slot],
-            Some(7),
-        )
-        .unwrap(),
-    );
+    let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(7));
     for bias in [SearchBias::Broaden, SearchBias::Escape] {
         let mut context = MoveStreamContext::default().with_adaptive_defaults(true);
         context.bias = bias;
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
+            &mut state,
+            &selector.providers,
+            &d,
+            context,
+        );
         let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
         let mut budget = RepairBudget::new(&|| false, None);
         let undo = m.trial(&mut d, &mut budget);

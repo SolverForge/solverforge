@@ -1,3 +1,4 @@
+use super::runtime_list_binding::FrozenList;
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -44,6 +45,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for VariableSlot<S, V, DM
 
 /// Frozen variable and scalar group declarations addressed by registry and phase indices.
 pub(crate) struct ProviderStorage<S, V, DM, IDM> {
+    pub(in crate::builder) lists: Vec<FrozenList<S, V>>,
     pub(in crate::builder) variables: Vec<VariableSlot<S, V, DM, IDM>>,
     pub(crate) scalar_groups: Vec<ScalarGroupBinding<S>>,
     pub(crate) registry: RuntimeProviderRegistry<S>,
@@ -62,6 +64,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for RuntimeModel<S, V, DM, IDM> {
     fn clone(&self) -> Self {
         Self {
             providers: ProviderStorage {
+                lists: FrozenList::freeze(&self.providers.variables),
                 variables: self.providers.variables.clone(),
                 registry: self.providers.registry.clone(),
                 scalar_groups: self.providers.scalar_groups.clone(),
@@ -79,6 +82,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     pub fn new(variables: Vec<VariableSlot<S, V, DM, IDM>>) -> Self {
         Self {
             providers: ProviderStorage {
+                lists: FrozenList::freeze(&variables),
                 variables,
                 registry: RuntimeProviderRegistry::default(),
                 scalar_groups: Vec::new(),

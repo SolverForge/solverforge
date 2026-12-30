@@ -12,7 +12,7 @@ use solverforge_core::domain::{
 
 use super::*;
 use crate::builder::context::{
-    bind_runtime_list_source, unassigned_from_current_assignment, RuntimeListSlot,
+    bind_runtime_list_source, unassigned_from_current_assignment, ListFixture,
 };
 use crate::builder::ListVariableSlot;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
@@ -24,7 +24,7 @@ use crate::stats::{
 };
 
 type Slot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 fn runtime_descriptor() -> SolutionDescriptor {
     SolutionDescriptor::new("CheapestPlan", TypeId::of::<Plan>()).with_entity(
@@ -59,7 +59,7 @@ fn sublist_insert(plan: &mut Plan, entity: usize, position: usize, values: Vec<u
 }
 
 fn static_slot() -> Slot {
-    RuntimeListSlot::from_static(
+    ListFixture::from_static(
         ListVariableSlot::new(
             "Vehicle",
             element_count,
@@ -155,7 +155,7 @@ fn dynamic_slot() -> Slot {
     .expect("dynamic test access identity matches its slot")
     .resolved_against(&runtime_descriptor())
     .expect("dynamic test slot resolves against its descriptor");
-    RuntimeListSlot::from_dynamic(dynamic)
+    ListFixture::from_dynamic(dynamic)
 }
 
 fn initial_plan() -> Plan {
@@ -197,6 +197,7 @@ fn run_public() -> (Vec<Vec<usize>>, CandidateTraceTelemetry) {
 }
 
 fn run_runtime(slot: Slot) -> (Vec<Vec<usize>>, CandidateTraceTelemetry) {
+    let slot = slot.access();
     let plan = initial_plan();
     let binding = bind_runtime_list_source(&slot, &plan)
         .expect("well-formed source binds before phase execution");

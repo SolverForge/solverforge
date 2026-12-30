@@ -168,14 +168,9 @@ impl<S> StaticRouteBindings<S> {
     }
 }
 
-/// Dynamic payload plus route/savings policies derived from immutable schema.
-///
-/// `Deref` preserves direct dynamic slot calls in generic kernels. Policy is
-/// frozen for compile-time validation and provenance; it does not add a trait
-/// object or a nullable-source decision to candidate generation.
-#[derive(Clone)]
-pub(crate) struct RuntimeDynamicListSlot<S> {
-    slot: DynamicListVariableSlot<S>,
+/// Frozen host policies never own the access object.
+#[derive(Debug)]
+pub(crate) struct DynamicListPolicies {
     read_policy: RouteReadPolicy,
     replace_policy: RouteReplacePolicy,
     feasibility_policy: RouteFeasibilityPolicy,
@@ -185,12 +180,11 @@ pub(crate) struct RuntimeDynamicListSlot<S> {
     precedence_policy: PrecedencePolicy,
 }
 
-impl<S> RuntimeDynamicListSlot<S> {
-    pub(super) fn new(slot: DynamicListVariableSlot<S>) -> Self {
+impl DynamicListPolicies {
+    pub(super) fn new<S>(slot: &DynamicListVariableSlot<S>) -> Self {
         let access = slot.access_capabilities();
         let metadata = slot.metadata_capabilities().unwrap_or_default();
         Self {
-            slot,
             read_policy: RouteReadPolicy::DynamicBaseAccess,
             replace_policy: if access.replace {
                 RouteReplacePolicy::DynamicBaseAccess
@@ -245,7 +239,7 @@ impl<S> RuntimeDynamicListSlot<S> {
         self.metric_class_policy
     }
 
-    pub(super) const fn ownership_policy(&self) -> OwnershipPolicy {
+    pub(crate) const fn ownership_policy(&self) -> OwnershipPolicy {
         self.ownership_policy
     }
 
@@ -253,36 +247,25 @@ impl<S> RuntimeDynamicListSlot<S> {
         self.construction_order_policy
     }
 
-    pub(super) const fn precedence_policy(&self) -> PrecedencePolicy {
+    pub(crate) const fn precedence_policy(&self) -> PrecedencePolicy {
         self.precedence_policy
     }
 }
 
-impl<S> fmt::Debug for RuntimeDynamicListSlot<S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RuntimeDynamicListSlot")
-            .field("slot", &self.slot)
-            .field("read_policy", &self.read_policy.trace_label())
-            .field("replace_policy", &self.replace_policy.trace_label())
-            .field("feasibility_policy", &self.feasibility_policy.trace_label())
-            .field(
-                "metric_class_policy",
-                &self.metric_class_policy.trace_label(),
-            )
-            .field("ownership_policy", &self.ownership_policy.trace_label())
-            .field(
-                "construction_order_policy",
-                &self.construction_order_policy.trace_label(),
-            )
-            .field("precedence_policy", &self.precedence_policy.trace_label())
-            .finish()
+#[derive(Debug)]
+pub(crate) struct RuntimeDynamicListSlot<'a, S> {
+    pub(crate) slot: &'a DynamicListVariableSlot<S>,
+    pub(crate) policies: &'a DynamicListPolicies,
+}
+impl<S> Copy for RuntimeDynamicListSlot<'_, S> {}
+impl<S> Clone for RuntimeDynamicListSlot<'_, S> {
+    fn clone(&self) -> Self {
+        *self
     }
 }
-
-impl<S> Deref for RuntimeDynamicListSlot<S> {
+impl<S> Deref for RuntimeDynamicListSlot<'_, S> {
     type Target = DynamicListVariableSlot<S>;
-
     fn deref(&self) -> &Self::Target {
-        &self.slot
+        self.slot
     }
 }

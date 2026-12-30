@@ -2,7 +2,7 @@ use std::fmt;
 
 use solverforge_config::VariableTargetConfig;
 
-use crate::builder::context::RuntimeListSlot;
+pub(crate) use crate::builder::context::CompiledListSlot;
 use crate::builder::{RuntimeScalarSlot, RuntimeScalarSlotId};
 
 /// One canonical scalar carrier and identity across selector compilation and
@@ -10,12 +10,6 @@ use crate::builder::{RuntimeScalarSlot, RuntimeScalarSlotId};
 /// beside this shared access boundary.
 pub(crate) type CompiledScalarSlot<S> = RuntimeScalarSlot<S>;
 pub(crate) type RuntimeSlotId = RuntimeScalarSlotId;
-
-/// One physical list-slot carrier.  It is the counterpart of
-/// [`CompiledScalarSlot`]: the future generic `ListAccess` kernel owns all
-/// behavior, while the carrier only preserves native static dispatch versus
-/// dynamic slot storage at the outer move payload boundary.
-pub(crate) type CompiledListSlot<S, V, DM, IDM> = RuntimeListSlot<S, V, DM, IDM>;
 
 /// Extension declaration family selected by a configured runtime phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

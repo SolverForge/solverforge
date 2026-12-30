@@ -34,8 +34,9 @@ fn frozen_list_leaf_and_selector_hold_no_interior_mutable_stream_state() {
 #[test]
 fn every_compiled_list_leaf_lowers_once_with_its_frozen_slots_config_and_seed() {
     for kind in ALL_KINDS {
+        let fixture = static_slot_for(kind);
         let leaf = adapter(Some(41))
-            .lower_compiled_list(kind, config(kind), vec![static_slot_for(kind)])
+            .lower_compiled_list(kind, config(kind), vec![fixture.compiled])
             .unwrap_or_else(|_| panic!("{kind:?} lowers through the list leaf adapter"));
         assert_eq!(leaf.plan().kind(), kind);
         assert_eq!(leaf.plan().random_seed(), Some(41));
@@ -44,6 +45,7 @@ fn every_compiled_list_leaf_lowers_once_with_its_frozen_slots_config_and_seed() 
         let mut stream_state = leaf.new_stream_state();
         let mut cursor = leaf.open_cursor_with_stream_state(
             &mut stream_state,
+            &fixture.providers,
             &score_director,
             crate::heuristic::selector::move_selector::MoveStreamContext::default(),
         );
@@ -60,14 +62,14 @@ fn adapter_preserves_compiled_declaration_order_without_schema_rediscovery() {
         .lower_compiled_list(
             ListLeafKind::Change,
             config(ListLeafKind::Change),
-            vec![static_slot(), dynamic_slot()],
+            super::support::Slot::collect(vec![static_slot(), dynamic_slot()]).1,
         )
         .expect("frozen list slots lower directly");
     let identities = leaf
         .plan()
         .slots()
         .iter()
-        .map(|access| access.slot.identity())
+        .map(|access| access.identity())
         .collect::<Vec<_>>();
     assert_eq!(identities.len(), 2);
     assert!(identities[0].dynamic_identity.is_none());
@@ -82,7 +84,7 @@ fn adapter_moves_a_frozen_list_declaration_into_the_runtime_plan() {
         .lower_compiled_list(
             ListLeafKind::Change,
             config(ListLeafKind::Change),
-            vec![static_slot()],
+            vec![static_slot().compiled],
         )
         .expect("a compiled list leaf lowers on its owned declaration");
     assert_eq!(leaf.plan().kind(), ListLeafKind::Change);
@@ -96,7 +98,7 @@ fn adapter_rejects_a_mismatched_family_instead_of_substituting_a_selector() {
             MoveSelectorConfig::ListSwapMoveSelector(
                 solverforge_config::ListSwapMoveConfig::default(),
             ),
-            vec![static_slot()],
+            vec![static_slot().compiled],
         )
         .expect_err("family mismatch never falls back");
     assert!(matches!(error, RuntimeListNeighborhoodLeafError::Plan(_)));

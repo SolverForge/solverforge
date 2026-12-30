@@ -64,7 +64,7 @@ pub(crate) trait ClarkeWrightAccess<S>: ListSourceAccess<S> {
     fn replace_route(&self, solution: &mut S, entity_index: usize, route: Vec<usize>);
 }
 
-impl<S, V, DM, IDM> ClarkeWrightAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ClarkeWrightAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,

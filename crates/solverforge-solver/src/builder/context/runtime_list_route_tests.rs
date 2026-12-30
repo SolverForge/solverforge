@@ -9,7 +9,7 @@ mod tests {
     use solverforge_core::score::SoftScore;
 
     use crate::builder::context::list_access::{RouteAccess, RouteSequenceAccess, SavingsAccess};
-    use crate::builder::context::{ListVariableSlot, RuntimeListSlot, SavingsMetricClassPolicy};
+    use crate::builder::context::{ListFixture, ListVariableSlot, SavingsMetricClassPolicy};
     use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
     #[derive(Clone, Debug)]
@@ -207,13 +207,9 @@ mod tests {
 
     fn dynamic_slot(
         capabilities: DynamicListMetadataCapabilities,
-    ) -> RuntimeListSlot<
-        Plan,
-        usize,
-        DefaultCrossEntityDistanceMeter,
-        DefaultCrossEntityDistanceMeter,
-    > {
-        RuntimeListSlot::from_dynamic(
+    ) -> ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>
+    {
+        ListFixture::from_dynamic(
             solverforge_core::domain::DynamicListVariableSlot::with_access_and_metadata(
                 EntityClassId(0),
                 VariableId(0),
@@ -237,6 +233,7 @@ mod tests {
             ..Default::default()
         };
         let slot = dynamic_slot(caps);
+        let slot = slot.access();
         assert!(slot.supports_repartition());
         assert_eq!(slot.route_node(&plan, 1, 0), Some(81));
         assert_eq!(slot.route_node(&plan, 0, 0), None);
@@ -256,7 +253,7 @@ mod tests {
                 ..caps
             },
         ] {
-            assert!(!dynamic_slot(excluded).supports_repartition());
+            assert!(!dynamic_slot(excluded).access().supports_repartition());
         }
     }
 
@@ -309,7 +306,8 @@ mod tests {
 
     #[test]
     fn static_route_probes_borrow_nodes_without_payload_conversion() {
-        let slot = RuntimeListSlot::from_static(typed(), 0);
+        let slot = ListFixture::from_static(typed(), 0);
+        let slot = slot.access();
         let mut plan = Plan {
             score: None,
             routes: vec![vec![], vec![81, 13]],
@@ -331,13 +329,15 @@ mod tests {
     fn static_repartition_requires_strict_hooks_and_independent_nodes() {
         let mut implicit = typed();
         implicit.route_feasible_fn = None;
-        let slot = RuntimeListSlot::from_static(implicit, 0);
+        let slot = ListFixture::from_static(implicit, 0);
+        let slot = slot.access();
         assert!(slot.validate_route().is_ok());
         assert!(!slot.supports_repartition());
 
         let mut owned_only = typed();
         owned_only.list_field = None;
-        let slot = RuntimeListSlot::from_static(owned_only, 0);
+        let slot = ListFixture::from_static(owned_only, 0);
+        let slot = slot.access();
         assert!(!slot.supports_repartition());
         let plan = Plan {
             score: None,
@@ -363,7 +363,9 @@ mod tests {
             typed().with_precedence_hooks(None, Some(|_, _, _| {})),
             typed().with_precedence_hooks(Some(|_, _| 1), Some(|_, _, _| {})),
         ] {
-            assert!(!RuntimeListSlot::from_static(excluded, 0).supports_repartition());
+            assert!(!ListFixture::from_static(excluded, 0)
+                .access()
+                .supports_repartition());
         }
     }
 
@@ -374,6 +376,7 @@ mod tests {
             savings: true,
             ..Default::default()
         });
+        let slot = slot.access();
         let plan = Plan {
             score: None,
             routes: vec![vec![4, 9]],

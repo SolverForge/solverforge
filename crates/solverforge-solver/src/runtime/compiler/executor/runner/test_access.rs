@@ -19,11 +19,13 @@ where
         PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
         Vec<RetainedPhase<S, V, DM, IDM, H>>,
         DefaultRuntimeBindings<S, V, DM, IDM>,
+        H::Providers,
     ) {
         (
             self.execution,
             self.prepared_phases,
             self.mandatory_bindings,
+            self.source.into_providers(),
         )
     }
 

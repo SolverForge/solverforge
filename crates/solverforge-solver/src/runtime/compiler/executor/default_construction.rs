@@ -39,7 +39,7 @@ pub(crate) fn execute_prepared_default_construction<S, V, DM, IDM, Extension, D,
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultRuntimeConstructionExecution, RuntimeInstantiationError>
 where
@@ -59,14 +59,19 @@ where
                     execution,
                     default,
                     bindings,
+                    providers,
                     record.stages.last(),
                     solver_scope.working_solution(),
                 );
-                super::super::defaults::resolve_default_list_completion(bindings, &needs_completion)
+                super::super::defaults::resolve_default_list_completion(
+                    bindings,
+                    providers,
+                    &needs_completion,
+                )
             } else {
                 super::super::defaults::resolve_default_preconstruction_stage(
                     bindings,
-                    groups,
+                    providers,
                     stage,
                     solver_scope.working_solution(),
                 )
@@ -75,7 +80,7 @@ where
             execution,
             default,
             bindings,
-            groups,
+            providers,
             resolved,
             solver_scope,
         )?);
@@ -83,13 +88,14 @@ where
 
     let resolved = super::super::defaults::resolve_default_postconstruction_kopt(
         bindings,
+        providers,
         solver_scope.working_solution(),
     );
     record.push(execute_resolved_default_construction_plan(
         execution,
         default,
         bindings,
-        groups,
+        providers,
         resolved,
         solver_scope,
     )?);
@@ -104,6 +110,7 @@ fn list_slots_needing_completion<S, V, DM, IDM, Extension>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     list_construction: Option<&DefaultConstructionStageExecutionRecord>,
     solution: &S,
 ) -> Vec<bool>
@@ -130,6 +137,7 @@ where
             // comparing list lengths with it reads no element keys.
             let source = PreparedListSlot::new(default.phase_index, list_index);
             let source_len = execution.bound_list_source_mut(source).source_count();
+            let slot = &slot.bind(providers);
             let assigned: usize = (0..ListAccess::entity_count(slot, solution))
                 .map(|entity| ListAccess::list_len(slot, solution, entity))
                 .sum();
@@ -168,7 +176,7 @@ fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, Progr
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[crate::builder::ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     resolved: crate::runtime::compiler::ResolvedDefaultConstructionPlan,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultConstructionStageExecutionRecord, RuntimeInstantiationError>
@@ -191,12 +199,12 @@ where
             step.kind,
             step.binding_index,
             bindings,
-            groups,
+            &providers.scalar_groups,
             |work| {
                 execute_borrowed_construction(
                     execution,
                     work,
-                    &bindings.list_slots,
+                    (&bindings.list_slots[..], providers),
                     &step.config,
                     step.required_only,
                     time_budget,

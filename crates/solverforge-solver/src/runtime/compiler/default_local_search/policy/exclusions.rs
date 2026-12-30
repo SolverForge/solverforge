@@ -7,8 +7,8 @@ use crate::builder::context::list_access::ListAccessCapability;
 use crate::builder::ScalarAccessCapability;
 
 use super::super::super::defaults::DefaultScalarBinding;
-use super::super::super::types::CompiledListSlot;
 use super::super::DefaultExcludedFamily;
+use crate::builder::context::RuntimeListSlot;
 
 const PRECEDENCE_BUNDLE: [ListAccessCapability; 4] = [
     ListAccessCapability::Precedence,
@@ -18,7 +18,7 @@ const PRECEDENCE_BUNDLE: [ListAccessCapability; 4] = [
 ];
 
 pub(super) fn list_exclusions<S, V, DM, IDM>(
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
     excluded: &mut Vec<DefaultExcludedFamily>,
 ) {
     for slot in list_slots {

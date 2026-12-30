@@ -54,7 +54,7 @@ pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, Progres
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     construction: &PreparedConstruction<S, V, DM, IDM>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    groups: &[ScalarGroupBinding<S>],
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     required_only: bool,
     time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -68,11 +68,11 @@ where
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
-    let (config, work) = construction.borrow_work(bindings, groups);
+    let (config, work) = construction.borrow_work(bindings, &providers.scalar_groups);
     execute_borrowed_construction(
         execution,
         work,
-        &bindings.list_slots,
+        (&bindings.list_slots[..], providers),
         config,
         required_only,
         time_budget,
@@ -158,7 +158,10 @@ pub(super) enum BorrowedConstruction<'a, S, V, DM, IDM> {
 pub(super) fn execute_borrowed_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     work: BorrowedConstruction<'_, S, V, DM, IDM>,
-    declarations: &[CompiledListSlot<S, V, DM, IDM>],
+    (declarations, providers): (
+        &[CompiledListSlot<S, V, DM, IDM>],
+        &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    ),
     config: &ConstructionHeuristicConfig,
     required_only: bool,
     time_budget: Option<Duration>,
@@ -193,7 +196,7 @@ where
                 for (old_index, prepared_slot) in list_slots.iter().copied().enumerate() {
                     let unassigned = execution.current_list_source_work(
                         prepared_slot,
-                        &declarations[prepared_slot.catalog_index],
+                        &declarations[prepared_slot.catalog_index].bind(providers),
                         solver_scope.working_solution(),
                     )?;
                     if !unassigned.is_empty() {
@@ -203,6 +206,7 @@ where
                 let mut compact_list_indexes = vec![None; list_slots.len()];
                 let frozen_list_slots = execution.mixed_list_sources(
                     declarations,
+                    providers,
                     active_list_slots,
                     &mut compact_list_indexes,
                 );
@@ -262,14 +266,19 @@ where
                     if control_policy.should_terminate_construction(solver_scope) {
                         return Ok(false);
                     }
-                    execute_runtime_list_k_opt(slot, config.k, control_policy, solver_scope);
+                    execute_runtime_list_k_opt(
+                        &slot.bind(providers),
+                        config.k,
+                        control_policy,
+                        solver_scope,
+                    );
                 }
                 Ok(!slots.is_empty())
             }
             BorrowedConstruction::List(kind, slots) => execute_list_slots(
                 execution,
                 slots,
-                declarations,
+                (declarations, providers),
                 control_policy,
                 solver_scope,
                 |slot, source_index, unassigned, control_policy, solver_scope| match kind {
@@ -357,11 +366,14 @@ where
 fn execute_list_slots<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     slots: &[PreparedListSlot],
-    declarations: &[CompiledListSlot<S, V, DM, IDM>],
+    (declarations, providers): (
+        &[CompiledListSlot<S, V, DM, IDM>],
+        &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
+    ),
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     execute: impl Fn(
-        &crate::builder::context::RuntimeListSlot<S, V, DM, IDM>,
+        &crate::builder::context::RuntimeListSlot<'_, S, V, DM, IDM>,
         &mut crate::builder::context::RuntimeListSourceIndex<
             crate::builder::context::RuntimeListElement<V>,
         >,
@@ -384,7 +396,7 @@ where
         if control_policy.should_terminate_construction(solver_scope) {
             break;
         }
-        let slot = &declarations[prepared_slot.catalog_index];
+        let slot = &declarations[prepared_slot.catalog_index].bind(providers);
         let unassigned = execution.current_list_source_work(
             *prepared_slot,
             slot,

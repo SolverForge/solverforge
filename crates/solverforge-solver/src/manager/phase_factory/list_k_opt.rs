@@ -19,7 +19,7 @@ mod kernel;
 pub(crate) use facade::ListKOptPhase;
 pub(crate) use kernel::{run_list_k_opt, ListKOptAccess};
 
-impl<S, V, DM, IDM> ListKOptAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListKOptAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,

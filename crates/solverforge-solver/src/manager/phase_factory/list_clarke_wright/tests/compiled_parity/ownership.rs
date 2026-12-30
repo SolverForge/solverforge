@@ -32,7 +32,7 @@ fn sparse_route_nodes_are_projected_once_per_unassigned_declaration() {
         elements: vec![13, 71, 0, 89, 107, 401],
         routes: vec![vec![71], vec![], vec![]],
     };
-    let slot = RuntimeListSlot::from_static(
+    let slot = ListFixture::from_static(
         ListVariableSlot::new(
             "Vehicle",
             element_count,
@@ -49,6 +49,7 @@ fn sparse_route_nodes_are_projected_once_per_unassigned_declaration() {
             |_, _, _, _| unreachable!(),
             |plan, idx| {
                 READS.set(READS.get() + 1);
+
                 Customer(plan.elements[idx])
             },
             |_, node: &Customer| node.0 + 1000,
@@ -70,6 +71,7 @@ fn sparse_route_nodes_are_projected_once_per_unassigned_declaration() {
         .with_savings_node_fn(route_node),
         0,
     );
+    let slot = slot.access();
     let (source, unassigned) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
     assert_eq!(unassigned, [0, 2, 3, 4, 5]);
     let mut scope = SolverScope::new(round_robin_director(plan));

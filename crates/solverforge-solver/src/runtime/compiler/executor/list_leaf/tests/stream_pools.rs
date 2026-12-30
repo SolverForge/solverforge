@@ -4,7 +4,7 @@
 use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 
 use super::super::super::super::graph::ListLeafKind;
-use super::super::{RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodSelector};
+use super::support::SelectorFixture;
 use super::support::{config, director, initial_plan, static_slot_for};
 
 #[test]
@@ -16,14 +16,11 @@ fn closing_a_step_hands_the_candidate_tables_to_the_next() {
 #[test]
 fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
     let kind = ListLeafKind::Change;
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            kind,
-            &config(kind),
-            vec![static_slot_for(kind), static_slot_for(kind)],
-            Some(7),
-        )
-        .unwrap(),
+    let selector = SelectorFixture::new(
+        kind,
+        &config(kind),
+        vec![static_slot_for(kind), static_slot_for(kind)],
+        Some(7),
     );
     let d = director(initial_plan());
     let solution = d.working_solution();
@@ -31,8 +28,13 @@ fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
         MoveStreamContext::default(),
         MoveStreamContext::new(5, 89, Some(64)),
     ] {
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
+            &mut state,
+            &selector.providers,
+            &d,
+            context,
+        );
         let first = cursor.next_candidate(solution).unwrap();
         assert!(cursor.pull_move(solution, &mut ()).is_some());
         assert!(cursor
@@ -45,8 +47,13 @@ fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
         cursor.take_candidate(first);
         assert!(cursor.candidate(first).is_none());
 
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
+            &mut state,
+            &selector.providers,
+            &d,
+            context,
+        );
         let count = std::iter::from_fn(|| cursor.pull_move(solution, &mut ())).count();
         assert!(count > 4);
         state.reclaim(&mut cursor);
@@ -55,22 +62,20 @@ fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
 }
 
 fn check_reuse(slots: usize) -> usize {
-    let selector = RuntimeListNeighborhoodSelector::new(
-        RuntimeListNeighborhoodPlan::from_compiled(
-            ListLeafKind::Change,
-            &config(ListLeafKind::Change),
-            (0..slots)
-                .map(|_| static_slot_for(ListLeafKind::Change))
-                .collect(),
-            Some(7),
-        )
-        .expect("test list plan compiles"),
+    let selector = SelectorFixture::new(
+        ListLeafKind::Change,
+        &config(ListLeafKind::Change),
+        (0..slots)
+            .map(|_| static_slot_for(ListLeafKind::Change))
+            .collect(),
+        Some(7),
     );
     let score_director = director(initial_plan());
-    let mut stream_state = selector.new_stream_state();
+    let mut stream_state = selector.selector.new_stream_state();
 
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );
@@ -95,8 +100,9 @@ fn check_reuse(slots: usize) -> usize {
         assert!(discovered_capacity >= first / 2, "keep the mapped suffix");
     }
 
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
+        &selector.providers,
         &score_director,
         MoveStreamContext::default(),
     );

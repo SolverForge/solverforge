@@ -1,5 +1,4 @@
-use crate::builder::search::custom::NoDynamicExtensions;
-use crate::builder::search::custom::NoTypedExtensions;
+use crate::builder::search::custom::{NoDynamicExtensions, NoTypedExtensions};
 use std::any::TypeId;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,6 +47,14 @@ static SOURCE_READS: AtomicUsize = AtomicUsize::new(0);
 static SOURCE_KEY_CALLS: AtomicUsize = AtomicUsize::new(0);
 static EXTENSION_BUILD_CALLS: AtomicUsize = AtomicUsize::new(0);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn reset_source_calls() -> std::sync::MutexGuard<'static, ()> {
+    let guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
+    guard
+}
 
 #[derive(Clone, Debug)]
 struct Plan {
@@ -237,9 +244,10 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-        .expect("registration must not inspect a solve source")
-        .into_prepared_parts();
+    let (mut prepared, mut phases, bindings, providers) =
+        CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("registration must not inspect a solve source")
+            .into_prepared_parts();
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.bound_list_source_count(), 0);
@@ -271,7 +279,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         &mut prepared,
         &first,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope
@@ -288,7 +296,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         &mut prepared,
         &second,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope
@@ -312,7 +320,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         &mut prepared,
         &first,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope
@@ -329,10 +337,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
 
 #[test]
 fn reached_construction_binds_the_current_source_once() {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
+    let _guard = reset_source_calls();
     let config = SolverConfig {
         phases: vec![construction(
             ConstructionHeuristicType::ListCheapestInsertion,
@@ -341,9 +346,10 @@ fn reached_construction_binds_the_current_source_once() {
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-        .expect("preparation must not bind a source")
-        .into_prepared_parts();
+    let (mut prepared, mut phases, bindings, providers) =
+        CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("preparation must not bind a source")
+            .into_prepared_parts();
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured list construction must prepare one construction node"),
@@ -357,7 +363,7 @@ fn reached_construction_binds_the_current_source_once() {
         &mut prepared,
         &construction,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope
@@ -375,19 +381,17 @@ fn reached_construction_binds_the_current_source_once() {
 
 #[test]
 fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
+    let _guard = reset_source_calls();
     let config = SolverConfig {
         phases: vec![construction(ConstructionHeuristicType::ListClarkeWright)],
         ..SolverConfig::default()
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-        .expect("CW registers structurally")
-        .into_prepared_parts();
+    let (mut prepared, mut phases, bindings, providers) =
+        CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("CW registers structurally")
+            .into_prepared_parts();
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(
             construction @ PreparedConstruction::ClarkeWright { .. },
@@ -403,7 +407,7 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
         &mut prepared,
         &construction,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope
@@ -420,10 +424,7 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
 
 #[test]
 fn kopt_registers_completion_metadata_without_binding_the_source_stream() {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
+    let _guard = reset_source_calls();
     let config = SolverConfig {
         phases: vec![construction(ConstructionHeuristicType::ListKOpt)],
         ..SolverConfig::default()
@@ -437,7 +438,7 @@ fn kopt_registers_completion_metadata_without_binding_the_source_stream() {
     };
     assert_eq!(slots.len(), 1);
     let original_slots = slots.as_ptr();
-    let (prepared, phases, _) = CompiledRuntimePhaseRunner::try_new(executor)
+    let (prepared, phases, _, _) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("K-opt reads existing routes and does not consume a source stream")
         .into_prepared_parts();
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
@@ -452,10 +453,7 @@ fn kopt_registers_completion_metadata_without_binding_the_source_stream() {
 
 #[test]
 fn phase_terminated_construction_does_not_bind_a_source() {
-    let _guard = TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
+    let _guard = reset_source_calls();
     let mut phase = construction(ConstructionHeuristicType::ListCheapestInsertion);
     let PhaseConfig::ConstructionHeuristic(config) = &mut phase else {
         unreachable!("construction helper must return a construction phase");
@@ -470,9 +468,10 @@ fn phase_terminated_construction_does_not_bind_a_source() {
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-        .expect("phase termination must not force source binding during preparation")
-        .into_prepared_parts();
+    let (mut prepared, mut phases, bindings, providers) =
+        CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("phase termination must not force source binding during preparation")
+            .into_prepared_parts();
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
@@ -485,7 +484,7 @@ fn phase_terminated_construction_does_not_bind_a_source() {
         &mut prepared,
         &construction,
         &bindings,
-        &[],
+        &providers,
         false,
         None,
         &mut scope

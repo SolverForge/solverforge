@@ -56,9 +56,10 @@ fn two_hop_chain_unlocks_feasible_transfer_for_every_legal_closure() {
         let mut d = scored();
         assert_eq!(d.calculate_score(), SoftScore::of(-3));
         let selector = whole(grouped_slot(three_pairs));
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
         );
@@ -104,9 +105,10 @@ fn pending_group_cannot_escape_and_interruption_at_depth_restores() {
     let mut d = ScoreDirector::new(start(), (occupied,));
     assert_eq!(d.calculate_score(), SoftScore::of(-3));
     let selector = whole(grouped_slot(three_pairs));
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
     );

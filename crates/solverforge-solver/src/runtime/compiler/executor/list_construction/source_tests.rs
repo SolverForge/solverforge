@@ -9,18 +9,18 @@ use solverforge_core::score::SoftScore;
 
 use crate::builder::context::{
     bind_runtime_list_source, unassigned_from_current_assignment, ListConstructionKernelError,
-    RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
+    ListFixture, RuntimeListElement, RuntimeListSourceIndex,
 };
 use crate::builder::ListVariableSlot;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
-type KeyedSlot = RuntimeListSlot<
+type KeyedSlot = ListFixture<
     KeyedPlan,
     KeyedPayload,
     DefaultCrossEntityDistanceMeter,
     DefaultCrossEntityDistanceMeter,
 >;
-type MissingDynamicSlot = RuntimeListSlot<
+type MissingDynamicSlot = ListFixture<
     MissingDynamicPlan,
     usize,
     DefaultCrossEntityDistanceMeter,
@@ -167,39 +167,44 @@ fn keyed_entity_count(plan: &KeyedPlan) -> usize {
 }
 
 fn keyed_slot() -> KeyedSlot {
-    RuntimeListSlot::from_static(
-        ListVariableSlot::new(
-            "Vehicle",
-            keyed_element_count,
-            keyed_assigned_elements,
-            keyed_list_len,
-            keyed_list_remove,
-            keyed_list_insert,
-            keyed_list_get,
-            keyed_list_set,
-            keyed_list_reverse,
-            keyed_sublist_remove,
-            keyed_sublist_insert,
-            keyed_construction_remove,
-            keyed_list_insert,
-            keyed_index_to_element,
-            keyed_source_key,
-            keyed_entity_count,
-            DefaultCrossEntityDistanceMeter,
-            DefaultCrossEntityDistanceMeter,
-            "visits",
-            0,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
+    ListFixture::from_static(keyed_variable(), 0)
+}
+fn keyed_variable() -> ListVariableSlot<
+    KeyedPlan,
+    KeyedPayload,
+    DefaultCrossEntityDistanceMeter,
+    DefaultCrossEntityDistanceMeter,
+> {
+    ListVariableSlot::new(
+        "Vehicle",
+        keyed_element_count,
+        keyed_assigned_elements,
+        keyed_list_len,
+        keyed_list_remove,
+        keyed_list_insert,
+        keyed_list_get,
+        keyed_list_set,
+        keyed_list_reverse,
+        keyed_sublist_remove,
+        keyed_sublist_insert,
+        keyed_construction_remove,
+        keyed_list_insert,
+        keyed_index_to_element,
+        keyed_source_key,
+        keyed_entity_count,
+        DefaultCrossEntityDistanceMeter,
+        DefaultCrossEntityDistanceMeter,
+        "visits",
         0,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     )
 }
 
@@ -208,6 +213,7 @@ fn source_keys_distinguish_equal_static_payloads_and_freeze_declared_values() {
     let _guard = SOURCE_KEY_TEST_LOCK.lock().expect("source-key test lock");
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let slot = keyed_slot();
+    let slot = slot.access();
     let mut plan = KeyedPlan {
         score: None,
         elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
@@ -235,6 +241,7 @@ fn source_key_resolution_is_linear_in_declared_and_assigned_elements() {
     let _guard = SOURCE_KEY_TEST_LOCK.lock().expect("source-key test lock");
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let slot = keyed_slot();
+    let slot = slot.access();
     let elements = (0..ELEMENT_COUNT)
         .map(KeyedPayload::new)
         .collect::<Vec<_>>();
@@ -262,6 +269,7 @@ fn assignment_refresh_uses_the_frozen_source_without_rereading_declarations() {
     let _guard = SOURCE_KEY_TEST_LOCK.lock().expect("source-key test lock");
     DECLARATION_CALLS.store(0, Ordering::SeqCst);
     let slot = keyed_slot();
+    let slot = slot.access();
     let mut plan = KeyedPlan {
         score: None,
         elements: vec![KeyedPayload::new(101), KeyedPayload::new(202)],
@@ -304,10 +312,8 @@ fn frozen_payload_moves_through_trials_and_commit() {
         FROZEN_CLONES.store(0, Ordering::SeqCst);
         DECLARATION_CALLS.store(0, Ordering::SeqCst);
         let slot = if grouped {
-            let RuntimeListSlot::Static { slot, .. } = keyed_slot() else {
-                unreachable!()
-            };
-            RuntimeListSlot::from_static(
+            let slot = keyed_variable();
+            ListFixture::from_static(
                 slot.with_element_group_fn(Some(|_, value, members| {
                     assert!(value.frozen);
                     members.extend([KeyedPayload::new(101), KeyedPayload::new(202)]);
@@ -323,6 +329,7 @@ fn frozen_payload_moves_through_trials_and_commit() {
             elements: keys.iter().copied().map(KeyedPayload::new).collect(),
             routes: vec![vec![], vec![]],
         };
+        let slot = slot.access();
         let (mut source, initial) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
         plan.elements.clear();
         let refreshed = unassigned_from_current_assignment(&slot, &source, &plan).unwrap();
@@ -458,7 +465,7 @@ impl DynamicListAccess<MissingDynamicPlan> for MissingDynamicAccess {
 
 #[test]
 fn dynamic_missing_declared_source_element_is_a_typed_bind_error() {
-    let slot: MissingDynamicSlot = RuntimeListSlot::from_dynamic(
+    let slot: MissingDynamicSlot = ListFixture::from_dynamic(
         DynamicListVariableSlot::try_with_access(
             EntityClassId(0),
             VariableId(0),
@@ -468,6 +475,7 @@ fn dynamic_missing_declared_source_element_is_a_typed_bind_error() {
         )
         .expect("dynamic test access identity matches its slot"),
     );
+    let slot = slot.access();
     let plan = MissingDynamicPlan {
         score: None,
         elements: vec![Some(7), None],

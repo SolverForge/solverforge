@@ -21,7 +21,7 @@ where
         seed: u64,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<Self::Move> {
-        let slot = self.recreate_scope?;
+        let slot = self.recreate_scope()?;
         let plan =
             repartition::discover(slot, solution, routes, seed, false, work).or_else(|| {
                 if !work.ledger().is_some_and(|ledger| ledger.extended_escape)
@@ -76,7 +76,7 @@ where
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<(f64, usize)> {
         super::super::recreate_scope::neighbor(
-            self.recreate_scope?,
+            self.recreate_scope()?,
             solution,
             from,
             target,
@@ -123,7 +123,7 @@ where
         let sources = single_ruin_source(entity, indices);
         let destinations = self.recreate_destinations(solution, &sources);
         self.move_from_recipe(RuntimeListRecipe::Ruin {
-            access: self.move_access,
+            access: self.move_access(),
             sources,
             skip_empty_destinations: self.skip_empty_destinations,
             destinations,
@@ -149,7 +149,7 @@ where
     ) -> Option<Self::Move> {
         let destinations = self.recreate_destinations(solution, &sources);
         Some(self.move_from_recipe(RuntimeListRecipe::Ruin {
-            access: self.move_access,
+            access: self.move_access(),
             sources,
             skip_empty_destinations: self.skip_empty_destinations,
             destinations,

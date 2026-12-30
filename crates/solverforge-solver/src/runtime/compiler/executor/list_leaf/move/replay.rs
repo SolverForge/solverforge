@@ -1,5 +1,6 @@
 use super::*;
 use crate::heuristic::r#move::list_kernel::{replay_placements, RuinUndo};
+use smallvec::SmallVec;
 
 impl<S, V, DM, IDM> RuntimeListMove<'_, S, V, DM, IDM>
 where

@@ -7,7 +7,7 @@ use super::*;
 /// entity. Dynamic slots never use that generic meter: they delegate to their
 /// explicitly bound dynamic metadata. Compilation validates the corresponding
 /// capability before a K-opt consumer can call this adapter.
-impl<S, V, DM, IDM> ListPositionDistanceMeter<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListPositionDistanceMeter<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

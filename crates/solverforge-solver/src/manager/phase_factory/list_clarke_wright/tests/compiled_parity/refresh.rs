@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn compiled_clarke_wright_refreshes_current_assignment_before_a_second_execution() {
     let slot = static_slot();
+    let slot = slot.access();
     let plan = Plan {
         score: None,
         elements: vec![1, 2, 3, 4],
@@ -43,6 +44,7 @@ fn compiled_clarke_wright_refreshes_current_assignment_before_a_second_execution
 #[test]
 fn compiled_round_robin_refreshes_current_assignment_before_a_second_execution() {
     let slot = static_slot();
+    let slot = slot.access();
     let plan = round_robin_plan();
     let binding = bind_runtime_list_source(&slot, &plan)
         .expect("well-formed source binds before phase construction");

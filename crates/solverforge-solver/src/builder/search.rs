@@ -72,7 +72,7 @@ where
     pub(crate) fn into_providers(self) -> super::context::ProviderStorage<S, V, DM, IDM> {
         let mut providers = self.model.into_providers();
         // Static bindings are known only after descriptor resolution.
-        if providers.registry.is_empty() {
+        if providers.registry.is_empty() && providers.lists.is_empty() {
             providers.variables = Vec::new();
         }
         providers

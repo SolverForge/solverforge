@@ -67,14 +67,14 @@ pub(crate) enum ScalarOrMixedSlotOrder {
 /// rereads the declared stream. Only committed insertions leave the ordered
 /// set of unassigned source coordinates during a construction phase.
 pub(crate) struct FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM> {
-    pub(crate) slot: &'source RuntimeListSlot<S, V, DM, IDM>,
+    pub(crate) slot: RuntimeListSlot<'source, S, V, DM, IDM>,
     pub(crate) unassigned: Vec<usize>,
     pub(crate) source_index: &'source mut RuntimeListSourceIndex<RuntimeListElement<V>>,
 }
 
 impl<S, V, DM, IDM> fmt::Debug for FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>
 where
-    RuntimeListSlot<S, V, DM, IDM>: fmt::Debug,
+    for<'slot> RuntimeListSlot<'slot, S, V, DM, IDM>: fmt::Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrozenRuntimeListConstructionSlot")

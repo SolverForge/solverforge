@@ -24,9 +24,10 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
         };
         let executor = executor(&config);
 
-        let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-            .expect("explicit list construction prepares")
-            .into_prepared_parts();
+        let (mut prepared, mut phases, bindings, providers) =
+            CompiledRuntimePhaseRunner::try_new(executor)
+                .expect("explicit list construction prepares")
+                .into_prepared_parts();
         let construction = match phases.remove(0) {
             PreparedRuntimePhase::Construction(construction) => construction,
             _ => panic!("configured phase should remain construction"),
@@ -39,7 +40,7 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
             &mut prepared,
             &construction,
             &bindings,
-            &[],
+            &providers,
             false,
             None,
             &mut scope
@@ -73,9 +74,10 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
-        .expect("required construction prepares")
-        .into_prepared_parts();
+    let (mut prepared, mut phases, bindings, providers) =
+        CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("required construction prepares")
+            .into_prepared_parts();
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
@@ -88,7 +90,7 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
         &mut prepared,
         &construction,
         &bindings,
-        &[],
+        &providers,
         true,
         None,
         &mut scope,
@@ -227,7 +229,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(publish_if_mandatory_complete(
         &mut execution,
         &bindings,
-        &[],
+        executor.graph().context().model().providers(),
         &mut completion_published,
         0,
         &mut scope,
@@ -238,7 +240,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(!publish_if_mandatory_complete(
         &mut execution,
         &bindings,
-        &[],
+        executor.graph().context().model().providers(),
         &mut completion_published,
         0,
         &mut scope,
@@ -250,7 +252,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(publish_if_mandatory_complete(
         &mut execution,
         &bindings,
-        &[],
+        executor.graph().context().model().providers(),
         &mut completion_published,
         0,
         &mut scope,

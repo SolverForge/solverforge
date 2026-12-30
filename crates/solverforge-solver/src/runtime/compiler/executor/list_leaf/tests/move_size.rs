@@ -14,7 +14,8 @@ use super::support::ListPlan;
 #[test]
 fn list_move_carrier_stays_flat() {
     assert!(size_of::<RuinSources>() <= 160);
-    assert!(size_of::<RuntimeListMove<'static, ListPlan, usize, Meter, Meter>>() <= 280);
+    let size = size_of::<RuntimeListMove<'static, ListPlan, usize, Meter, Meter>>();
+    assert!(size <= 280, "list move grew to {size} bytes");
     assert!(
         size_of::<RuntimeNeighborhoodMove<'static, ListPlan, usize, Meter, Meter>>()
             <= size_of::<RuntimeListMove<'static, ListPlan, usize, Meter, Meter>>() + 8

@@ -7,18 +7,19 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-use super::super::types::CompiledListSlot;
 use super::stages::{
     list_policies, DefaultConstructionReason, DefaultConstructionStage,
     DefaultConstructionStepKind, DefaultPreconstructionStage, ResolvedDefaultConstructionPlan,
     ResolvedDefaultConstructionStep,
 };
 use super::DefaultRuntimeBindings;
+use crate::builder::context::RuntimeListSlot;
 
 /// Resolves the list completion stage: one list cheapest insertion for every
 /// list slot whose `needs_completion` entry is true, in binding order.
 pub(crate) fn resolve_default_list_completion<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     needs_completion: &[bool],
 ) -> ResolvedDefaultConstructionPlan
 where
@@ -33,7 +34,7 @@ where
         .enumerate()
         .zip(needs_completion)
         .filter(|(_, &needs)| needs)
-        .map(|((index, slot), _)| list_completion_step(index, slot))
+        .map(|((index, slot), _)| list_completion_step(index, &slot.bind(providers)))
         .collect();
     ResolvedDefaultConstructionPlan {
         stage: DefaultConstructionStage::Preconstruction(
@@ -45,7 +46,7 @@ where
 
 fn list_completion_step<S, V, DM, IDM>(
     binding_index: usize,
-    slot: &CompiledListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
 ) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,

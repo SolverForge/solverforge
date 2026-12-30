@@ -12,7 +12,7 @@ use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 
 use super::execute_runtime_list_k_opt;
-use crate::builder::context::RuntimeListSlot;
+use crate::builder::context::ListFixture;
 use crate::builder::ListVariableSlot;
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 use crate::manager::phase_factory::list_k_opt::ListKOptPhase;
@@ -24,7 +24,7 @@ use crate::stats::{
 };
 
 type Slot =
-    RuntimeListSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+    ListFixture<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
 
 #[derive(Clone, Debug)]
 struct Plan {
@@ -130,7 +130,7 @@ fn feasible(_: &Plan, _: usize, _: &[usize]) -> bool {
 }
 
 fn static_slot() -> Slot {
-    RuntimeListSlot::from_static(
+    ListFixture::from_static(
         ListVariableSlot::new(
             "Vehicle",
             element_count,
@@ -314,7 +314,7 @@ fn dynamic_slot() -> Slot {
     .expect("dynamic test bindings share one logical slot")
     .resolved_against(&descriptor())
     .expect("dynamic test slot resolves against its descriptor");
-    RuntimeListSlot::from_dynamic(dynamic)
+    ListFixture::from_dynamic(dynamic)
 }
 
 fn initial_plan() -> Plan {
@@ -357,6 +357,7 @@ fn finish(
 }
 
 fn run_runtime(slot: Slot) -> (Vec<Vec<usize>>, CandidateTraceTelemetry) {
+    let slot = slot.access();
     let mut scope = SolverScope::new(director(initial_plan()));
     scope.enable_candidate_trace(trace_header(), 128);
     execute_runtime_list_k_opt(

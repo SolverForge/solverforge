@@ -171,6 +171,9 @@ enum DynamicListProfile {
 }
 
 fn static_model(scenario: Scenario) -> Model {
+    RuntimeModel::new(vec![static_variable(scenario)])
+}
+fn static_variable(scenario: Scenario) -> VariableSlot<Plan, usize, Meter, Meter> {
     let route_hooks = matches!(scenario, Scenario::Cvrp).then_some((
         Some(route_values as fn(&Plan, usize) -> Vec<usize>),
         Some(replace_route as fn(&mut Plan, usize, Vec<usize>)),
@@ -232,7 +235,7 @@ fn static_model(scenario: Scenario) -> Model {
         Scenario::Cvrp => slot.with_savings_node_fn(|node| *node),
         Scenario::Cheapest => slot,
     };
-    RuntimeModel::new(vec![VariableSlot::List(slot)])
+    VariableSlot::List(slot)
 }
 
 fn initial_plan() -> Plan {
@@ -271,7 +274,7 @@ fn resolved_preconstruction_steps(
     .expect("default graph compiles for its declared capabilities");
     let resolved = super::defaults::resolve_default_preconstruction_stage(
         graph.default_bindings(),
-        graph.context().model().scalar_groups(),
+        graph.context().model().providers(),
         stage,
         plan,
     );
@@ -297,8 +300,11 @@ fn resolved_postconstruction_kinds(
         RuntimeGraphInput::new(context, NoDynamicExtensions),
     )
     .expect("default graph compiles for its declared capabilities");
-    let resolved =
-        super::defaults::resolve_default_postconstruction_kopt(graph.default_bindings(), plan);
+    let resolved = super::defaults::resolve_default_postconstruction_kopt(
+        graph.default_bindings(),
+        graph.context().model().providers(),
+        plan,
+    );
     (
         resolved.stage,
         resolved.steps.into_iter().map(|step| step.kind).collect(),

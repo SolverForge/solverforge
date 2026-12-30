@@ -1,3 +1,4 @@
+use crate::builder::context::RuntimeListSlot;
 use solverforge_config::SelectionOrder;
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 
@@ -6,7 +7,7 @@ use crate::builder::{RuntimeModel, ScalarAccessCapability};
 use super::super::defaults::DefaultScalarBinding;
 use super::super::graph::CompiledSelectorGraph;
 use super::super::selector_tree::compile_selector_with_slots;
-use super::super::types::{CompiledListSlot, RuntimeCompileError, RuntimeCompileErrorKind};
+use super::super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 use super::{
     DefaultLocalSearchAcceptorPolicy, DefaultLocalSearchComponents,
     DefaultLocalSearchForagerPolicy, DefaultLocalSearchPlan,
@@ -31,7 +32,7 @@ const DEFAULT_SIMULATED_ANNEALING_DECAY_RATE: f64 = 0.999_985;
 
 pub(crate) fn compile_default_local_search_components<S, V, DM, IDM>(
     model: &RuntimeModel<S, V, DM, IDM>,
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
     scalar_slots: &[DefaultScalarBinding<S>],
     random_seed: Option<u64>,
 ) -> DefaultLocalSearchComponents
@@ -96,7 +97,7 @@ where
 pub(crate) fn compile_default_local_search_plan<S, V, DM, IDM>(
     descriptor: &SolutionDescriptor,
     model: &RuntimeModel<S, V, DM, IDM>,
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
+    list_slots: &[RuntimeListSlot<'_, S, V, DM, IDM>],
     scalar_slots: &[DefaultScalarBinding<S>],
     components: DefaultLocalSearchComponents,
 ) -> Result<

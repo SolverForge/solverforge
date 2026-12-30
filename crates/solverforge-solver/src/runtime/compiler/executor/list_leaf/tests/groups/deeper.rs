@@ -26,9 +26,10 @@ fn third_displacement_beats_every_two_link_closure() {
     assert_eq!(d.calculate_score(), SoftScore::of(-4));
     let selector = whole(grouped_slot(three_pairs));
     for step in [1, 17] {
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
         );
@@ -74,9 +75,10 @@ fn fourth_link_closes_on_the_only_unused_owner() {
     initial.routes = (0..5).map(|i| vec![i]).collect();
     let mut d = director(initial.clone());
     let selector = whole(Slot::from_static(native_slot(), 0));
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(41, 3, None).with_adaptive_defaults(true),
     );
@@ -98,6 +100,7 @@ use crate::heuristic::selector::move_selector::SearchBias::{Focus, Ordinary};
 #[test]
 fn elimination_needs_two_unpinned_occupied_owners() {
     let slot = Slot::from_static(native_slot(), 0);
+    let slot = slot.access();
     let mut plan = initial_plan();
     plan.routes.push(vec![]);
     for pinned in [0, 1] {
@@ -153,9 +156,10 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
         initial.routes = vec![vec![0, 1], vec![2, 3, 6], vec![4, 5, 7], vec![8]];
         let mut d = director(initial.clone());
         let selector = whole(grouped_slot(three_pairs));
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
         );
@@ -180,8 +184,13 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
                 stopped: false,
                 scores: 0,
             };
-            let undo =
-                group_ruin_trial(access, &plan, &plan.sorted_owners::<8>(), &mut d, &mut cut);
+            let undo = group_ruin_trial(
+                access,
+                &plan,
+                plan.sorted_owners().as_slice(),
+                &mut d,
+                &mut cut,
+            );
             assert_eq!(cut.left, 0);
             if left < full.record.edits {
                 assert!(cut.stopped && undo.is_empty());
@@ -207,9 +216,10 @@ fn oversized_group_does_not_hide_a_movable_singleton() {
         }
     }));
     let mut d = director(initial.clone());
-    let mut state = selector.new_stream_state();
-    let mut cursor = selector.open_cursor_with_stream_state(
+    let mut state = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut state,
+        &selector.providers,
         &d,
         MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
     );
@@ -240,9 +250,10 @@ fn mixed_owners_offer_only_complete_movable_chain_units() {
         }
         let selector = whole(Slot::from_static(slot, 0));
         let mut d = director(initial.clone());
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
         );
@@ -293,9 +304,10 @@ fn destinations_compete_in_either_order_when_their_combined_gaps_exceed_budget()
             let mut d = ScoreDirector::new(initial.clone(), (penalty,));
             assert_eq!(d.calculate_score(), SoftScore::of(-1));
             let selector = whole(Slot::from_static(native_slot(), 0));
-            let mut state = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(
+            let mut state = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
                 &mut state,
+                &selector.providers,
                 &d,
                 MoveStreamContext::default().with_adaptive_defaults(true),
             );
@@ -340,9 +352,10 @@ fn long_terminal_does_not_hide_later_closures_or_change_tie_order() {
         let mut d = ScoreDirector::new(initial.clone(), (penalty,));
         assert_eq!(d.calculate_score(), SoftScore::of(-1));
         let selector = whole(Slot::from_static(native_slot(), 0));
-        let mut state = selector.new_stream_state();
-        let mut cursor = selector.open_cursor_with_stream_state(
+        let mut state = selector.selector.new_stream_state();
+        let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut state,
+            &selector.providers,
             &d,
             MoveStreamContext::new(1, 3, None).with_adaptive_defaults(true),
         );
@@ -386,9 +399,10 @@ fn two_link_rounds_reach_every_ordered_owner_pair() {
             // Sample the two-link depth once per depth cycle for this source.
             for round in 0..count - 1 {
                 let step = 1 + 4 * (source + 3 * round * count);
-                let mut state = selector.new_stream_state();
-                let mut cursor = selector.open_cursor_with_stream_state(
+                let mut state = selector.selector.new_stream_state();
+                let mut cursor = selector.selector.open_cursor_with_stream_state(
                     &mut state,
+                    &selector.providers,
                     &d,
                     MoveStreamContext::new(step as u64, 3, None).with_adaptive_defaults(true),
                 );
@@ -434,9 +448,10 @@ fn displacement_positions_do_not_advance_in_lockstep() {
         // Same source, displacement owner and depth after each full rotation.
         for epoch in 0..a * b {
             let step = 1 + 4 * 3 * 3 * 2 * epoch as u64;
-            let mut state = selector.new_stream_state();
-            let mut cursor = selector.open_cursor_with_stream_state(
+            let mut state = selector.selector.new_stream_state();
+            let mut cursor = selector.selector.open_cursor_with_stream_state(
                 &mut state,
+                &selector.providers,
                 &d,
                 MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
             );

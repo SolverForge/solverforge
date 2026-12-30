@@ -153,13 +153,17 @@ where
         .assignment_scalar_groups()
         .map(|(index, _)| index)
         .collect();
+    let views = list_slots
+        .iter()
+        .map(|slot| slot.bind(model.providers()))
+        .collect::<Vec<_>>();
     let local_search_components =
-        compile_default_local_search_components(model, &list_slots, &scalar_slots, random_seed);
+        compile_default_local_search_components(model, &views, &scalar_slots, random_seed);
     let (local_search_plan, local_search_nodes) = if compile_omitted_local_search {
         match compile_default_local_search_plan(
             descriptor,
             model,
-            &list_slots,
+            &views,
             &scalar_slots,
             local_search_components,
         )? {

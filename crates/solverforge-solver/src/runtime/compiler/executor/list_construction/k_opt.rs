@@ -15,7 +15,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// K-opt is intentionally separate from the list-source-backed construction
 /// helpers: it consumes only the route policy and current route contents.
 pub(crate) fn execute_runtime_list_k_opt<S, V, DM, IDM, D, ProgressCb>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     k: usize,
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,

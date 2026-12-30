@@ -95,21 +95,38 @@ where
         )?;
         match kind {
             ListConstructionKind::ClarkeWright => {
-                require_list_capability(&slots, RuntimeCapability::ListSavings, path)?;
+                require_list_capability(
+                    model.providers(),
+                    &slots,
+                    RuntimeCapability::ListSavings,
+                    path,
+                )?;
                 if config.savings_neighbors.is_some() {
-                    require_list_capability(&slots, RuntimeCapability::ListSavingsNeighbors, path)?;
+                    require_list_capability(
+                        model.providers(),
+                        &slots,
+                        RuntimeCapability::ListSavingsNeighbors,
+                        path,
+                    )?;
                 }
             }
             ListConstructionKind::KOpt => {
-                require_list_capability(&slots, RuntimeCapability::ListRoute, path)?;
+                require_list_capability(
+                    model.providers(),
+                    &slots,
+                    RuntimeCapability::ListRoute,
+                    path,
+                )?;
             }
             ListConstructionKind::RoundRobin
             | ListConstructionKind::CheapestInsertion
             | ListConstructionKind::RegretInsertion => {}
         }
-        let grouped = slots
-            .iter()
-            .any(|slot| slot.element_group_policy().is_explicit());
+        let grouped = slots.iter().any(|slot| {
+            slot.bind(model.providers())
+                .element_group_policy()
+                .is_explicit()
+        });
         match kind {
             ListConstructionKind::RoundRobin | ListConstructionKind::ClarkeWright if grouped => {
                 return Err(grouped_list_construction(path, heuristic));
@@ -151,10 +168,11 @@ where
             require_scalar_capability(&scalar_slots, RuntimeCapability::ScalarCandidates, path)?;
         }
         let list_slots = matching_list_slots(model, descriptor, &config.target, path)?;
-        if list_slots
-            .iter()
-            .any(|slot| slot.element_group_policy().is_explicit())
-        {
+        if list_slots.iter().any(|slot| {
+            slot.bind(model.providers())
+                .element_group_policy()
+                .is_explicit()
+        }) {
             return Err(grouped_list_construction(path, heuristic));
         }
         if scalar_slots.is_empty()

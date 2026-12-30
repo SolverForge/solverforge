@@ -7,6 +7,7 @@
 use solverforge_core::domain::DynamicListVariableSlot;
 
 use super::list_access::ListAccessCapability;
+
 use super::runtime_list_metadata_policy::StaticListMetadataBindings;
 use super::runtime_list_route_policy::{RuntimeDynamicListSlot, StaticRouteBindings};
 use super::{
@@ -15,33 +16,135 @@ use super::{
     RuntimeScalarSlotId, SavingsMetricClassPolicy,
 };
 
-impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
-    /// Binds a typed list slot to all canonical route/savings policies.
+use super::runtime_list_route_policy::DynamicListPolicies;
+use super::{ProviderStorage, VariableSlot};
+use crate::runtime::compiler::executor::ListMoveHooks;
+
+pub(crate) enum FrozenList<S, V> {
+    Static {
+        route_bindings: StaticRouteBindings<S>,
+        metadata_bindings: StaticListMetadataBindings<S, V>,
+        hooks: ListMoveHooks<S, V>,
+    },
+    Dynamic(DynamicListPolicies),
+}
+impl<S, V> FrozenList<S, V> {
+    pub(super) fn freeze<DM, IDM>(variables: &[VariableSlot<S, V, DM, IDM>]) -> Vec<Self> {
+        variables
+            .iter()
+            .filter_map(|variable| match variable {
+                VariableSlot::List(slot) => Some(Self::Static {
+                    route_bindings: StaticRouteBindings::from_slot(slot),
+                    metadata_bindings: StaticListMetadataBindings::from_slot(slot),
+                    hooks: ListMoveHooks::new(slot),
+                }),
+                VariableSlot::DynamicList(slot) => {
+                    Some(Self::Dynamic(DynamicListPolicies::new(slot)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The declaration and its list-only policy row are independent of phase filtering.
+#[derive(Debug)]
+pub(crate) struct CompiledListSlot<S, V, DM, IDM> {
+    pub(crate) declaration: usize,
+    pub(crate) policy: usize,
+    pub(crate) variable_index: usize,
+    pub(crate) descriptor_index: usize,
+    pub(crate) variable_name: &'static str,
+    entity_class: &'static str,
+    dynamic_identity: Option<(
+        solverforge_core::domain::EntityClassId,
+        solverforge_core::domain::VariableId,
+    )>,
+    model: std::marker::PhantomData<fn() -> (S, V, DM, IDM)>,
+}
+impl<S, V, DM, IDM> Copy for CompiledListSlot<S, V, DM, IDM> {}
+impl<S, V, DM, IDM> Clone for CompiledListSlot<S, V, DM, IDM> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S, V, DM, IDM> CompiledListSlot<S, V, DM, IDM> {
     pub(crate) fn from_static(
-        slot: ListVariableSlot<S, V, DM, IDM>,
+        slot: &ListVariableSlot<S, V, DM, IDM>,
         variable_index: usize,
+        declaration: usize,
+        policy: usize,
     ) -> Self {
-        let route_bindings = StaticRouteBindings::from_slot(&slot);
-        let metadata_bindings = StaticListMetadataBindings::from_slot(&slot);
-        Self::Static {
-            slot,
+        Self {
+            declaration,
+            policy,
             variable_index,
-            route_bindings,
-            metadata_bindings,
+            descriptor_index: slot.descriptor_index,
+            variable_name: slot.variable_name,
+            entity_class: slot.entity_type_name,
+            dynamic_identity: None,
+            model: std::marker::PhantomData,
         }
     }
-
-    /// Binds a dynamic list slot to the schema capability that was actually
-    /// declared. There is no entity-identity policy for host-language
-    /// metadata.
-    pub(crate) fn from_dynamic(slot: DynamicListVariableSlot<S>) -> Self {
-        Self::Dynamic(RuntimeDynamicListSlot::new(slot))
+    pub(crate) fn from_dynamic(
+        slot: &DynamicListVariableSlot<S>,
+        declaration: usize,
+        policy: usize,
+    ) -> Self {
+        Self {
+            declaration,
+            policy,
+            variable_index: slot.descriptor_variable_index(),
+            descriptor_index: slot.descriptor_index(),
+            variable_name: slot.variable_name,
+            entity_class: slot.entity_type_name,
+            dynamic_identity: Some((slot.entity, slot.variable)),
+            model: std::marker::PhantomData,
+        }
     }
-
+    pub(crate) fn identity(&self) -> RuntimeScalarSlotId {
+        RuntimeScalarSlotId {
+            descriptor_index: self.descriptor_index,
+            variable_index: self.variable_index,
+            entity_class: self.entity_class.into(),
+            variable_name: self.variable_name.into(),
+            dynamic_identity: self.dynamic_identity,
+        }
+    }
+    pub(crate) fn bind<'a>(
+        &self,
+        providers: &'a ProviderStorage<S, V, DM, IDM>,
+    ) -> RuntimeListSlot<'a, S, V, DM, IDM> {
+        match (
+            &providers.variables[self.declaration],
+            &providers.lists[self.policy],
+        ) {
+            (
+                VariableSlot::List(slot),
+                FrozenList::Static {
+                    route_bindings,
+                    metadata_bindings,
+                    hooks,
+                },
+            ) => RuntimeListSlot::Static {
+                slot,
+                variable_index: self.variable_index,
+                route_bindings,
+                metadata_bindings,
+                hooks,
+            },
+            (VariableSlot::DynamicList(slot), FrozenList::Dynamic(policies)) => {
+                RuntimeListSlot::Dynamic(RuntimeDynamicListSlot { slot, policies })
+            }
+            _ => unreachable!("list declaration must match its frozen policies"),
+        }
+    }
+}
+impl<S, V, DM, IDM> RuntimeListSlot<'_, S, V, DM, IDM> {
     pub(crate) fn savings_metric_class_policy(&self) -> SavingsMetricClassPolicy {
         match self {
             Self::Static { route_bindings, .. } => route_bindings.metric_class_policy,
-            Self::Dynamic(slot) => slot.savings_metric_class_policy(),
+            Self::Dynamic(slot) => slot.policies.savings_metric_class_policy(),
         }
     }
 
@@ -70,21 +173,21 @@ impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
     pub(crate) fn route_read_policy(&self) -> RouteReadPolicy {
         match self {
             Self::Static { route_bindings, .. } => route_bindings.read_policy,
-            Self::Dynamic(slot) => slot.route_read_policy(),
+            Self::Dynamic(slot) => slot.policies.route_read_policy(),
         }
     }
 
     pub(crate) fn route_replace_policy(&self) -> RouteReplacePolicy {
         match self {
             Self::Static { route_bindings, .. } => route_bindings.replace_policy,
-            Self::Dynamic(slot) => slot.route_replace_policy(),
+            Self::Dynamic(slot) => slot.policies.route_replace_policy(),
         }
     }
 
     pub(crate) fn route_feasibility_policy(&self) -> RouteFeasibilityPolicy {
         match self {
             Self::Static { route_bindings, .. } => route_bindings.feasibility_policy,
-            Self::Dynamic(slot) => slot.route_feasibility_policy(),
+            Self::Dynamic(slot) => slot.policies.route_feasibility_policy(),
         }
     }
 
@@ -93,7 +196,7 @@ impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
             Self::Static {
                 metadata_bindings, ..
             } => metadata_bindings.ownership_policy,
-            Self::Dynamic(slot) => slot.ownership_policy(),
+            Self::Dynamic(slot) => slot.policies.ownership_policy(),
         }
     }
 
@@ -102,7 +205,7 @@ impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
             Self::Static {
                 metadata_bindings, ..
             } => metadata_bindings.construction_order_policy,
-            Self::Dynamic(slot) => slot.construction_order_policy(),
+            Self::Dynamic(slot) => slot.policies.construction_order_policy(),
         }
     }
 
@@ -111,7 +214,7 @@ impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
             Self::Static {
                 metadata_bindings, ..
             } => metadata_bindings.precedence_policy,
-            Self::Dynamic(slot) => slot.precedence_policy(),
+            Self::Dynamic(slot) => slot.policies.precedence_policy(),
         }
     }
 
@@ -185,31 +288,109 @@ impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
                 let metadata = slot.metadata_capabilities().unwrap_or_default();
                 match capability {
                     ListAccessCapability::Set => access.set,
-                    ListAccessCapability::Replace => slot.route_replace_policy().is_available(),
+                    ListAccessCapability::Replace => {
+                        slot.policies.route_replace_policy().is_available()
+                    }
                     ListAccessCapability::Reverse => access.reverse,
                     ListAccessCapability::Sublist => access.sublist,
-                    ListAccessCapability::ElementOwner => slot.ownership_policy().is_explicit(),
-                    ListAccessCapability::ConstructionOrderKey => {
-                        slot.construction_order_policy().is_explicit()
+                    ListAccessCapability::ElementOwner => {
+                        slot.policies.ownership_policy().is_explicit()
                     }
-                    ListAccessCapability::Precedence => slot.precedence_policy().is_explicit(),
+                    ListAccessCapability::ConstructionOrderKey => {
+                        slot.policies.construction_order_policy().is_explicit()
+                    }
+                    ListAccessCapability::Precedence => {
+                        slot.policies.precedence_policy().is_explicit()
+                    }
                     ListAccessCapability::CrossPositionDistance => metadata.cross_position_distance,
                     ListAccessCapability::IntraPositionDistance => metadata.intra_position_distance,
                     ListAccessCapability::Route => {
-                        slot.route_read_policy().is_available()
-                            && slot.route_replace_policy().is_available()
+                        slot.policies.route_read_policy().is_available()
+                            && slot.policies.route_replace_policy().is_available()
                             && metadata.route
-                            && slot.route_feasibility_policy().is_dynamic_explicit()
+                            && slot
+                                .policies
+                                .route_feasibility_policy()
+                                .is_dynamic_explicit()
                     }
                     ListAccessCapability::Savings => {
-                        slot.route_replace_policy().is_available()
+                        slot.policies.route_replace_policy().is_available()
                             && metadata.savings
-                            && slot.savings_metric_class_policy().is_dynamic_explicit()
+                            && slot
+                                .policies
+                                .savings_metric_class_policy()
+                                .is_dynamic_explicit()
                     }
                     ListAccessCapability::SavingsNeighbors
                     | ListAccessCapability::ElementGroups => false,
                 }
             }
         }
+    }
+}
+#[cfg(test)]
+pub(crate) struct ListFixture<S, V, DM, IDM> {
+    pub(crate) providers: ProviderStorage<S, V, DM, IDM>,
+    pub(crate) compiled: CompiledListSlot<S, V, DM, IDM>,
+}
+#[cfg(test)]
+impl<S, V, DM, IDM> ListFixture<S, V, DM, IDM> {
+    pub(crate) fn from_static(slot: ListVariableSlot<S, V, DM, IDM>, index: usize) -> Self {
+        let compiled = CompiledListSlot::from_static(&slot, index, 0, 0);
+        Self {
+            providers: super::RuntimeModel::new(vec![VariableSlot::List(slot)]).into_providers(),
+            compiled,
+        }
+    }
+    pub(crate) fn from_dynamic(mut slot: DynamicListVariableSlot<S>) -> Self {
+        use solverforge_core::domain::{EntityDescriptor, SolutionDescriptor, VariableDescriptor};
+        use std::any::TypeId;
+        if !slot.is_descriptor_resolved() {
+            let descriptor = SolutionDescriptor::new("Fixture", TypeId::of::<()>()).with_entity(
+                EntityDescriptor::new(slot.entity_type_name, TypeId::of::<Vec<usize>>(), "rows")
+                    .with_logical_id(slot.entity)
+                    .with_variable(
+                        VariableDescriptor::list(slot.variable_name).with_logical_id(slot.variable),
+                    ),
+            );
+            slot.resolve_descriptor_index(&descriptor).unwrap();
+        }
+        let compiled = CompiledListSlot::from_dynamic(&slot, 0, 0);
+        Self {
+            providers: super::RuntimeModel::new(vec![VariableSlot::DynamicList(slot)])
+                .into_providers(),
+            compiled,
+        }
+    }
+    pub(crate) fn collect(
+        mut slots: Vec<Self>,
+    ) -> (
+        ProviderStorage<S, V, DM, IDM>,
+        Vec<CompiledListSlot<S, V, DM, IDM>>,
+    ) {
+        if slots.len() == 1 {
+            let Self {
+                providers,
+                compiled,
+            } = slots.pop().unwrap();
+            return (providers, vec![compiled]);
+        }
+        let mut providers = super::RuntimeModel::new(Vec::new()).into_providers();
+        let mut handles = Vec::new();
+        for Self {
+            providers: slot,
+            mut compiled,
+        } in slots
+        {
+            compiled.declaration = providers.variables.len();
+            compiled.policy = providers.lists.len();
+            providers.variables.extend(slot.variables);
+            providers.lists.extend(slot.lists);
+            handles.push(compiled);
+        }
+        (providers, handles)
+    }
+    pub(crate) fn access(&self) -> RuntimeListSlot<'_, S, V, DM, IDM> {
+        self.compiled.bind(&self.providers)
     }
 }

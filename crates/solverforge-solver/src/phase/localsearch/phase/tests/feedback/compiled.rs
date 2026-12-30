@@ -1,5 +1,5 @@
 use super::*;
-use crate::builder::{context::RuntimeListSlot, ListVariableSlot};
+use crate::builder::{context::ListFixture, ListVariableSlot};
 use crate::heuristic::selector::decorator::vec_union::productivity::Productivity;
 use crate::heuristic::selector::move_selector::{MoveStreamContext, UnitResourceCursor};
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
@@ -35,7 +35,8 @@ impl PlanningSolution for Plan {
 }
 
 type Leaf = RuntimeListNeighborhoodLeaf<Plan, usize, Meter, Meter>;
-fn leaf() -> Leaf {
+type Providers = crate::builder::context::ProviderStorage<Plan, usize, Meter, Meter>;
+fn leaf() -> (Leaf, Providers) {
     let slot = ListVariableSlot::new(
         "Vehicle",
         |p: &Plan| p.routes.iter().map(Vec::len).sum(),
@@ -69,27 +70,36 @@ fn leaf() -> Leaf {
         None,
         None,
     );
-    CompiledListNeighborhoodLeafAdapter::from_solver_config(&SolverConfig::default())
-        .lower_compiled_list(
-            ListLeafKind::NearbyChange,
-            MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
-                selection_order: None,
-                selection_metric: None,
-                max_nearby: 2,
-                target: Default::default(),
-            }),
-            vec![RuntimeListSlot::from_static(slot, 0)],
-        )
-        .unwrap()
+    let fixture = ListFixture::from_static(slot, 0);
+    (
+        CompiledListNeighborhoodLeafAdapter::from_solver_config(&SolverConfig::default())
+            .lower_compiled_list(
+                ListLeafKind::NearbyChange,
+                MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
+                    selection_order: None,
+                    selection_metric: None,
+                    max_nearby: 2,
+                    target: Default::default(),
+                }),
+                vec![fixture.compiled],
+            )
+            .unwrap(),
+        fixture.providers,
+    )
 }
 
 // A single leaf fixes the schedule across all histories. The phase owns the
 // bias handoff, evaluation, first-accepted decision and committed edit.
-#[derive(Debug)]
 struct Source<'a> {
     leaf: &'a Leaf,
+    providers: &'a Providers,
     state: RuntimeListNeighborhoodStreamState,
     defaults: bool,
+}
+impl std::fmt::Debug for Source<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.leaf.fmt(f)
+    }
 }
 impl<'l> MoveCursorSource<Plan, RuntimeListMove<'l, Plan, usize, Meter, Meter>> for Source<'l> {
     type Resources = ();
@@ -105,6 +115,7 @@ impl<'l> MoveCursorSource<Plan, RuntimeListMove<'l, Plan, usize, Meter, Meter>> 
     ) -> Self::Cursor<'a> {
         UnitResourceCursor::new(self.leaf.open_cursor_with_stream_state(
             &mut self.state,
+            self.providers,
             director,
             context.with_adaptive_defaults(self.defaults),
         ))
@@ -131,9 +142,10 @@ fn winner(mut h: History<HardSoftScore>, defaults: bool) -> Vec<Vec<usize>> {
     let mut scope = SolverScope::new(director).with_seed(7);
     scope.start_solving();
     scope.initialize_working_solution_as_best();
-    let leaf = leaf();
+    let (leaf, providers) = leaf();
     let mut source = Source {
         leaf: &leaf,
+        providers: &providers,
         state: leaf.new_stream_state(),
         defaults,
     };

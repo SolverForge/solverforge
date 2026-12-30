@@ -190,7 +190,7 @@ fn dynamic_variable_slot_with_precedence(precedence: bool) -> DynamicListVariabl
     tracked_dynamic_slot(precedence).0
 }
 
-pub(super) fn tracked_dynamic_slot(
+pub(in super::super) fn tracked_dynamic_slot(
     precedence: bool,
 ) -> (
     DynamicListVariableSlot<ListPlan>,

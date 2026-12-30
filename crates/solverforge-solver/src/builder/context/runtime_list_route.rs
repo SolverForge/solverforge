@@ -15,7 +15,7 @@ use super::list_access::{
 };
 use super::{ListVariableSlot, RouteFeasibilityPolicy, RuntimeListSlot};
 
-impl<S, V, DM, IDM> RuntimeListSlot<S, V, DM, IDM> {
+impl<S, V, DM, IDM> RuntimeListSlot<'_, S, V, DM, IDM> {
     /// Repartition needs a strict route gate and independently movable nodes.
     pub(crate) fn supports_repartition(&self) -> bool {
         self.supports(ListAccessCapability::Route)
@@ -75,7 +75,7 @@ fn static_error<S, V, DM, IDM>(
     }
 }
 
-impl<S, V, DM, IDM> RouteSequenceAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> RouteSequenceAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -140,7 +140,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> RouteAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> RouteAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -211,7 +211,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM> SavingsAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> SavingsAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,

@@ -8,6 +8,9 @@ mod model_resolution;
 pub(crate) mod provider;
 mod runtime_list;
 mod runtime_list_binding;
+pub(crate) use runtime_list_binding::CompiledListSlot;
+#[cfg(test)]
+pub(crate) use runtime_list_binding::ListFixture;
 mod runtime_list_debug;
 mod runtime_list_metadata_policy;
 mod runtime_list_policy;
@@ -42,6 +45,7 @@ pub(crate) use runtime_list_policy::{
     ConstructionOrderPolicy, ElementGroupPolicy, OwnershipPolicy, PrecedencePolicy,
     RouteFeasibilityPolicy, RouteReadPolicy, RouteReplacePolicy, SavingsMetricClassPolicy,
 };
+pub(crate) use runtime_list_route_policy::RuntimeDynamicListSlot;
 #[cfg(test)]
 pub(crate) use runtime_list_source::unassigned_from_current_assignment;
 pub(crate) use runtime_list_source::{

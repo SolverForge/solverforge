@@ -16,7 +16,7 @@ use crate::list_placement::OwnerRestriction;
 /// `groups` holds the slot's element groups for this step: a grouped element
 /// stays on its current owner, because only group moves relocate a group.
 pub(super) struct RuntimeNearbyProbe<'a, S, V, DM, IDM> {
-    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+    slot: RuntimeListSlot<'a, S, V, DM, IDM>,
     groups: Option<ListElementGroups>,
     /// Whether candidates carry an owner restriction: an owner hook or
     /// element groups. Frozen at construction, read per candidate.
@@ -25,11 +25,11 @@ pub(super) struct RuntimeNearbyProbe<'a, S, V, DM, IDM> {
 
 /// Cross-position metric probe for contiguous list ruin.
 pub(super) struct RuntimeRuinProbe<'a, S, V, DM, IDM> {
-    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+    slot: RuntimeListSlot<'a, S, V, DM, IDM>,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeRuinProbe<'a, S, V, DM, IDM> {
-    pub(super) fn new(slot: &'a RuntimeListSlot<S, V, DM, IDM>) -> Self {
+    pub(super) fn new(slot: RuntimeListSlot<'a, S, V, DM, IDM>) -> Self {
         Self { slot }
     }
 }
@@ -50,7 +50,7 @@ where
         position: usize,
     ) -> f64 {
         ListAccess::cross_position_distance(
-            self.slot,
+            &self.slot,
             solution,
             seed_entity,
             seed_position,
@@ -63,11 +63,11 @@ where
 
 /// Intra-route metric probe borrowed from the immutable selector declaration.
 pub(super) struct RuntimeKOptProbe<'a, S, V, DM, IDM> {
-    slot: &'a RuntimeListSlot<S, V, DM, IDM>,
+    slot: RuntimeListSlot<'a, S, V, DM, IDM>,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeKOptProbe<'a, S, V, DM, IDM> {
-    pub(super) fn new(slot: &'a RuntimeListSlot<S, V, DM, IDM>) -> Self {
+    pub(super) fn new(slot: RuntimeListSlot<'a, S, V, DM, IDM>) -> Self {
         Self { slot }
     }
 }
@@ -81,7 +81,7 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     fn distance(&self, solution: &S, entity: usize, from: usize, to: usize) -> f64 {
-        ListAccess::intra_position_distance(self.slot, solution, entity, from, to)
+        ListAccess::intra_position_distance(&self.slot, solution, entity, from, to)
             .expect("compiled nearby K-opt requires validated intra-position distance")
     }
 }
@@ -93,7 +93,7 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    pub(super) fn new(slot: &'a RuntimeListSlot<S, V, DM, IDM>, solution: &S) -> Self {
+    pub(super) fn new(slot: RuntimeListSlot<'a, S, V, DM, IDM>, solution: &S) -> Self {
         let groups = slot.element_groups(solution);
         Self {
             slot,
@@ -105,7 +105,7 @@ where
 
 impl<S, V, DM, IDM> fmt::Debug for RuntimeNearbyProbe<'_, S, V, DM, IDM>
 where
-    RuntimeListSlot<S, V, DM, IDM>: fmt::Debug,
+    for<'slot> RuntimeListSlot<'slot, S, V, DM, IDM>: fmt::Debug,
 {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -133,7 +133,7 @@ where
             return None;
         }
         runtime_owner_at(
-            self.slot,
+            &self.slot,
             solution,
             entity_count,
             entity,
@@ -145,7 +145,7 @@ where
 }
 
 pub(super) fn runtime_owner_at<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     entity_count: usize,
     entity: usize,
@@ -161,7 +161,7 @@ where
 {
     match slot {
         RuntimeListSlot::Static { slot, .. } => owner_at(
-            slot,
+            *slot,
             solution,
             entity_count,
             entity,
@@ -228,7 +228,7 @@ where
         destination_position: usize,
     ) -> f64 {
         ListAccess::cross_position_distance(
-            self.slot,
+            &self.slot,
             solution,
             source_entity,
             source_position,
@@ -295,7 +295,7 @@ where
 }
 
 pub(super) fn runtime_selected_owners<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     entities: &[usize],
     route_lens: &[usize],
@@ -313,7 +313,7 @@ where
     }
     match slot {
         RuntimeListSlot::Static { slot, .. } => selected_owners(
-            slot,
+            *slot,
             solution,
             entities,
             route_lens,
@@ -366,7 +366,7 @@ fn selected_owners<S>(
 }
 
 pub(super) fn runtime_ruin_source_pool<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     max_source_list_len: Option<usize>,
     is_pinned: Option<&impl Fn(usize) -> bool>,
@@ -380,7 +380,7 @@ where
     let explicit = slot.ownership_policy().is_explicit();
     match slot {
         RuntimeListSlot::Static { slot, .. } => {
-            ruin_source_pool(slot, solution, max_source_list_len, is_pinned, explicit)
+            ruin_source_pool(*slot, solution, max_source_list_len, is_pinned, explicit)
         }
         RuntimeListSlot::Dynamic(slot) => {
             ruin_source_pool(&**slot, solution, max_source_list_len, is_pinned, explicit)

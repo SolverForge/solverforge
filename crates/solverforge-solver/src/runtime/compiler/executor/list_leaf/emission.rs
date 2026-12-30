@@ -20,7 +20,6 @@ use crate::heuristic::selector::list_kernel::{
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-use super::move_access::RuntimeListMoveAccess;
 use super::recreate_scope::{nearby_recreate_destinations, recreates_nearby};
 use super::{RuntimeListMove, RuntimeListRecipe};
 
@@ -31,14 +30,12 @@ use super::{RuntimeListMove, RuntimeListRecipe};
 /// candidate order.
 #[derive(Clone)]
 pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
-    move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
+    slot: RuntimeListSlot<'a, S, V, DM, IDM>,
     variable_name: &'static str,
     /// `hash_str(variable_name)`, resolved once for every emitted K-opt move.
     variable_id: u64,
     skip_empty_destinations: bool,
-    /// The slot whose distance meter ranks the owners a ruin's recreate
-    /// trials; `None` lets every ruin trial every owner.
-    recreate_scope: Option<&'a RuntimeListSlot<S, V, DM, IDM>>,
+    recreate_nearby: bool,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeListEmitter<'a, S, V, DM, IDM>
@@ -49,39 +46,43 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     pub(super) fn new(
-        move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
+        slot: RuntimeListSlot<'a, S, V, DM, IDM>,
         skip_empty_destinations: bool,
     ) -> Self {
-        let variable_name = move_access.slot.variable_name();
+        let variable_name = slot.variable_name();
         Self {
-            move_access,
+            slot,
             variable_name,
             variable_id: hash_str(variable_name),
             skip_empty_destinations,
-            recreate_scope: None,
+            recreate_nearby: false,
         }
     }
 
     /// An emitter for list ruins of `slot`, whose recreate trials only the
     /// owners near the removed elements when the slot allows it.
     pub(super) fn for_ruin(
-        move_access: &'a RuntimeListMoveAccess<S, V, DM, IDM>,
+        slot: RuntimeListSlot<'a, S, V, DM, IDM>,
         skip_empty_destinations: bool,
     ) -> Self
     where
         S: PlanningSolution,
     {
         Self {
-            recreate_scope: recreates_nearby(&move_access.slot).then_some(&move_access.slot),
-            ..Self::new(move_access, skip_empty_destinations)
+            recreate_nearby: recreates_nearby(&slot),
+            ..Self::new(slot, skip_empty_destinations)
         }
+    }
+
+    fn recreate_scope(&self) -> Option<&RuntimeListSlot<'a, S, V, DM, IDM>> {
+        self.recreate_nearby.then_some(&self.slot)
     }
 
     fn recreate_destinations(&self, solution: &S, sources: &RuinSources) -> RecreateDestinations
     where
         S: PlanningSolution,
     {
-        self.recreate_scope
+        self.recreate_scope()
             .map_or(RecreateDestinations::ALL, |slot| {
                 nearby_recreate_destinations(slot, solution, sources)
             })
@@ -94,8 +95,10 @@ where
         RuntimeListMove::new(recipe)
     }
 
-    pub(super) fn move_access(&self) -> &'a RuntimeListMoveAccess<S, V, DM, IDM> {
-        self.move_access
+    pub(super) fn move_access(
+        &self,
+    ) -> super::move_access::RuntimeListMoveAccess<'a, S, V, DM, IDM> {
+        self.slot.move_access()
     }
 
     pub(super) fn skip_empty_destinations(&self) -> bool {
@@ -105,12 +108,12 @@ where
 
 impl<'a, S, V, DM, IDM> fmt::Debug for RuntimeListEmitter<'a, S, V, DM, IDM>
 where
-    RuntimeListSlot<S, V, DM, IDM>: fmt::Debug,
+    for<'slot> RuntimeListSlot<'slot, S, V, DM, IDM>: fmt::Debug,
 {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RuntimeListEmitter")
-            .field("move_access", &self.move_access)
+            .field("slot", &self.slot)
             .field("variable_name", &self.variable_name)
             .field("skip_empty_destinations", &self.skip_empty_destinations)
             .finish()
@@ -135,7 +138,7 @@ where
         destination_position: usize,
     ) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::Change {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: ChangeCoordinates {
                 source_entity,
                 source_position,
@@ -164,7 +167,7 @@ where
         second_position: usize,
     ) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::Swap {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: crate::heuristic::r#move::list_kernel::SwapCoordinates {
                 first_entity,
                 first_position,
@@ -187,7 +190,7 @@ where
 
     fn emit_reverse(&self, entity: usize, start: usize, end: usize) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::Reverse {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: ReverseCoordinates { entity, start, end },
         })
     }
@@ -211,7 +214,7 @@ where
         permutation: SmallVec<[usize; MAX_LIST_PERMUTE_WINDOW_SIZE]>,
     ) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::Permute {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: PermuteCoordinates { entity, start, end },
             inverse_permutation: inverse_permutation(&permutation),
             permutation,
@@ -238,7 +241,7 @@ where
         destination_position: usize,
     ) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::SublistChange {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: SegmentRelocationCoords::new(
                 source_entity,
                 source_start,
@@ -270,7 +273,7 @@ where
         second_end: usize,
     ) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::SublistSwap {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: SegmentSwapCoords::new(
                 first_entity,
                 first_start,
@@ -299,7 +302,7 @@ where
             .map(CutPoint::entity_index)
             .expect("shared K-opt cursor emits at least one cut");
         self.move_from_recipe(RuntimeListRecipe::KOpt {
-            access: self.move_access,
+            access: self.move_access(),
             entity,
             cuts: cuts.iter().copied().collect(),
             reconnection: *reconnection,
@@ -353,7 +356,7 @@ where
 
     fn emit_ruin(&self, sources: RuinSources) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::Ruin {
-            access: self.move_access,
+            access: self.move_access(),
             sources: merged_ruin_sources(sources),
             skip_empty_destinations: false,
             destinations: RecreateDestinations::ALL,
@@ -389,7 +392,7 @@ where
 
     fn emit_multi_swap(&self, swaps: MultiSwapCoordinates) -> Self::Move {
         self.move_from_recipe(RuntimeListRecipe::MultiSwap {
-            access: self.move_access,
+            access: self.move_access(),
             coordinates: swaps,
             require_score_improvement: true,
         })

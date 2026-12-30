@@ -13,7 +13,7 @@ mod kernel;
 pub(crate) use facade::ListConstructionPhase;
 pub(crate) use kernel::{run_round_robin, RoundRobinAccess};
 
-impl<S, V, DM, IDM> RoundRobinAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> RoundRobinAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,

@@ -6,10 +6,15 @@ use crate::heuristic::selector::move_selector::SearchBias::*;
 fn prefix(kind: ListLeafKind, bias: SearchBias, enabled: bool, seed: u64) -> Vec<(String, usize)> {
     let d = director(initial_plan());
     let selector = selector(kind, config(kind), static_slot_for(kind));
-    let mut state = selector.new_stream_state();
+    let mut state = selector.selector.new_stream_state();
     let mut context = MoveStreamContext::new(3, seed, None).with_adaptive_defaults(enabled);
     context.bias = bias;
-    let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &d,
+        context,
+    );
     let mut moves = Vec::new();
     while let Some(m) = cursor.next_owned_candidate(d.working_solution()) {
         let identity = format!("{:?}", m.candidate_trace_identity().unwrap());

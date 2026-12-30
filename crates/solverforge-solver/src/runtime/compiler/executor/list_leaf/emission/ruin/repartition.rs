@@ -29,7 +29,7 @@ struct Region {
 }
 
 pub(super) fn discover<S, V, DM, IDM>(
-    slot: &RuntimeListSlot<S, V, DM, IDM>,
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     routes: &[(usize, usize)],
     seed: u64,

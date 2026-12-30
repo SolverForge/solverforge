@@ -4,7 +4,7 @@ use std::fmt;
 
 use super::RuntimeListSlot;
 
-impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeListSlot<S, V, DM, IDM> {
+impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeListSlot<'_, S, V, DM, IDM> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Static {
@@ -12,6 +12,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeListSlot<S, V,
                 variable_index,
                 route_bindings,
                 metadata_bindings,
+                ..
             } => f
                 .debug_struct("RuntimeListSlot::Static")
                 .field("slot", slot)
@@ -48,7 +49,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeListSlot<S, V,
                 .finish(),
             Self::Dynamic(slot) => f
                 .debug_struct("RuntimeListSlot::Dynamic")
-                .field("slot", slot)
+                .field("slot", slot.slot)
                 .field("route_read_policy", &self.route_read_policy().trace_label())
                 .field(
                     "route_replace_policy",

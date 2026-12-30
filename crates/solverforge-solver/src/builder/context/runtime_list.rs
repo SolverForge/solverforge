@@ -34,31 +34,22 @@ pub(crate) enum RuntimeListElement<V> {
     Dynamic(usize),
 }
 
-/// The declaration-resolved list slot consumed by the compiled runtime graph.
-///
-/// A static slot keeps its real value type and distance meters.  A dynamic
-/// slot keeps the bridge-owned direct access/metadata objects.  The outer enum
-/// is only physical dispatch; candidate order, construction, move legality,
-/// mutation, and notifications are owned by the shared runtime kernels.
-#[derive(Clone)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "runtime list slots stay value-owned without per-slot heap indirection"
-)]
-pub(crate) enum RuntimeListSlot<S, V, DM, IDM> {
+/// Borrow both the original variable and the policies frozen for this declaration.
+pub(crate) enum RuntimeListSlot<'a, S, V, DM, IDM> {
     Static {
-        slot: ListVariableSlot<S, V, DM, IDM>,
-        /// Descriptor-local variable coordinate resolved exactly once from
-        /// the authoritative solution descriptor.
+        hooks: &'a crate::runtime::compiler::executor::ListMoveHooks<S, V>,
+        slot: &'a ListVariableSlot<S, V, DM, IDM>,
         variable_index: usize,
-        /// Resolved typed route/savings sources. Every successful static
-        /// kernel call uses its non-null function pointer directly.
-        route_bindings: StaticRouteBindings<S>,
-        /// Resolved typed optional metadata. Its policies preserve the public
-        /// meaning of absent ownership, order, and precedence hooks.
-        metadata_bindings: StaticListMetadataBindings<S, V>,
+        route_bindings: &'a StaticRouteBindings<S>,
+        metadata_bindings: &'a StaticListMetadataBindings<S, V>,
     },
-    Dynamic(RuntimeDynamicListSlot<S>),
+    Dynamic(RuntimeDynamicListSlot<'a, S>),
+}
+impl<S, V, DM, IDM> Copy for RuntimeListSlot<'_, S, V, DM, IDM> {}
+impl<S, V, DM, IDM> Clone for RuntimeListSlot<'_, S, V, DM, IDM> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 fn element_mismatch() -> ! {
@@ -105,7 +96,7 @@ fn missing_metadata(
     }
 }
 
-impl<S, V, DM, IDM> ListAccess<S> for RuntimeListSlot<S, V, DM, IDM>
+impl<S, V, DM, IDM> ListAccess<S> for RuntimeListSlot<'_, S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -326,7 +317,7 @@ where
             },
             Self::Dynamic(slot) => match element {
                 RuntimeListElement::Dynamic(value) => {
-                    if slot.ownership_policy().is_explicit() {
+                    if slot.policies.ownership_policy().is_explicit() {
                         slot.element_owner(solution, value)
                     } else {
                         Ok(None)
@@ -350,7 +341,7 @@ where
                 static_element_ref(element),
             )),
             Self::Dynamic(slot) => {
-                if slot.construction_order_policy().is_explicit() {
+                if slot.policies.construction_order_policy().is_explicit() {
                     slot.construction_order_key(solution, dynamic_element_ref(element))
                 } else {
                     Ok(0)
@@ -388,7 +379,7 @@ where
                 Ok(())
             }
             Self::Dynamic(slot) => {
-                if !slot.precedence_policy().has_successors() {
+                if !slot.policies.precedence_policy().has_successors() {
                     return Err(missing_metadata(
                         slot.entity_type_name,
                         slot.variable_name,
@@ -431,7 +422,7 @@ where
                 ))
             }
             Self::Dynamic(slot) => {
-                if slot.precedence_policy().is_explicit() {
+                if slot.policies.precedence_policy().is_explicit() {
                     slot.precedence_duration(solution, dynamic_element_ref(element))
                 } else {
                     Err(missing_metadata(

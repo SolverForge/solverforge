@@ -106,6 +106,7 @@ fn check(
         skip_empty_destinations: false,
     };
     let slot: Slot = Slot::from_static(native_slot(), 0);
+    let slot = slot.access();
     let mut d = scored();
     let before = d.calculate_score();
     let mut budget = RepairBudget::new(&|| false, None);
@@ -113,7 +114,7 @@ fn check(
     let steps = group_ruin_trial(
         &slot,
         &plan,
-        &plan.sorted_owners::<8>(),
+        plan.sorted_owners().as_slice(),
         &mut d,
         &mut budget,
     );
@@ -146,9 +147,14 @@ fn check(
     assert_eq!(d.calculate_score(), before);
     for limit in 0..budget.record.scores {
         let mut cap = RepairBudget::new(&|| false, Some(limit));
-        assert!(
-            group_ruin_trial(&slot, &plan, &plan.sorted_owners::<8>(), &mut d, &mut cap).is_empty()
-        );
+        assert!(group_ruin_trial(
+            &slot,
+            &plan,
+            plan.sorted_owners().as_slice(),
+            &mut d,
+            &mut cap
+        )
+        .is_empty());
         assert!(cap.interrupted);
         assert_eq!(cap.record.scores, limit);
         assert_eq!(d.working_solution().routes, initial.routes);

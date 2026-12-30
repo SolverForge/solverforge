@@ -3,7 +3,6 @@ use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
 use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
 use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
 
-use super::super::move_access::RuntimeListMoveAccess;
 use super::super::recipe::RuntimeListMoveUndo;
 use super::super::spec::RuntimeListRecipe;
 use super::super::RuntimeListMove;
@@ -15,11 +14,11 @@ use crate::heuristic::r#move::list_kernel::Repartition;
 use crate::heuristic::r#move::Move;
 
 fn candidate(
-    access: &RuntimeListMoveAccess<ListPlan, usize, PositionMetric, PositionMetric>,
+    access: &Slot,
     plan: Repartition,
 ) -> RuntimeListMove<'_, ListPlan, usize, PositionMetric, PositionMetric> {
     RuntimeListMove::new(RuntimeListRecipe::Repartition {
-        access,
+        access: access.access().move_access(),
         plan: Box::new(plan),
     })
 }
@@ -42,7 +41,7 @@ fn original() -> ListPlan {
 #[test]
 fn group_ruin_retains_distinct_owners_for_effects_legality_and_tabu() {
     use crate::heuristic::r#move::list_kernel::GroupRuinPlan;
-    let access = RuntimeListMoveAccess::from_slot(static_slot());
+    let access = static_slot();
     let mut p = initial_plan();
     p.routes = (0..10).map(|i| vec![i, i + 10]).collect();
     p.elements = (0..20).collect();
@@ -62,10 +61,10 @@ fn group_ruin_retains_distinct_owners_for_effects_legality_and_tabu() {
             chain: false,
             skip_empty_destinations: false,
         };
-        assert_eq!(plan.sorted_owners::<8>().len(), 10);
+        assert_eq!(plan.sorted_owners().as_slice().len(), 10);
         let mov: RuntimeListMove<'_, _, _, PositionMetric, PositionMetric> =
             RuntimeListMove::new(RuntimeListRecipe::GroupRuin {
-                access: &access,
+                access: access.access().move_access(),
                 plan,
             });
         assert_eq!(mov.is_doable(&d), !duplicate);
@@ -98,7 +97,7 @@ fn repartition_inverts_order_boundaries_and_tabu_on_the_result() {
         );
         ScoreDirector::new(original(), (penalty,))
     };
-    let access = RuntimeListMoveAccess::from_slot(static_slot());
+    let access = static_slot();
     let mov = candidate(&access, cycle());
     let mut d = scored();
     let mut replica = scored();
@@ -159,7 +158,7 @@ fn repartition_inverts_order_boundaries_and_tabu_on_the_result() {
 
 #[test]
 fn repartition_rejects_malformed_stale_and_unchanged_owners() {
-    let access = RuntimeListMoveAccess::from_slot(static_slot());
+    let access = static_slot();
     let d = director(original());
     for plan in [
         Repartition {
@@ -222,7 +221,7 @@ fn repartition_checks_partial_fixed_and_invalid_owners() {
     ];
     for (binding, legal) in cases {
         let slot = Slot::from_static(native_slot().with_element_owner_fn(Some(binding)), 0);
-        let access = RuntimeListMoveAccess::from_slot(slot);
+        let access = slot;
         assert_eq!(candidate(&access, cycle()).is_doable(&d), legal);
     }
     assert_eq!(d.working_solution().routes, original().routes);
@@ -230,7 +229,7 @@ fn repartition_checks_partial_fixed_and_invalid_owners() {
 
 #[test]
 fn repartition_recognizes_only_whole_list_mirrors() {
-    let access = RuntimeListMoveAccess::from_slot(static_slot());
+    let access = static_slot();
     let mut d = director(initial_plan());
     let mov = candidate(
         &access,
@@ -250,7 +249,7 @@ fn repartition_recognizes_only_whole_list_mirrors() {
 
 #[test]
 fn repartition_bounds_twelve_owners_and_sixty_four_values() {
-    let access = RuntimeListMoveAccess::from_slot(static_slot());
+    let access = static_slot();
     for (owners, n) in [(6, 64), (12, 64), (13, 64), (12, 65)] {
         let mut p = initial_plan();
         p.elements = (0..n).collect();

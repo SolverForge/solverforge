@@ -1,8 +1,8 @@
 //! Round-robin over repaired owner pairs. A pair's depth is the next
 //! gap rank around its changed boundary; settled pairs have no depth.
 use super::{
-    exchange, final_rows, lower, run, swap_tails, transfer, Director, GroupRuinPlan,
-    ListRuinAccess, PlanningSolution, RuinUndo, MAX_TRIALS,
+    final_rows, run, Director, Edit, GroupRuinPlan, ListRuinAccess, PlanningSolution, RuinUndo,
+    MAX_TRIALS,
 };
 
 const OWNERS: usize = 5;
@@ -85,31 +85,25 @@ pub(super) fn search(
         };
         let mut more = false;
         let outcome = visit(
-            &rows,
+            &mut rows,
             plan,
             [(owners[a], retained[a]), (owners[b], retained[b])],
             rank,
             &mut more,
-            |candidate| {
+            |rows, edit| {
                 if remaining == 0 {
                     return None;
                 }
                 remaining -= 1;
-                if !lower(candidate, plan) || candidate == steps {
-                    return Some(false);
-                }
-                let gained = score([owners[a], owners[b]], steps, candidate)?;
-                if gained {
-                    std::mem::swap(steps, candidate);
-                }
-                Some(gained)
+                edit.probe(rows, steps, plan, |current, candidate| {
+                    score([owners[a], owners[b]], current, candidate)
+                })
             },
         );
         match outcome {
             None => break,
             Some(false) => depth[a][b] = more.then_some(rank + 1),
             Some(true) => {
-                rows = final_rows(steps);
                 for (i, j) in pairs() {
                     if i == a || i == b || j == a || j == b {
                         depth[i][j] = Some(0);
@@ -121,14 +115,13 @@ pub(super) fn search(
 }
 
 fn visit(
-    rows: &RuinUndo,
+    rows: &mut RuinUndo,
     plan: &GroupRuinPlan,
     pair: [(usize, usize); 2],
     rank: usize,
     more: &mut bool,
-    mut attempt: impl FnMut(&mut RuinUndo) -> Option<bool>,
+    mut attempt: impl FnMut(&mut RuinUndo, Edit<'_>) -> Option<bool>,
 ) -> Option<bool> {
-    let mut trial = RuinUndo::new();
     let same = pair[0].0 == pair[1].0;
     for side in 0..if same { 1 } else { 2 } {
         let (owner, base) = pair[side];
@@ -150,30 +143,26 @@ fn visit(
                     .min()
             })
             .unwrap();
-        for (i, &(e, from, _)) in rows.iter().enumerate() {
+        for i in 0..rows.len() {
+            let (e, from, _) = rows[i];
             if e != owner {
                 continue;
             }
             let left = run(rows, i);
             if rank == 0 && side == 0 {
-                for (j, &(f, pos, _)) in rows.iter().enumerate() {
+                for j in 0..rows.len() {
+                    let (f, pos, _) = rows[j];
                     if f != target || (same && pos <= from) {
                         continue;
                     }
-                    trial.clear();
-                    trial.extend_from_slice(rows);
-                    exchange(&mut trial, i, j);
-                    if attempt(&mut trial)? {
+                    if attempt(rows, Edit::Exchange(i, j))? {
                         return Some(true);
                     }
                     // Only exchange tails made entirely of reinserted stops.
                     if !same && from + left.len() == len {
                         let right = run(rows, j);
                         if pos + right.len() == dest_len && left.len() + right.len() > 2 {
-                            trial.clear();
-                            trial.extend_from_slice(rows);
-                            swap_tails(&mut trial, &left, &right);
-                            if attempt(&mut trial)? {
+                            if attempt(rows, Edit::SwapRuns(&left, &right))? {
                                 return Some(true);
                             }
                         }
@@ -183,12 +172,7 @@ fn visit(
             // Widths two and three reverse by a single endpoint swap.
             if same && rank == 0 {
                 for width in 4..=left.len() {
-                    trial.clear();
-                    trial.extend_from_slice(rows);
-                    for k in 0..width / 2 {
-                        exchange(&mut trial, left[k], left[width - 1 - k]);
-                    }
-                    if attempt(&mut trial)? {
+                    if attempt(rows, Edit::Reverse(&left[..width]))? {
                         return Some(true);
                     }
                 }
@@ -205,10 +189,10 @@ fn visit(
                     if reverse && width == 1 {
                         break;
                     }
-                    trial.clear();
-                    trial.extend_from_slice(rows);
-                    transfer(&mut trial, &left[..width], target, position, reverse);
-                    if attempt(&mut trial)? {
+                    if attempt(
+                        rows,
+                        Edit::Transfer(&left[..width], (owner, from), (target, position), reverse),
+                    )? {
                         return Some(true);
                     }
                 }

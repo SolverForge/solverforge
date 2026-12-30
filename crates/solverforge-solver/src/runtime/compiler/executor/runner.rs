@@ -20,17 +20,14 @@ use solverforge_scoring::Director;
 use crate::builder::CustomSearchPhase;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::Phase;
-use crate::runtime::compiler::{
-    CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledRuntimePhase, RuntimeGraphInput,
-    RuntimeSource,
-};
+use crate::runtime::compiler::{RuntimeGraphInput, RuntimeSource};
 use crate::runtime::finalize_noop_construction;
 use crate::runtime_build_error::RuntimeBuildResult;
 use crate::scope::{ProgressCallback, SolverScope};
 use crate::stats::CandidateTracePhasePlan;
 
 use super::completion::{publish_if_mandatory_complete, require_mandatory_completion};
-use super::local_search::ProviderExecutionResources;
+use super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
 use super::partitioned::{solve_partitioned_instance, RuntimeExtensionInstance, SourceExtension};
 use super::{
     CompiledRuntimeExecutor, ConstructionExecution, DefaultRuntimeConstructionExecution,
@@ -65,6 +62,8 @@ where
     execution: PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
     prepared_phases: Vec<PreparedRuntimePhase<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>>,
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
+    // Configured phases with omitted selectors run serially against this one arena.
+    omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
     provider_resources: ProviderExecutionResources<S>,
     mandatory_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
     mandatory_completion_published: bool,
@@ -156,7 +155,6 @@ where
     pub(crate) fn try_new(
         executor: CompiledRuntimeExecutor<S, V, DM, IDM, H>,
     ) -> RuntimeBuildResult<Self> {
-        let solver_config = executor.graph().config().clone();
         let provider_resources = ProviderExecutionResources::new(
             executor
                 .graph()
@@ -171,18 +169,11 @@ where
             graph.phases().len(),
             "prepared runtime phases must retain the frozen graph order"
         );
+        let solver_config = &graph.config;
         let mut mandatory_bindings = graph.default_bindings;
         let prepared_phases = std::mem::take(&mut execution.phases);
         let declared_phases = std::mem::take(&mut graph.phases);
-        let last_omitted = declared_phases.iter().rposition(|phase| {
-            matches!(
-                phase,
-                CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
-                    selector: CompiledAcceptorForagerSelector::OmittedDefault,
-                    ..
-                })
-            )
-        });
+        let mut first_omitted = None;
         let phases = prepared_phases
             .iter()
             .zip(declared_phases)
@@ -192,12 +183,17 @@ where
                     phase_index,
                     prepared,
                     declared,
-                    &solver_config,
-                    &mut mandatory_bindings,
-                    last_omitted == Some(phase_index),
+                    solver_config,
+                    &mandatory_bindings,
+                    &mut first_omitted,
                 )
             })
             .collect::<RuntimeBuildResult<Vec<_>>>()?;
+        let omitted_selector = first_omitted
+            .map(|index| {
+                lowering::lower_omitted_selector(&mut mandatory_bindings, solver_config, index)
+            })
+            .transpose()?;
         let partitioned = prepared_phases.iter().any(|phase| {
             matches!(
                 phase,
@@ -209,6 +205,7 @@ where
             execution,
             prepared_phases,
             phases,
+            omitted_selector,
             provider_resources,
             mandatory_bindings,
             mandatory_completion_published: false,
@@ -292,7 +289,11 @@ where
                 )
                 .unwrap_or_else(|error| panic_runtime_execution_error(error))
                 {
-                    local_search.solve(provider_resources, solver_scope);
+                    local_search.solve(
+                        &mut self.omitted_selector,
+                        provider_resources,
+                        solver_scope,
+                    );
                     *outcome = RunnerPhaseOutcome::Executed;
                 } else {
                     *outcome = RunnerPhaseOutcome::SkippedTerminated;
@@ -348,7 +349,11 @@ where
                 .unwrap_or_else(|error| panic_runtime_execution_error(error));
                 let local_search_ran = if mandatory_complete && !solver_scope.should_terminate() {
                     if let Some(local_search) = local_search {
-                        local_search.solve(provider_resources, solver_scope);
+                        local_search.solve(
+                            &mut self.omitted_selector,
+                            provider_resources,
+                            solver_scope,
+                        );
                         true
                     } else {
                         false

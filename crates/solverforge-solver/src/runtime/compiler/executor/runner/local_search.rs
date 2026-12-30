@@ -1,6 +1,6 @@
 //! One lowered local-search phase over retained compiled selector state.
 //!
-//! The phase owns only frozen selector state and acceptor/forager policy. The
+//! The phase owns its explicit selectors and acceptor/forager policy. The
 //! enclosing runner retains the provider registry/reason arena and lends it
 //! to the shared LocalSearch/VND loops at each cursor boundary.
 
@@ -26,6 +26,14 @@ use crate::scope::{ProgressCallback, SolverScope};
 
 use super::super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
 
+pub(super) enum SelectorBinding<T> {
+    Owned(T),
+    Omitted {
+        first: bool,
+        policy: Option<solverforge_config::SearchPolicy>,
+    },
+}
+
 #[expect(
     clippy::large_enum_variant,
     reason = "runtime local search owns its per-solve state without heap dispatch"
@@ -40,7 +48,7 @@ where
 {
     AcceptorForager {
         phase_termination: Option<solverforge_config::TerminationConfig>,
-        selector: RuntimeNeighborhoodState<S, V, DM, IDM>,
+        selector: SelectorBinding<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         components: DefaultLocalSearchComponents,
         acceptor: Option<CompiledAcceptor<S>>,
         forager: Option<CompiledForager>,
@@ -67,6 +75,7 @@ where
 {
     pub(super) fn solve<D, ProgressCb>(
         &mut self,
+        omitted: &mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         resources: &mut ProviderExecutionResources<S>,
         solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     ) where
@@ -93,6 +102,19 @@ where
                     *random_seed,
                 );
                 let evaluation_policy = resolve_evaluation_policy(move_thread_count);
+                let selector = match selector {
+                    SelectorBinding::Owned(selector) => selector,
+                    SelectorBinding::Omitted { first, policy } => {
+                        // The first phase starts with fresh state from lowering or a
+                        // problem change. Later phases must not inherit its cursors.
+                        let mut state =
+                            omitted.take().expect("runner lowered the omitted selector");
+                        if !*first {
+                            state.reset_stream_state();
+                        }
+                        omitted.insert(state.with_policy(*policy, true))
+                    }
+                };
                 let mut source = selector.borrowed_source();
                 if default_acceptor && source.adaptive_search() {
                     acceptor.enable_adaptive_history();
@@ -142,7 +164,14 @@ where
     /// Drops selector stream state retained from the previous problem.
     pub(super) fn reset_stream_state(&mut self) {
         match self {
-            Self::AcceptorForager { selector, .. } => selector.reset_stream_state(),
+            Self::AcceptorForager {
+                selector: SelectorBinding::Owned(selector),
+                ..
+            } => selector.reset_stream_state(),
+            Self::AcceptorForager {
+                selector: SelectorBinding::Omitted { .. },
+                ..
+            } => {}
             Self::VariableNeighborhoodDescent { neighborhoods, .. } => {
                 neighborhoods
                     .iter_mut()

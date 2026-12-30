@@ -21,7 +21,7 @@ use crate::stats::CandidateTracePhasePlan;
 use super::super::local_search::{lower_default_selector_union, lower_selector};
 use super::super::trace::{extension_plan, local_search_config_plan, prepared_construction_plan};
 use super::super::PreparedRuntimePhase;
-use super::local_search::RuntimeLocalSearch;
+use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{RunnerPhase, RunnerPhaseOutcome};
 
 pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
@@ -29,8 +29,8 @@ pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
     prepared: &PreparedRuntimePhase<S, V, DM, IDM, Extension>,
     declared: CompiledRuntimePhase<S, V, DM, IDM>,
     solver_config: &SolverConfig,
-    mandatory_bindings: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
-    last_omitted: bool,
+    mandatory_bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    first_omitted: &mut Option<usize>,
 ) -> RuntimeBuildResult<RunnerPhase<S, V, DM, IDM>>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -54,7 +54,7 @@ where
                 solver_config,
                 mandatory_bindings,
                 phase_index,
-                last_omitted,
+                first_omitted,
             )?;
             Ok(RunnerPhase::LocalSearch {
                 phase_index,
@@ -89,17 +89,14 @@ where
                         "selector_eligibility",
                         report,
                     );
-                    let selector = lower_default_selector_union(
-                        solver_config,
-                        plan.selection_order,
-                        plan.family_weights(),
-                        std::mem::take(&mut mandatory_bindings.local_search_nodes),
-                    )
-                    .map_err(|error| lowering_error(phase_index, error))?;
+                    *first_omitted = Some(phase_index);
                     (
                         Some(RuntimeLocalSearch::AcceptorForager {
                             phase_termination: None,
-                            selector: selector.with_policy(resolved, true),
+                            selector: SelectorBinding::Omitted {
+                                first: true,
+                                policy: resolved,
+                            },
                             components: plan.components,
                             acceptor: None,
                             forager: None,
@@ -138,9 +135,9 @@ where
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
     solver_config: &SolverConfig,
-    mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
+    mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
-    last_omitted: bool,
+    first_omitted: &mut Option<usize>,
 ) -> RuntimeBuildResult<(RuntimeLocalSearch<S, V, DM, IDM>, CandidateTracePhasePlan)>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -164,8 +161,11 @@ where
             };
             let (selector, omitted_plan) = match selector {
                 CompiledAcceptorForagerSelector::Explicit(selector) => (
-                    lower_selector(solver_config, selector)
-                        .map_err(|error| lowering_error(phase_index, error))?,
+                    SelectorBinding::Owned(
+                        lower_selector(solver_config, selector)
+                            .map_err(|error| lowering_error(phase_index, error))?
+                            .with_policy(config.search_policy, false),
+                    ),
                     None,
                 ),
                 CompiledAcceptorForagerSelector::OmittedDefault => {
@@ -178,18 +178,10 @@ where
                         }
                     })?;
                     (
-                        lower_default_selector_union(
-                            solver_config,
-                            plan.selection_order,
-                            plan.family_weights(),
-                            // Earlier occurrences need independent executable selectors.
-                            if last_omitted {
-                                std::mem::take(&mut mandatory.local_search_nodes)
-                            } else {
-                                mandatory.local_search_nodes.clone()
-                            },
-                        )
-                        .map_err(|error| lowering_error(phase_index, error))?,
+                        SelectorBinding::Omitted {
+                            first: *first_omitted.get_or_insert(phase_index) == phase_index,
+                            policy: config.search_policy,
+                        },
                         Some(plan),
                     )
                 }
@@ -206,7 +198,7 @@ where
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
                     phase_termination: config.termination,
-                    selector: selector.with_policy(config.search_policy, omitted_plan.is_some()),
+                    selector,
                     components: mandatory.local_search_components,
                     acceptor,
                     forager,
@@ -250,6 +242,32 @@ where
             ))
         }
     }
+}
+
+/// Consume the frozen nodes only after every phase has recorded its eligibility.
+pub(super) fn lower_omitted_selector<S, V, DM, IDM>(
+    mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
+    solver_config: &SolverConfig,
+    phase_index: usize,
+) -> RuntimeBuildResult<super::RuntimeNeighborhoodState<S, V, DM, IDM>>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+{
+    let plan = mandatory
+        .local_search_plan
+        .as_ref()
+        .expect("omitted phase validated its plan");
+    lower_default_selector_union(
+        solver_config,
+        plan.selection_order,
+        plan.family_weights(),
+        std::mem::take(&mut mandatory.local_search_nodes),
+    )
+    .map_err(|error| lowering_error(phase_index, error))
 }
 
 /// Keep the resolved choice distinct from its source: a solver-wide request

@@ -57,3 +57,71 @@ pub(super) fn reset_meter_clones() {
 pub(super) fn meter_clones() -> usize {
     METER_CLONES.get()
 }
+
+#[test]
+fn omitted_selectors_share_one_lowering_across_explicit_phases() {
+    use super::support::{descriptor, director, initial_plan, native_slot};
+    use crate::builder::search::custom::NoDynamicExtensions;
+    use crate::builder::{RuntimeModel, SearchContext, VariableSlot};
+    use crate::phase::Phase;
+    use crate::runtime::compiler::{
+        compile_runtime_graph, executor::CompiledRuntimePhaseRunner, CompiledRuntimeExecutor,
+        RuntimeGraphInput,
+    };
+    use crate::scope::SolverScope;
+    use solverforge_config::SolverConfig;
+
+    let config = SolverConfig::from_toml_str(
+        r#"
+random_seed = 11
+[[phases]]
+type = "local_search"
+search_policy = "adaptive"
+[phases.termination]
+step_count_limit = 2
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 2
+[phases.move_selector]
+type = "list_swap_move_selector"
+[[phases]]
+type = "local_search"
+search_policy = "static"
+[phases.termination]
+step_count_limit = 2
+"#,
+    )
+    .unwrap();
+    let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+    let context = SearchContext::new(descriptor(), model, Some(11)).unwrap();
+    let graph = compile_runtime_graph(
+        &config,
+        RuntimeGraphInput::new(context, NoDynamicExtensions),
+    )
+    .unwrap();
+    assert!(!graph.default_bindings().local_search_nodes.is_empty());
+    let executor = CompiledRuntimeExecutor::new(graph);
+    // Isolate selector lowering from the list-source catalog's slot registration.
+    reset_meter_clones();
+    drop(executor.instantiate().unwrap());
+    let registration = meter_clones();
+    reset_meter_clones();
+    let mut runner = CompiledRuntimePhaseRunner::try_new(executor).unwrap();
+    assert_eq!(
+        meter_clones(),
+        registration,
+        "selector lowering copied a meter"
+    );
+    let mut scope = SolverScope::new(director(initial_plan())).with_seed(11);
+    scope.start_solving();
+    runner.solve(&mut scope);
+    assert_eq!(scope.stats().moves_applied(), 6);
+    for (index, policy) in [(0, "adaptive"), (2, "static")] {
+        let plan = runner.phase_plan_for_test(index);
+        assert!(plan.children[0]
+            .attributes
+            .iter()
+            .any(|a| a.key == "search_policy" && a.value == policy));
+    }
+}

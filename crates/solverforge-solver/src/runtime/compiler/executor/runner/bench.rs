@@ -16,7 +16,7 @@ use crate::runtime::compiler::types::CompiledScalarSlot;
 
 use super::super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
 use super::super::{PreparedConstruction, PreparedRuntimePhase};
-use super::local_search::RuntimeLocalSearch;
+use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{CompiledRuntimePhaseRunner, RunnerPhase};
 use crate::runtime::compiler::RuntimeSource;
 
@@ -49,7 +49,16 @@ where
             RunnerPhase::LocalSearch {
                 local_search: RuntimeLocalSearch::AcceptorForager { selector, .. },
                 ..
-            } => Some((selector, self.provider_resources)),
+            } => {
+                let selector = match selector {
+                    SelectorBinding::Owned(selector) => selector,
+                    SelectorBinding::Omitted { policy, .. } => self
+                        .omitted_selector
+                        .expect("runner lowered the omitted selector")
+                        .with_policy(policy, true),
+                };
+                Some((selector, self.provider_resources))
+            }
             _ => None,
         }
     }

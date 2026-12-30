@@ -71,8 +71,8 @@ pub(crate) struct DefaultRuntimeBindings<S, V, DM, IDM> {
     /// runtime path.
     pub local_search_plan: Option<DefaultLocalSearchPlan>,
     /// Frozen recursive selector nodes in the exact declaration order of
-    /// `local_search_plan`. Omitted local search lowers these directly; it
-    /// never recompiles schema/configuration at a solve boundary.
+    /// `local_search_plan`. The runner reads eligibility for every omitted
+    /// phase before consuming these nodes once into a single selector arena.
     pub local_search_nodes: Vec<super::graph::CompiledSelectorGraph<S, V, DM, IDM>>,
     /// Omitted local search is a policy declaration, not an eagerly built
     /// phase. The compiled runner resolves eligibility against the

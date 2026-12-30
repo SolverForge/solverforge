@@ -79,6 +79,9 @@ where
     fn reset_for_problem_change(&mut self) {
         self.mandatory_completion_published = false;
         self.execution.reset_list_source_bindings();
+        if let Some(selector) = &mut self.omitted_selector {
+            selector.reset_stream_state();
+        }
         for (prepared, phase) in self.prepared_phases.iter_mut().zip(&mut self.phases) {
             if let PreparedRuntimePhase::Extension(RuntimeExtensionInstance::Custom(phase)) =
                 prepared

@@ -232,6 +232,11 @@ impl CandidateTraceTelemetry {
         }
     }
 
+    pub(super) fn terminal_plan(&self) -> Option<&CandidateTracePhasePlan> {
+        self.resolved_phase_plan_finalized
+            .then_some(&self.header.resolved_phase_plan)
+    }
+
     /// Installs the caller-supplied terminal resolved plan exactly once.
     ///
     /// This deliberately updates only phase-plan provenance and its derived

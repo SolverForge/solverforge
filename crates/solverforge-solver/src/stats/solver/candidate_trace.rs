@@ -46,6 +46,13 @@ impl SolverStats {
             .map(CandidateTraceTelemetry::begin_phase)
     }
 
+    pub(in crate::stats) fn terminal_plan(&self) -> Option<&CandidateTracePhasePlan> {
+        self.candidate_trace
+            .as_deref()
+            .and_then(CandidateTraceTelemetry::terminal_plan)
+            .or(self.resolved_phase_plan.as_deref())
+    }
+
     /// Records the exact resolved phase plan once, for the final telemetry
     /// and, when enabled, for the candidate trace.
     ///
@@ -56,13 +63,14 @@ impl SolverStats {
         resolved_phase_plan: CandidateTracePhasePlan,
     ) {
         assert!(
-            self.resolved_phase_plan.is_none(),
+            self.terminal_plan().is_none(),
             "the resolved phase plan may be finalized only once per solve"
         );
         if let Some(trace) = self.candidate_trace.as_mut() {
-            trace.finalize_resolved_phase_plan(resolved_phase_plan.clone());
+            trace.finalize_resolved_phase_plan(resolved_phase_plan);
+        } else {
+            self.resolved_phase_plan = Some(Box::new(resolved_phase_plan));
         }
-        self.resolved_phase_plan = Some(Box::new(resolved_phase_plan));
     }
 
     pub(crate) fn record_prepared_candidate_trace_pull(

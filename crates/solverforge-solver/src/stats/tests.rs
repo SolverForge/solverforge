@@ -396,7 +396,18 @@ fn candidate_trace_plan_stays_provisional_across_pause_and_resume_until_finaliza
         )],
     );
     let expected_digest = CandidateTraceDigest::of_bytes(&terminal_plan.canonical_bytes());
-    stats.finalize_resolved_phase_plan(terminal_plan.clone());
+    assert!(stats.terminal_plan().is_none());
+    let original = terminal_plan.clone();
+    let children = original.children.as_ptr();
+    stats.finalize_resolved_phase_plan(original);
+    assert_eq!(stats.terminal_plan().unwrap().children.as_ptr(), children);
+    assert_eq!(
+        stats
+            .snapshot_without_applied_move_trace()
+            .resolved_phase_plan
+            .as_ref(),
+        Some(&terminal_plan)
+    );
 
     let terminal = stats
         .snapshot()

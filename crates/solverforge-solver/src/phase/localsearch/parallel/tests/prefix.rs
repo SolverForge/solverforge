@@ -13,9 +13,9 @@ use crate::test_utils::{create_nqueens_descriptor, NQueensSolution};
 use solverforge_core::score::SoftScore;
 use solverforge_scoring::Director;
 
-type Interval = CompoundScalarMove<NQueensSolution>;
+type Interval = CompoundScalarMove<'static, NQueensSolution>;
 
-fn edits(rows: &[usize]) -> Vec<CompoundScalarEdit<NQueensSolution>> {
+fn edits(rows: &[usize]) -> Vec<CompoundScalarEdit<'static, NQueensSolution>> {
     rows.iter()
         .enumerate()
         .map(|(index, &row)| {

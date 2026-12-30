@@ -118,15 +118,15 @@ impl IntervalCursor {
         };
     }
 
-    pub(super) fn next<S: PlanningSolution>(
+    pub(super) fn next<'a, S: PlanningSolution>(
         &mut self,
         index: &AssignedValueSequenceIndex,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         edits: &mut Vec<ScalarEdit<S>>,
         stop: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>> {
+    ) -> Option<CompoundScalarMove<'a, S>> {
         let keys = &index.sequence_keys;
         while let Some((a, b)) = self.pairs.canonical_pair(&index.values, self.value_origin) {
             while self.start < keys.len() {

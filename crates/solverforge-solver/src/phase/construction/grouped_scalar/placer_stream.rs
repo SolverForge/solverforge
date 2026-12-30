@@ -39,7 +39,7 @@ where
     pub(super) group_index: usize,
     pub(super) assignment: &'a ScalarAssignmentBinding<S>,
     pub(super) cursor: ScalarAssignmentMoveCursor<S, true>,
-    pub(super) pending: Option<CompoundScalarMove<S>>,
+    pub(super) pending: Option<CompoundScalarMove<'a, S>>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) accepted: usize,
     /* Rows whose construction slots can be completed at the current solution
@@ -48,7 +48,7 @@ where
     move advances the revision, which voids every earlier completion, so a
     change narrows the list to the placed row. */
     pub(super) completion_rows: Option<Vec<usize>>,
-    pub(super) pools: PlacementPools<S>,
+    pub(super) pools: PlacementPools<'a, S>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -66,7 +66,7 @@ where
         generator: Box<AssignmentPlacementGenerator<'a, S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
-        first: Option<(CompoundScalarMove<S>, ConstructionTarget)>,
+        first: Option<(CompoundScalarMove<'a, S>, ConstructionTarget)>,
         touched: Vec<usize>,
     },
 }
@@ -75,7 +75,7 @@ pub(crate) struct ScalarGroupCandidateCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    store: CandidateStore<S, CompoundScalarMove<S>>,
+    store: CandidateStore<S, CompoundScalarMove<'a, S>>,
     targets: Vec<ConstructionTarget>,
     source: ScalarGroupCandidateSource<'a, S>,
 }
@@ -123,7 +123,7 @@ where
         mut generator: Box<AssignmentPlacementGenerator<'a, S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
-        first: (CompoundScalarMove<S>, ConstructionTarget),
+        first: (CompoundScalarMove<'a, S>, ConstructionTarget),
     ) -> Self {
         let store = std::mem::take(&mut generator.pools.store);
         let targets = std::mem::take(&mut generator.pools.targets);
@@ -179,7 +179,7 @@ where
     }
 }
 
-impl<S> MoveCursor<S, CompoundScalarMove<S>> for ScalarGroupCandidateCursor<'_, S>
+impl<'a, S> MoveCursor<S, CompoundScalarMove<'a, S>> for ScalarGroupCandidateCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -243,11 +243,14 @@ where
         Some(candidate_id)
     }
 
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<S>>> {
+    fn candidate(
+        &self,
+        id: CandidateId,
+    ) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<'a, S>>> {
         self.store.candidate(id)
     }
 
-    fn take_candidate(&mut self, id: CandidateId) -> CompoundScalarMove<S> {
+    fn take_candidate(&mut self, id: CandidateId) -> CompoundScalarMove<'a, S> {
         self.store.take_candidate(id)
     }
 
@@ -261,11 +264,11 @@ pub(super) fn next_candidate_placement<'a, S, IsCompleted, ShouldStop>(
     seeds: &mut std::vec::IntoIter<CandidatePlacementSeed<S>>,
     is_completed: &mut IsCompleted,
     should_stop: &mut ShouldStop,
-) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>>
+) -> Option<Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>>
 where
     S: PlanningSolution + 'static,
     IsCompleted:
-        FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
+        FnMut(&Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
     while !should_stop() {
@@ -296,11 +299,11 @@ pub(super) fn next_assignment_placement<'a, S, IsCompleted, ShouldStop>(
     mut should_stop: ShouldStop,
     probe: &mut AssignmentProbe<'a, S>,
     retained: &mut Vec<bool>,
-) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>>
+) -> Option<Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>>
 where
     S: PlanningSolution + 'static,
     IsCompleted:
-        FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
+        FnMut(&Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
     if generator.accepted < generator.options.max_moves && !should_stop() {
@@ -358,12 +361,12 @@ where
     None
 }
 
-fn next_assignment_candidate<S, ShouldStop>(
-    generator: &mut AssignmentPlacementGenerator<'_, S>,
+fn next_assignment_candidate<'a, S, ShouldStop>(
+    generator: &mut AssignmentPlacementGenerator<'a, S>,
     solution: &S,
     completed_slots: &FastSet<ConstructionSlotId>,
     should_stop: &mut ShouldStop,
-) -> Option<(usize, CompoundScalarMove<S>, ConstructionTarget)>
+) -> Option<(usize, CompoundScalarMove<'a, S>, ConstructionTarget)>
 where
     S: PlanningSolution + 'static,
     ShouldStop: FnMut() -> bool,

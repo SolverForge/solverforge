@@ -1,14 +1,14 @@
 use super::*;
 
-pub(super) fn next_family_move<const PLACEMENT: bool, S, ShouldStop>(
+pub(super) fn next_family_move<'a, const PLACEMENT: bool, S, ShouldStop>(
     cursor: &mut AssignmentFamilyCursor,
     index: Option<&AssignedValueSequenceIndex>,
-    group: &ScalarAssignmentBinding<S>,
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
     edits: &mut Vec<ScalarEdit<S>>,
     should_stop: &mut ShouldStop,
-) -> Option<CompoundScalarMove<S>>
+) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
     ShouldStop: FnMut() -> bool,
@@ -87,14 +87,14 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         self.index_cache.as_ref()
     }
 
-    pub(super) fn next_slot_move(
+    pub(super) fn next_slot_move<'a>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         slot_index: usize,
         should_stop: &mut impl FnMut() -> bool,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CompoundScalarMove<S>> {
+    ) -> Option<CompoundScalarMove<'a, S>> {
         if matches!(
             self.family_slots[slot_index].cursor,
             AssignmentFamilyCursor::Empty

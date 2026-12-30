@@ -27,33 +27,33 @@ where
     First(
         ConstructionHeuristicPhase<
             S,
-            CompoundScalarMove<S>,
+            CompoundScalarMove<'a, S>,
             ScalarGroupPlacer<'a, S>,
-            FirstFitForager<S, CompoundScalarMove<S>>,
+            FirstFitForager<S, CompoundScalarMove<'a, S>>,
         >,
     ),
     Best(
         ConstructionHeuristicPhase<
             S,
-            CompoundScalarMove<S>,
+            CompoundScalarMove<'a, S>,
             ScalarGroupPlacer<'a, S>,
-            BestFitForager<S, CompoundScalarMove<S>>,
+            BestFitForager<S, CompoundScalarMove<'a, S>>,
         >,
     ),
     Weakest(
         ConstructionHeuristicPhase<
             S,
-            CompoundScalarMove<S>,
+            CompoundScalarMove<'a, S>,
             ScalarGroupPlacer<'a, S>,
-            WeakestFitForager<S, CompoundScalarMove<S>>,
+            WeakestFitForager<S, CompoundScalarMove<'a, S>>,
         >,
     ),
     Strongest(
         ConstructionHeuristicPhase<
             S,
-            CompoundScalarMove<S>,
+            CompoundScalarMove<'a, S>,
             ScalarGroupPlacer<'a, S>,
-            StrongestFitForager<S, CompoundScalarMove<S>>,
+            StrongestFitForager<S, CompoundScalarMove<'a, S>>,
         >,
     ),
 }
@@ -205,14 +205,14 @@ pub(crate) fn record_scalar_assignment_remaining<S, D, ProgressCb>(
     }
 }
 
-fn build_phase<S, Fo>(
-    placer: ScalarGroupPlacer<'_, S>,
+fn build_phase<'a, S, Fo>(
+    placer: ScalarGroupPlacer<'a, S>,
     construction_obligation: ConstructionObligation,
     forager: Fo,
-) -> ConstructionHeuristicPhase<S, CompoundScalarMove<S>, ScalarGroupPlacer<'_, S>, Fo>
+) -> ConstructionHeuristicPhase<S, CompoundScalarMove<'a, S>, ScalarGroupPlacer<'a, S>, Fo>
 where
     S: PlanningSolution + 'static,
-    Fo: ConstructionForager<S, CompoundScalarMove<S>>,
+    Fo: ConstructionForager<S, CompoundScalarMove<'a, S>>,
 {
     ConstructionHeuristicPhase::new(placer, forager)
         .with_construction_obligation(construction_obligation)

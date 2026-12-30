@@ -42,14 +42,14 @@ impl ValueWindowCycleCursor {
         }
     }
 
-    pub(super) fn next<S>(
+    pub(super) fn next<'a, S>(
         &mut self,
         index: &AssignedValueSequenceIndex,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -123,15 +123,15 @@ impl ValueWindowCycleCursor {
     // Rotate only the values present at each key. A missing participant turns
     // a three-way rotation into a swap; a lone assignment stays in place.
     // The outer Option distinguishes interruption from an ineligible window.
-    fn occupied_cycle<S: PlanningSolution>(
+    fn occupied_cycle<'a, S: PlanningSolution>(
         &self,
         values: [usize; 3],
         keys: &[usize],
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop: &mut impl FnMut() -> bool,
-    ) -> Option<Option<CompoundScalarMove<S>>> {
+    ) -> Option<Option<CompoundScalarMove<'a, S>>> {
         let mut edits = SmallVec::<[ScalarEdit<S>; 8]>::new();
         let mut participants = 0u8;
         let mut has_swap = false;

@@ -50,7 +50,7 @@ fn director() -> impl Director<Allocation> {
         (penalty,),
     )
 }
-fn change(start: usize, value: usize) -> CompoundScalarMove<Allocation> {
+fn change(start: usize, value: usize) -> CompoundScalarMove<'static, Allocation> {
     CompoundScalarMove::new(
         "replace",
         (start..start + 2)

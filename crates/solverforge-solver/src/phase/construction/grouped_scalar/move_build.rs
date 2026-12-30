@@ -4,11 +4,11 @@ use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGr
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
 
-pub(crate) fn compound_move_for_group_candidate<S>(
-    group: &ScalarGroupBinding<S>,
+pub(crate) fn compound_move_for_group_candidate<'a, S>(
+    group: &'a ScalarGroupBinding<S>,
     solution: &S,
     candidate: &ScalarCandidate<S>,
-) -> Option<CompoundScalarMove<S>> {
+) -> Option<CompoundScalarMove<'a, S>> {
     let mut edits = Vec::with_capacity(candidate.edits().len());
     for edit in candidate.edits() {
         let member = group.member_for_edit(edit)?;
@@ -21,10 +21,10 @@ pub(crate) fn compound_move_for_group_candidate<S>(
     Some(CompoundScalarMove::new(candidate.reason(), edits))
 }
 
-pub(super) fn compound_move_for_prevalidated_group_candidate<S>(
-    group: &ScalarGroupBinding<S>,
+pub(super) fn compound_move_for_prevalidated_group_candidate<'a, S>(
+    group: &'a ScalarGroupBinding<S>,
     candidate: &ScalarCandidate<S>,
-) -> CompoundScalarMove<S> {
+) -> CompoundScalarMove<'a, S> {
     let edits = candidate
         .edits()
         .iter()
@@ -38,12 +38,12 @@ pub(super) fn compound_move_for_prevalidated_group_candidate<S>(
     CompoundScalarMove::new(candidate.reason(), edits)
 }
 
-pub(super) fn compound_move_for_assignment_edits<S>(
-    group: &ScalarAssignmentBinding<S>,
+pub(super) fn compound_move_for_assignment_edits<'a, S>(
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     edits: &[ScalarEdit<S>],
     reason: &'static str,
-) -> Option<CompoundScalarMove<S>>
+) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
 {

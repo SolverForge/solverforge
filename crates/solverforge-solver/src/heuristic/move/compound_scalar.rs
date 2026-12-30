@@ -18,30 +18,30 @@ pub(crate) const COMPOUND_SCALAR_VARIABLE: &str = "compound_scalar";
 
 pub(crate) type ScalarEditLegality<S> = fn(&S, usize, usize, Option<usize>) -> bool;
 
-enum CompoundScalarEditAccess<S> {
+enum CompoundScalarEditAccess<'a, S> {
     Static {
         getter: fn(&S, usize, usize) -> Option<usize>,
         setter: fn(&mut S, usize, usize, Option<usize>),
         value_is_legal: Option<ScalarEditLegality<S>>,
     },
-    Dynamic(DynamicScalarVariableSlot<S>),
+    Dynamic(&'a DynamicScalarVariableSlot<S>),
 }
 
 /// One edit in a grouped scalar move.
 ///
 /// The static form keeps the existing direct function pointers.  The dynamic
-/// form carries the already-bound dynamic slot, so move execution never needs
+/// form borrows the already-bound dynamic slot, so move execution never needs
 /// a thread-local group name or a schema lookup.
-pub(crate) struct CompoundScalarEdit<S> {
+pub(crate) struct CompoundScalarEdit<'a, S> {
     pub descriptor_index: usize,
     pub entity_index: usize,
     pub variable_index: usize,
     pub variable_name: &'static str,
     pub to_value: Option<usize>,
-    access: CompoundScalarEditAccess<S>,
+    access: CompoundScalarEditAccess<'a, S>,
 }
 
-impl<S> CompoundScalarEdit<S> {
+impl<'a, S> CompoundScalarEdit<'a, S> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn static_edit(
         descriptor_index: usize,
@@ -73,7 +73,7 @@ impl<S> CompoundScalarEdit<S> {
         variable_index: usize,
         variable_name: &'static str,
         to_value: Option<usize>,
-        slot: DynamicScalarVariableSlot<S>,
+        slot: &'a DynamicScalarVariableSlot<S>,
     ) -> Self {
         debug_assert_eq!(descriptor_index, slot.descriptor_index());
         debug_assert_eq!(variable_index, slot.descriptor_variable_index());
@@ -89,6 +89,14 @@ impl<S> CompoundScalarEdit<S> {
     }
 
     #[cfg(test)]
+    pub(crate) fn dynamic_slot(&self) -> &DynamicScalarVariableSlot<S> {
+        let CompoundScalarEditAccess::Dynamic(slot) = self.access else {
+            panic!("expected a dynamic edit");
+        };
+        slot
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_value_is_legal(mut self, value_is_legal: ScalarEditLegality<S>) -> Self {
         if let CompoundScalarEditAccess::Static {
             value_is_legal: legality,
@@ -101,7 +109,7 @@ impl<S> CompoundScalarEdit<S> {
     }
 }
 
-impl<S> CompoundScalarEdit<S> {
+impl<S> CompoundScalarEdit<'_, S> {
     pub(crate) fn current_value(&self, solution: &S) -> Option<usize> {
         match &self.access {
             CompoundScalarEditAccess::Static { getter, .. } => {
@@ -146,7 +154,7 @@ impl<S> CompoundScalarEdit<S> {
     }
 }
 
-impl<S> Debug for CompoundScalarEdit<S> {
+impl<S> Debug for CompoundScalarEdit<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CompoundScalarEdit")
             .field("descriptor_index", &self.descriptor_index)
@@ -158,10 +166,10 @@ impl<S> Debug for CompoundScalarEdit<S> {
     }
 }
 
-pub(crate) struct CompoundScalarMove<S> {
+pub(crate) struct CompoundScalarMove<'a, S> {
     reason: &'static str,
     variable_label: &'static str,
-    edits: Vec<CompoundScalarEdit<S>>,
+    edits: Vec<CompoundScalarEdit<'a, S>>,
     // Unresolved trials store exclusive prefix ends instead of the winner's
     // sorted distinct entity indices. Single-entity moves lend the first edit.
     indices: Vec<usize>,
@@ -170,15 +178,15 @@ pub(crate) struct CompoundScalarMove<S> {
     construction_value_order_key: Option<i64>,
 }
 
-impl<S> CompoundScalarMove<S> {
-    pub(crate) fn new(reason: &'static str, edits: Vec<CompoundScalarEdit<S>>) -> Self {
+impl<'a, S> CompoundScalarMove<'a, S> {
+    pub(crate) fn new(reason: &'static str, edits: Vec<CompoundScalarEdit<'a, S>>) -> Self {
         Self::with_label(reason, COMPOUND_SCALAR_VARIABLE, edits)
     }
 
     pub(crate) fn with_label(
         reason: &'static str,
         variable_label: &'static str,
-        edits: Vec<CompoundScalarEdit<S>>,
+        edits: Vec<CompoundScalarEdit<'a, S>>,
     ) -> Self {
         let single_entity = edits.split_first().is_none_or(|(first, rest)| {
             rest.iter()
@@ -220,13 +228,13 @@ impl<S> CompoundScalarMove<S> {
         self.construction_value_order_key
     }
 
-    pub(crate) fn edits(&self) -> &[CompoundScalarEdit<S>] {
+    pub(crate) fn edits(&self) -> &[CompoundScalarEdit<'a, S>] {
         &self.edits
     }
 
     pub(crate) fn interval_trial(
         reason: &'static str,
-        edits: Vec<CompoundScalarEdit<S>>,
+        edits: Vec<CompoundScalarEdit<'a, S>>,
         ends: Vec<usize>,
     ) -> Self {
         debug_assert_eq!(ends.last(), Some(&edits.len()));
@@ -249,7 +257,7 @@ impl<S> CompoundScalarMove<S> {
     /// Filter score points without removing edits needed by a longer endpoint.
     pub(crate) fn retain_prefixes(
         &mut self,
-        mut keep: impl FnMut(&[CompoundScalarEdit<S>]) -> bool,
+        mut keep: impl FnMut(&[CompoundScalarEdit<'a, S>]) -> bool,
     ) -> bool {
         debug_assert!(self.pending_prefix);
         self.indices.retain(|&end| keep(&self.edits[..end]));
@@ -291,7 +299,7 @@ impl<S> CompoundScalarMove<S> {
     }
 }
 
-impl<S> CompoundScalarMove<S> {
+impl<S> CompoundScalarMove<'_, S> {
     /* The (descriptor, entity) rows the edits change, each once, in edit
     order. A move holds a handful of edits, so a scan replaces a stored
     list built per move. */
@@ -309,7 +317,7 @@ impl<S> CompoundScalarMove<S> {
     }
 }
 
-impl<S> Debug for CompoundScalarMove<S> {
+impl<S> Debug for CompoundScalarMove<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CompoundScalarMove")
             .field("reason", &self.reason)
@@ -324,7 +332,7 @@ impl<S> Debug for CompoundScalarMove<S> {
     }
 }
 
-impl<S> Move<S> for CompoundScalarMove<S>
+impl<S> Move<S> for CompoundScalarMove<'_, S>
 where
     S: PlanningSolution,
 {

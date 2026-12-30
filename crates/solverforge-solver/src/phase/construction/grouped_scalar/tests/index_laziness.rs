@@ -5,7 +5,7 @@ use crate::planning::scalar::target::ScalarTarget;
 use crate::planning::{ScalarGroup, ScalarGroupLimits};
 use solverforge_core::score::SoftScore;
 
-use crate::heuristic::selector::move_selector::{MoveCursor, MoveSelector};
+use crate::heuristic::selector::move_selector::MoveCursor;
 use solverforge_core::domain::SolutionDescriptor;
 use solverforge_scoring::ScoreDirector;
 use std::any::TypeId;
@@ -166,7 +166,8 @@ fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
     assert_eq!(director.working_solution().values, vec![None]);
     let selector =
         crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
-    let mut cursor = selector.open_cursor(&director);
+    let mut cursor =
+        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
     assert_eq!(
         CLONES.load(Ordering::Relaxed),
         0,
@@ -454,7 +455,8 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
     );
 
     let mut first = Vec::new();
-    let mut first_cursor = selector.open_cursor(&director);
+    let mut first_cursor =
+        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
     while let Some(id) = first_cursor.next_candidate(director.working_solution()) {
         first.push(union_edit_rows(&first_cursor.take_candidate(id)));
     }
@@ -472,7 +474,8 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
     director.working_solution_mut().values[0] = Some(1);
 
     let mut second = Vec::new();
-    let mut second_cursor = selector.open_cursor(&director);
+    let mut second_cursor =
+        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
     while let Some(id) = second_cursor.next_candidate(director.working_solution()) {
         second.push(union_edit_rows(&second_cursor.take_candidate(id)));
     }

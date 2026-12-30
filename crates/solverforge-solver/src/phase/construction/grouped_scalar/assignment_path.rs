@@ -10,8 +10,8 @@ use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::FastSet;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn assignment_move_for_entity_value<S, ShouldStop>(
-    group: &ScalarAssignmentBinding<S>,
+pub(super) fn assignment_move_for_entity_value<'a, S, ShouldStop>(
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
     assignment: AssignmentRequest,
@@ -19,7 +19,7 @@ pub(super) fn assignment_move_for_entity_value<S, ShouldStop>(
     intent: AssignmentMoveIntent,
     edits: &mut Vec<ScalarEdit<S>>,
     should_stop: &mut ShouldStop,
-) -> Option<CompoundScalarMove<S>>
+) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
     ShouldStop: FnMut() -> bool,
@@ -317,12 +317,12 @@ impl<S> AugmentingPathSearch<'_, S> {
     }
 }
 
-pub(super) fn move_from_edits<S>(
-    group: &ScalarAssignmentBinding<S>,
+pub(super) fn move_from_edits<'a, S>(
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     edits: &[ScalarEdit<S>],
     reason: &'static str,
-) -> Option<CompoundScalarMove<S>>
+) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
 {

@@ -1,7 +1,7 @@
 use super::super::list_kernel::{Control, RepairBudget};
 use super::{CompoundScalarEdit, CompoundScalarMove, Director, PlanningSolution, SmallVec};
 
-impl<S: PlanningSolution> CompoundScalarMove<S> {
+impl<S: PlanningSolution> CompoundScalarMove<'_, S> {
     /// Score complete interval boundaries in one transaction. Each interval
     /// row belongs to a single bucket and contributes one scalar edit.
     pub(crate) fn trial_prefixes<D: Director<S>, F: Fn() -> bool>(
@@ -76,7 +76,7 @@ impl<S: PlanningSolution> CompoundScalarMove<S> {
 
 fn write_rows<S: PlanningSolution, D: Director<S>>(
     director: &mut D,
-    rows: &[CompoundScalarEdit<S>],
+    rows: &[CompoundScalarEdit<'_, S>],
     values: impl Iterator<Item = Option<usize>>,
 ) {
     for row in rows {

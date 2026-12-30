@@ -13,7 +13,7 @@ use crate::builder::selector::GroupedScalarSelector;
 use crate::builder::RuntimeCandidateMetricBinding;
 
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
-use crate::heuristic::selector::move_selector::{CandidateId, MoveSelector, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
@@ -199,7 +199,7 @@ where
         match self {
             Self::Scalar(leaf) => leaf.size(score_director),
             Self::List(leaf) => leaf.size(score_director),
-            Self::Grouped(selector) => MoveSelector::size(selector, score_director),
+            Self::Grouped(selector) => selector.size(score_director),
             Self::Provider(_) => 0,
         }
     }

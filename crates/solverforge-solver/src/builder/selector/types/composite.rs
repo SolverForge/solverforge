@@ -34,7 +34,7 @@ pub(crate) trait SequentialMoveCarrier<S>: Move<S> + Sized
 where
     S: PlanningSolution,
 {
-    fn interval(&self) -> Option<&crate::heuristic::r#move::CompoundScalarMove<S>> {
+    fn interval(&self) -> Option<&crate::heuristic::r#move::CompoundScalarMove<'_, S>> {
         None
     }
     fn select_prefix(&mut self, _end: usize) {

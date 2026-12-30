@@ -1,6 +1,6 @@
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveSelector, MoveStreamContext,
+    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use solverforge_core::domain::PlanningSolution;
 

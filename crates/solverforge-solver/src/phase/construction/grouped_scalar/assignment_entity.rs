@@ -28,14 +28,14 @@ pub(super) struct EntityValueCursor {
 }
 
 impl EntityValueCursor {
-    pub(super) fn next<S, ShouldStop>(
+    pub(super) fn next<'a, S, ShouldStop>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         edits: &mut Vec<ScalarEdit<S>>,
         should_stop: &mut ShouldStop,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
         ShouldStop: FnMut() -> bool,
@@ -265,14 +265,14 @@ impl CapacityCursor {
         })
     }
 
-    pub(super) fn next<S, ShouldStop>(
+    pub(super) fn next<'a, S, ShouldStop>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         edits: &mut Vec<ScalarEdit<S>>,
         should_stop: &mut ShouldStop,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
         ShouldStop: FnMut() -> bool,
@@ -396,13 +396,13 @@ impl OptionalAdjustmentCursor {
         })
     }
 
-    pub(super) fn next<S>(
+    pub(super) fn next<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -414,13 +414,13 @@ impl OptionalAdjustmentCursor {
         }
     }
 
-    fn next_release<S>(
+    fn next_release<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -447,13 +447,13 @@ impl OptionalAdjustmentCursor {
         None
     }
 
-    fn next_transfer<S>(
+    fn next_transfer<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {

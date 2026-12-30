@@ -33,7 +33,7 @@ where
 {
     Scalar(RuntimeScalarMove<'a, S>),
     List(RuntimeListMove<'a, S, V, DM, IDM>),
-    Grouped(CompoundScalarMove<S>),
+    Grouped(CompoundScalarMove<'a, S>),
     Provider(RuntimeCompoundMove<'a, S>),
     // Internal flat-store coordinate resolved before lending a product.
     Draw(usize),
@@ -63,7 +63,7 @@ where
 {
     Scalar(<RuntimeScalarMove<'a, S> as Move<S>>::Undo),
     List(<RuntimeListMove<'a, S, V, DM, IDM> as Move<S>>::Undo),
-    Grouped(<CompoundScalarMove<S> as Move<S>>::Undo),
+    Grouped(<CompoundScalarMove<'a, S> as Move<S>>::Undo),
     Provider(<RuntimeCompoundMove<'a, S> as Move<S>>::Undo),
 }
 

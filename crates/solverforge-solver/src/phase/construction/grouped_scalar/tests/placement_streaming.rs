@@ -121,7 +121,7 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
 #[test]
 fn cancelled_group_scan_never_exposes_a_partial_batch() {
     use crate::builder::selector::GroupedScalarSelector;
-    use crate::heuristic::selector::move_selector::{MoveCursor, MoveSelector};
+    use crate::heuristic::selector::move_selector::MoveCursor;
 
     struct Control(usize);
     impl crate::stats::choice::Observe for Control {
@@ -151,7 +151,8 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
     let director = ScoreDirector::simple(plan, descriptor(), |plan, _| plan.assignments.len());
     let solution = director.working_solution();
     for stop in 2..=5 {
-        let mut cursor = selector.open_cursor(&director);
+        let mut cursor =
+            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
         assert!(cursor
             .pull_group(
                 solution,
@@ -163,9 +164,73 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
             .is_none());
         assert!(cursor.next_candidate(solution).is_none());
     }
-    let mut fresh = selector.open_cursor(&director);
+    let mut fresh =
+        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
     assert_eq!(
         std::iter::from_fn(|| fresh.next_candidate(solution)).count(),
         4
     );
+}
+
+#[test]
+fn grouped_trial_undo_and_winner_borrow_the_dynamic_member_slot() {
+    use crate::builder::context::scalar::group::ScalarGroupMemberBinding;
+    use crate::builder::selector::GroupedScalarSelector;
+    use crate::heuristic::r#move::Move;
+    use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCursor};
+    use crate::heuristic::selector::scalar_neighborhood::tests::{scalar_director, slot};
+
+    let mut member = ScalarGroupMemberBinding::from_dynamic_slot(slot());
+    member.canonicalize_dynamic_slot(slot()).unwrap();
+    let group = ScalarGroupBinding {
+        group_name: "dynamic",
+        members: vec![member],
+        limits: ScalarGroupLimits::new(),
+        kind: ScalarGroupBindingKind::Candidates {
+            candidate_provider: |_, _| {
+                let target = ScalarTarget::from_descriptor_index(0, "value");
+                vec![crate::planning::ScalarCandidate::new(
+                    "swap",
+                    vec![target.set(0, Some(1)), target.set(1, Some(0))],
+                )]
+            },
+        },
+    };
+    // Moving the group into the selector leaves the member vector in place.
+    let original = std::ptr::from_ref(group.members[0].dynamic_slot());
+    let selector = GroupedScalarSelector::new(group, None, None, false);
+    let mut director = scalar_director(vec![Some(0), Some(1)], vec![0, 1]);
+    let winner = {
+        let mut cursor =
+            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+        let id = cursor.next_candidate(director.working_solution()).unwrap();
+        let MoveCandidateRef::Borrowed(trial) = cursor.candidate(id).unwrap() else {
+            panic!("expected a grouped move");
+        };
+        assert_eq!(trial.edits().len(), 2);
+        for edit in trial.edits() {
+            assert!(std::ptr::eq(original, edit.dynamic_slot()));
+        }
+        let values = |director: &ScoreDirector<_, ()>| {
+            [0, 1].map(|row| {
+                trial.edits()[row]
+                    .dynamic_slot()
+                    .current_value(director.working_solution(), row)
+            })
+        };
+        let undo = trial.do_move(&mut director);
+        assert_eq!(values(&director), [Some(1), Some(0)]);
+        trial.undo_move(&mut director, undo);
+        assert_eq!(values(&director), [Some(0), Some(1)]);
+        cursor.take_candidate(id)
+    };
+    winner.do_move(&mut director);
+    for edit in winner.edits() {
+        assert!(std::ptr::eq(original, edit.dynamic_slot()));
+        assert_eq!(
+            edit.dynamic_slot()
+                .current_value(director.working_solution(), edit.entity_index),
+            edit.to_value
+        );
+    }
 }

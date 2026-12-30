@@ -32,14 +32,14 @@ impl ValueRunReleaseCursor {
         }
     }
 
-    pub(super) fn next<S>(
+    pub(super) fn next<'a, S>(
         &mut self,
         index: &AssignedValueSequenceIndex,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {

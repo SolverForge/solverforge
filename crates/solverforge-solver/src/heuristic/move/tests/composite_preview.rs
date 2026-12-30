@@ -64,7 +64,7 @@ fn compound_edit(
     entity_index: usize,
     to_value: Option<usize>,
     legality: Option<ScalarEditLegality<PreviewSolution>>,
-) -> CompoundScalarEdit<PreviewSolution> {
+) -> CompoundScalarEdit<'static, PreviewSolution> {
     CompoundScalarEdit::static_edit(
         0,
         entity_index,
@@ -97,9 +97,9 @@ fn create_director(rows: Vec<Option<usize>>) -> ScoreDirector<PreviewSolution, (
 }
 
 fn composite(
-    first: CompoundScalarMove<PreviewSolution>,
-    second: CompoundScalarMove<PreviewSolution>,
-) -> SequentialCompositeMove<PreviewSolution, CompoundScalarMove<PreviewSolution>> {
+    first: CompoundScalarMove<'static, PreviewSolution>,
+    second: CompoundScalarMove<'static, PreviewSolution>,
+) -> SequentialCompositeMove<PreviewSolution, CompoundScalarMove<'static, PreviewSolution>> {
     SequentialCompositeMove::new(
         first,
         second,

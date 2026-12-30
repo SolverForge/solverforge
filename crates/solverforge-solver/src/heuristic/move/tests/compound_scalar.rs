@@ -82,7 +82,7 @@ fn compound_edit(
     to_value: Option<usize>,
     getter: fn(&CompoundSolution, usize, usize) -> Option<usize>,
     setter: fn(&mut CompoundSolution, usize, usize, Option<usize>),
-) -> CompoundScalarEdit<CompoundSolution> {
+) -> CompoundScalarEdit<'static, CompoundSolution> {
     CompoundScalarEdit::static_edit(
         descriptor_index,
         entity_index,

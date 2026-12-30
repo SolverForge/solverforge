@@ -240,25 +240,25 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         any_changed
     }
 
-    pub(crate) fn next_move_with_control(
+    pub(crate) fn next_move_with_control<'a>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         should_stop: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>> {
+    ) -> Option<CompoundScalarMove<'a, S>> {
         if should_stop() {
             return None;
         }
         self.pull_family(group, solution, should_stop, &mut ())
     }
 
-    pub(crate) fn pull_family(
+    pub(crate) fn pull_family<'a>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         should_stop: &mut impl FnMut() -> bool,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CompoundScalarMove<S>> {
+    ) -> Option<CompoundScalarMove<'a, S>> {
         if self.options.max_moves == 0 || self.yielded >= self.options.max_moves {
             return None;
         }

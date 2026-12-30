@@ -7,14 +7,14 @@ impl ValueBlockReassignmentCursor {
     // Join two stretches by moving whole donor runs. A source may change
     // inside the gap, unlike a directed pair window. Sequence keys rotate
     // for traversal only; all adjacency below uses declared coordinates.
-    pub(super) fn run_bridge<S: PlanningSolution>(
+    pub(super) fn run_bridge<'a, S: PlanningSolution>(
         &self,
         index: &AssignedValueSequenceIndex,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop: &mut impl FnMut() -> bool,
-    ) -> Option<Option<CompoundScalarMove<S>>> {
+    ) -> Option<Option<CompoundScalarMove<'a, S>>> {
         if index.values.len() < 2 || index.sequence_keys.len() < 4 {
             return Some(None);
         }

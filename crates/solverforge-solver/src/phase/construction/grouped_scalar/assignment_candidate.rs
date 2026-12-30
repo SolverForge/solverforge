@@ -4,13 +4,13 @@ mod key;
 pub(super) use key::AssignmentMoveKey;
 
 pub(super) fn normalized_move_key<S>(
-    candidate: &crate::heuristic::r#move::CompoundScalarMove<S>,
+    candidate: &crate::heuristic::r#move::CompoundScalarMove<'_, S>,
 ) -> AssignmentMoveKey {
     normalized_edit_key(candidate.edits())
 }
 
 pub(super) fn normalized_edit_key<S>(
-    edits: &[crate::heuristic::r#move::CompoundScalarEdit<S>],
+    edits: &[crate::heuristic::r#move::CompoundScalarEdit<'_, S>],
 ) -> AssignmentMoveKey {
     AssignmentMoveKey::new(edits.iter().map(|edit| {
         (

@@ -80,10 +80,10 @@ pub(super) fn assignment_group_slot(
     )
 }
 
-pub(super) fn principal_assignment_edit<S>(
-    mov: &CompoundScalarMove<S>,
+pub(super) fn principal_assignment_edit<'m, 'a, S>(
+    mov: &'m CompoundScalarMove<'a, S>,
     entity_index: usize,
-) -> Option<&CompoundScalarEdit<S>> {
+) -> Option<&'m CompoundScalarEdit<'a, S>> {
     mov.edits()
         .iter()
         .find(|edit| edit.entity_index == entity_index && edit.to_value.is_some())
@@ -93,7 +93,7 @@ pub(super) fn assignment_move_target(group_slot: &ConstructionGroupSlotId) -> Co
     ConstructionTarget::new().with_group_slot(group_slot.clone())
 }
 
-pub(crate) fn scalar_group_move_strength<S>(mov: &CompoundScalarMove<S>, _solution: &S) -> i64
+pub(crate) fn scalar_group_move_strength<S>(mov: &CompoundScalarMove<'_, S>, _solution: &S) -> i64
 where
     S: PlanningSolution,
 {

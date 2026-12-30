@@ -201,11 +201,19 @@ impl<S> ScalarGroupMemberBinding<S> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn dynamic_slot(&self) -> &DynamicScalarVariableSlot<S> {
+        let ScalarGroupMemberAccess::Dynamic(slot) = &self.access else {
+            panic!("expected a dynamic member");
+        };
+        slot
+    }
+
     pub(crate) fn compound_edit(
         &self,
         entity_index: usize,
         to_value: Option<usize>,
-    ) -> CompoundScalarEdit<S> {
+    ) -> CompoundScalarEdit<'_, S> {
         match &self.access {
             ScalarGroupMemberAccess::Static(slot) => CompoundScalarEdit::static_edit(
                 self.descriptor_index,
@@ -223,7 +231,7 @@ impl<S> ScalarGroupMemberBinding<S> {
                 self.variable_index,
                 self.variable_name,
                 to_value,
-                slot.clone(),
+                slot,
             ),
         }
     }

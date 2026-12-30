@@ -21,7 +21,7 @@ use crate::heuristic::selector::EntityReference;
 use crate::phase::construction::{EntityPlacer, EntityPlacerCursor, Placement};
 
 pub(crate) type ScalarGroupPlacement<'a, S> =
-    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>;
+    Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>;
 
 fn grouped_heuristic_requires_entity_order(heuristic: ConstructionHeuristicType) -> bool {
     matches!(
@@ -94,11 +94,11 @@ impl<S> Debug for ScalarGroupPlacer<'_, S> {
     }
 }
 
-pub(crate) struct ScalarGroupPlacerCursor<'a, S>
+pub(crate) struct ScalarGroupPlacerCursor<'p, 'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    placer: &'a ScalarGroupPlacer<'a, S>,
+    placer: &'p ScalarGroupPlacer<'a, S>,
     /// Candidate-group placements are prevalidated once in the step loop and
     /// handed out by reference until the retained seeds are exhausted; the
     /// per-placement provider rescan this replaces ran a full candidate
@@ -115,7 +115,7 @@ where
     probe: AssignmentProbe<'a, S>,
 }
 
-impl<'a, S> EntityPlacerCursor<S, CompoundScalarMove<S>> for ScalarGroupPlacerCursor<'a, S>
+impl<'a, S> EntityPlacerCursor<S, CompoundScalarMove<'a, S>> for ScalarGroupPlacerCursor<'_, 'a, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -187,12 +187,12 @@ where
     }
 }
 
-impl<S> EntityPlacer<S, CompoundScalarMove<S>> for ScalarGroupPlacer<'_, S>
+impl<'a, S> EntityPlacer<S, CompoundScalarMove<'a, S>> for ScalarGroupPlacer<'a, S>
 where
     S: PlanningSolution + 'static,
 {
     type Cursor<'b>
-        = ScalarGroupPlacerCursor<'b, S>
+        = ScalarGroupPlacerCursor<'b, 'a, S>
     where
         Self: 'b;
 

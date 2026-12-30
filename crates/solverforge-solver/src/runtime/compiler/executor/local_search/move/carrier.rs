@@ -7,7 +7,7 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
-    fn interval(&self) -> Option<&CompoundScalarMove<S>> {
+    fn interval(&self) -> Option<&CompoundScalarMove<'_, S>> {
         match self {
             Self::Grouped(mov) if mov.prefix_ends().is_some() => Some(mov),
             _ => None,

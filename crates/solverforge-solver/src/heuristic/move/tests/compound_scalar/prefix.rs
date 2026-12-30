@@ -14,7 +14,7 @@ fn plan() -> CompoundSolution {
     }
 }
 
-fn interval() -> CompoundScalarMove<CompoundSolution> {
+fn interval() -> CompoundScalarMove<'static, CompoundSolution> {
     let edits = [1, 6, 9, 1, 8]
         .into_iter()
         .enumerate()

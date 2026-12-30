@@ -76,7 +76,7 @@ pub(crate) struct GroupedScalarCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    store: CandidateStore<S, CompoundScalarMove<S>>,
+    store: CandidateStore<S, CompoundScalarMove<'a, S>>,
     next_index: usize,
     selector: &'a GroupedScalarSelector<S>,
     activation: Option<GroupedScalarActivation>,
@@ -324,7 +324,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
     }
 }
 
-impl<S> MoveCursor<S, CompoundScalarMove<S>> for GroupedScalarCursor<'_, S>
+impl<'a, S> MoveCursor<S, CompoundScalarMove<'a, S>> for GroupedScalarCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -343,11 +343,14 @@ where
         self.pull_group(solution, should_stop, &mut (), |_, _, _| 0, |_, _| 0)
     }
 
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<S>>> {
+    fn candidate(
+        &self,
+        id: CandidateId,
+    ) -> Option<MoveCandidateRef<'_, S, CompoundScalarMove<'a, S>>> {
         self.store.candidate(id)
     }
 
-    fn take_candidate(&mut self, id: CandidateId) -> CompoundScalarMove<S> {
+    fn take_candidate(&mut self, id: CandidateId) -> CompoundScalarMove<'a, S> {
         self.store.take_candidate(id)
     }
 
@@ -356,27 +359,21 @@ where
     }
 }
 
-impl<S> MoveSelector<S, CompoundScalarMove<S>> for GroupedScalarSelector<S>
-where
-    S: PlanningSolution + 'static,
-{
-    type Cursor<'a>
-        = GroupedScalarCursor<'a, S>
-    where
-        Self: 'a;
-
-    fn open_cursor<'a, D: solverforge_scoring::Director<S>>(
-        &'a self,
-        score_director: &D,
-    ) -> Self::Cursor<'a> {
-        self.open_cursor_with_context(score_director, MoveStreamContext::default())
+impl<S: PlanningSolution + 'static> GroupedScalarSelector<S> {
+    pub(crate) fn size<D: solverforge_scoring::Director<S>>(&self, score_director: &D) -> usize {
+        self.effective_max_moves_per_step(score_director.working_solution())
     }
 
-    fn open_cursor_with_context<'a, D: solverforge_scoring::Director<S>>(
+    /// Compiled-open entry that owns the retained solve-state slot.
+    ///
+    /// The pooled assignment base moves into the cursor for the step and is
+    /// handed back when the step cursor is dropped.
+    pub(crate) fn open_cursor_with_retained_state<'a, D: solverforge_scoring::Director<S>>(
         &'a self,
+        state: &mut Option<Box<ScalarAssignmentState>>,
         score_director: &D,
         context: MoveStreamContext,
-    ) -> Self::Cursor<'a> {
+    ) -> GroupedScalarCursor<'a, S> {
         let solution = score_director.working_solution();
         let max_moves_per_step = self.effective_max_moves_per_step(solution);
         GroupedScalarCursor {
@@ -388,28 +385,7 @@ where
                 context,
             }),
             assignment_cursor: None,
-            pooled_assignment: None,
+            pooled_assignment: state.take(),
         }
-    }
-
-    fn size<D: solverforge_scoring::Director<S>>(&self, score_director: &D) -> usize {
-        self.effective_max_moves_per_step(score_director.working_solution())
-    }
-}
-
-impl<S: PlanningSolution + 'static> GroupedScalarSelector<S> {
-    /// Compiled-open entry that owns the retained solve-state slot.
-    ///
-    /// The pooled assignment base moves into the cursor for the step and is
-    /// handed back when the step cursor is dropped.
-    pub(crate) fn open_cursor_with_retained_state<'a, D: solverforge_scoring::Director<S>>(
-        &'a self,
-        state: &mut Option<Box<ScalarAssignmentState>>,
-        score_director: &D,
-        context: MoveStreamContext,
-    ) -> GroupedScalarCursor<'a, S> {
-        let mut cursor = self.open_cursor_with_context(score_director, context);
-        cursor.pooled_assignment = state.take();
-        cursor
     }
 }

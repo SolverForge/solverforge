@@ -10,25 +10,25 @@ use crate::heuristic::selector::EntityReference;
 use crate::phase::construction::{ConstructionSlotId, ConstructionTarget, Placement};
 
 pub(crate) type AssignmentProbe<'a, S> =
-    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>;
+    Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>;
 
 /* Buffers an assignment placement fills and the next placement refills:
 the candidate store and targets of its candidate cursor, the rows its
 candidates name, its completed slots and the resume scratch. They travel
 with the generator from placement to placement, so a placement allocates
 nothing once they have grown. */
-pub(crate) struct PlacementPools<S>
+pub(crate) struct PlacementPools<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    pub(super) store: CandidateStore<S, CompoundScalarMove<S>>,
+    pub(super) store: CandidateStore<S, CompoundScalarMove<'a, S>>,
     pub(super) targets: Vec<ConstructionTarget>,
     pub(super) touched: Vec<usize>,
     pub(super) completed: FastSet<ConstructionSlotId>,
     pub(super) resume: ResumeScratch,
 }
 
-impl<S> Default for PlacementPools<S>
+impl<S> Default for PlacementPools<'_, S>
 where
     S: PlanningSolution + 'static,
 {

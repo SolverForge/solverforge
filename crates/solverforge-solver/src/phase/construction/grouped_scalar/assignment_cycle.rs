@@ -121,13 +121,13 @@ impl CycleWindowCursor {
         })
     }
 
-    pub(super) fn next<S>(
+    pub(super) fn next<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -147,14 +147,14 @@ impl CycleWindowCursor {
         result
     }
 
-    fn next_augmenting_rematch<S>(
+    fn next_augmenting_rematch<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         entities: &[usize],
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -226,14 +226,14 @@ impl CycleWindowCursor {
         None
     }
 
-    fn next_ejection<S>(
+    fn next_ejection<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         entities: &[usize],
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {

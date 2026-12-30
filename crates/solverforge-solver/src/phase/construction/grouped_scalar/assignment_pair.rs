@@ -160,13 +160,13 @@ impl PairWindowCursor {
         }
     }
 
-    pub(super) fn next<S>(
+    pub(super) fn next<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -182,13 +182,13 @@ impl PairWindowCursor {
         }
     }
 
-    fn next_sequence_window<S>(
+    fn next_sequence_window<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -234,13 +234,13 @@ impl PairWindowCursor {
         None
     }
 
-    fn next_swap<S>(
+    fn next_swap<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -281,13 +281,13 @@ impl PairWindowCursor {
         None
     }
 
-    fn next_rematch<S>(
+    fn next_rematch<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
@@ -352,13 +352,13 @@ impl PairWindowCursor {
         None
     }
 
-    fn next_paired<S>(
+    fn next_paired<'a, S>(
         &mut self,
-        group: &ScalarAssignmentBinding<S>,
+        group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         stop_scan: &mut impl FnMut() -> bool,
-    ) -> Option<CompoundScalarMove<S>>
+    ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {

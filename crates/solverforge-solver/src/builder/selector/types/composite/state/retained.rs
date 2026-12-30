@@ -6,7 +6,10 @@ use crate::heuristic::r#move::{
 };
 use smallvec::SmallVec;
 #[derive(Clone, Copy)]
-pub(in super::super) struct Handle(pub(super) usize);
+pub(in super::super) enum Handle {
+    Leaf(usize),
+    Pair(usize),
+}
 pub(in super::super) struct Pair {
     pub(in super::super) left: Handle,
     pub(in super::super) right: Handle,
@@ -20,68 +23,88 @@ struct Product {
     pair: Pair,
     count: usize,
 }
-enum Node {
-    Leaf(usize),
-    Pair(usize),
+// Coordinates point straight into the appropriate slab. Only released slots
+// join its free list: a selected slot must stay empty for sibling handles.
+struct Slab<T> {
+    slots: Vec<Slot<T>>,
+    free: Option<usize>,
 }
-struct Entry {
-    uses: usize,
-    node: Node,
+enum Slot<T> {
+    Live { value: T, uses: usize },
+    Free(Option<usize>),
+    Selected,
+}
+impl<T> Slab<T> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: None,
+        }
+    }
+    fn next_slot(&self) -> usize {
+        self.free.unwrap_or(self.slots.len())
+    }
+    fn insert(&mut self, value: T, uses: usize) -> usize {
+        let slot = Slot::Live { value, uses };
+        if let Some(i) = self.free {
+            let Slot::Free(next) = self.slots[i] else {
+                unreachable!()
+            };
+            self.free = next;
+            self.slots[i] = slot;
+            i
+        } else {
+            self.slots.push(slot);
+            self.slots.len() - 1
+        }
+    }
+    fn get(&self, i: usize) -> Option<&T> {
+        match &self.slots[i] {
+            Slot::Live { value, .. } => Some(value),
+            _ => None,
+        }
+    }
+    fn share(&mut self, i: usize) -> &T {
+        let Slot::Live { value, uses } = &mut self.slots[i] else {
+            unreachable!()
+        };
+        *uses += 1;
+        value
+    }
+    fn release<R>(&mut self, i: usize, children: impl FnOnce(&T) -> R) -> Option<R> {
+        let slot = &mut self.slots[i];
+        let Slot::Live { value, uses } = slot else {
+            return None;
+        };
+        *uses -= 1;
+        if *uses != 0 {
+            return None;
+        }
+        let result = children(value);
+        *slot = Slot::Free(self.free.replace(i));
+        Some(result)
+    }
+    fn take(&mut self, i: usize) -> T {
+        let Slot::Live { value, .. } = std::mem::replace(&mut self.slots[i], Slot::Selected) else {
+            unreachable!()
+        };
+        value
+    }
 }
 pub(super) struct Retained<M> {
-    entries: Vec<Option<Entry>>,
-    products: Vec<Option<Product>>,
-    spare: Vec<usize>,
-    moves: Vec<Option<M>>,
-    free: Vec<usize>,
-    vacant: Vec<usize>,
+    products: Slab<Product>,
+    moves: Slab<M>,
     pins: Vec<(usize, Handle)>,
     selected: bool,
 }
 impl<M> Retained<M> {
     pub(super) fn new() -> Self {
         Self {
-            entries: Vec::new(),
-            products: Vec::new(),
-            spare: Vec::new(),
-            moves: Vec::new(),
-            free: Vec::new(),
-            vacant: Vec::new(),
+            products: Slab::new(),
+            moves: Slab::new(),
             pins: Vec::new(),
             selected: false,
         }
-    }
-    fn product(&mut self, product: Product) -> Handle {
-        let i = if let Some(i) = self.spare.pop() {
-            self.products[i] = Some(product);
-            i
-        } else {
-            self.products.push(Some(product));
-            self.products.len() - 1
-        };
-        self.add(Node::Pair(i))
-    }
-    fn remove_product(&mut self, i: usize) -> Pair {
-        self.spare.push(i);
-        self.products[i].take().unwrap().pair
-    }
-    fn next_slot(&self) -> usize {
-        self.vacant.last().copied().unwrap_or(self.entries.len())
-    }
-    fn add(&mut self, node: Node) -> Handle {
-        let entry = Some(Entry { node, uses: 1 });
-        if let Some(i) = self.vacant.pop() {
-            self.entries[i] = entry;
-            Handle(i)
-        } else {
-            self.entries.push(entry);
-            Handle(self.entries.len() - 1)
-        }
-    }
-    // Only released entries can be reused. Selected prefixes can still have
-    // siblings pointing to them; a consumed coordinate must stay empty.
-    fn take(&mut self, i: usize) -> M {
-        self.moves[i].take().unwrap()
     }
 }
 impl<'a, S, M, Flat, FlatState, Resources>
@@ -100,22 +123,17 @@ where
             CursorNode::Flat => {
                 let flat = node.index();
                 let arena = &mut self.retained;
-                let (mov, pin) =
-                    Flat::retain(self.flats[flat].as_mut().unwrap(), id, arena.next_slot());
+                let (mov, pin) = Flat::retain(
+                    self.flats[flat].as_mut().unwrap(),
+                    id,
+                    arena.moves.next_slot(),
+                );
                 if let Some(i) = mov.retained_index() {
-                    arena.entries[i].as_mut().unwrap().uses += 1;
-                    return Handle(i);
+                    arena.moves.share(i);
+                    return Handle::Leaf(i);
                 }
-                let slot = if let Some(i) = arena.free.pop() {
-                    arena.moves[i] = Some(mov);
-                    i
-                } else {
-                    arena.moves.push(Some(mov));
-                    arena.moves.len() - 1
-                };
-                let h = arena.add(Node::Leaf(slot));
+                let h = Handle::Leaf(arena.moves.insert(mov, 1 + usize::from(pin)));
                 if pin {
-                    arena.entries[h.0].as_mut().unwrap().uses += 1;
                     arena.pins.push((flat, h));
                 }
                 h
@@ -140,64 +158,64 @@ where
         }
     }
     pub(in super::super) fn pair(&mut self, mut pair: Pair) -> Handle {
-        let mut count = 0;
-        for h in [pair.left, pair.right] {
-            match self.node(h).unwrap() {
-                Node::Leaf(_) => count += 1,
-                Node::Pair(i) => {
-                    let child = self.retained.products[*i].as_ref().unwrap();
-                    count += child.count;
-                    pair.hard |= child.pair.hard;
-                }
+        let arena = &mut self.retained;
+        let mut count = match pair.left {
+            Handle::Leaf(i) => {
+                arena.moves.share(i);
+                1
             }
-        }
-        self.retained.entries[pair.left.0].as_mut().unwrap().uses += 1;
-        self.retained.product(Product { pair, count })
-    }
-    fn node(&self, h: Handle) -> Option<&Node> {
-        Some(&self.retained.entries[h.0].as_ref()?.node)
+            Handle::Pair(i) => {
+                let child = arena.products.share(i);
+                pair.hard |= child.pair.hard;
+                child.count
+            }
+        };
+        count += match pair.right {
+            Handle::Leaf(_) => 1,
+            Handle::Pair(i) => {
+                let child = arena.products.get(i).unwrap();
+                pair.hard |= child.pair.hard;
+                child.count
+            }
+        };
+        Handle::Pair(arena.products.insert(Product { pair, count }, 1))
     }
     pub(in super::super) fn entities(&self, h: Handle) -> &[usize] {
-        match self.node(h).unwrap() {
-            Node::Leaf(i) => self.retained.moves[*i].as_ref().unwrap().entity_indices(),
-            Node::Pair(i) => {
-                &self.retained.products[*i]
-                    .as_ref()
-                    .unwrap()
-                    .pair
-                    .entity_indices
-            }
+        match h {
+            Handle::Leaf(i) => self.retained.moves.get(i).unwrap().entity_indices(),
+            Handle::Pair(i) => &self.retained.products.get(i).unwrap().pair.entity_indices,
         }
     }
+    #[inline]
     pub(in super::super) fn view(&self, h: Handle) -> Option<MoveCandidateRef<'_, S, M>> {
+        let product = match h {
+            Handle::Leaf(i) => {
+                return Some(MoveCandidateRef::Borrowed(self.retained.moves.get(i)?))
+            }
+            Handle::Pair(i) => self.retained.products.get(i)?,
+        };
         let tree = RetainedTree {
             arena: &self.retained,
             root: h,
         };
-        let product = match self.node(h)? {
-            Node::Leaf(i) => {
-                return Some(MoveCandidateRef::Borrowed(
-                    self.retained.moves[*i].as_ref()?,
-                ))
-            }
-            Node::Pair(i) => self.retained.products[*i].as_ref()?,
-        };
         let pair = &product.pair;
-        let mut first = None;
-        let mut last = None;
-        let mut name = "";
-        // A selected sibling may have drained a leaf anywhere in this tree.
-        tree.visit(&mut |m| {
-            if first.is_none() {
-                first = Some(m);
-                name = m.variable_name();
-            } else if name != m.variable_name() {
-                name = "cartesian_product";
+        let (first, last, name) = match (pair.left, pair.right) {
+            (Handle::Leaf(l), Handle::Leaf(r)) => {
+                let first = self.retained.moves.get(l)?;
+                let last = self.retained.moves.get(r)?;
+                let name = first.variable_name();
+                (
+                    first,
+                    last,
+                    if name == last.variable_name() {
+                        name
+                    } else {
+                        "cartesian_product"
+                    },
+                )
             }
-            last = Some(m);
-            Some(())
-        })?;
-        let (first, last) = (first?, last?);
+            _ => tree.endpoints::<S>()?,
+        };
         let view = SequentialCompositeMoveRef::from_parts(
             first,
             last,
@@ -214,30 +232,27 @@ where
         }))
     }
     pub(in super::super) fn release_handle(&mut self, h: Handle) {
-        let slot = &mut self.retained.entries[h.0];
-        let Some(entry) = slot else { return };
-        entry.uses -= 1;
-        if entry.uses > 0 {
-            return;
-        }
-        self.retained.vacant.push(h.0);
-        match slot.take().unwrap().node {
-            Node::Leaf(i) => {
-                self.retained.free.push(i);
-                drop(self.retained.take(i));
+        match h {
+            Handle::Leaf(i) => {
+                self.retained.moves.release(i, |_| ());
             }
-            Node::Pair(i) => {
-                let p = self.retained.remove_product(i);
-                self.release_handle(p.left);
-                self.release_handle(p.right);
+            Handle::Pair(i) => {
+                if let Some((left, right)) = self
+                    .retained
+                    .products
+                    .release(i, |p| (p.pair.left, p.pair.right))
+                {
+                    self.release_handle(left);
+                    self.release_handle(right);
+                }
             }
         }
     }
     fn own(&mut self, h: Handle) -> M {
-        match self.retained.entries[h.0].take().unwrap().node {
-            Node::Leaf(i) => self.retained.take(i),
-            Node::Pair(i) => {
-                let p = self.retained.remove_product(i);
+        match h {
+            Handle::Leaf(i) => self.retained.moves.take(i),
+            Handle::Pair(i) => {
+                let p = self.retained.products.take(i).pair;
                 let left = self.own(p.left);
                 let right = self.own(p.right);
                 let descriptor = left.descriptor_index();
@@ -255,10 +270,10 @@ where
         }
     }
     fn commit<D: Director<S>>(&mut self, h: Handle, d: &mut D) {
-        match self.retained.entries[h.0].take().unwrap().node {
-            Node::Leaf(i) => self.retained.take(i).apply_owned(d),
-            Node::Pair(i) => {
-                let p = self.retained.remove_product(i);
+        match h {
+            Handle::Leaf(i) => self.retained.moves.take(i).apply_owned(d),
+            Handle::Pair(i) => {
+                let p = self.retained.products.take(i).pair;
                 self.commit(p.left, d);
                 self.commit(p.right, d);
             }
@@ -297,12 +312,15 @@ where
         if let Some(cursor) = self.flats[node_id.index()].as_mut() {
             return cursor.release_candidate(id);
         }
-        let mut node = self.nodes[node_id.index()]
-            .take()
-            .expect("composition cursor must be open");
-        let result = match &mut node {
+        match self.nodes[node_id.index()]
+            .as_mut()
+            .expect("composition cursor must be open")
+        {
             CursorNode::Flat => unreachable!("flat cursors release in place"),
-            CursorNode::Limited { child, .. } => self.release_at(*child, id),
+            CursorNode::Limited { child, .. } => {
+                let child = *child;
+                self.release_at(child, id)
+            }
             CursorNode::Union(cursor) => cursor
                 .coordinate(id)
                 .is_some_and(|(child, id)| self.release_at(child, id)),
@@ -313,9 +331,7 @@ where
                 self.release_handle(h);
                 live
             }),
-        };
-        self.nodes[node_id.index()] = Some(node);
-        result
+        }
     }
 
     pub(super) fn apply_at<D: Director<S>>(
@@ -354,21 +370,38 @@ pub(crate) struct RetainedTree<'a, M> {
     root: Handle,
 }
 impl<'a, M> RetainedTree<'a, M> {
-    fn node(&self) -> Option<&'a Node> {
-        Some(&self.arena.entries[self.root.0].as_ref()?.node)
+    fn endpoints<S: PlanningSolution>(&self) -> Option<(&'a M, &'a M, &'a str)>
+    where
+        M: Move<S>,
+    {
+        let mut first = None;
+        let mut last = None;
+        let mut name = "";
+        // A selected sibling may have drained a leaf anywhere in this tree.
+        self.visit(&mut |m| {
+            if first.is_none() {
+                first = Some(m);
+                name = m.variable_name();
+            } else if name != m.variable_name() {
+                name = "cartesian_product";
+            }
+            last = Some(m);
+            Some(())
+        })?;
+        Some((first?, last?, name))
     }
-    fn children(&self, index: usize) -> [Self; 2] {
-        let pair = &self.arena.products[index].as_ref().unwrap().pair;
-        [pair.left, pair.right].map(|root| Self {
+    fn children(&self, index: usize) -> Option<[Self; 2]> {
+        let pair = &self.arena.products.get(index)?.pair;
+        Some([pair.left, pair.right].map(|root| Self {
             arena: self.arena,
             root,
-        })
+        }))
     }
     pub(crate) fn side(&self, i: usize) -> Self {
-        let Node::Pair(index) = self.node().unwrap() else {
+        let Handle::Pair(index) = self.root else {
             unreachable!()
         };
-        let [left, right] = self.children(*index);
+        let [left, right] = self.children(index).unwrap();
         if i == 0 {
             left
         } else {
@@ -376,16 +409,16 @@ impl<'a, M> RetainedTree<'a, M> {
         }
     }
     pub(crate) fn count(&self) -> usize {
-        match self.node().unwrap() {
-            Node::Leaf(_) => 1,
-            Node::Pair(i) => self.arena.products[*i].as_ref().unwrap().count,
+        match self.root {
+            Handle::Leaf(_) => 1,
+            Handle::Pair(i) => self.arena.products.get(i).unwrap().count,
         }
     }
     pub(crate) fn visit(&self, f: &mut impl FnMut(&'a M) -> Option<()>) -> Option<()> {
-        match self.node()? {
-            Node::Leaf(i) => f(self.arena.moves[*i].as_ref()?),
-            Node::Pair(i) => {
-                let [left, right] = self.children(*i);
+        match self.root {
+            Handle::Leaf(i) => f(self.arena.moves.get(i)?),
+            Handle::Pair(i) => {
+                let [left, right] = self.children(i)?;
                 left.visit(f)?;
                 right.visit(f)
             }
@@ -395,10 +428,10 @@ impl<'a, M> RetainedTree<'a, M> {
         if len == 0 {
             return;
         }
-        match self.node().unwrap() {
-            Node::Leaf(i) => f(self.arena.moves[*i].as_ref().unwrap()),
-            Node::Pair(i) => {
-                let [left, right] = self.children(*i);
+        match self.root {
+            Handle::Leaf(i) => f(self.arena.moves.get(i).unwrap()),
+            Handle::Pair(i) => {
+                let [left, right] = self.children(i).unwrap();
                 let split = left.count();
                 if len > split {
                     right.reverse_prefix(len - split, f);
@@ -413,10 +446,10 @@ impl<'a, M> RetainedTree<'a, M> {
     where
         M: Move<S>,
     {
-        match self.node()? {
-            Node::Leaf(i) => self.arena.moves[*i].as_ref()?.candidate_trace_identity(),
-            Node::Pair(i) => {
-                let [left, right] = self.children(*i);
+        match self.root {
+            Handle::Leaf(i) => self.arena.moves.get(i)?.candidate_trace_identity(),
+            Handle::Pair(i) => {
+                let [left, right] = self.children(i)?;
                 Some(crate::stats::CandidateTraceIdentity::composite(
                     "sequential_composite",
                     [left.identity::<S>()?, right.identity::<S>()?],

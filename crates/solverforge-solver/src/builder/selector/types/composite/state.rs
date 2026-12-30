@@ -387,7 +387,7 @@ where
                 let candidate = self.flats[node.index()].as_ref()?.candidate(id)?;
                 if let MoveCandidateRef::Borrowed(m) = candidate {
                     if let Some(index) = m.retained_index() {
-                        return self.view(Handle(index));
+                        return self.view(Handle::Leaf(index));
                     }
                 }
                 Some(candidate)

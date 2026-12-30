@@ -147,7 +147,6 @@ impl SelectorCompositionCartesianCursor {
                     continue;
                 };
                 let score_state = director.snapshot_score_state();
-                let endpoints = prefix.entity_indices().len();
                 let undo = prefix.do_move(director);
                 let inspected = (|| {
                     if scan.stopped() {
@@ -203,7 +202,7 @@ impl SelectorCompositionCartesianCursor {
                 // One applied prefix per inspection, even on exhaustion or
                 // interruption. Skipped right candidates share that preview.
                 if let Some(cost) = scan.meter() {
-                    cost.endpoints += endpoints as u128;
+                    cost.endpoints += arena.entities(left).len() as u128;
                     cost.undos += 1;
                 }
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {

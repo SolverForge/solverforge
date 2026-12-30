@@ -78,6 +78,40 @@ fn skipped_legs_share_one_preview_and_terminal_pulls_cost_work() {
 }
 
 #[test]
+fn retained_slots_recycle_rejections_without_reviving_selected_siblings() {
+    let mut graph = Graph::new();
+    let a = leaf(&mut graph, 0, vec![1, 2]);
+    let b = leaf(&mut graph, 1, vec![3]);
+    let ab = product(&mut graph, a, b);
+    let c = leaf(&mut graph, 2, vec![4, 5, 6]);
+    product(&mut graph, ab, c);
+    let mut director = create_nqueens_director(&[0; 3]);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
+    let mut source = state.borrowed_source();
+    let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::default());
+    let [winner, rejected, sibling] = std::array::from_fn(|_| {
+        cursor
+            .next_candidate_with_resources(&mut director, &mut ())
+            .unwrap()
+    });
+    assert!(cursor.release_candidate(rejected));
+    let selected = cursor.take_candidate(winner);
+    let next = cursor
+        .next_candidate_with_resources(&mut director, &mut ())
+        .unwrap();
+    assert!(cursor.candidate(rejected).is_none());
+    assert!(cursor.candidate(sibling).is_none());
+    assert!(!cursor.release_candidate(sibling));
+    let candidate = cursor.candidate(next).unwrap();
+    let undo = candidate.do_move(&mut director);
+    assert_eq!(get_queen_row(director.working_solution(), 0, 0), Some(2));
+    candidate.undo_move(&mut director, undo);
+    drop(cursor);
+    selected.apply_owned(&mut director);
+    assert_eq!(get_queen_row(director.working_solution(), 0, 0), Some(1));
+}
+
+#[test]
 fn nested_choice_is_not_double_counted() {
     let mut graph = Graph::new();
     let a = leaf(&mut graph, 0, vec![1]);

@@ -237,8 +237,9 @@ fn termination_config(termination: solverforge_config::TerminationConfig) -> Sol
 
 #[test]
 fn build_termination_preserves_missing_time_limit_as_unlimited() {
-    let (termination, time_limit) =
+    let (termination, time_limit, policy) =
         build_solver_termination::<TestSolution>(&SolverConfig::default());
+    assert!(policy.is_none());
 
     assert!(termination.is_unbounded());
     assert_eq!(time_limit, None);
@@ -246,9 +247,9 @@ fn build_termination_preserves_missing_time_limit_as_unlimited() {
 
 #[test]
 fn build_termination_treats_an_empty_config_as_unlimited() {
-    let (termination, time_limit) = build_solver_termination::<TestSolution>(&termination_config(
-        solverforge_config::TerminationConfig::default(),
-    ));
+    let (termination, time_limit, _) = build_solver_termination::<TestSolution>(
+        &termination_config(solverforge_config::TerminationConfig::default()),
+    );
 
     assert!(termination.is_unbounded());
     assert_eq!(time_limit, None);
@@ -274,7 +275,7 @@ fn work_criteria_install_no_time_limit_of_their_own() {
             ..Default::default()
         },
     ] {
-        let (termination, time_limit) =
+        let (termination, time_limit, _) =
             build_solver_termination::<TestSolution>(&termination_config(termination));
         assert!(!termination.is_unbounded());
         assert_eq!(time_limit, None);
@@ -283,7 +284,7 @@ fn work_criteria_install_no_time_limit_of_their_own() {
 
 #[test]
 fn build_termination_keeps_the_configured_time_limit() {
-    let (_, time_limit) = build_solver_termination::<TestSolution>(&termination_config(
+    let (_, time_limit, _) = build_solver_termination::<TestSolution>(&termination_config(
         solverforge_config::TerminationConfig {
             step_count_limit: Some(10),
             seconds_spent_limit: Some(5),
@@ -303,7 +304,7 @@ fn config_best_score_limit_stops_active_phase_loop() {
         }),
         ..Default::default()
     };
-    let (termination, time_limit) = build_solver_termination::<TestSolution>(&config);
+    let (termination, time_limit, _) = build_solver_termination::<TestSolution>(&config);
     let descriptor = SolutionDescriptor::new("TestSolution", TypeId::of::<TestSolution>());
     let director = ScoreDirector::with_descriptor(
         TestSolution {
@@ -339,7 +340,7 @@ fn every_configured_criterion_applies() {
         step_count_limit: Some(3),
         ..Default::default()
     });
-    let (termination, _) = build_solver_termination::<TestSolution>(&config);
+    let (termination, _, _) = build_solver_termination::<TestSolution>(&config);
     let descriptor = SolutionDescriptor::new("TestSolution", TypeId::of::<TestSolution>());
     let director = ScoreDirector::with_descriptor(
         TestSolution {
@@ -407,6 +408,9 @@ fn qualified_solver_trace_preserves_exact_attestation_without_upgrading_normal_t
         descriptor,
         |_, _| 1,
     );
+    assert!(build_solver_termination::<TestSolution>(&config)
+        .2
+        .is_some());
     let digest = |byte| CandidateTraceExternalDigest::sha256([byte; 32]);
     let qualified = QualifiedCandidateTraceRunProvenance::externally_attested(
         digest(1),

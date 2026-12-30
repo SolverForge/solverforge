@@ -138,11 +138,15 @@ where
 }
 
 /// Builds the solver-wide termination from config, returning it and the
-/// configured time limit. Nothing is added that the configuration does not
+/// configured time limit and optional trace policy. Nothing is added that the configuration does not
 /// state: without a time limit there is no time guard.
 pub(crate) fn build_solver_termination<S>(
     config: &SolverConfig,
-) -> (ConfiguredSolverTermination<S>, Option<Duration>)
+) -> (
+    ConfiguredSolverTermination<S>,
+    Option<Duration>,
+    Option<CandidateTraceExecutionPolicy>,
+)
 where
     S: PlanningSolution,
     S::Score: Score + ParseableScore,
@@ -161,17 +165,17 @@ where
                 .map(UnimprovedTimeTermination::new),
         },
         configured.time_limit,
+        config
+            .candidate_trace
+            .map(|_| configured_execution_policy(&configured)),
     )
 }
 
 /// Records the termination policy the configured runtime installed: the
 /// configured time limit and every configured criterion, all combined with OR.
-pub(crate) fn configured_execution_policy<S>(config: &SolverConfig) -> CandidateTraceExecutionPolicy
-where
-    S: PlanningSolution,
-    S::Score: ParseableScore + std::fmt::Display,
-{
-    let configured = parse_configured_termination::<S>(config.termination.as_ref());
+fn configured_execution_policy<Sc: Copy + fmt::Display>(
+    configured: &ConfiguredTermination<Sc>,
+) -> CandidateTraceExecutionPolicy {
     let none = || "none".to_string();
     let mut criteria = Vec::new();
     if configured.time_limit.is_some() {

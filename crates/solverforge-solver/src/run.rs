@@ -36,9 +36,7 @@ use crate::termination::{
 
 pub(crate) mod termination;
 use termination::{build_solver_termination, ConfiguredSolverTermination};
-pub(crate) use termination::{
-    configured_best_score_limit, configured_execution_policy, parse_configured_termination,
-};
+pub(crate) use termination::{configured_best_score_limit, parse_configured_termination};
 
 #[derive(Clone)]
 pub(crate) struct ChannelProgressCallback<S: PlanningSolution> {

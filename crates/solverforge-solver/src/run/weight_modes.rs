@@ -195,14 +195,15 @@ where
         M: WeightMode,
         Runner: Phase<S, ModeDirector<'d, S, C, M>, ChannelProgressCallback<S>>,
     {
-        let (termination, time_limit) = build_solver_termination::<S>(self.config);
-        let execution_policy = configured_execution_policy::<S>(self.config);
+        let (termination, time_limit, policy) = build_solver_termination::<S>(self.config);
         let mut solver = Solver::new(self.runner)
-            .with_candidate_trace_execution_policy(execution_policy)
             .with_termination(termination)
             .with_runtime(self.runtime)
             .with_progress_callback(ChannelProgressCallback::new(self.runtime))
             .with_weight_mode_control(self.control);
+        if let Some(policy) = policy {
+            solver = solver.with_candidate_trace_execution_policy(policy);
+        }
         if let Some(provenance) = self.qualified_candidate_trace_provenance {
             solver = solver.with_qualified_candidate_trace_run_provenance(provenance);
         }

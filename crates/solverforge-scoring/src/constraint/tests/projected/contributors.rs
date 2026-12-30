@@ -259,3 +259,64 @@ fn director_reads_only_active_groups_after_replacement_and_undo() {
         }
     }
 }
+
+#[test]
+fn projected_replacements_interleave_dense_swaps_while_slots_are_disabled() {
+    let mut constraint = ConstraintFactory::<Plan, SoftScore>::new()
+        .for_each(source(
+            work as fn(&Plan) -> &[Work],
+            ChangeSource::Descriptor(0),
+        ))
+        .project(WorkTwoEntries)
+        .group_by(|e: &Entry| e.bucket, indexed_presence(|e: &Entry| e.delta))
+        .penalize(|k: &usize, _: &IndexedPresence| SoftScore::of(i64::from(*k != 1)))
+        .named("except one")
+        .reward(|k: &usize, _: &IndexedPresence| SoftScore::of(if *k < 2 { -1 } else { 1 }))
+        .named("low buckets");
+    let plan = plan(2);
+    let disabled = &[0, 0];
+    constraint.initialize_all_weighted(&plan, disabled);
+    constraint.on_retract_all_weighted(&plan, 1, 0, disabled);
+    let mut members = Vec::new();
+    assert_eq!(
+        constraint.append_penalized_sequences_all(0, Some(disabled), &mut members),
+        0
+    );
+    // Replacing 0 moves 3 into its place. Replacing 1 then moves the new 0.
+    assert_eq!(
+        constraint.append_penalized_sequences_all(0, None, &mut members),
+        10
+    );
+    assert_eq!(
+        members,
+        [
+            member(0, 3, 0),
+            member(1, 0, 5),
+            member(2, 2, 0),
+            member(2, 3, 0),
+            member(4, 0, 5),
+            member(4, 2, 0)
+        ]
+    );
+    constraint.on_insert_all_weighted(&plan, 1, 0, disabled);
+    for _ in 0..2 {
+        members.clear();
+        assert_eq!(
+            constraint.append_penalized_sequences_all(0, Some(&[1, 2]), &mut members),
+            12
+        );
+        assert_eq!(
+            members,
+            [
+                member(0, 3, 0),
+                member(1, 0, 5),
+                member(1, 1, 9),
+                member(3, 2, 0),
+                member(3, 3, 0),
+                member(5, 0, 5),
+                member(5, 2, 0),
+                member(5, 1, 9)
+            ]
+        );
+    }
+}

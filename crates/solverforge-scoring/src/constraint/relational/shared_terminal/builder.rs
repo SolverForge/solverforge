@@ -1,4 +1,5 @@
 use super::*;
+use crate::stream::{collector::Accumulator, relational::operator::GroupNode};
 
 /// Builder holding a terminal's impact and weight until it is named.
 ///
@@ -33,17 +34,6 @@ impl<S, O, A, W, Sc> SharedOperatorBuilder<S, O, A, (), W, Sc> {
         }
     }
 
-    pub(crate) fn with_sequence_groups(
-        mut self,
-        enabled: bool,
-        append: sequences::Append<O>,
-    ) -> Self {
-        if enabled {
-            self.terminal.sequences = Some(Box::new(sequences::ActiveGroups::new(append)));
-        }
-        self
-    }
-
     /// Like [`first`](Self::first), with explicit hardness.
     pub fn first_with_hard(
         operator: O,
@@ -55,6 +45,24 @@ impl<S, O, A, W, Sc> SharedOperatorBuilder<S, O, A, (), W, Sc> {
         let mut builder = Self::first(operator, adapter, impact, weight);
         builder.hard = Some(hard);
         builder
+    }
+}
+
+impl<S, O, F, C, K, Acc: Accumulator<V, R>, V, R, A, W, Sc>
+    SharedOperatorBuilder<S, GroupNode<O, F, C, K, Acc, V, R>, A, (), W, Sc>
+{
+    pub(crate) fn with_sequence_groups(
+        mut self,
+        enabled: bool,
+        append: sequences::Append<GroupNode<O, F, C, K, Acc, V, R>>,
+    ) -> Self {
+        if enabled {
+            self.terminal.sequences = Some(Box::new(sequences::ActiveGroups::new(
+                append,
+                GroupNode::sequence_removals,
+            )));
+        }
+        self
     }
 }
 

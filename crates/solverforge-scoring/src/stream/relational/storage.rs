@@ -59,7 +59,7 @@ impl<T> DenseRowStore<T> {
         self.free.clear();
     }
 
-    fn resolve(&self, handle: RowHandle) -> Option<usize> {
+    pub(super) fn resolve(&self, handle: RowHandle) -> Option<usize> {
         let link = self.slots.get(handle.slot() as usize)?;
         if link.generation != handle.generation() {
             return None;

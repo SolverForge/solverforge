@@ -43,6 +43,8 @@ pub struct GroupNode<O, F, C, K, A: Accumulator<V, R>, V, R> {
     changed: Vec<RowHandle>,
     /// Groups the last `insert` or `retract` changed.
     changed_group_count: usize,
+    // Sequence indexes replay swap removals interleaved with output replacements.
+    sequence_removals: Vec<(usize, usize)>,
     /// Child notification scratch, reused across events.
     child_removed: Vec<RowHandle>,
     child_inserted: Vec<RowHandle>,
@@ -64,6 +66,7 @@ impl<O, F, C, K, A: Accumulator<V, R>, V, R> GroupNode<O, F, C, K, A, V, R> {
             output_of: HandleMap::new(),
             changed: Vec::new(),
             changed_group_count: 0,
+            sequence_removals: Vec::new(),
             child_removed: Vec::new(),
             child_inserted: Vec::new(),
             marker: PhantomData,
@@ -72,28 +75,18 @@ impl<O, F, C, K, A: Accumulator<V, R>, V, R> GroupNode<O, F, C, K, A, V, R> {
     pub(crate) fn append_active_sequences<S: 'static>(
         &self,
         descriptor: usize,
-        outputs: &mut [RowHandle],
+        output: RowHandle,
         members: &mut Vec<crate::SequenceMember>,
     ) -> usize
     where
         O: Operator<S>,
     {
-        // Dense rows are contiguous. Compare borrowed payload locations only
-        // during this immutable borrow: swap removal changes their order.
-        outputs.sort_unstable_by_key(|&h| {
-            std::ptr::from_ref(self.rows.get(h).expect("active output"))
-        });
-        let mut previous = None;
-        let mut visited = 0;
-        for &output in outputs.iter() {
-            if previous == Some(output) {
-                continue;
-            }
-            previous = Some(output);
-            let id = *self.rows.get(output).expect("active group");
-            visited += 1 + self.append_group::<S>(id, descriptor, members);
-        }
-        visited
+        let id = *self.rows.get(output).expect("active group");
+        1 + self.append_group::<S>(id, descriptor, members)
+    }
+
+    pub(crate) fn sequence_removals(&self) -> &[(usize, usize)] {
+        &self.sequence_removals
     }
 
     fn append_group<S: 'static>(
@@ -208,8 +201,13 @@ impl<O, F, C, K, A: Accumulator<V, R>, V, R> GroupNode<O, F, C, K, A, V, R> {
             }
         }
         // Publish exactly one final replacement per group after all contributors update.
+        self.sequence_removals.clear();
         for group in changed.iter().copied() {
             if let Some(output) = self.output_of.remove(group) {
+                if A::tracks_sequence_points() {
+                    let position = self.rows.resolve(output).expect("live group output");
+                    self.sequence_removals.push((inserted.len(), position));
+                }
                 self.rows.retract(output);
                 removed.push(output);
             }
@@ -303,6 +301,7 @@ where
         self.output_of.clear();
         self.changed.clear();
         self.changed_group_count = 0;
+        self.sequence_removals.clear();
         self.child_removed.clear();
         self.child_inserted.clear();
     }

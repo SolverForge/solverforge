@@ -31,10 +31,11 @@ pub(crate) use conflict_repair::ConflictRepair;
 pub(crate) use list::ListVariableSlot;
 pub(crate) use model::{ProviderStorage, RuntimeModel, VariableSlot};
 pub(crate) use provider::types::RuntimeScalarEdit;
+#[cfg(test)]
+pub(crate) use provider::RawProviderCandidate;
 pub(crate) use provider::{
-    ProviderNormalizationState, ProviderReasonArena, ProviderReasonId, RawProviderCandidate,
-    ResolvedProviderCandidate, RuntimeProviderHandle, RuntimeProviderLimits,
-    RuntimeProviderRegistry,
+    ProviderNormalizationState, ProviderReasonArena, ProviderReasonId, ResolvedProviderCandidate,
+    RuntimeProviderHandle, RuntimeProviderLimits, RuntimeProviderRegistry,
 };
 pub(crate) use runtime_list::{RuntimeListElement, RuntimeListSlot};
 pub(crate) use runtime_list_policy::{

@@ -214,3 +214,101 @@ fn opening_never_materializes_the_value_range() {
     assert_eq!(COUNT_CALLS.with(Cell::get), 1);
     assert!(!pairs.is_empty());
 }
+
+#[test]
+fn native_ranges_preserve_seeded_order_and_charge_retried_reads() {
+    use crate::stats::choice::{Cost, Observe};
+    use solverforge_config::SelectionOrder;
+
+    struct Cut(Cost, Option<u128>);
+    impl Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            self.1 == Some(self.0.probes)
+        }
+        fn meter(&mut self) -> Option<&mut Cost> {
+            Some(&mut self.0)
+        }
+    }
+
+    let director = director(plan());
+    let solution = director.working_solution();
+    let n = solution.values.len();
+    for order in [
+        SelectionOrder::Original,
+        SelectionOrder::Random,
+        SelectionOrder::Shuffled,
+    ] {
+        let context = MoveStreamContext::new(4, 73, None).with_selection_order(order);
+        let mut pairs = Vec::new();
+        let mut probes = n as u128;
+        for left in 0..n {
+            for offset in 0..n {
+                let right = context.selection_index(
+                    offset,
+                    n,
+                    0x5A09_5CA1_AA00_0002 ^ left as u64 ^ 0xD1B5_4A32_D192_ED03,
+                );
+                probes += 1;
+                if left >= right {
+                    continue;
+                }
+                probes += 2;
+                let a = solution.values[left];
+                let b = solution.values[right];
+                if a == b {
+                    continue;
+                }
+                probes += 1;
+                if !matches!(b, Some(0..=3)) {
+                    continue;
+                }
+                probes += 1;
+                if matches!(a, Some(0..=3)) {
+                    pairs.push((left, right));
+                }
+            }
+        }
+        let permutation = context.source_permutation(n, 0xC4A4_6E00_0000_0001);
+        let changes = (0..n)
+            .flat_map(|i| (10..13).map(move |v| (permutation.index(i), v)))
+            .collect();
+        for (spec, from, expected, total, stop) in [
+            (ScalarNeighborhoodSpec::Swap, 0, pairs, probes, n as u128),
+            (
+                ScalarNeighborhoodSpec::Change {
+                    value_candidate_limit: Some(3),
+                },
+                10,
+                changes,
+                n as u128 * 5 + 2,
+                2,
+            ),
+        ] {
+            let slot = static_slot(ValueSource::CountableRange { from, to: from + 4 }, false);
+            let leaf = ScalarNeighborhoodLeaf::from_spec(spec, slot, Some(23)).unwrap();
+            let mut cursor = leaf.view().open_cursor_with_context(&director, context);
+            let mut work = Cut(Cost::default(), Some(stop));
+            assert!(cursor.pull_move(solution, &mut work).is_none());
+            assert_eq!(work.0.probes, stop);
+            work.1 = None;
+            let mut actual = Vec::new();
+            while let Some(mov) = cursor.pull_move(solution, &mut work) {
+                actual.push(match mov.into_recipe() {
+                    RuntimeScalarRecipe::Change {
+                        entity_index,
+                        to_value: Some(value),
+                        ..
+                    } => (entity_index, value),
+                    RuntimeScalarRecipe::Swap {
+                        left_entity_index,
+                        right_entity_index,
+                        ..
+                    } => (left_entity_index, right_entity_index),
+                    _ => panic!("unexpected recipe"),
+                });
+            }
+            assert_eq!(actual, expected, "{order:?}");
+            assert_eq!(work.0.probes, total, "{order:?}");
+        }
+    }
+}

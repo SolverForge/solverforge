@@ -2,6 +2,7 @@ use super::{Observe, Scan};
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::scalar_access::ScalarSlotRef;
+use crate::builder::ValueSource;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::nearby_support::{NearbyTopK, RankedNearbyCandidate};
 
@@ -16,13 +17,13 @@ const NEARBY_CHANGE_ENTITY_START_SALT: u64 = 0xC4A4_6E00_AAAA_0001;
 const NEARBY_CHANGE_ENTITY_STRIDE_SALT: u64 = 0xC4A4_6E00_AAAA_0002;
 const NEARBY_CHANGE_VALUE_SALT: u64 = 0xC4A4_6E00_AAAA_0003;
 
-/// ORDINARY-CHANGE STREAM — one row in memory at a time.
-///
-/// The first pull computes only the seeded entity permutation (and its guided
-/// stable sort); each row's candidate values are visited lazily when that
-/// row's turn arrives, into one reusable scratch vec. Enumerated recipes and
-/// their order are identical to the historical eager collection because the
-/// per-row callbacks run in the same entity order with the same salts.
+enum ChangeValues {
+    Range { from: usize, len: usize },
+    Buffered(Vec<usize>),
+}
+
+/// Visit one source row at a time. Unguided native ranges need only their
+/// bounds; providers and guided values use one reusable row buffer.
 pub(super) struct ChangeCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
     context: MoveStreamContext,
@@ -30,7 +31,7 @@ pub(super) struct ChangeCursor<'a, S> {
     entity_order: Vec<usize>,
     entity_count: usize,
     current_entity: Option<usize>,
-    values: Vec<usize>,
+    values: ChangeValues,
     value_guided: bool,
     value_salt: u64,
     value_candidate_limit: Option<usize>,
@@ -86,6 +87,19 @@ where
             }
             order
         };
+        let range_start = match slot {
+            ScalarSlotRef::Static(native) if !value_guided && native.candidate_values.is_none() => {
+                match native.value_source {
+                    ValueSource::CountableRange { from, .. } => Some(from),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let values = match range_start {
+            Some(from) => ChangeValues::Range { from, len: 0 },
+            None => ChangeValues::Buffered(Vec::new()),
+        };
         Some(Self {
             slot,
             context,
@@ -93,7 +107,7 @@ where
             entity_order,
             entity_count,
             current_entity: None,
-            values: Vec::new(),
+            values,
             value_guided,
             value_salt,
             value_candidate_limit,
@@ -120,37 +134,53 @@ where
                     .get(self.row_offset)
                     .copied()
                     .unwrap_or(self.row_offset);
-                // Cancellation can leave a partial row. Retry from the start in
-                // the same allocation and publish only after the final read.
-                let values = &mut self.values;
-                values.clear();
-                scan.domain(
-                    self.slot,
-                    solution,
-                    entity_index,
-                    self.value_candidate_limit,
-                    |v| values.push(v),
-                )?;
-                if self.value_guided {
-                    let row_context = self.context;
-                    let value_count = values.len();
-                    let mut value_order = (0..value_count)
-                        .map(|value_offset| {
-                            let value = values[row_context.selection_index(
-                                value_offset,
-                                value_count,
-                                self.value_salt ^ entity_index as u64 ^ self.identity,
-                            )];
-                            scan.probe()?;
-                            let key =
-                                self.slot
-                                    .search_value_order_key(solution, entity_index, value);
-                            Some((key.unwrap_or(i64::MAX), value_offset, value))
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    value_order.sort_by_key(|(order, value_offset, _)| (*order, *value_offset));
-                    values.clear();
-                    values.extend(value_order.into_iter().map(|(_, _, value)| value));
+                match &mut self.values {
+                    ChangeValues::Range { len, .. } => {
+                        *len = 0;
+                        scan.domain(
+                            self.slot,
+                            solution,
+                            entity_index,
+                            self.value_candidate_limit,
+                            |_| *len += 1,
+                        )?;
+                    }
+                    ChangeValues::Buffered(values) => {
+                        // Cancellation can leave a partial row. Retry from the start in
+                        // the same allocation and publish only after the final read.
+                        values.clear();
+                        scan.domain(
+                            self.slot,
+                            solution,
+                            entity_index,
+                            self.value_candidate_limit,
+                            |v| values.push(v),
+                        )?;
+                        if self.value_guided {
+                            let row_context = self.context;
+                            let value_count = values.len();
+                            let mut value_order = (0..value_count)
+                                .map(|value_offset| {
+                                    let value = values[row_context.selection_index(
+                                        value_offset,
+                                        value_count,
+                                        self.value_salt ^ entity_index as u64 ^ self.identity,
+                                    )];
+                                    scan.probe()?;
+                                    let key = self.slot.search_value_order_key(
+                                        solution,
+                                        entity_index,
+                                        value,
+                                    );
+                                    Some((key.unwrap_or(i64::MAX), value_offset, value))
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                            value_order
+                                .sort_by_key(|(order, value_offset, _)| (*order, *value_offset));
+                            values.clear();
+                            values.extend(value_order.into_iter().map(|(_, _, value)| value));
+                        }
+                    }
                 }
                 let assigned =
                     scan.read(|| self.slot.current_value(solution, entity_index).is_some())?;
@@ -159,7 +189,13 @@ where
                 entity_index
             };
             scan.check()?;
-            if let Some(&value) = self.values.get(self.value_offset) {
+            let value = match &self.values {
+                ChangeValues::Range { from, len } => {
+                    (self.value_offset < *len).then(|| from + self.value_offset)
+                }
+                ChangeValues::Buffered(values) => values.get(self.value_offset).copied(),
+            };
+            if let Some(value) = value {
                 self.value_offset += 1;
                 return Some(RuntimeScalarRecipe::Change {
                     slot: self.slot,

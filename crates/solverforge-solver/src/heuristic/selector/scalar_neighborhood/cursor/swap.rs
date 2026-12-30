@@ -144,12 +144,11 @@ where
         self.entity_order.get(offset).copied().unwrap_or(offset)
     }
 
-    fn ordered_right_entity(&self, count: usize, offset: usize, salt: u64) -> usize {
-        if count <= 1 {
-            return 0;
+    fn accepts_range(&self, from: usize, to: usize, value: Option<usize>) -> bool {
+        match value {
+            Some(v) => from <= v && v < to,
+            None => self.slot.allows_unassigned(),
         }
-        self.context
-            .selection_index(offset, count, salt ^ ENTITY_STRIDE_MIX)
     }
 
     fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
@@ -167,10 +166,9 @@ where
     ) -> bool {
         match (self.legality, value) {
             (Some(StaticSwapLegality::AnyAssigned), value) => value.is_some(),
-            (Some(StaticSwapLegality::Range { from, to }), Some(value)) => {
-                from <= value && value < to
+            (Some(StaticSwapLegality::Range { from, to }), value) => {
+                self.accepts_range(from, to, value)
             }
-            (Some(StaticSwapLegality::Range { .. }), None) => self.slot.allows_unassigned(),
             (Some(StaticSwapLegality::EntitySlice) | None, value) => self
                 .slot
                 .swap_destination_is_legal(solution, entity_index, value),
@@ -183,37 +181,61 @@ where
         scan: &mut Scan<impl Observe>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let entity_count = self.entity_count(solution);
+        let canonical = self.context.is_canonical();
+        let ranged_snapshot = match (&self.current_values, self.legality) {
+            (Some(values), Some(StaticSwapLegality::Range { from, to })) => {
+                Some((values.as_slice(), from, to))
+            }
+            _ => None,
+        };
         while self.left_offset < entity_count {
             let left_entity_index = self.ordered_left_entity(self.left_offset);
             // Canonical pairs below the diagonal need only the orientation
             // probe. Keep each stop point for observers; for () this loop
             // reduces to advancing the offset to the first possible partner.
-            if self.context.is_canonical() {
+            if canonical {
                 while self.right_offset <= left_entity_index {
                     scan.probe()?;
                     self.right_offset += 1;
                 }
             }
             while self.right_offset < entity_count {
-                let right_entity_index = self.ordered_right_entity(
-                    entity_count,
-                    self.right_offset,
-                    SWAP_RIGHT_SALT ^ left_entity_index as u64 ^ self.slot.variable_index() as u64,
-                );
-                scan.probe()?;
-                if left_entity_index >= right_entity_index {
-                    self.right_offset += 1;
-                    continue;
-                }
-                let left_value = scan.read(|| self.current_value(solution, left_entity_index))?;
-                let right_value = scan.read(|| self.current_value(solution, right_entity_index))?;
-                let legal = left_value != right_value
-                    && scan.read(|| {
-                        self.destination_is_legal(solution, left_entity_index, right_value)
-                    })?
-                    && scan.read(|| {
-                        self.destination_is_legal(solution, right_entity_index, left_value)
-                    })?;
+                let right_entity_index = if canonical {
+                    scan.probe()?;
+                    self.right_offset
+                } else {
+                    let right = self.context.selection_index(
+                        self.right_offset,
+                        entity_count,
+                        SWAP_RIGHT_SALT
+                            ^ left_entity_index as u64
+                            ^ self.slot.variable_index() as u64
+                            ^ ENTITY_STRIDE_MIX,
+                    );
+                    scan.probe()?;
+                    if left_entity_index >= right {
+                        self.right_offset += 1;
+                        continue;
+                    }
+                    right
+                };
+                let legal = if let Some((values, from, to)) = ranged_snapshot {
+                    let left = scan.read(|| values[left_entity_index])?;
+                    let right = scan.read(|| values[right_entity_index])?;
+                    left != right
+                        && scan.read(|| self.accepts_range(from, to, right))?
+                        && scan.read(|| self.accepts_range(from, to, left))?
+                } else {
+                    let left = scan.read(|| self.current_value(solution, left_entity_index))?;
+                    let right = scan.read(|| self.current_value(solution, right_entity_index))?;
+                    left != right
+                        && scan.read(|| {
+                            self.destination_is_legal(solution, left_entity_index, right)
+                        })?
+                        && scan.read(|| {
+                            self.destination_is_legal(solution, right_entity_index, left)
+                        })?
+                };
                 scan.check()?;
                 self.right_offset += 1;
                 if !legal {

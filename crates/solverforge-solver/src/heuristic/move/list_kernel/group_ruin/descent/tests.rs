@@ -1,5 +1,49 @@
 use super::*;
 
+#[test]
+fn cross_gaps_keep_target_order_and_reverse_only_after_each_sweep() {
+    let targets = [(5, 2), (1, 0), (3, 1)];
+    let limited = schedule::CrossGaps::new(&targets, 2, 6, 11, true);
+    assert!(limited.eq([
+        (5, 0, false),
+        (1, 0, false),
+        (3, 0, false),
+        (5, 0, true),
+        (1, 0, true),
+        (3, 0, true),
+        (5, 2, false),
+        (3, 1, false),
+        (5, 2, true),
+        (3, 1, true),
+        (5, 1, false),
+        (5, 1, true),
+    ]));
+    let exact = schedule::CrossGaps::new(&targets, 2, 6, 6, false);
+    assert!(exact.eq([
+        (5, 0, false),
+        (1, 0, false),
+        (3, 0, false),
+        (5, 1, false),
+        (3, 1, false),
+        (5, 2, false),
+    ]));
+}
+
+#[test]
+fn gain_reopens_only_affected_boundaries_and_resets_partners() {
+    let rows: RuinUndo = [(2, 0, 0), (1, 1, 1), (1, 0, 2), (3, 0, 3)]
+        .into_iter()
+        .collect();
+    let mut order = schedule::Boundaries::new(rows.len());
+    assert_eq!(order.next(&rows, true, false), Some((2, 3)));
+    assert_eq!(order.next(&rows, true, false), Some((1, 2)));
+    assert_eq!(order.next(&rows, true, false), Some((0, 1)));
+    schedule::revisit(&mut order.pending, &rows, 2, 3);
+    assert_eq!(order.next(&rows, true, true), Some((0, 3)));
+    assert_eq!(order.next(&rows, true, false), Some((3, 2)));
+    assert_eq!(order.next(&rows, true, false), None);
+}
+
 fn plan(regional: bool) -> GroupRuinPlan {
     GroupRuinPlan {
         removed: (0..9).map(|i| (i / 5, i % 5)).collect(),

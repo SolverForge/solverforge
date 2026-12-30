@@ -64,6 +64,7 @@ fn exchange(rows: &mut RuinUndo, i: usize, j: usize) {
 }
 
 mod regional;
+mod schedule;
 #[cfg(test)]
 mod tests;
 
@@ -228,24 +229,15 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         return;
     }
     let mut remaining = MAX_TRIALS;
-    let mut pending: SmallVec<[usize; 8]> = (0..rows.len()).rev().collect();
-    // A strict gain invalidates earlier pair comparisons. Revisit settled
-    // partners without queuing every untouched route or probing a pair twice.
+    let mut boundaries = schedule::Boundaries::new(rows.len());
     let mut compared_score = best;
-    let mut compared: SmallVec<[bool; 8]> = smallvec::smallvec![false; rows.len()];
-    'boundary: while remaining > 0 && !pending.is_empty() {
-        if plan.widen && (pending.len() == rows.len() || best > compared_score) {
-            // Process each repaired run from its head. A late insertion can
-            // precede the first one, whose shorter suffix would otherwise
-            // consume the trial budget before the whole run gets a turn.
-            pending.sort_unstable_by_key(|&idx| std::cmp::Reverse((rows[idx].0, rows[idx].1)));
-        }
-        let i = pending.pop().unwrap();
-        if best > compared_score {
-            compared.fill(false);
-            compared_score = best;
-        }
-        compared[i] = true;
+    'boundary: while remaining > 0 {
+        let Some((i, partner_count)) = boundaries.next(rows, plan.widen, best > compared_score)
+        else {
+            break;
+        };
+        compared_score = best;
+        let schedule::Boundaries { pending, compared } = &mut boundaries;
         // Widening adds cross-route gaps. Share the remaining trials among
         // pending boundaries so one long scan cannot crowd out later moves.
         let mut quota = if plan.widen {
@@ -269,7 +261,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             // the sorted legal owners instead of always taking a prefix.
             let current = destinations.binary_search(&owner).expect("repaired owner");
             let others = destinations.len() - 1;
-            let samples = others.min(quota.saturating_sub(partners().count()));
+            let samples = others.min(quota.saturating_sub(partner_count));
             for rank in 0..samples {
                 if !control.poll() {
                     return;
@@ -284,7 +276,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             }
         }
         let target_gaps = targets.iter().map(|&(_, length)| length + 1).sum::<usize>();
-        let transfer_quota = quota.saturating_sub(partners().count());
+        let transfer_quota = quota.saturating_sub(partner_count);
         let mut attempt = |rows: &mut RuinUndo, edit: Edit<'_>| -> Option<Probe> {
             if quota == 0 {
                 return Some(Probe::NextBoundary);
@@ -309,11 +301,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                     lift(rows);
                 })
             })? {
-                for (idx, &(e, _, _)) in rows.iter().enumerate() {
-                    if (e == owner || e == rows[i].0) && !pending.contains(&idx) {
-                        pending.push(idx);
-                    }
-                }
+                schedule::revisit(pending, rows, owner, rows[i].0);
                 return Some(Probe::NextBoundary);
             }
             Some(Probe::KeepSearching)
@@ -338,30 +326,14 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         for width in (1..=left.len()).rev() {
             // Reversing in place may lose even when reversing on transfer wins.
             // Sweep all destinations before changing orientation at a gap.
-            let orientations = if width > 1 && plan.unit_ends.len() == count {
-                2
-            } else {
-                1
-            };
-            let alternate_ends = target_gaps > transfer_quota / orientations;
             let cross = longest.into_iter().flat_map(|last| {
-                (0..=last)
-                    .flat_map(|offset| (0..orientations).map(move |order| (offset, order != 0)))
-                    .flat_map(|(offset, reverse)| {
-                        targets.iter().copied().filter_map(move |(target, length)| {
-                            if offset > length {
-                                return None;
-                            }
-                            let position = if !alternate_ends {
-                                offset
-                            } else if offset.is_multiple_of(2) {
-                                offset / 2
-                            } else {
-                                length - offset / 2
-                            };
-                            Some((target, position, reverse))
-                        })
-                    })
+                schedule::CrossGaps::new(
+                    &targets,
+                    last,
+                    target_gaps,
+                    transfer_quota,
+                    width > 1 && plan.unit_ends.len() == count,
+                )
             });
             let local = (width >= 2)
                 .then_some(owner)

@@ -237,6 +237,7 @@ where
         &mut self,
         descriptor_index: usize,
         entity_index: usize,
+        splices: &[crate::ListSplice],
     ) {
         if !self.initialized {
             return;
@@ -251,6 +252,7 @@ where
                 &mut rows,
                 descriptor_index,
                 entity_index,
+                splices,
             )
         } else {
             self.list_shadow_rows.refresh_owner(
@@ -258,6 +260,7 @@ where
                 &mut rows,
                 descriptor_index,
                 entity_index,
+                splices,
             )
         };
         self.cached_score = self.cached_score + delta;
@@ -372,7 +375,7 @@ where
     /// * `entity_index` - Index of the entity that was changed
     #[inline]
     pub fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize) {
-        self.after_variable_changed_impl(descriptor_index, entity_index);
+        self.after_variable_changed_impl(descriptor_index, entity_index, &[]);
     }
 
     /// Convenience method for a complete variable change cycle.

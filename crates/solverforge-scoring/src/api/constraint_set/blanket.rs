@@ -35,8 +35,13 @@ where
         self.precedence_timing(descriptor)
     }
 
-    fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
-        self.prepare_list_splices(descriptor, splices);
+    fn prepare_list_splices_all(
+        &mut self,
+        solution: &S,
+        descriptor: usize,
+        splices: &[crate::ListSplice],
+    ) {
+        self.prepare_list_splices(solution, descriptor, splices);
     }
 
     fn append_penalized_sequences_all(

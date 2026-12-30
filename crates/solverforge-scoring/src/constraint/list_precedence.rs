@@ -163,7 +163,7 @@ where
             || state.cycle_penalty != 0
             || !state.pending_retractions.is_empty()
             || state.absent_count != 0
-            || !state.splices.is_empty()
+            || state.pending_first_owner.is_some()
             || !state.deferred_seeds.is_empty()
         {
             return None;
@@ -187,14 +187,23 @@ where
         score
     }
 
-    fn prepare_list_splices(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
+    fn prepare_list_splices(
+        &mut self,
+        solution: &S,
+        descriptor: usize,
+        splices: &[crate::ListSplice],
+    ) {
         if descriptor != self.list_descriptor_index {
             return;
         }
-        if let Some(state) = &mut self.state {
-            state.splices.clear();
-            state.splices.extend_from_slice(splices);
-        }
+        let access = self.access();
+        let (Some(state), Some(first)) = (&mut self.state, splices.first()) else {
+            return;
+        };
+        let mut change = state.take_route_change_scratch();
+        state.apply_splices(&mut change, solution, splices, access);
+        state.restore_route_change_scratch(change);
+        state.pending_first_owner = Some(first.owner);
     }
 
     fn on_insert(
@@ -218,11 +227,9 @@ where
         }
         let before = state.score;
         let mut change = state.take_route_change_scratch();
-        if state.splices.is_empty() {
+        if state.pending_first_owner.take() != Some(entity_index) {
             state.flush_pending_retractions(&mut change, entity_index, solution, access);
             state.replace_owner_route_scratch_with(&mut change, solution, entity_index, access);
-        } else {
-            state.apply_splices(&mut change, solution, entity_index, access);
         }
         let after = state.refresh_score_after_route_change(&mut change);
         state.restore_route_change_scratch(change);
@@ -275,7 +282,7 @@ struct ListPrecedenceState {
     predecessors: Vec<Vec<NodeId>>,
     assigned_counts: Vec<usize>,
     owner_elements: Vec<Vec<NodeId>>,
-    splices: Vec<crate::ListSplice>,
+    pending_first_owner: Option<OwnerId>,
     batch_applied: Vec<bool>,
     absent: Vec<bool>,
     absent_count: usize,
@@ -368,7 +375,7 @@ impl ListPrecedenceState {
             predecessors: vec![Vec::new(); node_count],
             assigned_counts: vec![0; node_count],
             owner_elements: vec![Vec::new(); owner_count],
-            splices: Vec::new(),
+            pending_first_owner: None,
             batch_applied: vec![false; owner_count],
             absent: vec![false; owner_count],
             absent_count: 0,

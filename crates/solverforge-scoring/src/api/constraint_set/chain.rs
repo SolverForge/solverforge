@@ -113,9 +113,16 @@ macro_rules! chain_weighted_deltas {
                 })
         }
 
-        fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
-            self.left.prepare_list_splices_all(descriptor, splices);
-            self.right.prepare_list_splices_all(descriptor, splices);
+        fn prepare_list_splices_all(
+            &mut self,
+            solution: &S,
+            descriptor: usize,
+            splices: &[crate::ListSplice],
+        ) {
+            self.left
+                .prepare_list_splices_all(solution, descriptor, splices);
+            self.right
+                .prepare_list_splices_all(solution, descriptor, splices);
         }
 
         fn append_penalized_sequences_all(

@@ -73,6 +73,7 @@ fn timing_skips_disabled_slots_and_cyclic_graphs() {
         set.on_retract_all(&plan, 0, 0);
         plan.machines[0].tasks.reverse();
         set.prepare_list_splices_all(
+            &plan,
             0,
             &[ListSplice {
                 owner: 0,

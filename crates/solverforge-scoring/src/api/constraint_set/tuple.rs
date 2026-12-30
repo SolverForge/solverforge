@@ -162,8 +162,8 @@ macro_rules! impl_constraint_set_for_tuple {
                 None
             }
 
-            fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
-                $(self.$idx.prepare_list_splices_all(descriptor, splices);)+
+            fn prepare_list_splices_all(&mut self, solution: &S, descriptor: usize, splices: &[crate::ListSplice]) {
+                $(self.$idx.prepare_list_splices_all(solution, descriptor, splices);)+
             }
 
             fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<crate::SequenceMember>) -> usize {

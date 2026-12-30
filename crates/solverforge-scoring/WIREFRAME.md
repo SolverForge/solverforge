@@ -474,7 +474,7 @@ retained weights of enabled penalties independently of rewards.
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
-| `prepare_list_splices` | `fn prepare_list_splices(&mut self, descriptor: usize, splices: &[ListSplice])` | Stage position changes before the owner inserts |
+| `prepare_list_splices` | `fn prepare_list_splices(&mut self, solution: &S, descriptor: usize, splices: &[ListSplice])` | Stage position changes before the owner inserts |
 | `append_penalized_sequences` | `fn append_penalized_sequences(&self, descriptor: usize, members: &mut Vec<SequenceMember>) -> usize` | Append complete penalized groups from retained state. |
 | `append_penalized_rows` | `fn append_penalized_rows(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Append only directly attributable penalty rows. Unsupported and aggregate matches add none. |
 | `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
@@ -521,7 +521,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 
 | Method | Signature | Note |
 |--------|-----------|------|
-| `prepare_list_splices_all` | `fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[ListSplice])` | Forward the same list changes to every constraint |
+| `prepare_list_splices_all` | `fn prepare_list_splices_all(&mut self, solution: &S, descriptor: usize, splices: &[ListSplice])` | Forward the same list changes to every constraint |
 | `append_penalized_sequences_all` | `fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<SequenceMember>) -> usize` | Query grouped penalties in structural multiplier order. |
 | `append_penalized_rows_all` | `fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize` | Forward source attribution in structural weight order, skipping disabled slots. |
 | `evaluate_all` | `fn evaluate_all(&self, solution: &S) -> Sc` | Sum all constraints |

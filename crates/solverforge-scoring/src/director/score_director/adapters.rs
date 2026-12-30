@@ -118,15 +118,15 @@ where
         if !self.initialized || splices.is_empty() {
             return;
         }
-        self.constraints
-            .prepare_list_splices_all(descriptor, splices);
+        let mut batch = splices;
         for group in splices.chunk_by(|a, b| a.owner == b.owner) {
-            self.after_variable_changed_impl(descriptor, group[0].owner);
+            self.after_variable_changed_impl(descriptor, group[0].owner, batch);
+            batch = &[];
         }
     }
 
     fn after_variable_changed(&mut self, descriptor_index: usize, entity_index: usize) {
-        self.after_variable_changed_impl(descriptor_index, entity_index);
+        self.after_variable_changed_impl(descriptor_index, entity_index, &[]);
     }
 
     fn entity_count(&self, descriptor_index: usize) -> Option<usize> {

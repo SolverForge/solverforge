@@ -67,13 +67,13 @@ impl ListPrecedenceState {
         &mut self,
         change: &mut RouteChange,
         solution: &S,
-        first: OwnerId,
+        cuts: &[crate::ListSplice],
         access: ListPrecedenceAccess<S>,
     ) {
         // All writes are visible on the first insert. Net the whole batch before
         // refreshing, including arcs that migrated intact between owners.
-        let mut cuts = std::mem::take(&mut self.splices);
-        for cut in &cuts {
+        let first = cuts[0].owner;
+        for cut in cuts {
             self.pending_retracted[cut.owner] = false;
             self.batch_applied[cut.owner] = cut.owner != first;
         }
@@ -105,8 +105,6 @@ impl ListPrecedenceState {
             }
             self.owner_elements[owner] = slots;
         }
-        cuts.clear();
-        self.splices = cuts;
         self.apply_counts(change);
     }
 

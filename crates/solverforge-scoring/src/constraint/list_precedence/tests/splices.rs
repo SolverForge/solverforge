@@ -109,8 +109,12 @@ fn two_owner_transfer_nets_internal_arcs_and_preserves_pending_routes() {
             c.on_retract(&p, dst, 0);
             let [a, b] = p.routes.get_disjoint_mut([src, dst]).unwrap();
             b.tasks.splice(3..3, a.tasks.drain(3..6));
-            c.prepare_list_splices(0, &[cut(src, 3, 3, 0), cut(dst, 3, 0, 3)]);
+            c.prepare_list_splices(&p, 0, &[cut(src, 3, 3, 0), cut(dst, 3, 0, 3)]);
+            assert_eq!(READS.get(), 3);
+            assert!(c.precedence_timing(0).is_none());
+            assert_eq!(c.state.as_ref().unwrap().score, score);
             score = score + c.on_insert(&p, src, 0);
+            assert!(c.precedence_timing(0).is_some());
             assert_eq!(c.on_insert(&p, dst, 0), HardSoftScore::ZERO);
             assert_eq!(READS.get(), 3);
             assert_eq!(score, c.evaluate(&p));
@@ -158,7 +162,7 @@ fn interleaved_owners_restore() {
     p.routes[2].tasks.clear();
     p.routes[0].tasks.push(2);
     p.routes[1].tasks.remove(0);
-    c.prepare_list_splices(0, &[cut(0, 2, 0, 1), cut(1, 0, 1, 0)]);
+    c.prepare_list_splices(&p, 0, &[cut(0, 2, 0, 1), cut(1, 0, 1, 0)]);
     score = score + c.on_insert(&p, 0, 0) + c.on_insert(&p, 1, 0);
     assert_eq!(score, c.evaluate(&p));
     p.routes[2].tasks.extend([1, usize::MAX, 8, 0]);
@@ -167,7 +171,7 @@ fn interleaved_owners_restore() {
     for replacement in [2, usize::MAX, 8, 3] {
         c.on_retract(&p, 2, 0);
         p.routes[2].tasks[1] = replacement;
-        c.prepare_list_splices(0, &[cut(2, 1, 1, 1)]);
+        c.prepare_list_splices(&p, 0, &[cut(2, 1, 1, 1)]);
         score = score + c.on_insert(&p, 2, 0);
         assert_eq!(score, c.evaluate(&p));
     }
@@ -176,7 +180,7 @@ fn interleaved_owners_restore() {
     p.routes[0].tasks.reverse();
     score = score + c.on_insert(&p, 0, 0);
     p.routes[1].tasks.push(0);
-    c.prepare_list_splices(0, &[cut(1, 1, 0, 1)]);
+    c.prepare_list_splices(&p, 0, &[cut(1, 1, 0, 1)]);
     score = score + c.on_insert(&p, 1, 0);
     assert_eq!(score, c.evaluate(&p));
 }

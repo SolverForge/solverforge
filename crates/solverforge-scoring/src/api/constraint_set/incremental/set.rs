@@ -15,10 +15,16 @@ pub trait ConstraintSet<S, Sc: Score>: Send + Sync {
         None
     }
 
-    /// Stage the exact cuts of one simultaneous list mutation for the following
-    /// owner inserts. Scoring and weighting remain on the ordinary insert path.
-    fn prepare_list_splices_all(&mut self, descriptor: usize, splices: &[crate::ListSplice]) {
-        let _ = (descriptor, splices);
+    /// Borrow the edited solution and simultaneous cuts after the first owner's
+    /// shadow update, immediately before inserting that owner. Scoring and
+    /// weighting remain on the ordinary insert path.
+    fn prepare_list_splices_all(
+        &mut self,
+        solution: &S,
+        descriptor: usize,
+        splices: &[crate::ListSplice],
+    ) {
+        let _ = (solution, descriptor, splices);
     }
 
     /// Append directly penalized source indices for this descriptor; return rows inspected.

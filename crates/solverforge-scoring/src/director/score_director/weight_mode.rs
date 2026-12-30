@@ -342,6 +342,13 @@ pub(crate) mod sealed {
 /// Entity-row deltas as the list-shadow bookkeeping applies them, through the
 /// director's weight mode.
 pub(super) trait RowDeltas<S, Sc> {
+    fn insert_owner(
+        &mut self,
+        solution: &S,
+        owner_index: usize,
+        descriptor_index: usize,
+        splices: &[crate::ListSplice],
+    ) -> Sc;
     fn insert_row(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc;
     fn retract_row(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc;
 }
@@ -357,6 +364,21 @@ where
     C: ConstraintSet<S, Sc>,
     M: WeightMode,
 {
+    #[inline(always)]
+    fn insert_owner(
+        &mut self,
+        solution: &S,
+        owner_index: usize,
+        descriptor_index: usize,
+        splices: &[crate::ListSplice],
+    ) -> Sc {
+        if !splices.is_empty() {
+            self.constraints
+                .prepare_list_splices_all(solution, descriptor_index, splices);
+        }
+        self.insert_row(solution, owner_index, descriptor_index)
+    }
+
     #[inline(always)]
     fn insert_row(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
         self.mode

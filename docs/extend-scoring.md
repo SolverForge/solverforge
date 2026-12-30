@@ -14,8 +14,11 @@ For simultaneous list edits, call `before_variable_changed` once per affected ow
 before writing. After all writes, call `after_list_splices` once with every
 `ListSplice` grouped in owner notification order. Use disjoint cuts in increasing
 original positions. When exact cuts are unavailable, close each owner with
-`after_variable_changed` instead. A constraint can use `prepare_list_splices`
-to stage cuts; the ordinary insert notifications still return the score deltas.
+`after_variable_changed` instead. `prepare_list_splices` borrows the edited
+solution and the cuts after the first owner's shadow update, immediately before
+its insertion. Use the cuts during that call to update indexes. Other owners'
+shadows may still be pending. Return score deltas through the ordinary insert
+notifications so weighting and overflow checks apply once.
 
 `precedence_timing` borrows the first available enabled acyclic schedule for a
 list descriptor. Match node durations and directed successors before using its

@@ -139,6 +139,7 @@ impl ListShadowRows {
         constraints: &mut C,
         owner_descriptor: usize,
         owner_index: usize,
+        splices: &[crate::ListSplice],
     ) -> S::Score
     where
         S: PlanningSolution,
@@ -155,7 +156,7 @@ impl ListShadowRows {
             }
         }
         solution.update_entity_shadows(owner_descriptor, owner_index);
-        delta = delta + constraints.insert_row(solution, owner_index, owner_descriptor);
+        delta = delta + constraints.insert_owner(solution, owner_index, owner_descriptor, splices);
         if let Some((source, elements)) =
             solution.list_shadow_elements(owner_descriptor, owner_index)
         {
@@ -239,6 +240,7 @@ impl ListShadowRows {
         constraints: &mut C,
         owner_descriptor: usize,
         owner_index: usize,
+        splices: &[crate::ListSplice],
     ) -> S::Score
     where
         S: PlanningSolution,
@@ -281,7 +283,7 @@ impl ListShadowRows {
             }
         }
         solution.update_list_structure_shadows(owner_descriptor, owner_index);
-        delta = delta + constraints.insert_row(solution, owner_index, owner_descriptor);
+        delta = delta + constraints.insert_owner(solution, owner_index, owner_descriptor, splices);
         let cascade = self
             .cascade
             .as_mut()

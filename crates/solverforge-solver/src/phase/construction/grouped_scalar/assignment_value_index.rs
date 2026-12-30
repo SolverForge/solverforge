@@ -1,13 +1,114 @@
-use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
+use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_state::ScalarAssignmentState;
 use std::collections::BTreeMap;
 
 /// Rotated traversal coordinates. Membership lives only in the committed base.
 #[derive(Default)]
 pub(super) struct AssignedValueSequenceIndex {
-    pub(super) values: Vec<usize>,
+    pub(super) values: TraversalAxis,
     pub(super) target: Option<usize>,
-    pub(super) sequence_keys: Vec<usize>,
+    pub(super) sequence_keys: TraversalAxis,
+}
+
+// The canonical keys are lent to one cursor at a time. Track how many of
+// them are absent from the live map: zero missing plus equal lengths is
+// exact even when a batch retracts and restores keys or replaces one key.
+#[derive(Default)]
+pub(super) struct TraversalAxis {
+    keys: Vec<usize>,
+    origin: usize,
+    missing: usize,
+    #[cfg(test)]
+    pub(super) refills: usize,
+}
+
+impl TraversalAxis {
+    fn insert(&mut self, counts: &mut BTreeMap<usize, usize>, key: usize) {
+        let count = counts.entry(key).or_default();
+        if *count == 0 && self.missing != 0 && self.keys.binary_search(&key).is_ok() {
+            self.missing -= 1;
+        }
+        *count += 1;
+    }
+
+    fn remove(&mut self, counts: &mut BTreeMap<usize, usize>, key: usize) {
+        let count = counts.get_mut(&key).expect("occupied coordinate");
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(&key);
+            self.missing += usize::from(self.keys.binary_search(&key).is_ok());
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        counts: &BTreeMap<usize, usize>,
+        offset: usize,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
+        use crate::phase::control::GENERATION_POLL_INTERVAL;
+        if self.missing != 0 || self.keys.len() != counts.len() {
+            self.keys.clear();
+            self.missing = 0;
+            #[cfg(test)]
+            {
+                self.refills += 1;
+            }
+            let mut keys = counts.keys().copied();
+            while keys.len() != 0 {
+                if stop() {
+                    self.keys.clear();
+                    return None;
+                }
+                self.keys
+                    .extend(keys.by_ref().take(GENERATION_POLL_INTERVAL));
+            }
+        }
+        self.origin = offset % self.keys.len().max(1);
+        Some(())
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub(super) fn canonical(&self) -> &[usize] {
+        &self.keys
+    }
+
+    pub(super) fn position(&self, key: usize) -> Option<usize> {
+        let pos = self.keys.binary_search(&key).ok()?;
+        Some(if pos < self.origin {
+            self.len() - self.origin + pos
+        } else {
+            pos - self.origin
+        })
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &usize> {
+        let (head, tail) = self.keys.split_at(self.origin);
+        tail.iter().chain(head)
+    }
+
+    pub(super) fn window(
+        &self,
+        start: usize,
+        len: usize,
+    ) -> impl ExactSizeIterator<Item = usize> + '_ {
+        (start..start + len).map(|pos| self[pos])
+    }
+}
+
+impl std::ops::Index<usize> for TraversalAxis {
+    type Output = usize;
+    fn index(&self, pos: usize) -> &usize {
+        let tail = self.len() - self.origin;
+        &self.keys[if pos < tail {
+            self.origin + pos
+        } else {
+            pos - tail
+        }]
+    }
 }
 
 // Count occupied (value, sequence) pairs, not rows. Multiple members at a
@@ -23,8 +124,10 @@ pub(super) struct SequenceAxes {
 
 impl SequenceAxes {
     pub(super) fn insert(&mut self, value: usize, sequence: usize) {
-        *self.values.entry(value).or_default() += 1;
-        *self.sequences.entry(sequence).or_default() += 1;
+        self.scratch.values.insert(&mut self.values, value);
+        self.scratch
+            .sequence_keys
+            .insert(&mut self.sequences, sequence);
         #[cfg(test)]
         {
             self.updates += 1;
@@ -32,13 +135,10 @@ impl SequenceAxes {
     }
 
     pub(super) fn remove(&mut self, value: usize, sequence: usize) {
-        for (axis, key) in [(&mut self.values, value), (&mut self.sequences, sequence)] {
-            let count = axis.get_mut(&key).expect("occupied coordinate");
-            *count -= 1;
-            if *count == 0 {
-                axis.remove(&key);
-            }
-        }
+        self.scratch.values.remove(&mut self.values, value);
+        self.scratch
+            .sequence_keys
+            .remove(&mut self.sequences, sequence);
         #[cfg(test)]
         {
             self.updates += 1;
@@ -77,21 +177,12 @@ impl SequenceAxes {
         target: Option<usize>,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<AssignedValueSequenceIndex> {
-        use crate::phase::control::GENERATION_POLL_INTERVAL;
-        for (axis, out) in [
-            (&self.values, &mut self.scratch.values),
-            (&self.sequences, &mut self.scratch.sequence_keys),
-        ] {
-            out.clear();
-            let mut keys = axis.keys().copied();
-            while keys.len() != 0 {
-                if stop() {
-                    return None;
-                }
-                out.extend(keys.by_ref().take(GENERATION_POLL_INTERVAL));
-            }
-            order_candidates(out, options);
-        }
+        self.scratch
+            .values
+            .prepare(&self.values, options.entity_offset, stop)?;
+        self.scratch
+            .sequence_keys
+            .prepare(&self.sequences, options.entity_offset, stop)?;
         if stop() {
             return None;
         }

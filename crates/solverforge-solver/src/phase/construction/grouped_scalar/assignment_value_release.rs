@@ -53,13 +53,12 @@ impl ValueRunReleaseCursor {
                         break;
                     }
                     let value = index.values[self.value_pos];
-                    let sequence_window =
-                        &index.sequence_keys[self.start_pos..self.start_pos + self.len];
+                    let sequence_window = index.sequence_keys.window(self.start_pos, self.len);
                     let edits = window_edits(
                         group,
                         solution,
                         state,
-                        sequence_window.iter().map(|&key| (key, value, None)),
+                        sequence_window.map(|key| (key, value, None)),
                         stop_scan,
                     )?;
                     self.len += 1;

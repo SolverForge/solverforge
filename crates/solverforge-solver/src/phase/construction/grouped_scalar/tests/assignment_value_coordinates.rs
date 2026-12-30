@@ -21,7 +21,7 @@ fn lazy_cycles_match_both_eager_orientations_through_rotation_wrap_and_exhaustio
                     }
                 }
                 order_candidates(&mut expected, options(offset));
-                let mut actual = ValueCycleCoordinates::new(&values, options(offset));
+                let mut actual = ValueCycleCoordinates::new(values.len(), options(offset));
                 for triple in expected {
                     assert_eq!(actual.current(&values), Some(triple));
                     assert_eq!(actual.current(&values), Some(triple));
@@ -276,7 +276,7 @@ fn release_mode_value_coordinates_traversal_is_not_slower_than_eager_order() {
             let after = median(
                 |offset| {
                     let values: Vec<_> = (0..black_box(n)).map(|i| i * 7 + 3).collect();
-                    let mut cursor = ValuePairCoordinates::new(&values, kind, options(offset));
+                    let mut cursor = ValuePairCoordinates::new(values.len(), kind, options(offset));
                     let mut sum = 0usize;
                     while let Some(tuple) = cursor.current(&values) {
                         sum = sum.wrapping_add(black_box(tuple).0);
@@ -325,7 +325,7 @@ fn release_mode_value_coordinates_traversal_is_not_slower_than_eager_order() {
         let after = median(
             |offset| {
                 let values: Vec<_> = (0..black_box(n)).map(|i| i * 7 + 3).collect();
-                let mut cursor = ValueCycleCoordinates::new(&values, options(offset));
+                let mut cursor = ValueCycleCoordinates::new(values.len(), options(offset));
                 let mut sum = 0usize;
                 while let Some(tuple) = cursor.current(&values) {
                     sum = sum.wrapping_add(black_box(tuple).0);
@@ -357,7 +357,7 @@ fn options(offset: usize) -> ScalarAssignmentMoveOptions {
 #[test]
 fn lazy_cycle_count_can_exceed_machine_word_without_truncating() {
     let big: Vec<usize> = (0..4_000_000).collect();
-    let mut cursor = ValueCycleCoordinates::new(&big, options(usize::MAX));
+    let mut cursor = ValueCycleCoordinates::new(big.len(), options(usize::MAX));
     for _ in 0..8 {
         let (first, second, third) = cursor
             .current(&big)
@@ -390,7 +390,7 @@ fn lazy_pairs_match_eager_order_through_rotation_wrap_and_exhaustion() {
                         }
                     }
                     order_candidates(&mut expected, options(offset));
-                    let mut actual = ValuePairCoordinates::new(&values, kind, options(offset));
+                    let mut actual = ValuePairCoordinates::new(values.len(), kind, options(offset));
                     for pair in expected {
                         assert_eq!(actual.current(&values), Some(pair));
                         assert_eq!(actual.current(&values), Some(pair), "peek must not advance");

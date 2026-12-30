@@ -202,8 +202,8 @@ fn value_index_uses_recorded_membership_keys_without_reinvoking_callbacks() {
         &state,
         ScalarAssignmentMoveOptions::for_construction(ScalarGroupLimits::new()),
     );
-    assert_eq!(index.values, vec![0, 2]);
-    assert_eq!(index.sequence_keys, vec![0, 2]);
+    assert!(index.values.iter().copied().eq([0, 2]));
+    assert!(index.sequence_keys.iter().copied().eq([0, 2]));
     assert_eq!(state.sequence_members(2, 0), &[0]);
     assert_eq!(state.sequence_members(0, 2), &[2]);
     assert_eq!(

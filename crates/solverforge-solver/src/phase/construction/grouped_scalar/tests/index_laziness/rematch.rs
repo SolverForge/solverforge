@@ -252,8 +252,10 @@ fn family_opens_share_one_validated_position_order_and_sparse_axes() {
             values.rotate_left(offset % 4);
             let mut keys = (0..size / 4).collect::<Vec<_>>();
             keys.rotate_left(offset % (size / 4));
-            assert_eq!(index.values, values);
-            assert_eq!(index.sequence_keys, keys);
+            assert!(index.values.iter().copied().eq(values));
+            assert!(index.sequence_keys.iter().copied().eq(keys));
+            assert_eq!(index.values.refills, 1);
+            assert_eq!(index.sequence_keys.refills, 1);
             state = cursor.into_state();
             let axes = state.axes.as_mut().unwrap();
             assert_eq!(std::mem::take(&mut axes.updates), updates);
@@ -342,5 +344,79 @@ fn capacity_retry_preserves_order_at_every_poll() {
     assert_eq!(expected, [(3, None), (0, None), (2, None), (1, None)]);
     for cancel in 1..=polls {
         assert_eq!(drain(cancel).0, expected, "poll {cancel}");
+    }
+}
+
+#[test]
+fn pooled_axes_recheck_each_key_set_and_retry_interrupted_refills() {
+    let (binding, mut plan) = fixture("axes");
+    let chunk = crate::phase::control::GENERATION_POLL_INTERVAL;
+    plan.values = vec![Some(0); chunk + 2];
+    plan.values[0] = Some(1);
+    plan.values[chunk + 1] = None;
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let family = AssignmentMoveFamily::ValueWindowSwap;
+    let mut storage = None;
+    for (step, (changes, target, refills)) in [
+        (&[][..], 1, (1, 1)),
+        // Both keys temporarily disappear during retraction.
+        (&[(0, Some(0)), (1, Some(1))], 0, (1, 1)),
+        // Same cardinality, different value.
+        (&[(1, Some(2))], 2, (2, 1)),
+        // Same cardinality, different sequence. Cancel after one chunk.
+        (&[(0, None), (chunk + 1, Some(0))], 0, (2, 3)),
+        (&[], 2, (2, 3)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for &(row, value) in changes {
+            plan.values[row] = value;
+        }
+        state.refresh_rows(&binding, &plan, changes.iter().copied(), false);
+        state.sequence_target = Some(target);
+        let offset = usize::MAX - step;
+        let options =
+            ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 256, offset);
+        let mut cursor = ScalarAssignmentMoveCursor::with_pooled_state(options, state);
+        if step >= 3 {
+            let mut polls = 0;
+            let cancel = if step == 3 { 3 } else { 2 };
+            assert!(cursor
+                .value_index(
+                    &mut || {
+                        polls += 1;
+                        polls == cancel
+                    },
+                    &mut ()
+                )
+                .is_none());
+            assert!(cursor.index_cache.is_none());
+        }
+        cursor
+            .open_family_cursor(&binding, &plan, family, options, &mut || false, &mut ())
+            .unwrap();
+        let index = cursor.index_cache.as_ref().unwrap();
+        let ptrs = (
+            index.values.canonical().as_ptr(),
+            index.sequence_keys.canonical().as_ptr(),
+        );
+        assert_eq!(*storage.get_or_insert(ptrs), ptrs);
+        assert_eq!((index.values.refills, index.sequence_keys.refills), refills);
+        assert_eq!(index.target, Some(target));
+        let mut values = [0, if step < 2 { 1 } else { 2 }];
+        let start = usize::from(step >= 3);
+        let mut keys = (start..=start + chunk).collect::<Vec<_>>();
+        assert_eq!(index.values.canonical(), values);
+        assert_eq!(index.sequence_keys.canonical(), keys);
+        values.rotate_left(offset % 2);
+        keys.rotate_left(offset % (chunk + 1));
+        assert_eq!(
+            index.values.position(target),
+            values.iter().position(|&v| v == target)
+        );
+        assert!(index.values.iter().copied().eq(values));
+        assert!(index.sequence_keys.window(0, keys.len()).eq(keys));
+        state = cursor.into_state();
     }
 }

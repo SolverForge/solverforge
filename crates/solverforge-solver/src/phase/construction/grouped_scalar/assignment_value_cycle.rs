@@ -25,7 +25,7 @@ impl ValueWindowCycleCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let triples = ValueCycleCoordinates::new(&index.values, options);
+        let triples = ValueCycleCoordinates::new(index.values.len(), options);
 
         let max_len = options
             .max_depth
@@ -62,12 +62,11 @@ impl ValueWindowCycleCursor {
                     if self.start_pos + self.len > index.sequence_keys.len() {
                         break;
                     }
-                    let sequence_window =
-                        &index.sequence_keys[self.start_pos..self.start_pos + self.len];
+                    let sequence_window = || index.sequence_keys.window(self.start_pos, self.len);
                     if state.guide_penalties && !self.resume_full && self.rematch_limit >= 4 {
                         if let Some(candidate) = self.occupied_cycle(
                             [first, second, third],
-                            sequence_window,
+                            sequence_window(),
                             group,
                             solution,
                             state,
@@ -81,7 +80,7 @@ impl ValueWindowCycleCursor {
                         group,
                         solution,
                         state,
-                        sequence_window.iter().flat_map(|&key| {
+                        sequence_window().flat_map(|key| {
                             [
                                 (key, first, Some(second)),
                                 (key, second, Some(third)),
@@ -126,7 +125,7 @@ impl ValueWindowCycleCursor {
     fn occupied_cycle<'a, S: PlanningSolution>(
         &self,
         values: [usize; 3],
-        keys: &[usize],
+        keys: impl ExactSizeIterator<Item = usize>,
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
@@ -136,9 +135,11 @@ impl ValueWindowCycleCursor {
         let mut participants = 0u8;
         let mut has_swap = false;
         let mut has_triple = false;
-        for (pos, &key) in keys.iter().enumerate() {
+        let len = keys.len();
+        let mut first = None;
+        for (pos, key) in keys.enumerate() {
             super::assignment_candidate::check_chunk(pos + 1, stop)?;
-            if keys[0].checked_add(pos) != Some(key) {
+            if first.get_or_insert(key).checked_add(pos) != Some(key) {
                 return Some(None);
             }
             let rows = values.map(|v| state.sequence_members(v, key));
@@ -147,7 +148,7 @@ impl ValueWindowCycleCursor {
             }
             let count = rows.iter().filter(|bucket| !bucket.is_empty()).count();
             if count < 2 {
-                if pos == 0 || pos + 1 == keys.len() {
+                if pos == 0 || pos + 1 == len {
                     return Some(None);
                 }
                 continue;

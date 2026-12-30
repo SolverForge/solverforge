@@ -27,7 +27,7 @@ impl ValueBlockReassignmentCursor {
             .min(index.sequence_keys.len() - 2);
         let mut candidates = Vec::new();
         let mut edits = Vec::new();
-        'gap: for &left in &index.sequence_keys {
+        'gap: for &left in index.sequence_keys.iter() {
             if stop() {
                 return None;
             }
@@ -57,7 +57,7 @@ impl ValueBlockReassignmentCursor {
             let mut key = left + 1;
             'segment: while key <= end {
                 let mark = edits.len();
-                'donor: for &source in &index.values {
+                'donor: for &source in index.values.iter() {
                     if stop() {
                         return None;
                     }

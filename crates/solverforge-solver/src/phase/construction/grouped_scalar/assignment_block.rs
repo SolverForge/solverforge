@@ -35,7 +35,7 @@ fn window_pairs(
     kind: ValuePairKind,
     options: ScalarAssignmentMoveOptions,
 ) -> ValuePairCoordinates {
-    let mut pairs = ValuePairCoordinates::new(&index.values, kind, options);
+    let mut pairs = ValuePairCoordinates::new(index.values.len(), kind, options);
     if let Some(target) = index.target {
         pairs.start_at_target(&index.values, target);
     }
@@ -149,12 +149,12 @@ impl ValueWindowCursor {
                     if stop_scan() {
                         return None;
                     }
-                    let window = &keys[self.start_pos..self.start_pos + self.len];
+                    let window = keys.window(self.start_pos, self.len);
                     let edits = collect_window_edits(
                         group,
                         solution,
                         state,
-                        window.iter().flat_map(|&key| {
+                        window.flat_map(|key| {
                             exchange_buckets(state, key, pair).map(|(rows, to)| (rows, Some(to)))
                         }),
                         stop_scan,
@@ -231,15 +231,12 @@ impl ValueBlockReassignmentCursor {
                         break;
                     }
                     let (source_value, target_value) = pair;
-                    let sequence_window =
-                        &index.sequence_keys[self.start_pos..self.start_pos + self.len];
+                    let sequence_window = index.sequence_keys.window(self.start_pos, self.len);
                     let edits = window_edits(
                         group,
                         solution,
                         state,
-                        sequence_window
-                            .iter()
-                            .map(|&key| (key, source_value, Some(target_value))),
+                        sequence_window.map(|key| (key, source_value, Some(target_value))),
                         stop,
                     )?;
                     self.len += 1;

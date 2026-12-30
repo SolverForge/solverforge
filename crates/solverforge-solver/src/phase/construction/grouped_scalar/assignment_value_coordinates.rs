@@ -7,7 +7,7 @@ pub(super) enum ValuePairKind {
 }
 
 /// Position state of a value-pair walk. Positions index the assignment
-/// index's `values` slice, which is lent per pull instead of copied.
+/// index's `values` axis, which is lent per pull instead of copied.
 pub(super) struct ValuePairCoordinates {
     kind: ValuePairKind,
     n: usize,
@@ -18,11 +18,15 @@ pub(super) struct ValuePairCoordinates {
 
 impl ValuePairCoordinates {
     // Rotate the ring without changing its length or canonical pair orientation.
-    pub(super) fn start_at_target(&mut self, values: &[usize], target: usize) {
+    pub(super) fn start_at_target(
+        &mut self,
+        values: &super::assignment_value_index::TraversalAxis,
+        target: usize,
+    ) {
         if self.remaining == 0 {
             return;
         }
-        if let Some(left) = values.iter().position(|&v| v == target) {
+        if let Some(left) = values.position(target) {
             if self.kind == ValuePairKind::Unordered {
                 if left != self.left && left != self.right {
                     let partner = self.left;
@@ -37,12 +41,7 @@ impl ValuePairCoordinates {
         }
     }
 
-    pub(super) fn new(
-        values: &[usize],
-        kind: ValuePairKind,
-        options: ScalarAssignmentMoveOptions,
-    ) -> Self {
-        let n = values.len();
+    pub(super) fn new(n: usize, kind: ValuePairKind, options: ScalarAssignmentMoveOptions) -> Self {
         let total = n as u128 * n.saturating_sub(1) as u128
             / if kind == ValuePairKind::Unordered {
                 2
@@ -75,16 +74,10 @@ impl ValuePairCoordinates {
         }
     }
 
-    pub(super) fn canonical_pair(&self, values: &[usize], origin: usize) -> Option<(usize, usize)> {
-        if self.remaining == 0 {
-            return None;
-        }
-        let at = |i| values[(origin + i) % self.n];
-        Some((at(self.left), at(self.right)))
-    }
-
-    pub(super) fn current(&self, values: &[usize]) -> Option<(usize, usize)> {
-        debug_assert_eq!(values.len(), self.n);
+    pub(super) fn current(
+        &self,
+        values: &(impl std::ops::Index<usize, Output = usize> + ?Sized),
+    ) -> Option<(usize, usize)> {
         if self.remaining == 0 {
             return None;
         }
@@ -116,7 +109,7 @@ impl ValuePairCoordinates {
     }
 }
 
-/// Position state of a value-cycle walk; the values slice is lent per pull.
+/// Position state of a value-cycle walk; the values axis is lent per pull.
 pub(super) struct ValueCycleCoordinates {
     n: usize,
     first: usize,
@@ -127,8 +120,7 @@ pub(super) struct ValueCycleCoordinates {
 }
 
 impl ValueCycleCoordinates {
-    pub(super) fn new(values: &[usize], options: ScalarAssignmentMoveOptions) -> Self {
-        let n = values.len();
+    pub(super) fn new(n: usize, options: ScalarAssignmentMoveOptions) -> Self {
         let total = n as u128 * n.saturating_sub(1) as u128 * n.saturating_sub(2) as u128 / 3;
         let offset = if total == 0 {
             0
@@ -156,8 +148,10 @@ impl ValueCycleCoordinates {
         }
     }
 
-    pub(super) fn current(&self, values: &[usize]) -> Option<(usize, usize, usize)> {
-        debug_assert_eq!(values.len(), self.n);
+    pub(super) fn current(
+        &self,
+        values: &(impl std::ops::Index<usize, Output = usize> + ?Sized),
+    ) -> Option<(usize, usize, usize)> {
         if self.remaining == 0 {
             return None;
         }

@@ -18,7 +18,6 @@ enum Probe {
 pub(super) struct IntervalCursor {
     pairs: ValuePairCoordinates,
     start: usize,
-    value_origin: usize,
     key_origin: usize,
     options: ScalarAssignmentMoveOptions,
     probe: Probe,
@@ -32,14 +31,13 @@ impl IntervalCursor {
         rank: usize,
     ) -> Self {
         // Rotate the pair each open and stagger the start by one after each
-        // complete pair cycle. The shared axes already carry a step rotation.
+        // complete pair cycle. Both starts use canonical, unrotated axes.
         let n = index.values.len();
         let count = (n as u128 * n.saturating_sub(1) as u128 / 2).max(1);
         let day = (rank as u128 % count) + (rank as u128 / count);
         let days = index.sequence_keys.len().max(1);
-        let unrotate = |size: usize| size - options.entity_offset % size;
         let pairs = ValuePairCoordinates::new(
-            &index.values,
+            n,
             ValuePairKind::Unordered,
             ScalarAssignmentMoveOptions {
                 entity_offset: rank,
@@ -49,8 +47,7 @@ impl IntervalCursor {
         Self {
             pairs,
             start: 0,
-            value_origin: unrotate(n.max(1)),
-            key_origin: (unrotate(days) + (day % days as u128) as usize) % days,
+            key_origin: (day % days as u128) as usize,
             options,
             // Invert the preference on the next circuit so each start
             // also receives an ordinary opening even on an even horizon.
@@ -127,8 +124,8 @@ impl IntervalCursor {
         edits: &mut Vec<ScalarEdit<S>>,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<CompoundScalarMove<'a, S>> {
-        let keys = &index.sequence_keys;
-        while let Some((a, b)) = self.pairs.canonical_pair(&index.values, self.value_origin) {
+        let keys = index.sequence_keys.canonical();
+        while let Some((a, b)) = self.pairs.current(index.values.canonical()) {
             while self.start < keys.len() {
                 let probing = !matches!(self.probe, Probe::Ordinary);
                 let (offset, span) = if probing {

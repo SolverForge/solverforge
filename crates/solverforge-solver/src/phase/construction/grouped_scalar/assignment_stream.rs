@@ -219,6 +219,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             }
         }
         let any_changed = !changed.is_empty();
+        self.state.finish_step(self.index_cache.take());
         let new_obligation = if any_changed && group.has_membership_hooks() {
             self.state.refresh_placement(group, solution, changed)
         } else {
@@ -234,7 +235,6 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 slot.cursor.resume_after_placement(placed);
             }
         }
-        self.index_cache = None;
         self.seen.clear();
         self.yielded = 0;
         any_changed

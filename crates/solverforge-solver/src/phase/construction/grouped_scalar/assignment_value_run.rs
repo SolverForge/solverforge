@@ -22,7 +22,8 @@ impl ValueRunGapSwapCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let mut pairs = ValuePairCoordinates::new(&index.values, ValuePairKind::Directed, options);
+        let mut pairs =
+            ValuePairCoordinates::new(index.values.len(), ValuePairKind::Directed, options);
         if let Some(target) = index.target {
             pairs.start_at_target(&index.values, target);
         }
@@ -115,7 +116,7 @@ impl ValueRunGapSwapCursor {
             return Some(());
         }
         let (target, source) = self.pairs.current(&index.values)?;
-        for &key in &index.sequence_keys {
+        for &key in index.sequence_keys.iter() {
             if stop_scan() {
                 self.fill_sequences.clear();
                 self.release_sequences.clear();

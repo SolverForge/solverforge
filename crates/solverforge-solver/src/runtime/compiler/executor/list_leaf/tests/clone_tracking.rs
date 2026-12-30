@@ -270,7 +270,7 @@ fn wildcard_keeps_native_and_dynamic_order_and_exact_targets_bind_their_own_row(
             panic!("expected one exact match")
         };
         assert_eq!(selected.declaration, index);
-        assert_eq!(selected.policy, index);
+        assert_eq!(selected.policy, 0); // First declaration in each policy table.
         assert!(
             matches!(
                 selected.bind(model.providers()),

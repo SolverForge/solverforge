@@ -1,4 +1,4 @@
-use super::runtime_list_binding::FrozenList;
+use super::runtime_list_binding::FrozenLists;
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -45,7 +45,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for VariableSlot<S, V, DM
 
 /// Frozen variable, metric and scalar group declarations addressed by registry and phase indices.
 pub(crate) struct ProviderStorage<S, V, DM, IDM> {
-    pub(in crate::builder) lists: Vec<FrozenList<S, V>>,
+    pub(super) lists: FrozenLists<S, V>,
     pub(in crate::builder) variables: Vec<VariableSlot<S, V, DM, IDM>>,
     pub(crate) scalar_groups: Vec<ScalarGroupBinding<S>>,
     pub(crate) candidate_metrics: RuntimeCandidateMetricRegistry<S>,
@@ -70,7 +70,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for RuntimeModel<S, V, DM, IDM> {
     fn clone(&self) -> Self {
         Self {
             providers: ProviderStorage {
-                lists: FrozenList::freeze(&self.providers.variables),
+                lists: FrozenLists::freeze(&self.providers.variables),
                 variables: self.providers.variables.clone(),
                 candidate_metrics: self.providers.candidate_metrics.clone(),
                 registry: self.providers.registry.clone(),
@@ -88,7 +88,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     pub fn new(variables: Vec<VariableSlot<S, V, DM, IDM>>) -> Self {
         Self {
             providers: ProviderStorage {
-                lists: FrozenList::freeze(&variables),
+                lists: FrozenLists::freeze(&variables),
                 variables,
                 candidate_metrics: RuntimeCandidateMetricRegistry::default(),
                 registry: RuntimeProviderRegistry::default(),

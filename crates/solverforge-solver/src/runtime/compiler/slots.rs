@@ -109,15 +109,15 @@ impl ListTarget<'_> {
         // See `matching_scalar_slots`: a mixed typed/dynamic list model also has
         // one declaration order, and the compiler must retain it exactly.
         let mut matched = Vec::new();
-        let mut next_policy = 0;
+        let mut typed = 0..;
+        let mut dynamic = 0..;
         for (declaration, variable) in model.variables().iter().enumerate() {
-            let policy = next_policy;
-            if matches!(
-                variable,
-                VariableSlot::List(_) | VariableSlot::DynamicList(_)
-            ) {
-                next_policy += 1;
-            }
+            // Count before filtering: the policy tables include every list declaration.
+            let policy = match variable {
+                VariableSlot::List(_) => typed.next().unwrap(),
+                VariableSlot::DynamicList(_) => dynamic.next().unwrap(),
+                _ => continue,
+            };
             match variable {
                 VariableSlot::List(slot) if slot.matches_target(entity, variable_name) => {
                     let variable_index = typed_list_variable_index(descriptor, slot, path)?;

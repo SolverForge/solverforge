@@ -20,30 +20,41 @@ use super::runtime_list_route_policy::DynamicListPolicies;
 use super::{ProviderStorage, VariableSlot};
 use crate::runtime::compiler::executor::ListMoveHooks;
 
-pub(crate) enum FrozenList<S, V> {
-    Static {
-        route_bindings: StaticRouteBindings<S>,
-        metadata_bindings: StaticListMetadataBindings<S, V>,
-        hooks: ListMoveHooks<S, V>,
-    },
-    Dynamic(DynamicListPolicies),
+struct StaticPolicies<S, V> {
+    route_bindings: StaticRouteBindings<S>,
+    metadata_bindings: StaticListMetadataBindings<S, V>,
+    hooks: ListMoveHooks<S, V>,
 }
-impl<S, V> FrozenList<S, V> {
-    pub(super) fn freeze<DM, IDM>(variables: &[VariableSlot<S, V, DM, IDM>]) -> Vec<Self> {
-        variables
-            .iter()
-            .filter_map(|variable| match variable {
-                VariableSlot::List(slot) => Some(Self::Static {
+
+/// Separate dense tables keep dynamic declarations free of static hook storage.
+pub(super) struct FrozenLists<S, V> {
+    typed: Vec<StaticPolicies<S, V>>,
+    dynamic: Vec<DynamicListPolicies>,
+}
+impl<S, V> FrozenLists<S, V> {
+    pub(super) fn freeze<DM, IDM>(variables: &[VariableSlot<S, V, DM, IDM>]) -> Self {
+        let (typed_count, dynamic_count) =
+            variables
+                .iter()
+                .fold((0, 0), |(typed, dynamic), slot| match slot {
+                    VariableSlot::List(_) => (typed + 1, dynamic),
+                    VariableSlot::DynamicList(_) => (typed, dynamic + 1),
+                    _ => (typed, dynamic),
+                });
+        let mut typed = Vec::with_capacity(typed_count);
+        let mut dynamic = Vec::with_capacity(dynamic_count);
+        for variable in variables {
+            match variable {
+                VariableSlot::List(slot) => typed.push(StaticPolicies {
                     route_bindings: StaticRouteBindings::from_slot(slot),
                     metadata_bindings: StaticListMetadataBindings::from_slot(slot),
                     hooks: ListMoveHooks::new(slot),
                 }),
-                VariableSlot::DynamicList(slot) => {
-                    Some(Self::Dynamic(DynamicListPolicies::new(slot)))
-                }
-                _ => None,
-            })
-            .collect()
+                VariableSlot::DynamicList(slot) => dynamic.push(DynamicListPolicies::new(slot)),
+                _ => {}
+            }
+        }
+        Self { typed, dynamic }
     }
 }
 
@@ -115,27 +126,21 @@ impl<S, V, DM, IDM> CompiledListSlot<S, V, DM, IDM> {
         &self,
         providers: &'a ProviderStorage<S, V, DM, IDM>,
     ) -> RuntimeListSlot<'a, S, V, DM, IDM> {
-        match (
-            &providers.variables[self.declaration],
-            &providers.lists[self.policy],
-        ) {
-            (
-                VariableSlot::List(slot),
-                FrozenList::Static {
-                    route_bindings,
-                    metadata_bindings,
-                    hooks,
-                },
-            ) => RuntimeListSlot::Static {
-                slot,
-                variable_index: self.variable_index,
-                route_bindings,
-                metadata_bindings,
-                hooks,
-            },
-            (VariableSlot::DynamicList(slot), FrozenList::Dynamic(policies)) => {
-                RuntimeListSlot::Dynamic(RuntimeDynamicListSlot { slot, policies })
+        match &providers.variables[self.declaration] {
+            VariableSlot::List(slot) => {
+                let policies = &providers.lists.typed[self.policy];
+                RuntimeListSlot::Static {
+                    slot,
+                    variable_index: self.variable_index,
+                    route_bindings: &policies.route_bindings,
+                    metadata_bindings: &policies.metadata_bindings,
+                    hooks: &policies.hooks,
+                }
             }
+            VariableSlot::DynamicList(slot) => RuntimeListSlot::Dynamic(RuntimeDynamicListSlot {
+                slot,
+                policies: &providers.lists.dynamic[self.policy],
+            }),
             _ => unreachable!("list declaration must match its frozen policies"),
         }
     }
@@ -383,9 +388,14 @@ impl<S, V, DM, IDM> ListFixture<S, V, DM, IDM> {
         } in slots
         {
             compiled.declaration = providers.variables.len();
-            compiled.policy = providers.lists.len();
+            compiled.policy = if compiled.dynamic_identity.is_some() {
+                providers.lists.dynamic.len()
+            } else {
+                providers.lists.typed.len()
+            };
             providers.variables.extend(slot.variables);
-            providers.lists.extend(slot.lists);
+            providers.lists.typed.extend(slot.lists.typed);
+            providers.lists.dynamic.extend(slot.lists.dynamic);
             handles.push(compiled);
         }
         (providers, handles)

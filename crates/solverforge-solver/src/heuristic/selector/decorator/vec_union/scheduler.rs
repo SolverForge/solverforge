@@ -227,85 +227,80 @@ impl<'a> UnionScheduler<'a> {
         {
             return policy.reserve();
         }
-        self.reserve(count)
+        if self.selection_order == UnionSelectionOrder::Sequential {
+            return (self.current_cursor < self.live_cursor_count).then_some(self.current_cursor);
+        }
+        self.reserve_interleaved(count)
     }
-    #[inline]
-    fn reserve(&mut self, cursor_count: usize) -> Option<usize> {
+
+    fn reserve_interleaved(&mut self, cursor_count: usize) -> Option<usize> {
+        if self.live_cursor_count == 0 {
+            return None;
+        }
         match self.selection_order {
             UnionSelectionOrder::Sequential => {
-                (self.current_cursor < self.live_cursor_count).then_some(self.current_cursor)
+                unreachable!("sequential selection uses the current cursor")
             }
-            UnionSelectionOrder::RoundRobin | UnionSelectionOrder::RotatingRoundRobin => {
-                if self.live_cursor_count == 0 {
-                    return None;
+            UnionSelectionOrder::RoundRobin | UnionSelectionOrder::RotatingRoundRobin => loop {
+                let cursor_index = self.current_cursor % cursor_count;
+                self.current_cursor = (self.current_cursor + 1) % cursor_count;
+                if self.exhausted[cursor_index] {
+                    continue;
                 }
-                loop {
-                    let cursor_index = self.current_cursor % cursor_count;
-                    self.current_cursor = (self.current_cursor + 1) % cursor_count;
+                return Some(cursor_index);
+            },
+            UnionSelectionOrder::Random => {
+                let salt = 0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw);
+                let low = self.seed.random_seed(salt);
+                // Keep the seeded sequence for ordinary totals. A wider interval
+                // needs a second word or its last children may never be drawn.
+                let draw = if let Ok(total) = u64::try_from(self.total_live_weight) {
+                    u128::from(low % total)
+                } else {
+                    let high = self.seed.random_seed(salt ^ (1 << 63));
+                    (u128::from(high) << 64 | u128::from(low)) % self.total_live_weight
+                };
+                self.random_draw = self.random_draw.wrapping_add(1);
+                if let super::UnionWeights::Fixed(f) = &self.weights {
+                    if self.live_cursor_count == f.enabled() {
+                        return Some(f.ends.partition_point(|&end| end <= draw));
+                    }
+                }
+                let mut cumulative = 0;
+                let cursor_index = self
+                    .weights
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, weight)| {
+                        if self.exhausted[index] {
+                            return None;
+                        }
+                        cumulative += u128::from(weight);
+                        (draw < cumulative).then_some(index)
+                    })
+                    .expect("random union live weights must select one child");
+                Some(cursor_index)
+            }
+            UnionSelectionOrder::StratifiedRandom => {
+                let mut selected = None;
+                let mut selected_weight = i128::MIN;
+                for position in 0..cursor_count {
+                    let cursor_index =
+                        (self.cursor_offset + position * self.cursor_stride) % cursor_count;
                     if self.exhausted[cursor_index] {
                         continue;
                     }
-                    return Some(cursor_index);
-                }
-            }
-            UnionSelectionOrder::Random => {
-                if self.live_cursor_count > 0 {
-                    let salt = 0xA11C_E5E1_EC70_1000_u64.wrapping_add(self.random_draw);
-                    let low = self.seed.random_seed(salt);
-                    // Keep the seeded sequence for ordinary totals. A wider interval
-                    // needs a second word or its last children may never be drawn.
-                    let draw = if let Ok(total) = u64::try_from(self.total_live_weight) {
-                        u128::from(low % total)
-                    } else {
-                        let high = self.seed.random_seed(salt ^ (1 << 63));
-                        (u128::from(high) << 64 | u128::from(low)) % self.total_live_weight
-                    };
-                    self.random_draw = self.random_draw.wrapping_add(1);
-                    if let super::UnionWeights::Fixed(f) = &self.weights {
-                        if self.live_cursor_count == f.enabled() {
-                            return Some(f.ends.partition_point(|&end| end <= draw));
-                        }
+                    self.weighted_current[cursor_index] +=
+                        i128::from(self.weights.weight(cursor_index));
+                    if self.weighted_current[cursor_index] > selected_weight {
+                        selected = Some(cursor_index);
+                        selected_weight = self.weighted_current[cursor_index];
                     }
-                    let mut cumulative = 0;
-                    let cursor_index = self
-                        .weights
-                        .iter()
-                        .enumerate()
-                        .find_map(|(index, weight)| {
-                            if self.exhausted[index] {
-                                return None;
-                            }
-                            cumulative += u128::from(weight);
-                            (draw < cumulative).then_some(index)
-                        })
-                        .expect("random union live weights must select one child");
-                    return Some(cursor_index);
                 }
-                None
-            }
-            UnionSelectionOrder::StratifiedRandom => {
-                if self.live_cursor_count > 0 {
-                    let mut selected = None;
-                    let mut selected_weight = i128::MIN;
-                    for position in 0..cursor_count {
-                        let cursor_index =
-                            (self.cursor_offset + position * self.cursor_stride) % cursor_count;
-                        if self.exhausted[cursor_index] {
-                            continue;
-                        }
-                        self.weighted_current[cursor_index] +=
-                            i128::from(self.weights.weight(cursor_index));
-                        if self.weighted_current[cursor_index] > selected_weight {
-                            selected = Some(cursor_index);
-                            selected_weight = self.weighted_current[cursor_index];
-                        }
-                    }
-                    let cursor_index = selected
-                        .expect("stratified union live-child count must match exhaustion state");
-                    self.weighted_current[cursor_index] -= self.total_live_weight as i128;
-                    return Some(cursor_index);
-                }
-                None
+                let cursor_index = selected
+                    .expect("stratified union live-child count must match exhaustion state");
+                self.weighted_current[cursor_index] -= self.total_live_weight as i128;
+                Some(cursor_index)
             }
         }
     }

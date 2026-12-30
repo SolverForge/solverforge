@@ -184,13 +184,13 @@ where
 #[cfg(test)]
 mod tests;
 
-pub(super) fn build_acceptor_and_forager<S>(
+pub(super) fn build_acceptor_and_forager<'a, S>(
     components: DefaultLocalSearchComponents,
-    configured_acceptor: Option<&AcceptorConfig>,
+    configured_acceptor: Option<&'a AcceptorConfig>,
     configured_forager: Option<&ForagerConfig>,
     score_tie_break: ScoreTieBreak,
     random_seed: Option<u64>,
-) -> (AnyAcceptor<S>, AnyForager<S>)
+) -> (AnyAcceptor<'a, S>, AnyForager<S>)
 where
     S: PlanningSolution,
     S::Score: Score + ParseableScore,
@@ -213,7 +213,7 @@ where
     (acceptor, forager)
 }
 
-fn build_default_acceptor<S>(policy: DefaultLocalSearchAcceptorPolicy) -> AnyAcceptor<S>
+fn build_default_acceptor<S>(policy: DefaultLocalSearchAcceptorPolicy) -> AnyAcceptor<'static, S>
 where
     S: PlanningSolution,
     S::Score: Score,

@@ -12,7 +12,7 @@ use std::any::Any;
 /// Compiles and builds an acceptor the way the runtime does.
 fn build_acceptor<S: PlanningSolution>(
     config: &AcceptorConfig,
-) -> Result<AnyAcceptor<S>, ConfigValueError>
+) -> Result<AnyAcceptor<'_, S>, ConfigValueError>
 where
     S::Score: Score + ParseableScore,
 {
@@ -431,4 +431,35 @@ fn simulated_annealing_hard_regression_policy_decides_hard_regressions() {
         ))),
         (false, true)
     );
+}
+#[test]
+fn simulated_annealing_borrows_seed_and_reuses_cooled_storage_on_restart() {
+    let levels = vec![8.0, 40.0];
+    let original = levels.as_ptr();
+    let config = AcceptorConfig::SimulatedAnnealing(SimulatedAnnealingConfig {
+        level_temperatures: Some(levels),
+        decay_rate: Some(0.5),
+        ..Default::default()
+    });
+    let zero = HardSoftScore::of(0, 0);
+    for seed in [None, Some(7)] {
+        let mut acceptor = build_validated_acceptor::<HardSoftTestSolution>(&config, seed);
+        let mut cooled = None;
+        for _ in 0..2 {
+            acceptor.phase_started(&zero);
+            let AnyAcceptor::SimulatedAnnealing(sa) = &acceptor else {
+                unreachable!()
+            };
+            assert_eq!(sa.current_temperatures().as_ptr(), original);
+            assert_eq!(sa.current_temperatures(), [8.0, 40.0]);
+            acceptor.step_ended(&zero, None);
+            let AnyAcceptor::SimulatedAnnealing(sa) = &acceptor else {
+                unreachable!()
+            };
+            let current = sa.current_temperatures();
+            assert_eq!(current, [4.0, 20.0]);
+            assert_ne!(current.as_ptr(), original);
+            assert_eq!(*cooled.get_or_insert(current.as_ptr()), current.as_ptr());
+        }
+    }
 }

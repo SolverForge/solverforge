@@ -37,13 +37,13 @@ impl Default for SimulatedAnnealingCalibration {
     }
 }
 
-#[derive(Debug, Clone)]
-enum TemperatureSeed {
-    PerLevel(Vec<f64>),
+#[derive(Debug)]
+enum TemperatureSeed<'a> {
+    PerLevel(&'a [f64]),
     Calibrated(SimulatedAnnealingCalibration),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct CalibrationState {
     config: SimulatedAnnealingCalibration,
     samples_by_level: Vec<Vec<u64>>,
@@ -74,20 +74,17 @@ impl CalibrationState {
         )
     }
 
-    fn temperatures(&self) -> Vec<f64> {
+    fn temperatures(&self) -> impl Iterator<Item = f64> + '_ {
         let denominator = -self.config.target_acceptance_probability.ln();
-        self.samples_by_level
-            .iter()
-            .map(|samples| {
-                if samples.is_empty() {
-                    self.config.fallback_temperature
-                } else {
-                    let total: u128 = samples.iter().map(|&value| u128::from(value)).sum();
-                    let mean = total as f64 / samples.len() as f64;
-                    (mean / denominator).max(self.config.fallback_temperature)
-                }
-            })
-            .collect()
+        self.samples_by_level.iter().map(move |samples| {
+            if samples.is_empty() {
+                self.config.fallback_temperature
+            } else {
+                let total: u128 = samples.iter().map(|&value| u128::from(value)).sum();
+                let mean = total as f64 / samples.len() as f64;
+                (mean / denominator).max(self.config.fallback_temperature)
+            }
+        })
     }
 }
 
@@ -97,9 +94,9 @@ impl CalibrationState {
 /// classified by the first score level that differs, and the acceptance probability
 /// uses only that level's delta and temperature. Lower-priority levels never mask
 /// higher-priority regressions.
-#[derive(Debug, Clone)]
-pub(crate) struct SimulatedAnnealingAcceptor {
-    temperature_seed: TemperatureSeed,
+#[derive(Debug)]
+pub(crate) struct SimulatedAnnealingAcceptor<'a> {
+    temperature_seed: TemperatureSeed<'a>,
     starting_temperatures: Vec<f64>,
     current_temperatures: Vec<f64>,
     decay_rate: f64,
@@ -111,9 +108,9 @@ pub(crate) struct SimulatedAnnealingAcceptor {
     level_count: usize,
 }
 
-impl SimulatedAnnealingAcceptor {
+impl<'a> SimulatedAnnealingAcceptor<'a> {
     pub(crate) fn with_level_temperatures_and_seed(
-        level_temperatures: Vec<f64>,
+        level_temperatures: &'a [f64],
         decay_rate: f64,
         hill_climbing_temperature: f64,
         hard_regression_policy: HardRegressionPolicy,
@@ -129,7 +126,7 @@ impl SimulatedAnnealingAcceptor {
     }
 
     pub(crate) fn with_level_temperatures_and_rng(
-        level_temperatures: Vec<f64>,
+        level_temperatures: &'a [f64],
         decay_rate: f64,
         hill_climbing_temperature: f64,
         hard_regression_policy: HardRegressionPolicy,
@@ -194,7 +191,7 @@ impl SimulatedAnnealingAcceptor {
     }
 
     fn from_seed(
-        temperature_seed: TemperatureSeed,
+        temperature_seed: TemperatureSeed<'a>,
         decay_rate: f64,
         hill_climbing_temperature: f64,
         hard_regression_policy: HardRegressionPolicy,
@@ -214,15 +211,19 @@ impl SimulatedAnnealingAcceptor {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn current_temperature_for_level(&self, level: usize) -> f64 {
-        self.current_temperatures[level]
+    // Explicit levels stay borrowed until the first cooling step. A restart
+    // discards the cooled values but retains their allocation.
+    fn uncooled_seed(&self) -> Option<&'a [f64]> {
+        match self.temperature_seed {
+            TemperatureSeed::PerLevel(levels) if self.current_temperatures.is_empty() => {
+                Some(levels)
+            }
+            _ => None,
+        }
     }
 
-    fn install_temperatures(&mut self, temperatures: Vec<f64>) {
-        debug_assert_eq!(temperatures.len(), self.level_count);
-        self.starting_temperatures = temperatures.clone();
-        self.current_temperatures = temperatures;
+    pub(crate) fn current_temperatures(&self) -> &[f64] {
+        self.uncooled_seed().unwrap_or(&self.current_temperatures)
     }
 
     // Only sampled moves during warm-up need to touch the calibration buffers.
@@ -234,14 +235,14 @@ impl SimulatedAnnealingAcceptor {
         if !state.record(level, distance) {
             return false;
         }
-        let temperatures = state.temperatures();
+        self.current_temperatures.clear();
+        self.current_temperatures.extend(state.temperatures());
         self.calibration_state = None;
-        self.install_temperatures(temperatures);
         true
     }
 }
 
-impl Default for SimulatedAnnealingAcceptor {
+impl Default for SimulatedAnnealingAcceptor<'_> {
     fn default() -> Self {
         Self::auto_calibrate(DEFAULT_DECAY_RATE)
     }
@@ -313,7 +314,7 @@ pub(crate) fn assert_simulated_annealing_parameters(
     }
 }
 
-impl<S: PlanningSolution> Acceptor<S> for SimulatedAnnealingAcceptor
+impl<S: PlanningSolution> Acceptor<S> for SimulatedAnnealingAcceptor<'_>
 where
     S::Score: Score,
 {
@@ -388,7 +389,7 @@ where
             return false;
         }
 
-        let temperature = self.current_temperatures[level];
+        let temperature = self.current_temperatures()[level];
         if temperature <= self.hill_climbing_temperature {
             return false;
         }
@@ -399,17 +400,16 @@ where
 
     fn phase_started(&mut self, _initial_score: &S::Score) {
         self.level_count = S::Score::levels_count();
-        match self.temperature_seed.clone() {
+        match self.temperature_seed {
             TemperatureSeed::PerLevel(temperatures) => {
                 assert_simulated_annealing_parameters(
-                    Some(&temperatures),
+                    Some(temperatures),
                     self.level_count,
                     self.decay_rate,
                     self.hill_climbing_temperature,
                     None,
                 );
-                self.calibration_state = None;
-                self.install_temperatures(temperatures);
+                self.current_temperatures.clear();
             }
             TemperatureSeed::Calibrated(calibration) => {
                 assert_simulated_annealing_parameters(
@@ -419,12 +419,11 @@ where
                     self.hill_climbing_temperature,
                     Some(calibration),
                 );
-                for temperatures in [
-                    &mut self.starting_temperatures,
-                    &mut self.current_temperatures,
-                ] {
-                    temperatures.clear();
-                    temperatures.resize(self.level_count, 0.0);
+                self.current_temperatures.clear();
+                self.current_temperatures.resize(self.level_count, 0.0);
+                if self.adaptive {
+                    self.starting_temperatures.clear();
+                    self.starting_temperatures.resize(self.level_count, 0.0);
                 }
                 // A restart forgets observations, not the storage reserved for them.
                 let state = self
@@ -459,10 +458,13 @@ where
         if !self.adaptive && self.calibration_state.is_some() {
             return;
         }
-        for temperature in &mut self.current_temperatures {
-            *temperature *= self.decay_rate;
-            if *temperature < self.hill_climbing_temperature {
-                *temperature = self.hill_climbing_temperature;
+        let cool = |t: f64| (t * self.decay_rate).max(self.hill_climbing_temperature);
+        if let Some(levels) = self.uncooled_seed() {
+            self.current_temperatures
+                .extend(levels.iter().map(|&t| cool(t)));
+        } else {
+            for temperature in &mut self.current_temperatures {
+                *temperature = cool(*temperature);
             }
         }
     }

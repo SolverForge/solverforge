@@ -22,7 +22,7 @@ use super::local_search_policy::resolved_calibration;
 /// Built from a compiled acceptor configuration to avoid `Box<dyn Acceptor<S>>`.
 /// Dispatches to the inner acceptor via `match` — fully monomorphized.
 #[allow(clippy::large_enum_variant)] // Inline storage keeps acceptor dispatch zero-erasure.
-pub(crate) enum AnyAcceptor<S: PlanningSolution> {
+pub(crate) enum AnyAcceptor<'a, S: PlanningSolution> {
     /// Hill climbing acceptor.
     HillClimbing(HillClimbingAcceptor),
     /// Step counting hill climbing acceptor.
@@ -30,7 +30,7 @@ pub(crate) enum AnyAcceptor<S: PlanningSolution> {
     /// Tabu search acceptor.
     TabuSearch(TabuSearchAcceptor<S>),
     /// Simulated annealing acceptor.
-    SimulatedAnnealing(SimulatedAnnealingAcceptor),
+    SimulatedAnnealing(SimulatedAnnealingAcceptor<'a>),
     /// Late acceptance acceptor.
     LateAcceptance(LateAcceptanceAcceptor<S>),
     /// Diversified late acceptance acceptor.
@@ -39,7 +39,7 @@ pub(crate) enum AnyAcceptor<S: PlanningSolution> {
     GreatDeluge(GreatDelugeAcceptor<S>),
 }
 
-impl<S: PlanningSolution> Debug for AnyAcceptor<S> {
+impl<S: PlanningSolution> Debug for AnyAcceptor<'_, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::HillClimbing(a) => write!(f, "AnyAcceptor::HillClimbing({a:?})"),
@@ -57,24 +57,7 @@ impl<S: PlanningSolution> Debug for AnyAcceptor<S> {
     }
 }
 
-impl<S: PlanningSolution> Clone for AnyAcceptor<S>
-where
-    S::Score: Clone,
-{
-    fn clone(&self) -> Self {
-        match self {
-            Self::HillClimbing(a) => Self::HillClimbing(a.clone()),
-            Self::StepCountingHillClimbing(a) => Self::StepCountingHillClimbing(a.clone()),
-            Self::TabuSearch(a) => Self::TabuSearch(a.clone()),
-            Self::SimulatedAnnealing(a) => Self::SimulatedAnnealing(a.clone()),
-            Self::LateAcceptance(a) => Self::LateAcceptance(a.clone()),
-            Self::DiversifiedLateAcceptance(a) => Self::DiversifiedLateAcceptance(a.clone()),
-            Self::GreatDeluge(a) => Self::GreatDeluge(a.clone()),
-        }
-    }
-}
-
-impl<S: PlanningSolution> Acceptor<S> for AnyAcceptor<S>
+impl<S: PlanningSolution> Acceptor<S> for AnyAcceptor<'_, S>
 where
     S::Score: Score,
 {
@@ -209,7 +192,7 @@ where
 pub(crate) fn build_validated_acceptor<S: PlanningSolution>(
     config: &AcceptorConfig,
     random_seed: Option<u64>,
-) -> AnyAcceptor<S>
+) -> AnyAcceptor<'_, S>
 where
     S::Score: Score + ParseableScore,
 {
@@ -252,7 +235,7 @@ where
 fn build_simulated_annealing<S>(
     config: &SimulatedAnnealingConfig,
     random_seed: Option<u64>,
-) -> SimulatedAnnealingAcceptor
+) -> SimulatedAnnealingAcceptor<'_>
 where
     S: PlanningSolution,
     S::Score: Score,
@@ -274,14 +257,14 @@ where
     if let Some(level_temperatures) = &config.level_temperatures {
         return match random_seed {
             Some(seed) => SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-                level_temperatures.clone(),
+                level_temperatures,
                 decay_rate,
                 hill_climbing_temperature,
                 hard_regression_policy,
                 seed,
             ),
             None => SimulatedAnnealingAcceptor::with_level_temperatures_and_rng(
-                level_temperatures.clone(),
+                level_temperatures,
                 decay_rate,
                 hill_climbing_temperature,
                 hard_regression_policy,

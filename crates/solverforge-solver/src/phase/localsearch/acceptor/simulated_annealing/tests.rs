@@ -38,9 +38,9 @@ impl PlanningSolution for HardSoftSol {
 }
 
 /// A one-level acceptor with a fixed seed, for `SoftScore` solutions.
-fn single_level(temperature: f64, decay_rate: f64) -> SimulatedAnnealingAcceptor {
+fn single_level(temperature: &f64, decay_rate: f64) -> SimulatedAnnealingAcceptor<'_> {
     SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![temperature],
+        std::slice::from_ref(temperature),
         decay_rate,
         DEFAULT_HILL_CLIMBING_TEMPERATURE,
         HardRegressionPolicy::TemperatureControlled,
@@ -50,7 +50,7 @@ fn single_level(temperature: f64, decay_rate: f64) -> SimulatedAnnealingAcceptor
 
 #[test]
 fn accepts_improving_and_equal_moves() {
-    let mut acceptor = single_level(1000.0, 0.99);
+    let mut acceptor = single_level(&1000.0, 0.99);
     let last = SoftScore::of(-10);
     assert!(Acceptor::<SimpleSol>::is_accepted(
         &mut acceptor,
@@ -68,7 +68,7 @@ fn accepts_improving_and_equal_moves() {
 
 #[test]
 fn single_level_high_temperature_accepts_most_worsening_moves() {
-    let mut acceptor = single_level(1_000_000.0, 0.99);
+    let mut acceptor = single_level(&1_000_000.0, 0.99);
     Acceptor::<SimpleSol>::phase_started(&mut acceptor, &SoftScore::of(0));
     let last = SoftScore::of(-10);
     let worse = SoftScore::of(-11);
@@ -83,7 +83,7 @@ fn single_level_high_temperature_accepts_most_worsening_moves() {
 
 #[test]
 fn single_level_low_temperature_rejects_most_worsening_moves() {
-    let mut acceptor = single_level(0.001, 0.99);
+    let mut acceptor = single_level(&0.001, 0.99);
     Acceptor::<SimpleSol>::phase_started(&mut acceptor, &SoftScore::of(0));
     let last = SoftScore::of(-10);
     let worse = SoftScore::of(-20);
@@ -99,26 +99,26 @@ fn single_level_low_temperature_rejects_most_worsening_moves() {
 #[test]
 fn temperature_decays_each_step_until_hill_climbing_threshold() {
     let mut acceptor = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![100.0],
+        &[100.0],
         0.5,
         20.0,
         HardRegressionPolicy::TemperatureControlled,
         42,
     );
     Acceptor::<SimpleSol>::phase_started(&mut acceptor, &SoftScore::of(0));
-    assert!((acceptor.current_temperature_for_level(0) - 100.0).abs() < f64::EPSILON);
+    assert!((acceptor.current_temperatures()[0] - 100.0).abs() < f64::EPSILON);
     Acceptor::<SimpleSol>::step_ended(&mut acceptor, &SoftScore::of(0), None);
-    assert!((acceptor.current_temperature_for_level(0) - 50.0).abs() < f64::EPSILON);
+    assert!((acceptor.current_temperatures()[0] - 50.0).abs() < f64::EPSILON);
     Acceptor::<SimpleSol>::step_ended(&mut acceptor, &SoftScore::of(0), None);
-    assert!((acceptor.current_temperature_for_level(0) - 25.0).abs() < f64::EPSILON);
+    assert!((acceptor.current_temperatures()[0] - 25.0).abs() < f64::EPSILON);
     Acceptor::<SimpleSol>::step_ended(&mut acceptor, &SoftScore::of(0), None);
-    assert!((acceptor.current_temperature_for_level(0) - 20.0).abs() < f64::EPSILON);
+    assert!((acceptor.current_temperatures()[0] - 20.0).abs() < f64::EPSILON);
 }
 
 #[test]
 fn huge_soft_improvement_does_not_mask_hard_regression() {
     let mut acceptor = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![1.0e-9, 1.0e12],
+        &[1.0e-9, 1.0e12],
         1.0,
         1.0e-9,
         HardRegressionPolicy::TemperatureControlled,
@@ -141,7 +141,7 @@ fn huge_soft_improvement_does_not_mask_hard_regression() {
 #[test]
 fn hard_improvement_with_soft_regression_is_accepted_as_improving() {
     let mut acceptor = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![0.0, 0.0],
+        &[0.0, 0.0],
         1.0,
         DEFAULT_HILL_CLIMBING_TEMPERATURE,
         HardRegressionPolicy::TemperatureControlled,
@@ -160,7 +160,7 @@ fn hard_improvement_with_soft_regression_is_accepted_as_improving() {
 #[test]
 fn unchanged_hard_soft_regression_uses_soft_temperature() {
     let mut acceptor = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![0.0, 1_000_000.0],
+        &[0.0, 1_000_000.0],
         1.0,
         1.0e-9,
         HardRegressionPolicy::TemperatureControlled,
@@ -181,7 +181,7 @@ fn unchanged_hard_soft_regression_uses_soft_temperature() {
 #[test]
 fn never_accept_hard_regression_policy_rejects_hard_regressions_at_high_temperature() {
     let mut acceptor = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![1.0e12, 1.0e12],
+        &[1.0e12, 1.0e12],
         1.0,
         1.0e-9,
         HardRegressionPolicy::NeverAcceptHardRegression,
@@ -199,7 +199,7 @@ fn never_accept_hard_regression_policy_rejects_hard_regressions_at_high_temperat
 #[test]
 fn cooled_simulated_annealing_matches_hill_climbing() {
     let mut annealing = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
-        vec![100.0, 100.0],
+        &[100.0, 100.0],
         0.1,
         1.1,
         HardRegressionPolicy::TemperatureControlled,
@@ -254,8 +254,8 @@ fn sampled_calibration_derives_temperatures_per_level() {
         None,
     );
 
-    assert!(acceptor.current_temperature_for_level(0) > 5.0);
-    assert!(acceptor.current_temperature_for_level(1) > 14.0);
+    assert!(acceptor.current_temperatures()[0] > 5.0);
+    assert!(acceptor.current_temperatures()[1] > 14.0);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn repeatable_seeded_calibration_across_extreme_losses() {
             if i < config.sample_size {
                 assert!(!accepted);
             } else {
-                assert_eq!(a.current_temperature_for_level(0), expected);
+                assert_eq!(a.current_temperatures()[0], expected);
                 decisions.push(accepted);
             }
         }
@@ -337,7 +337,7 @@ fn outlier_cannot_dominate_temperature() {
         ));
         Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
         Acceptor::<SimpleSol>::search_window(&mut a, false);
-        assert_eq!(a.current_temperature_for_level(0), 0.0);
+        assert_eq!(a.current_temperatures()[0], 0.0);
     }
     for scale in [2, 8, 3] {
         for loss in [scale, scale, 1_000_000_000, scale, scale] {
@@ -380,7 +380,7 @@ fn feasible_plateau_reheats_only_the_objective() {
 
 #[test]
 fn fixed_decay_trace_preserved() {
-    let mut a = single_level(5.0, 0.98);
+    let mut a = single_level(&5.0, 0.98);
     let mut rng = SmallRng::seed_from_u64(42);
     let start = SoftScore::of(0);
     Acceptor::<SimpleSol>::phase_started(&mut a, &start);
@@ -436,20 +436,14 @@ fn sparse_levels_calibrate_independently_across_rejected_steps() {
             Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &soft, None),
             draws.random::<f64>() < 0.5
         );
-        assert_eq!(a.current_temperature_for_level(0), 0.0);
-        assert_eq!(
-            a.current_temperature_for_level(1),
-            2.0 / std::f64::consts::LN_2
-        );
+        assert_eq!(a.current_temperatures()[0], 0.0);
+        assert_eq!(a.current_temperatures()[1], 2.0 / std::f64::consts::LN_2);
     }
     assert_eq!(
         Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &hard, None),
         draws.random::<f64>() < 0.5
     );
-    assert_eq!(
-        a.current_temperature_for_level(0),
-        7.0 / std::f64::consts::LN_2
-    );
+    assert_eq!(a.current_temperatures()[0], 7.0 / std::f64::consts::LN_2);
     Acceptor::<HardSoftSol>::is_accepted(&mut a, &start, &soft, None);
     Acceptor::<HardSoftSol>::phase_started(&mut a, &start);
     assert!(a.calibration_state.as_ref().unwrap().samples_by_level[1].is_empty());
@@ -479,7 +473,7 @@ fn calibration_uses_the_full_worsening_distance() {
         Acceptor::<SimpleSol>::is_accepted(&mut acceptor, &last, &SoftScore::of(i64::MIN), None);
 
     let expected = u64::MAX as f64 / 0.5_f64.ln().abs();
-    assert!((acceptor.current_temperature_for_level(0) / expected - 1.0).abs() < 1e-12);
+    assert!((acceptor.current_temperatures()[0] / expected - 1.0).abs() < 1e-12);
 }
 
 #[test]
@@ -487,7 +481,7 @@ fn full_range_drop_uses_the_configured_temperature() {
     let last = SoftScore::of(i64::MAX);
     let next = SoftScore::of(i64::MIN);
     for (temperature, expected) in [(1.0, false), (f64::MAX, true)] {
-        let mut acceptor = single_level(temperature, 1.0);
+        let mut acceptor = single_level(&temperature, 1.0);
         Acceptor::<SimpleSol>::phase_started(&mut acceptor, &last);
         assert_eq!(
             Acceptor::<SimpleSol>::is_accepted(&mut acceptor, &last, &next, None),

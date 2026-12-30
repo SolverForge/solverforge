@@ -118,14 +118,11 @@ impl<S> ScalarGroupBinding<S> {
     pub(crate) fn member_for_edit(
         &self,
         edit: &crate::planning::ScalarEdit<S>,
-    ) -> Option<ScalarGroupMemberBinding<S>> {
-        self.members
-            .iter()
-            .find(|member| {
-                member.descriptor_index == edit.descriptor_index()
-                    && member.variable_name == edit.variable_name()
-            })
-            .cloned()
+    ) -> Option<&ScalarGroupMemberBinding<S>> {
+        self.members.iter().find(|member| {
+            member.descriptor_index == edit.descriptor_index()
+                && member.variable_name == edit.variable_name()
+        })
     }
 
     pub(crate) fn assignment(&self) -> Option<&ScalarAssignmentBinding<S>> {

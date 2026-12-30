@@ -33,8 +33,8 @@ where
         }
     }
 
-    pub(super) fn candidate_trace_plan(
-        &self,
+    pub(super) fn take_candidate_trace_plan(
+        &mut self,
         config: &impl crate::runtime::compiler::RuntimeConfig,
     ) -> CandidateTracePhasePlan {
         match self {
@@ -44,7 +44,7 @@ where
                 local_search,
                 outcome,
             } => {
-                let mut declaration = declaration.clone();
+                let mut declaration = declaration.take().expect("terminal phase declaration");
                 insert_attribute(
                     &mut declaration,
                     "forager_accepted_count_limit",
@@ -61,7 +61,11 @@ where
                 phase_index,
                 declaration,
                 outcome,
-            } => phase_with_outcome(*phase_index, outcome.trace_label(), declaration.clone()),
+            } => phase_with_outcome(
+                *phase_index,
+                outcome.trace_label(),
+                declaration.take().expect("terminal phase declaration"),
+            ),
             Self::DefaultRuntime {
                 phase_index,
                 local_search_declaration,
@@ -74,9 +78,7 @@ where
                     .map(default_construction_plan)
                     .into_iter()
                     .collect::<Vec<_>>();
-                if let Some(local_search) = local_search_declaration {
-                    children.push(local_search.clone());
-                }
+                children.extend(local_search_declaration.take());
                 CandidateTracePhasePlan::known(
                     "solverforge.runtime.default_runtime",
                     [

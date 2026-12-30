@@ -54,7 +54,7 @@ where
                 PreparedRuntimePhase::Construction(construction),
                 RunnerPhase::Construction {
                     phase_index,
-                    declaration,
+                    declaration: Some(declaration),
                     outcome: RunnerPhaseOutcome::Pending,
                 },
             ))
@@ -71,7 +71,7 @@ where
                 PreparedRuntimePhase::LocalSearch(value),
                 RunnerPhase::LocalSearch {
                     phase_index,
-                    declaration,
+                    declaration: Some(declaration),
                     local_search,
                     outcome: RunnerPhaseOutcome::Pending,
                 },
@@ -82,7 +82,7 @@ where
                 PreparedRuntimePhase::Extension(value),
                 RunnerPhase::Extension {
                     phase_index,
-                    declaration: extension_plan(extension_trace_kind(&extension)),
+                    declaration: Some(extension_plan(extension_trace_kind(&extension))),
                     outcome: RunnerPhaseOutcome::Pending,
                 },
             ))

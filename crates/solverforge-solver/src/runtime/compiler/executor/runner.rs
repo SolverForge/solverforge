@@ -119,18 +119,18 @@ where
 {
     Construction {
         phase_index: usize,
-        declaration: CandidateTracePhasePlan,
+        declaration: Option<CandidateTracePhasePlan>,
         outcome: RunnerPhaseOutcome,
     },
     LocalSearch {
         phase_index: usize,
-        declaration: CandidateTracePhasePlan,
+        declaration: Option<CandidateTracePhasePlan>,
         local_search: RuntimeLocalSearch<S, V, DM, IDM>,
         outcome: RunnerPhaseOutcome,
     },
     Extension {
         phase_index: usize,
-        declaration: CandidateTracePhasePlan,
+        declaration: Option<CandidateTracePhasePlan>,
         outcome: RunnerPhaseOutcome,
     },
     DefaultRuntime {
@@ -380,7 +380,7 @@ where
         }
     }
 
-    fn final_phase_plan(&self) -> CandidateTracePhasePlan {
+    fn final_phase_plan(&mut self) -> CandidateTracePhasePlan {
         let problem_change_passes = (self.problem_change_passes > 0).then(|| {
             (
                 "problem_change_passes",
@@ -392,8 +392,8 @@ where
             std::iter::once(("phase_count", self.phases.len().to_string()))
                 .chain(problem_change_passes),
             self.phases
-                .iter()
-                .map(|phase| phase.candidate_trace_plan(&self.config))
+                .iter_mut()
+                .map(|phase| phase.take_candidate_trace_plan(&self.config))
                 .collect(),
         )
     }

@@ -138,7 +138,7 @@ where
                 slot_cursors,
                 selection_order,
                 context,
-                vec![1; slot_count],
+                crate::heuristic::selector::decorator::vec_union::UnionWeights::Equal(slot_count),
             )
             .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
         }

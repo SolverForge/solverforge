@@ -4,6 +4,7 @@ use super::super::UnionWeights;
 use super::TURN;
 
 pub(super) enum Base {
+    Equal(usize),
     Owned(Vec<u64>),
     // The policy outlives the cursor. Compile its active (possibly promoted)
     // intervals to the Q32 increments used directly by the debt loop.
@@ -13,6 +14,7 @@ pub(super) enum Base {
 impl Base {
     pub(super) fn new(weights: UnionWeights<'_>) -> Self {
         match weights {
+            UnionWeights::Equal(n) => Self::Equal(n),
             UnionWeights::Owned(values) => Self::Owned(values),
             _ => Self::Increments(weights.iter().map(|w| i128::from(w) * TURN).collect()),
         }
@@ -22,6 +24,7 @@ impl Base {
             return Shares::Weights(adjusted);
         }
         match self {
+            Self::Equal(n) => Shares::Equal(*n),
             Self::Owned(values) => Shares::Weights(values),
             Self::Increments(steps) => Shares::Increments(steps),
         }
@@ -37,24 +40,28 @@ impl Base {
 
 #[derive(Clone, Copy)]
 pub(super) enum Shares<'a> {
+    Equal(usize),
     Weights(&'a [u64]),
     Increments(&'a [i128]),
 }
 impl<'a> Shares<'a> {
     pub(super) fn len(self) -> usize {
         match self {
+            Self::Equal(n) => n,
             Self::Weights(w) => w.len(),
             Self::Increments(d) => d.len(),
         }
     }
     pub(super) fn increment(self, i: usize) -> i128 {
         match self {
+            Self::Equal(_) => TURN,
             Self::Weights(w) => i128::from(w[i]) * TURN,
             Self::Increments(d) => d[i],
         }
     }
     pub(super) fn weight(self, i: usize) -> u64 {
         match self {
+            Self::Equal(_) => 1,
             Self::Weights(w) => w[i],
             Self::Increments(d) => (d[i] / TURN) as u64,
         }

@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn equal_union_retains_only_width_and_matches_explicit_unit_draws() {
+    for order in [
+        UnionSelectionOrder::Sequential,
+        UnionSelectionOrder::RoundRobin,
+        UnionSelectionOrder::RotatingRoundRobin,
+        UnionSelectionOrder::Random,
+        UnionSelectionOrder::StratifiedRandom,
+    ] {
+        let fixed = FixedWeights::default();
+        let equal =
+            resolve_union_weights(UnionWeighting::Equal, &fixed, 4, &[], |_| unreachable!());
+        assert!(matches!(equal, UnionWeights::Equal(4)));
+        let drain = |weights: UnionWeights<'_>| {
+            let mut scheduler =
+                UnionScheduler::new(4, order, MoveStreamContext::default(), weights);
+            let mut remaining = [2usize, 0, 7, 3];
+            std::iter::from_fn(|| {
+                scheduler.next_child(4, |i| {
+                    remaining[i] = remaining[i].checked_sub(1)?;
+                    Some(CandidateId::new(remaining[i]))
+                })
+            })
+            .collect::<Vec<_>>()
+        };
+        let actual = drain(equal);
+        assert_eq!(actual.len(), 12);
+        assert_eq!(actual, drain(UnionWeights::Owned(vec![1; 4])));
+    }
+}
+
+#[test]
 fn dense_child_zero_needs_no_discovery_table() {
     let mut cursor = ResourceVecUnionMoveCursor::new(
         vec![ResourceTestCursor::new(0..512, Rc::default(), "leaf")],

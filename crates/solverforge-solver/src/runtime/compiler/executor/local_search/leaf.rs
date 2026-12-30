@@ -410,7 +410,9 @@ where
                 cursors,
                 self.selection_order,
                 context,
-                vec![1; self.leaves.len()],
+                crate::heuristic::selector::decorator::vec_union::UnionWeights::Equal(
+                    self.leaves.len(),
+                ),
             )
             .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
             self.candidate_order,

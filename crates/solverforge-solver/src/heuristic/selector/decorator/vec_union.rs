@@ -65,6 +65,7 @@ impl FixedWeights {
 }
 
 pub(crate) enum UnionWeights<'a> {
+    Equal(usize),
     Owned(Vec<u64>),
     Fixed(&'a FixedWeights),
     Promoted {
@@ -81,12 +82,14 @@ impl<'a> From<Vec<u64>> for UnionWeights<'a> {
 impl UnionWeights<'_> {
     fn len(&self) -> usize {
         match self {
+            Self::Equal(n) => *n,
             Self::Owned(v) => v.len(),
             Self::Fixed(f) | Self::Promoted { fixed: f, .. } => f.ends.len(),
         }
     }
     fn weight(&self, i: usize) -> u64 {
         match self {
+            Self::Equal(_) => 1,
             Self::Owned(v) => v[i],
             Self::Fixed(f) => f.weight(i),
             Self::Promoted { fixed, lanes, peak } => {
@@ -104,6 +107,7 @@ impl UnionWeights<'_> {
     }
     fn total(&self) -> u128 {
         match self {
+            Self::Equal(n) => *n as u128,
             Self::Fixed(f) => f.ends.last().copied().unwrap_or_default(),
             _ => self.iter().map(u128::from).sum(),
         }
@@ -123,7 +127,7 @@ pub(crate) fn resolve_union_weights<'a>(
                 fixed.ends.is_empty(),
                 "equal union weighting does not accept explicit weights"
             );
-            UnionWeights::Owned(vec![1; count])
+            UnionWeights::Equal(count)
         }
         UnionWeighting::Fixed => {
             assert_eq!(
@@ -214,7 +218,7 @@ where
         cursors: Vec<C>,
         selection_order: UnionSelectionOrder,
         context: MoveStreamContext,
-        weights: Vec<u64>,
+        weights: impl Into<UnionWeights<'static>>,
     ) -> Self {
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),
@@ -357,7 +361,7 @@ where
         cursors: Vec<C>,
         selection_order: UnionSelectionOrder,
         context: MoveStreamContext,
-        weights: Vec<u64>,
+        weights: impl Into<UnionWeights<'static>>,
     ) -> Self {
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),

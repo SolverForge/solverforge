@@ -39,7 +39,8 @@ impl<'a> UnionScheduler<'a> {
             matches!(
                 selection_order,
                 UnionSelectionOrder::Random | UnionSelectionOrder::StratifiedRandom
-            ) || weights.iter().all(|weight| weight == 1),
+            ) || matches!(weights, super::UnionWeights::Equal(_))
+                || weights.iter().all(|weight| weight == 1),
             "union weights require random or stratified_random selection order"
         );
         // A singleton has no scheduling choice. Preserve zero-weight exclusion
@@ -55,6 +56,7 @@ impl<'a> UnionScheduler<'a> {
             weights.iter().map(|weight| weight == 0).collect()
         };
         let live_cursor_count = match &weights {
+            super::UnionWeights::Equal(n) => *n,
             super::UnionWeights::Fixed(f) => f.enabled(),
             _ => weights.iter().filter(|&weight| weight != 0).count(),
         };
@@ -212,6 +214,7 @@ impl<'a> UnionScheduler<'a> {
             ));
         }
     }
+    #[inline]
     fn choose(
         &mut self,
         count: usize,

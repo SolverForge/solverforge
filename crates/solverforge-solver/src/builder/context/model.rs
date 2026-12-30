@@ -43,11 +43,12 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for VariableSlot<S, V, DM
     }
 }
 
-/// Frozen variable and scalar group declarations addressed by registry and phase indices.
+/// Frozen variable, metric and scalar group declarations addressed by registry and phase indices.
 pub(crate) struct ProviderStorage<S, V, DM, IDM> {
     pub(in crate::builder) lists: Vec<FrozenList<S, V>>,
     pub(in crate::builder) variables: Vec<VariableSlot<S, V, DM, IDM>>,
     pub(crate) scalar_groups: Vec<ScalarGroupBinding<S>>,
+    pub(crate) candidate_metrics: RuntimeCandidateMetricRegistry<S>,
     pub(crate) registry: RuntimeProviderRegistry<S>,
 }
 
@@ -62,7 +63,6 @@ impl<S, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
 pub struct RuntimeModel<S, V, DM, IDM> {
     pub(super) providers: ProviderStorage<S, V, DM, IDM>,
     pub(super) conflict_repairs: Vec<ConflictRepair<S>>,
-    pub(super) candidate_metrics: RuntimeCandidateMetricRegistry<S>,
     pub(super) _phantom: PhantomData<(fn() -> S, fn() -> V)>,
 }
 
@@ -72,11 +72,11 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for RuntimeModel<S, V, DM, IDM> {
             providers: ProviderStorage {
                 lists: FrozenList::freeze(&self.providers.variables),
                 variables: self.providers.variables.clone(),
+                candidate_metrics: self.providers.candidate_metrics.clone(),
                 registry: self.providers.registry.clone(),
                 scalar_groups: self.providers.scalar_groups.clone(),
             },
             conflict_repairs: self.conflict_repairs.clone(),
-            candidate_metrics: self.candidate_metrics.clone(),
             _phantom: PhantomData,
         }
     }
@@ -90,11 +90,11 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
             providers: ProviderStorage {
                 lists: FrozenList::freeze(&variables),
                 variables,
+                candidate_metrics: RuntimeCandidateMetricRegistry::default(),
                 registry: RuntimeProviderRegistry::default(),
                 scalar_groups: Vec::new(),
             },
             conflict_repairs: Vec::new(),
-            candidate_metrics: RuntimeCandidateMetricRegistry::default(),
             _phantom: PhantomData,
         }
     }
@@ -127,7 +127,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     /// the registry type through `solverforge_bridge`.
     #[doc(hidden)]
     pub fn with_candidate_metrics(mut self, metrics: RuntimeCandidateMetricRegistry<S>) -> Self {
-        self.candidate_metrics = metrics;
+        self.providers.candidate_metrics = metrics;
         self
     }
 
@@ -159,7 +159,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     }
 
     pub(crate) fn candidate_metrics(&self) -> &RuntimeCandidateMetricRegistry<S> {
-        &self.candidate_metrics
+        &self.providers.candidate_metrics
     }
 }
 
@@ -170,7 +170,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeModel<S, V, DM
             .field("scalar_groups", &self.providers.scalar_groups)
             .field("conflict_repairs", &self.conflict_repairs)
             .field("runtime_provider_registry", &self.providers.registry)
-            .field("candidate_metrics", &self.candidate_metrics)
+            .field("candidate_metrics", &self.providers.candidate_metrics)
             .finish()
     }
 }

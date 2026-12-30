@@ -12,10 +12,10 @@ pub(crate) mod selector;
 
 pub(crate) use acceptor::AnyAcceptor;
 pub(crate) use context::{
-    ListVariableSlot, RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProviderHandle,
-    RuntimeScalarEdit, RuntimeScalarSlot, RuntimeScalarSlotId, ScalarAccessCapability,
-    ScalarAssignmentBinding, ScalarGroupBinding, ScalarGroupBindingKind, ScalarGroupLimits,
-    ScalarVariableSlot, ValueSource, VariableSlot,
+    CandidateMetricId, ListVariableSlot, RuntimeCandidateMetricBinding, RuntimeModel,
+    RuntimeProviderHandle, RuntimeScalarEdit, RuntimeScalarSlot, RuntimeScalarSlotId,
+    ScalarAccessCapability, ScalarAssignmentBinding, ScalarGroupBinding, ScalarGroupBindingKind,
+    ScalarGroupLimits, ScalarVariableSlot, ValueSource, VariableSlot,
 };
 pub(crate) use forager::AnyForager;
 pub(crate) use local_search_policy::ConfigValueError;

@@ -10,7 +10,7 @@ use solverforge_scoring::Director;
 use crate::builder::context::{ProviderReasonArena, ProviderStorage};
 use crate::builder::selector::types::{ComposedFlat, StatefulComposedFlat};
 use crate::builder::selector::GroupedScalarSelector;
-use crate::builder::RuntimeCandidateMetricBinding;
+use crate::builder::CandidateMetricId;
 
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
@@ -258,7 +258,7 @@ where
     leaves: Vec<RuntimeNeighborhoodLeaf<S, V, DM, IDM>>,
     selection_order: UnionSelectionOrder,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
 }
 
 impl<S, V, DM, IDM> RuntimeNeighborhoodFlat<S, V, DM, IDM>
@@ -273,7 +273,7 @@ where
         leaves: Vec<RuntimeNeighborhoodLeaf<S, V, DM, IDM>>,
         selection_order: UnionSelectionOrder,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<CandidateMetricId>,
     ) -> Self {
         assert!(
             !leaves.is_empty(),
@@ -302,10 +302,7 @@ where
             .field("leaves", &self.leaves)
             .field("selection_order", &self.selection_order)
             .field("candidate_order", &self.candidate_order)
-            .field(
-                "candidate_metric",
-                &self.candidate_metric.as_ref().map(|metric| metric.name()),
-            )
+            .field("candidate_metric", &self.candidate_metric)
             .finish()
     }
 }
@@ -417,7 +414,8 @@ where
             )
             .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
             self.candidate_order,
-            self.candidate_metric.as_ref(),
+            self.candidate_metric
+                .map(|id| resources.providers.candidate_metrics.binding(id)),
             candidate_context,
         )
     }

@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn compile_grouped_or_provider_selector<S, V, DM, IDM>(
     grouped: &solverforge_config::GroupedScalarMoveSelectorConfig,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
     path: &str,
     model: &RuntimeModel<S, V, DM, IDM>,
     builder: &mut SelectorGraphBuilder<S, V, DM, IDM>,
@@ -135,7 +135,7 @@ pub(super) fn compile_candidate_metric<S, V, DM, IDM>(
     candidate_order: SelectionOrder,
     path: &str,
     model: &RuntimeModel<S, V, DM, IDM>,
-) -> Result<Option<RuntimeCandidateMetricBinding<S>>, RuntimeCompileError> {
+) -> Result<Option<CandidateMetricId>, RuntimeCompileError> {
     let metric_name = config.selection_metric();
     match candidate_order {
         SelectionOrder::Sorted | SelectionOrder::Probabilistic => {
@@ -150,7 +150,7 @@ pub(super) fn compile_candidate_metric<S, V, DM, IDM>(
                     },
                 });
             };
-            let Some(metric) = model.candidate_metrics().get(metric_name) else {
+            let Some(id) = model.candidate_metrics().id(metric_name) else {
                 return Err(RuntimeCompileError {
                     path: format!("{path}.selection_metric"),
                     kind: RuntimeCompileErrorKind::LocalSearchShape {
@@ -158,7 +158,7 @@ pub(super) fn compile_candidate_metric<S, V, DM, IDM>(
                     },
                 });
             };
-            Ok(Some(metric.clone()))
+            Ok(Some(id))
         }
         SelectionOrder::Original | SelectionOrder::Random | SelectionOrder::Shuffled => {
             if metric_name.is_some() {

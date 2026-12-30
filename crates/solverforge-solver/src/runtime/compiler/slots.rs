@@ -5,8 +5,7 @@ use solverforge_core::domain::{PlanningSolution, SolutionDescriptor, VariableTyp
 
 use crate::builder::context::list_access::ListAccessCapability;
 use crate::builder::{
-    ListVariableSlot, RuntimeCandidateMetricBinding, RuntimeModel, ScalarAccessCapability,
-    VariableSlot,
+    CandidateMetricId, ListVariableSlot, RuntimeModel, ScalarAccessCapability, VariableSlot,
 };
 use crate::descriptor::{collect_bindings, ResolvedVariableBinding};
 
@@ -345,7 +344,7 @@ pub(super) fn compile_scalar_leaf<S, V, DM, IDM>(
     kind: ScalarNeighborhoodKind,
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
     target: ScalarTarget<'_>,
     path: &str,
     model: &RuntimeModel<S, V, DM, IDM>,
@@ -398,7 +397,7 @@ pub(super) fn compile_list_leaf<S, V, DM, IDM>(
     kind: ListLeafKind,
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
     target: ListTarget<'_>,
     path: &str,
     descriptor: &SolutionDescriptor,

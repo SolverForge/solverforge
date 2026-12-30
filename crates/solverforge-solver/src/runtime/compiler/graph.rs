@@ -5,7 +5,7 @@ use solverforge_config::{
 };
 
 use crate::builder::{
-    RuntimeCandidateMetricBinding, RuntimeProviderHandle, RuntimeScalarSlotId, SearchContext,
+    CandidateMetricId, RuntimeProviderHandle, RuntimeScalarSlotId, SearchContext,
 };
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
@@ -104,20 +104,20 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
     Scalar {
         spec: ScalarNeighborhoodSpec,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<CandidateMetricId>,
         slots: Vec<CompiledScalarSlot>,
     },
     List {
         kind: ListLeafKind,
         spec: super::executor::RuntimeListNeighborhoodSpec,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<CandidateMetricId>,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     },
     GroupedScalar {
         selector: crate::builder::selector::GroupedScalarSelector,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<CandidateMetricId>,
     },
     /// Every non-assignment group/repair source uses this one provider-node
     /// shape.  The eventual cursor dispatches only the frozen handle/policy;
@@ -125,7 +125,7 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
     Provider {
         require_hard_improvement: bool,
         candidate_order: SelectionOrder,
-        candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+        candidate_metric: Option<CandidateMetricId>,
         plan: CompiledProviderPlan,
     },
     Limited {

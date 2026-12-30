@@ -3,7 +3,7 @@ use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodKind;
 use solverforge_config::{MoveSelectorConfig, SelectionOrder};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 
-use crate::builder::{RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProviderHandle};
+use crate::builder::{CandidateMetricId, RuntimeModel, RuntimeProviderHandle};
 
 use super::graph::{
     rebase_graph, CompiledProviderPlan, CompiledSelectorGraph, CompiledSelectorNode,

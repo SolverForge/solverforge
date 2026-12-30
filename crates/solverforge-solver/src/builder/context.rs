@@ -29,7 +29,9 @@ mod runtime_list_metric_policy_tests;
 #[cfg(test)]
 mod runtime_list_route_tests;
 
-pub(crate) use candidate_metric::{RuntimeCandidateMetricBinding, RuntimeCandidateMetricRegistry};
+pub(crate) use candidate_metric::{
+    CandidateMetricId, RuntimeCandidateMetricBinding, RuntimeCandidateMetricRegistry,
+};
 pub(crate) use conflict_repair::ConflictRepair;
 pub(crate) use list::ListVariableSlot;
 pub(crate) use model::{ProviderStorage, RuntimeModel, VariableSlot};

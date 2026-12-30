@@ -2,7 +2,7 @@ use solverforge_config::{MoveSelectorConfig, SelectionOrder, VariableTargetConfi
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::{
-    RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProviderHandle, RuntimeScalarSlotId,
+    CandidateMetricId, RuntimeModel, RuntimeProviderHandle, RuntimeScalarSlotId,
     ScalarGroupBinding, VariableSlot,
 };
 
@@ -17,7 +17,7 @@ use super::types::{RuntimeCompileError, RuntimeCompileErrorKind};
 pub(super) fn compile_conflict_repair<S, V, DM, IDM>(
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
     path: &str,
     model: &RuntimeModel<S, V, DM, IDM>,
 ) -> Result<CompiledSelectorNode<S, V, DM, IDM>, RuntimeCompileError>

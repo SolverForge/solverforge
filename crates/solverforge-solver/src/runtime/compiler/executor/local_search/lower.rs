@@ -11,7 +11,7 @@ use crate::builder::selector::types::{
     CompositionNodeId, SelectorComposition, SelectorCompositionBorrowedCursor,
     SelectorCompositionNode, SelectorCompositionState,
 };
-use crate::builder::RuntimeCandidateMetricBinding;
+use crate::builder::CandidateMetricId;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodLeaf;
 use crate::runtime::compiler::graph::{
@@ -300,7 +300,7 @@ where
 fn flat<S, V, DM, IDM>(
     leaves: Vec<RuntimeNeighborhoodLeaf<S, V, DM, IDM>>,
     candidate_order: SelectionOrder,
-    candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
+    candidate_metric: Option<CandidateMetricId>,
 ) -> Result<
     SelectorCompositionNode<RuntimeNeighborhoodFlat<S, V, DM, IDM>>,
     RuntimeLocalSearchLoweringError,

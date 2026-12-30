@@ -90,6 +90,10 @@ impl<S> fmt::Debug for RuntimeCandidateMetricRegistry<S> {
     }
 }
 
+/// Coordinate in the immutable registry frozen with a selector graph.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CandidateMetricId(usize);
+
 impl<S> RuntimeCandidateMetricRegistry<S> {
     /// Builds a registry from `metrics`.
     ///
@@ -113,7 +117,18 @@ impl<S> RuntimeCandidateMetricRegistry<S> {
 
     /// The metric named `name`, if declared.
     pub fn get(&self, name: &str) -> Option<&RuntimeCandidateMetricBinding<S>> {
-        self.metrics.iter().find(|metric| metric.name() == name)
+        self.id(name).map(|id| self.binding(id))
+    }
+
+    pub(crate) fn id(&self, name: &str) -> Option<CandidateMetricId> {
+        self.metrics
+            .iter()
+            .position(|metric| metric.name() == name)
+            .map(CandidateMetricId)
+    }
+
+    pub(crate) fn binding(&self, id: CandidateMetricId) -> &RuntimeCandidateMetricBinding<S> {
+        &self.metrics[id.0]
     }
 }
 

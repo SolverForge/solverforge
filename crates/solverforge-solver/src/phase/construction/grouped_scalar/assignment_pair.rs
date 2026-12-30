@@ -2,8 +2,8 @@ use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{check_chunk, order_candidates, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::RematchPass;
-use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
+use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use solverforge_core::fast_hash::FastMap;
@@ -212,17 +212,11 @@ impl PairWindowCursor {
                     (left_entity, Some(right_value)),
                     (right_entity, Some(left_value)),
                 ];
-                if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                    continue;
-                }
-                let scalar_edits = [
-                    group.edit(left_entity, Some(right_value)),
-                    group.edit(right_entity, Some(left_value)),
-                ];
-                if let Some(mov) = move_from_edits(
+                if let Some(mov) = move_from_coordinates(
                     group,
                     solution,
-                    &scalar_edits,
+                    state,
+                    &edits,
                     "scalar_assignment_sequence_window",
                 ) {
                     return Some(mov);
@@ -262,15 +256,8 @@ impl PairWindowCursor {
                     continue;
                 }
                 let edits = [(left, Some(right_value)), (right, Some(left_value))];
-                if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                    continue;
-                }
-                let scalar_edits = [
-                    group.edit(left, Some(right_value)),
-                    group.edit(right, Some(left_value)),
-                ];
                 if let Some(mov) =
-                    move_from_edits(group, solution, &scalar_edits, "scalar_assignment_swap")
+                    move_from_coordinates(group, solution, state, &edits, "scalar_assignment_swap")
                 {
                     return Some(mov);
                 }
@@ -325,16 +312,13 @@ impl PairWindowCursor {
                         continue;
                     }
                     let edits = [(left, Some(right_value)), (right, Some(left_value))];
-                    if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                        continue;
-                    }
-                    let scalar_edits = [
-                        group.edit(left, Some(right_value)),
-                        group.edit(right, Some(left_value)),
-                    ];
-                    if let Some(mov) =
-                        move_from_edits(group, solution, &scalar_edits, "scalar_assignment_rematch")
-                    {
+                    if let Some(mov) = move_from_coordinates(
+                        group,
+                        solution,
+                        state,
+                        &edits,
+                        "scalar_assignment_rematch",
+                    ) {
                         return Some(mov);
                     }
                 }
@@ -415,17 +399,11 @@ impl PairWindowCursor {
                             continue;
                         }
                         let edits = [(left, Some(left_value)), (right, Some(right_value))];
-                        if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                            continue;
-                        }
-                        let scalar_edits = [
-                            group.edit(left, Some(left_value)),
-                            group.edit(right, Some(right_value)),
-                        ];
-                        if let Some(mov) = move_from_edits(
+                        if let Some(mov) = move_from_coordinates(
                             group,
                             solution,
-                            &scalar_edits,
+                            state,
+                            &edits,
                             "scalar_assignment_pair_reassignment",
                         ) {
                             return Some(mov);

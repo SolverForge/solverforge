@@ -1,5 +1,6 @@
 use solverforge_core::domain::PlanningSolution;
 
+use super::assignment_state::ScalarAssignmentState;
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use crate::planning::ScalarEdit;
@@ -84,10 +85,40 @@ pub(super) fn compound_move_for_prevalidated_group_candidate<'a, S>(
     CompoundScalarMove::new(candidate.reason(), edits)
 }
 
+impl<'a, S> AssignmentEdit<'a, S> for (usize, Option<usize>) {
+    fn from_binding(_: &'a ScalarAssignmentBinding<S>, row: usize, value: Option<usize>) -> Self {
+        (row, value)
+    }
+
+    fn entity_index(&self) -> usize {
+        self.0
+    }
+
+    fn to_value(&self) -> Option<usize> {
+        self.1
+    }
+}
+
+// Keep validation and materialization shared across scan callbacks. The
+// coordinates already identify the target rows; no ScalarEdit buffer is needed.
+#[inline(never)]
+pub(super) fn move_from_coordinates<'a, S: PlanningSolution>(
+    group: &'a ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &mut ScalarAssignmentState,
+    edits: &[(usize, Option<usize>)],
+    reason: &'static str,
+) -> Option<CompoundScalarMove<'a, S>> {
+    if !state.assignment_feasible_after_edits(group, solution, edits) {
+        return None;
+    }
+    compound_move_for_assignment_edits(group, solution, edits, reason)
+}
+
 pub(super) fn compound_move_for_assignment_edits<'a, S>(
     group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
-    edits: &[ScalarEdit<S>],
+    edits: &[impl AssignmentEdit<'a, S>],
     reason: &'static str,
 ) -> Option<CompoundScalarMove<'a, S>>
 where

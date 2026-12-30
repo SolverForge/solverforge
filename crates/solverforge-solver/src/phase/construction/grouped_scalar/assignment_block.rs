@@ -5,6 +5,7 @@ use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
+use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 
@@ -160,16 +161,11 @@ impl ValueWindowCursor {
                         stop_scan,
                     )?;
                     self.len += 1;
-                    if edits.len() < 2
-                        || !state.assignment_feasible_after_edits(group, solution, &edits)
-                    {
+                    if edits.len() < 2 {
                         continue;
                     }
-                    let scalar_edits = edits
-                        .iter()
-                        .map(|(entity_index, value)| group.edit(*entity_index, *value))
-                        .collect::<Vec<_>>();
-                    if let Some(mov) = move_from_edits(group, solution, &scalar_edits, reason) {
+                    if let Some(mov) = move_from_coordinates(group, solution, state, &edits, reason)
+                    {
                         return Some(mov);
                     }
                 }

@@ -4,11 +4,10 @@ use super::assignment_candidate::{
     order_candidates, ordered_entities, AssignmentMoveIntent, ScalarAssignmentMoveOptions,
 };
 use super::assignment_family::AssignmentPass;
-use super::assignment_path::{
-    assignment_move_for_entity_value, move_from_edits, AssignmentRequest,
-};
+use super::assignment_path::{assignment_move_for_entity_value, AssignmentRequest};
 use super::assignment_scarcity::{required_value_degrees, sort_values_by_required_scarcity};
 use super::assignment_state::ScalarAssignmentState;
+use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
@@ -303,14 +302,11 @@ impl CapacityCursor {
 
             if !state.is_required(entity_index) {
                 let edits = [(entity_index, None)];
-                if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                    continue;
-                }
-                let scalar_edits = [group.edit(entity_index, None)];
-                if let Some(mov) = move_from_edits(
+                if let Some(mov) = move_from_coordinates(
                     group,
                     solution,
-                    &scalar_edits,
+                    state,
+                    &edits,
                     "scalar_assignment_capacity_repair",
                 ) {
                     return Some(mov);
@@ -431,14 +427,11 @@ impl OptionalAdjustmentCursor {
             let entity_index = self.targets[self.target_pos];
             self.target_pos += 1;
             let edits = [(entity_index, None)];
-            if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                continue;
-            }
-            let scalar_edits = [group.edit(entity_index, None)];
-            if let Some(mov) = move_from_edits(
+            if let Some(mov) = move_from_coordinates(
                 group,
                 solution,
-                &scalar_edits,
+                state,
+                &edits,
                 "scalar_assignment_optional_release",
             ) {
                 return Some(mov);
@@ -472,14 +465,11 @@ impl OptionalAdjustmentCursor {
                     continue;
                 };
                 let edits = [(source, None), (target, Some(value))];
-                if !state.assignment_feasible_after_edits(group, solution, &edits) {
-                    continue;
-                }
-                let scalar_edits = [group.edit(source, None), group.edit(target, Some(value))];
-                if let Some(mov) = move_from_edits(
+                if let Some(mov) = move_from_coordinates(
                     group,
                     solution,
-                    &scalar_edits,
+                    state,
+                    &edits,
                     "scalar_assignment_optional_transfer",
                 ) {
                     return Some(mov);

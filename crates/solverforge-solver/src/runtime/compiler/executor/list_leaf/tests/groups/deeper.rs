@@ -202,7 +202,7 @@ fn oversized_group_does_not_hide_a_movable_singleton() {
     let mut initial = initial_plan();
     initial.routes = vec![vec![0, 1, 2, 3, 4, 5], vec![6], vec![7]];
     let selector = whole(grouped_slot(|_, element, members| {
-        if element < 5 {
+        if *element < 5 {
             members.extend(0..5);
         }
     }));

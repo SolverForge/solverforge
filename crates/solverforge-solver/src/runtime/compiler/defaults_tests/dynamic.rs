@@ -154,11 +154,11 @@ impl DynamicListMetadata<Plan> for DynamicMetadata {
     }
 
     fn construction_order_key(&self, solution: &Plan, element: usize) -> Option<i64> {
-        matches!(self.scenario, Scenario::Jssp).then(|| order(solution, element))
+        matches!(self.scenario, Scenario::Jssp).then(|| order(solution, &element))
     }
 
     fn precedence_duration(&self, solution: &Plan, element: usize) -> Option<usize> {
-        matches!(self.scenario, Scenario::Jssp).then(|| duration(solution, element))
+        matches!(self.scenario, Scenario::Jssp).then(|| duration(solution, &element))
     }
 
     fn extend_precedence_successors(
@@ -170,7 +170,7 @@ impl DynamicListMetadata<Plan> for DynamicMetadata {
         if !matches!(self.scenario, Scenario::Jssp) {
             return false;
         }
-        successors(solution, element, successors_out);
+        successors(solution, &element, successors_out);
         true
     }
 

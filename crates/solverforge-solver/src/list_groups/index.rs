@@ -1,5 +1,6 @@
 //! Declared element groups of one list variable, keyed by element source key.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 /// The groups a list variable's `element_group_fn` declares.
@@ -17,15 +18,15 @@ pub(crate) struct ListElementGroups {
 impl ListElementGroups {
     /// Reads every element's group through `members_of`.
     ///
-    /// `element_at` yields the element of a source index, `key_of` its source
-    /// key, and `members_of` appends the members of its group. Panics when
+    /// `element_at` yields a frozen reference or an owned local. Both hooks
+    /// borrow it; `members_of` appends owned group members. Panics when
     /// two elements disagree about a group, because moves keyed on one
     /// answer would then split or duplicate members of the other.
-    pub(crate) fn from_hook<E>(
+    pub(crate) fn from_hook<E, T: Borrow<E>>(
         element_count: usize,
-        mut element_at: impl FnMut(usize) -> Option<E>,
+        mut element_at: impl FnMut(usize) -> Option<T>,
         mut key_of: impl FnMut(&E) -> usize,
-        mut members_of: impl FnMut(E, &mut Vec<E>),
+        mut members_of: impl FnMut(&E, &mut Vec<E>),
     ) -> Self {
         let mut groups = Self::default();
         let mut scratch = Vec::new();
@@ -34,7 +35,8 @@ impl ListElementGroups {
             let Some(element) = element_at(index) else {
                 continue;
             };
-            let key = key_of(&element);
+            let element = element.borrow();
+            let key = key_of(element);
             scratch.clear();
             members_of(element, &mut scratch);
             keys.clear();

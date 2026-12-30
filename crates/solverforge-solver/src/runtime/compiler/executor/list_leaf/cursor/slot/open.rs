@@ -35,8 +35,11 @@ where
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     let descriptor_index = slot.descriptor_index();
+    let mut durations = (matches!(spec, RuntimeListNeighborhoodSpec::Precedence)
+        && slot.precedence_policy().is_explicit())
+    .then(Vec::new);
     let precedence_route_graph = if spec.uses_route_graph() {
-        runtime_precedence_graph(slot, solution, work)?
+        runtime_precedence_graph(slot, solution, durations.as_mut(), work)?
     } else {
         None
     };
@@ -146,13 +149,13 @@ where
             )
         }
         RuntimeListNeighborhoodSpec::Precedence => {
-            let Some(analysis) =
-                runtime_precedence_analysis(slot, solution, precedence_route_graph, work)?
-            else {
+            let (Some(durations), Some(graph)) = (durations, precedence_route_graph) else {
                 return Ok(RuntimeListSlotCursor::Empty);
             };
             RuntimeListSlotCursor::Precedence(PrecedenceCursor::new(
-                analysis,
+                crate::heuristic::selector::list_kernel::critical_analysis_from_graph(
+                    durations, graph,
+                ),
                 context,
                 RuntimeListEmitter::new(slot, move_access, false),
                 descriptor_index,

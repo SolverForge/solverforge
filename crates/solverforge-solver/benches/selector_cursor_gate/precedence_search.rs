@@ -16,16 +16,26 @@ fn precedence_machine(_: &FleetPlan, task: usize) -> Option<usize> {
     Some(task / FLEET_VISITS_PER_ROUTE)
 }
 
-fn precedence_runner(duration: fn(&FleetPlan, usize) -> usize) -> FleetRunner {
-    use solverforge_config::{
-        AcceptedCountForagerConfig, AcceptorConfig, ForagerConfig, SearchPolicy, TerminationConfig,
-    };
+type PrecedenceSlot =
+    ListVariableSlot<FleetPlan, usize, PositionDistanceMeter, PositionDistanceMeter>;
+
+fn precedence_slot() -> PrecedenceSlot {
     let VariableSlot::List(slot) = fleet_slot() else {
         unreachable!()
     };
-    let slot = slot
-        .with_precedence_hooks(Some(duration), Some(precedence_successors))
-        .with_element_owner_fn(Some(|plan, task| precedence_machine(plan, *task)));
+    slot.with_precedence_hooks(
+        Some(|plan, task| precedence_duration(plan, *std::borrow::Borrow::<usize>::borrow(&task))),
+        Some(|plan, task, out| {
+            precedence_successors(plan, *std::borrow::Borrow::<usize>::borrow(&task), out)
+        }),
+    )
+    .with_element_owner_fn(Some(|plan, task| precedence_machine(plan, *task)))
+}
+
+fn precedence_runner(slot: PrecedenceSlot) -> FleetRunner {
+    use solverforge_config::{
+        AcceptedCountForagerConfig, AcceptorConfig, ForagerConfig, SearchPolicy, TerminationConfig,
+    };
     let context = SearchContext::new(
         fleet_descriptor(),
         RuntimeModel::new(vec![VariableSlot::List(slot)]),
@@ -110,7 +120,7 @@ fn precedence_result(runner: &mut FleetRunner) -> (usize, u64) {
 }
 
 fn precedence_adaptive() {
-    let compile = || precedence_runner(precedence_duration);
+    let compile = || precedence_runner(precedence_slot());
     let expected = precedence_result(&mut compile());
     let mut runners = (0..iterations()).map(|_| compile()).collect::<Vec<_>>();
     emit("precedence_adaptive", expected.0, || {
@@ -131,12 +141,15 @@ fn precedence_adaptive_reopens_critical_analysis_and_repeats() {
     // Count only selector reads, not the scoring graph's own duration calls.
     static OPENINGS: AtomicUsize = AtomicUsize::new(0);
     let run = || {
-        let mut runner = precedence_runner(|plan, task| {
+        let mut slot = precedence_slot();
+        slot.precedence_duration_fn = Some(|plan, task| {
+            let task = *std::borrow::Borrow::<usize>::borrow(&task);
             if task == 0 {
                 OPENINGS.fetch_add(1, Ordering::Relaxed);
             }
             precedence_duration(plan, task)
         });
+        let mut runner = precedence_runner(slot);
         let result = precedence_result(&mut runner);
         let openings = OPENINGS.swap(0, Ordering::Relaxed);
         assert!(openings > 1);

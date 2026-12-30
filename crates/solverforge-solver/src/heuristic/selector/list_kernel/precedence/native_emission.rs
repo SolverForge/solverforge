@@ -17,7 +17,7 @@ use std::marker::PhantomData;
 pub(crate) struct NativePrecedenceEmitter<S, V> {
     element_count: fn(&S) -> usize,
     index_to_element: fn(&S, usize) -> V,
-    fixed_successors: fn(&S, V, &mut Vec<V>),
+    fixed_successors: fn(&S, &V, &mut Vec<V>),
     entity_count: fn(&S) -> usize,
     list_len: fn(&S, usize) -> usize,
     list_get: fn(&S, usize, usize) -> Option<V>,
@@ -40,7 +40,7 @@ impl<S, V> NativePrecedenceEmitter<S, V> {
     pub(crate) fn new(
         element_count: fn(&S) -> usize,
         index_to_element: fn(&S, usize) -> V,
-        fixed_successors: fn(&S, V, &mut Vec<V>),
+        fixed_successors: fn(&S, &V, &mut Vec<V>),
         entity_count: fn(&S) -> usize,
         list_len: fn(&S, usize) -> usize,
         list_get: fn(&S, usize, usize) -> Option<V>,

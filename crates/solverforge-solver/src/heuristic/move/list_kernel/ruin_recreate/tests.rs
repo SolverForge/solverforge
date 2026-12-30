@@ -65,7 +65,7 @@ fn chain() -> StaticListRuinAccess<Plan, usize> {
             6
         }),
         precedence_index_to_element: Some(|_, i| i),
-        precedence_successors_fn: Some(|_, i, out| {
+        precedence_successors_fn: Some(|_, &i, out| {
             if i < 5 {
                 out.push(i + 1);
             }

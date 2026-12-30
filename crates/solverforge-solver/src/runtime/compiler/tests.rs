@@ -92,11 +92,11 @@ fn index_to_element(_: &Plan, element: usize) -> usize {
     element
 }
 
-fn precedence_duration(_: &Plan, _: usize) -> usize {
+fn precedence_duration(_: &Plan, _: &usize) -> usize {
     1
 }
 
-fn precedence_successors(_: &Plan, _: usize, _: &mut Vec<usize>) {}
+fn precedence_successors(_: &Plan, _: &usize, _: &mut Vec<usize>) {}
 
 fn route_values(_: &Plan, _: usize) -> Vec<usize> {
     Vec::new()

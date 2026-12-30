@@ -133,7 +133,7 @@ fn check_bounded_pair(
     assert_eq!(d.calculate_score(), SoftScore::of(-1));
     let slot: Slot = Slot::from_static(
         native_slot().with_element_group_fn(Some(|_, e, out| {
-            if e == 1 || e == 2 {
+            if *e == 1 || *e == 2 {
                 out.extend([1, 2]);
             }
         })),
@@ -248,7 +248,7 @@ fn local_allowance_restores_an_incomplete_repair_without_stopping_the_phase() {
     // A joint pair still requires the complete bounded placement search.
     let slot: Slot = Slot::from_static(
         native_slot().with_element_group_fn(Some(|_, e, out| {
-            if e < 2 {
+            if *e < 2 {
                 out.extend([0, 1]);
             }
         })),

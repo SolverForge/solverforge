@@ -20,7 +20,7 @@ where
     }
 
     /// Construction must use the bound declaration even if an earlier phase
-    /// changed the solution's source. Only the group hook takes an owned value.
+    /// changed the solution's source.
     pub(crate) fn bound_element_groups(
         &self,
         solution: &S,
@@ -29,15 +29,18 @@ where
         self.groups_from(
             solution,
             |_| source.source_count(),
-            |_, index| Some(static_element(source.element(index).clone())),
+            |_, index| match source.element(index) {
+                RuntimeListElement::Static(value) => Some(value),
+                RuntimeListElement::Dynamic(_) => element_mismatch(),
+            },
         )
     }
 
-    fn groups_from(
+    fn groups_from<E: std::borrow::Borrow<V>>(
         &self,
         solution: &S,
         count: impl FnOnce(&ListVariableSlot<S, V, DM, IDM>) -> usize,
-        element_at: impl Fn(&ListVariableSlot<S, V, DM, IDM>, usize) -> Option<V>,
+        element_at: impl Fn(&ListVariableSlot<S, V, DM, IDM>, usize) -> Option<E>,
     ) -> Option<ListElementGroups> {
         let Self::Static {
             slot,
@@ -51,7 +54,7 @@ where
             return None;
         }
         let element_group = metadata_bindings.element_relation;
-        let groups = ListElementGroups::from_hook(
+        let groups = ListElementGroups::from_hook::<V, E>(
             count(slot),
             |index| element_at(slot, index),
             |element| ListAccess::element_source_key(slot, solution, element),

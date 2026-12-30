@@ -26,7 +26,7 @@ use super::super::RuntimeListMove;
 use super::groups::{
     chain_sources, elimination_source, runtime_group_snapshots, runtime_grouped_ruin_emitter,
 };
-use super::precedence::{runtime_precedence_analysis, runtime_precedence_graph};
+use super::precedence::runtime_precedence_graph;
 use super::probe::{
     runtime_ruin_source_pool, runtime_selected_owners, RuntimeKOptProbe, RuntimeNearbyProbe,
     RuntimeRuinProbe,

@@ -65,7 +65,7 @@ fn precedence_element_count(_: &VrpSolution) -> usize {
 fn precedence_index_to_element(_: &VrpSolution, idx: usize) -> i32 {
     i32::try_from(idx + 1).expect("test element index fits i32")
 }
-fn precedence_successors(_: &VrpSolution, element: i32, out: &mut Vec<i32>) {
+fn precedence_successors(_: &VrpSolution, &element: &i32, out: &mut Vec<i32>) {
     if element == 1 {
         out.push(2);
     }

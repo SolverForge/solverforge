@@ -116,9 +116,9 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
             list_runtime_helpers.push(quote! {
                 fn #runtime_helper(
                     solution: &#solution_path,
-                    element: usize,
+                    element: &usize,
                 ) -> i64 {
-                    #path(solution, element)
+                    #path(solution, *element)
                 }
             });
             list_runtime_attachments.push(quote! {
@@ -152,17 +152,17 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
             list_runtime_helpers.push(quote! {
                 fn #duration_helper(
                     solution: &#solution_path,
-                    element: usize,
+                    element: &usize,
                 ) -> usize {
-                    #duration_path(solution, element)
+                    #duration_path(solution, *element)
                 }
 
                 fn #successors_helper(
                     solution: &#solution_path,
-                    element: usize,
+                    element: &usize,
                     out: &mut ::std::vec::Vec<usize>,
                 ) {
-                    #successors_path(solution, element, out)
+                    #successors_path(solution, *element, out)
                 }
             });
             list_runtime_attachments.push(quote! {
@@ -187,10 +187,10 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
             list_runtime_helpers.push(quote! {
                 fn #runtime_helper(
                     solution: &#solution_path,
-                    element: usize,
+                    element: &usize,
                     members: &mut ::std::vec::Vec<usize>,
                 ) {
-                    #path(solution, element, members)
+                    #path(solution, *element, members)
                 }
             });
             list_runtime_attachments.push(quote! {

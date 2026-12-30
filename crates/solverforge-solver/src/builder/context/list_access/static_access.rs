@@ -124,7 +124,7 @@ where
     fn construction_order_key(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<i64, ListAccessError> {
         self.construction_element_order_key
             .map(|key| key(solution, element))
@@ -134,7 +134,7 @@ where
     fn extend_precedence_successors(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
         successors: &mut Vec<Self::Element>,
     ) -> Result<(), ListAccessError> {
         let Some(successors_fn) = self.precedence_successors_fn() else {
@@ -147,7 +147,7 @@ where
     fn precedence_duration(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<usize, ListAccessError> {
         self.precedence_duration_fn
             .map(|duration| duration(solution, element))

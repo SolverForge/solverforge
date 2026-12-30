@@ -308,7 +308,8 @@ fn frozen_payload_moves_through_trials_and_commit() {
                 unreachable!()
             };
             RuntimeListSlot::from_static(
-                slot.with_element_group_fn(Some(|_, _, members| {
+                slot.with_element_group_fn(Some(|_, value, members| {
+                    assert!(value.frozen);
                     members.extend([KeyedPayload::new(101), KeyedPayload::new(202)]);
                 })),
                 0,
@@ -374,9 +375,7 @@ fn frozen_payload_moves_through_trials_and_commit() {
             routes.iter().flatten().all(|value| value.frozen),
             "{kernel}"
         );
-        // Each declared member goes through the by-value group hook once.
-        let expected = if grouped { keys.len() } else { 0 };
-        assert_eq!(FROZEN_CLONES.load(Ordering::SeqCst), expected, "{kernel}");
+        assert_eq!(FROZEN_CLONES.load(Ordering::SeqCst), 0, "{kernel}");
         assert_eq!(
             DECLARATION_CALLS.load(Ordering::SeqCst),
             keys.len(),

@@ -149,7 +149,7 @@ impl<S, V> ListRuinMove<S, V> {
         mut self,
         element_count: Option<fn(&S) -> usize>,
         index_to_element: Option<fn(&S, usize) -> V>,
-        successors_fn: Option<fn(&S, V, &mut Vec<V>)>,
+        successors_fn: Option<fn(&S, &V, &mut Vec<V>)>,
     ) -> Self {
         self.access.precedence_element_count = element_count;
         self.access.precedence_index_to_element = index_to_element;

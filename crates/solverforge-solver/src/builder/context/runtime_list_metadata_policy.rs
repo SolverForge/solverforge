@@ -11,15 +11,15 @@ fn declared_unrestricted<S, V>(_: &S, _: &V) -> Option<usize> {
     None
 }
 
-fn declared_natural_element_order<S, V>(_: &S, _: V) -> i64 {
+fn declared_natural_element_order<S, V>(_: &S, _: &V) -> i64 {
     0
 }
 
-fn unavailable_precedence_duration<S, V>(_: &S, _: V) -> usize {
+fn unavailable_precedence_duration<S, V>(_: &S, _: &V) -> usize {
     panic!("compiled precedence duration was invoked without explicit precedence")
 }
 
-fn unavailable_precedence_successors<S, V>(_: &S, _: V, _: &mut Vec<V>) {
+fn unavailable_precedence_successors<S, V>(_: &S, _: &V, _: &mut Vec<V>) {
     panic!("compiled precedence successors were invoked without precedence")
 }
 
@@ -36,12 +36,12 @@ pub(crate) struct StaticListMetadataBindings<S, V> {
     pub(super) precedence_policy: PrecedencePolicy,
     pub(super) element_group_policy: ElementGroupPolicy,
     pub(super) element_owner: fn(&S, &V) -> Option<usize>,
-    pub(super) construction_order: fn(&S, V) -> i64,
-    pub(super) precedence_duration: fn(&S, V) -> usize,
+    pub(super) construction_order: fn(&S, &V) -> i64,
+    pub(super) precedence_duration: fn(&S, &V) -> usize,
     /// Precedence successors under a precedence policy with successors, the
     /// element group hook under an explicit group policy; the two exclude
     /// each other.
-    pub(super) element_relation: fn(&S, V, &mut Vec<V>),
+    pub(super) element_relation: fn(&S, &V, &mut Vec<V>),
 }
 
 impl<S, V> fmt::Debug for StaticListMetadataBindings<S, V> {
@@ -73,7 +73,7 @@ impl<S, V> StaticListMetadataBindings<S, V> {
             };
         let (construction_order_policy, construction_order): (
             ConstructionOrderPolicy,
-            fn(&S, V) -> i64,
+            fn(&S, &V) -> i64,
         ) = match slot.construction_element_order_key {
             Some(construction_order) => (
                 ConstructionOrderPolicy::ExplicitStaticProvider,
@@ -86,8 +86,8 @@ impl<S, V> StaticListMetadataBindings<S, V> {
         };
         let (precedence_policy, precedence_duration, precedence_successors): (
             PrecedencePolicy,
-            fn(&S, V) -> usize,
-            fn(&S, V, &mut Vec<V>),
+            fn(&S, &V) -> usize,
+            fn(&S, &V, &mut Vec<V>),
         ) = match (slot.precedence_duration_fn, slot.precedence_successors_fn()) {
             (Some(duration), Some(successors)) => {
                 (PrecedencePolicy::Explicit, duration, successors)
@@ -103,11 +103,13 @@ impl<S, V> StaticListMetadataBindings<S, V> {
                 unavailable_precedence_successors::<S, V>,
             ),
         };
-        let (element_group_policy, element_relation): (ElementGroupPolicy, fn(&S, V, &mut Vec<V>)) =
-            match slot.element_group_fn() {
-                Some(element_group) => (ElementGroupPolicy::ExplicitStaticProvider, element_group),
-                None => (ElementGroupPolicy::Absent, precedence_successors),
-            };
+        let (element_group_policy, element_relation): (
+            ElementGroupPolicy,
+            fn(&S, &V, &mut Vec<V>),
+        ) = match slot.element_group_fn() {
+            Some(element_group) => (ElementGroupPolicy::ExplicitStaticProvider, element_group),
+            None => (ElementGroupPolicy::Absent, precedence_successors),
+        };
         Self {
             ownership_policy,
             construction_order_policy,

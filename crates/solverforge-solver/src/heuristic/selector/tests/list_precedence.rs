@@ -93,11 +93,11 @@ fn index_to_element(_: &Plan, index: usize) -> usize {
     index
 }
 
-fn duration(plan: &Plan, task: usize) -> usize {
+fn duration(plan: &Plan, &task: &usize) -> usize {
     plan.tasks[task].duration
 }
 
-fn successors(plan: &Plan, task: usize, out: &mut Vec<usize>) {
+fn successors(plan: &Plan, &task: &usize, out: &mut Vec<usize>) {
     if let Some(next) = plan.tasks[task].next {
         out.push(next);
     }

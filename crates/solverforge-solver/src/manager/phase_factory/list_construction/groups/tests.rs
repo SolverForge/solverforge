@@ -52,7 +52,7 @@ fn interrupted_joint_search_returns_original_payloads_in_source_order() {
         |i| Some(i + 10),
         |key| *key,
         |key, out| {
-            if key != 11 {
+            if *key != 11 {
                 out.extend([14, 12, 16, 10, 15, 13]);
             }
         },

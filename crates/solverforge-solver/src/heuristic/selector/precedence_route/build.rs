@@ -9,13 +9,13 @@ use crate::stats::choice::Observe;
 pub(crate) fn build_precedence_route_graph<S, V>(
     solution: &S,
     elements: &[V],
-    fixed_successors: impl FnMut(&S, V, &mut Vec<V>),
+    fixed_successors: impl FnMut(&S, &V, &mut Vec<V>),
     entity_count: impl Fn(&S) -> usize,
     list_len: impl Fn(&S, usize) -> usize,
     list_get: impl Fn(&S, usize, usize) -> Option<V>,
 ) -> PrecedenceRouteGraph
 where
-    V: Clone + PartialEq,
+    V: PartialEq,
 {
     observed_route_graph(
         solution,
@@ -29,10 +29,10 @@ where
     .expect("unobserved graph construction cannot stop")
 }
 
-pub(crate) fn observed_route_graph<S, V: Clone + PartialEq>(
+pub(crate) fn observed_route_graph<S, V: PartialEq>(
     solution: &S,
     elements: &[V],
-    mut fixed_successors: impl FnMut(&S, V, &mut Vec<V>),
+    mut fixed_successors: impl FnMut(&S, &V, &mut Vec<V>),
     owner_count: usize,
     list_len: impl Fn(usize) -> usize,
     list_get: impl Fn(usize, usize) -> Option<V>,
@@ -40,7 +40,7 @@ pub(crate) fn observed_route_graph<S, V: Clone + PartialEq>(
 ) -> Option<PrecedenceRouteGraph> {
     build_indexed_route_graph(
         elements.len(),
-        |index, out| fixed_successors(solution, elements[index].clone(), out),
+        |index, out| fixed_successors(solution, &elements[index], out),
         |element, work| node_index(elements, element, work),
         owner_count,
         list_len,

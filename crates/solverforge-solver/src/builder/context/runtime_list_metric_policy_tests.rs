@@ -145,15 +145,15 @@ fn explicit_owner(_: &Plan, _: &usize) -> Option<usize> {
     Some(1)
 }
 
-fn explicit_order(_: &Plan, _: usize) -> i64 {
+fn explicit_order(_: &Plan, _: &usize) -> i64 {
     -1
 }
 
-fn precedence_duration(_: &Plan, _: usize) -> usize {
+fn precedence_duration(_: &Plan, _: &usize) -> usize {
     1
 }
 
-fn precedence_successors(_: &Plan, element: usize, successors: &mut Vec<usize>) {
+fn precedence_successors(_: &Plan, element: &usize, successors: &mut Vec<usize>) {
     successors.push(element + 1);
 }
 

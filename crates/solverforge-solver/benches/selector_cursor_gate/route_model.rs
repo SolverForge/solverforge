@@ -425,7 +425,9 @@ fn route_slot() -> RouteSlot {
             None,
             None,
         )
-        .with_element_group_fn(Some(route_pair)),
+        .with_element_group_fn(Some(|plan, task, members| {
+            route_pair(plan, *std::borrow::Borrow::<usize>::borrow(&task), members)
+        })),
     )
 }
 

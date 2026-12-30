@@ -79,6 +79,20 @@ fn dynamic_element<V>(element: RuntimeListElement<V>) -> usize {
     }
 }
 
+fn static_element_ref<V>(element: &RuntimeListElement<V>) -> &V {
+    match element {
+        RuntimeListElement::Static(value) => value,
+        RuntimeListElement::Dynamic(_) => element_mismatch(),
+    }
+}
+
+fn dynamic_element_ref<V>(element: &RuntimeListElement<V>) -> &usize {
+    match element {
+        RuntimeListElement::Dynamic(value) => value,
+        RuntimeListElement::Static(_) => element_mismatch(),
+    }
+}
+
 fn missing_metadata(
     entity_type_name: &'static str,
     variable_name: &'static str,
@@ -326,18 +340,18 @@ where
     fn construction_order_key(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<i64, ListAccessError> {
         match self {
             Self::Static {
                 metadata_bindings, ..
             } => Ok((metadata_bindings.construction_order)(
                 solution,
-                static_element(element),
+                static_element_ref(element),
             )),
             Self::Dynamic(slot) => {
                 if slot.construction_order_policy().is_explicit() {
-                    slot.construction_order_key(solution, dynamic_element(element))
+                    slot.construction_order_key(solution, dynamic_element_ref(element))
                 } else {
                     Ok(0)
                 }
@@ -348,7 +362,7 @@ where
     fn extend_precedence_successors(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
         successors: &mut Vec<Self::Element>,
     ) -> Result<(), ListAccessError> {
         match self {
@@ -367,7 +381,7 @@ where
                 let mut values = Vec::new();
                 (metadata_bindings.element_relation)(
                     solution,
-                    static_element(element),
+                    static_element_ref(element),
                     &mut values,
                 );
                 successors.extend(values.into_iter().map(RuntimeListElement::Static));
@@ -382,7 +396,11 @@ where
                     ));
                 }
                 let mut values = Vec::new();
-                slot.extend_precedence_successors(solution, dynamic_element(element), &mut values)?;
+                slot.extend_precedence_successors(
+                    solution,
+                    dynamic_element_ref(element),
+                    &mut values,
+                )?;
                 successors.extend(values.into_iter().map(RuntimeListElement::Dynamic));
                 Ok(())
             }
@@ -392,7 +410,7 @@ where
     fn precedence_duration(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<usize, ListAccessError> {
         match self {
             Self::Static {
@@ -409,12 +427,12 @@ where
                 }
                 Ok((metadata_bindings.precedence_duration)(
                     solution,
-                    static_element(element),
+                    static_element_ref(element),
                 ))
             }
             Self::Dynamic(slot) => {
                 if slot.precedence_policy().is_explicit() {
-                    slot.precedence_duration(solution, dynamic_element(element))
+                    slot.precedence_duration(solution, dynamic_element_ref(element))
                 } else {
                     Err(missing_metadata(
                         slot.entity_type_name,

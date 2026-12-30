@@ -190,7 +190,7 @@ where
     fn construction_order_key(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<i64, ListAccessError> {
         let metadata = self
             .metadata()
@@ -202,14 +202,14 @@ where
             })
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::ConstructionOrderKey))?;
         metadata
-            .construction_order_key(solution, element)
+            .construction_order_key(solution, *element)
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::ConstructionOrderKey))
     }
 
     fn extend_precedence_successors(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
         successors: &mut Vec<Self::Element>,
     ) -> Result<(), ListAccessError> {
         let metadata = self
@@ -217,7 +217,7 @@ where
             .filter(|metadata| metadata.capabilities().precedence_successors)
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::Precedence))?;
         metadata
-            .extend_precedence_successors(solution, element, successors)
+            .extend_precedence_successors(solution, *element, successors)
             .then_some(())
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::Precedence))
     }
@@ -225,14 +225,14 @@ where
     fn precedence_duration(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<usize, ListAccessError> {
         let metadata = self
             .metadata()
             .filter(|metadata| metadata.capabilities().precedence_duration)
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::Precedence))?;
         metadata
-            .precedence_duration(solution, element)
+            .precedence_duration(solution, *element)
             .ok_or_else(|| dynamic_error(self, ListAccessCapability::Precedence))
     }
 

@@ -1101,7 +1101,9 @@ Runtime helpers:
   the nearest-neighbour source bounded Clarke-Wright (`savings_neighbors`)
   requires, and the compiler rejects a bounded `ListClarkeWright` on a slot
   without it. `ListVariableSlot` carries the same fields and builders. Its
-  precedence-successor and element-group hooks share one private field, read
+  construction order and precedence duration callbacks borrow the element
+  (`&V`). The precedence-successor and element-group hooks likewise take
+  `fn(&S, &V, &mut Vec<V>)` and share one private field, read
   through `precedence_successors_fn()` and `element_group_fn()`; they are set
   with `with_precedence_hooks(...)` and `with_element_group_fn(...)`, which
   panic when both are declared. The group hook appends the members of an

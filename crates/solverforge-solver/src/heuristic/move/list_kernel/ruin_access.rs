@@ -44,7 +44,7 @@ pub(crate) trait ListRuinAccess<S>: ListMoveAccess<S> {
         solution: &S,
         count: usize,
         element_at: impl Fn(usize) -> Option<Self::Element>,
-        successors: impl FnMut(&S, Self::Element, &mut Vec<Self::Element>),
+        successors: impl FnMut(&S, &Self::Element, &mut Vec<Self::Element>),
         work: &mut impl Observe,
     ) -> Result<RecreateGraph<Self::Element>, ()> {
         let mut elements = Vec::with_capacity(count);
@@ -87,7 +87,7 @@ pub(crate) struct StaticListRuinAccess<S, V> {
     pub(crate) element_owner_fn: Option<fn(&S, &V) -> Option<usize>>,
     pub(crate) precedence_element_count: Option<fn(&S) -> usize>,
     pub(crate) precedence_index_to_element: Option<fn(&S, usize) -> V>,
-    pub(crate) precedence_successors_fn: Option<fn(&S, V, &mut Vec<V>)>,
+    pub(crate) precedence_successors_fn: Option<fn(&S, &V, &mut Vec<V>)>,
     pub(crate) variable_name: &'static str,
     pub(crate) descriptor_index: usize,
     pub(crate) list_field: Option<ListField<S>>,

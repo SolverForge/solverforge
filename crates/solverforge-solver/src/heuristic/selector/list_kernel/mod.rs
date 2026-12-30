@@ -60,11 +60,9 @@ pub(crate) use precedence::FREEZE_PRIORITY;
 #[cfg(test)]
 pub(crate) use precedence::{
     critical_analysis, filtered_move_count, filtered_multi_support_swap_count,
-    multi_critical_ruin_count, NativePrecedenceEmitter,
+    multi_critical_ruin_count, CriticalAnalysis, NativePrecedenceEmitter,
 };
-pub(crate) use precedence::{
-    critical_analysis_from_graph, CriticalAnalysis, PrecedenceCursor, PrecedenceEmitter,
-};
+pub(crate) use precedence::{critical_analysis_from_graph, PrecedenceCursor, PrecedenceEmitter};
 pub(crate) use reverse::{ReverseCursor, STATIC_REVERSE_ENTITY_SALT};
 pub(crate) use ruin::{ChainDraw, RuinCursor, RuinSourcePool};
 pub(crate) use ruin_emission::{MultiRuinEmitter, RuinEmitter};

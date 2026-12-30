@@ -205,11 +205,11 @@ fn dynamic_successors_only_metadata_executes_for_list_ruin_without_duration() {
     let slot = slot();
     let mut successors = Vec::new();
 
-    slot.extend_precedence_successors(&plan, RuntimeListElement::Dynamic(0), &mut successors)
+    slot.extend_precedence_successors(&plan, &RuntimeListElement::Dynamic(0), &mut successors)
         .expect("successor-only metadata is executable by ListRuin");
     assert_eq!(successors, vec![RuntimeListElement::Dynamic(1)]);
     assert!(
-        slot.precedence_duration(&plan, RuntimeListElement::Dynamic(0))
+        slot.precedence_duration(&plan, &RuntimeListElement::Dynamic(0))
             .is_err(),
         "successor-only must not be misrepresented as full precedence",
     );

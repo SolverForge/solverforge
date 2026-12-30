@@ -6,8 +6,6 @@ mod tests;
 
 mod timing;
 use solverforge_scoring::PrecedenceTiming;
-#[cfg(test)]
-use std::fmt::Debug;
 use timing::{graph_summary, GraphSummary};
 
 #[cfg(test)]
@@ -92,14 +90,14 @@ pub(crate) fn critical_analysis<S, V, D, ES>(
     entity_selector: &ES,
     element_count: fn(&S) -> usize,
     index_to_element: fn(&S, usize) -> V,
-    node_duration: fn(&S, V) -> usize,
+    node_duration: fn(&S, &V) -> usize,
     list_len: fn(&S, usize) -> usize,
     route_hooks: PrecedenceRouteHooks<S, V>,
     guided: bool,
 ) -> CriticalAnalysis
 where
     S: PlanningSolution,
-    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    V: PartialEq,
     D: Director<S>,
     ES: EntitySelector<S>,
 {
@@ -113,7 +111,7 @@ where
         .collect::<Vec<_>>();
     let durations = elements
         .iter()
-        .map(|element| usize_to_i64(node_duration(solution, element.clone())))
+        .map(|element| usize_to_i64(node_duration(solution, element)))
         .collect::<Vec<_>>();
     let route_graph = route_hooks.build_graph_with_elements(solution, &elements);
     let selected = collect_selected_entities(entity_selector, score_director, list_len);

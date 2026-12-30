@@ -78,7 +78,7 @@ where
         if !self.construction_order_policy().is_explicit() {
             return 0;
         }
-        ListAccess::construction_order_key(self, solution, element.clone())
+        ListAccess::construction_order_key(self, solution, element)
             .expect("compiled scored list construction order must be validated before execution")
     }
 
@@ -86,7 +86,7 @@ where
         if !self.precedence_policy().is_explicit() {
             return None;
         }
-        ListAccess::precedence_duration(self, solution, element.clone()).ok()
+        ListAccess::precedence_duration(self, solution, element).ok()
     }
 
     fn extend_precedence_successor_source_indices(
@@ -97,9 +97,7 @@ where
         successors: &mut Vec<usize>,
     ) -> bool {
         let mut values = Vec::new();
-        if ListAccess::extend_precedence_successors(self, solution, element.clone(), &mut values)
-            .is_err()
-        {
+        if ListAccess::extend_precedence_successors(self, solution, element, &mut values).is_err() {
             return false;
         }
         successors.extend(values.into_iter().filter_map(|successor| {

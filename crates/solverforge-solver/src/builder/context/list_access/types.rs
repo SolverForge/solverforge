@@ -98,18 +98,18 @@ pub(crate) trait ListAccess<S>: Clone + Send + Sync + fmt::Debug {
     fn construction_order_key(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<i64, ListAccessError>;
     fn extend_precedence_successors(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
         successors: &mut Vec<Self::Element>,
     ) -> Result<(), ListAccessError>;
     fn precedence_duration(
         &self,
         solution: &S,
-        element: Self::Element,
+        element: &Self::Element,
     ) -> Result<usize, ListAccessError>;
 
     fn cross_position_distance(

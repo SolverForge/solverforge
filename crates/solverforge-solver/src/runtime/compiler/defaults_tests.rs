@@ -145,15 +145,15 @@ fn owner(_: &Plan, _: &usize) -> Option<usize> {
     None
 }
 
-fn order(_: &Plan, element: usize) -> i64 {
+fn order(_: &Plan, &element: &usize) -> i64 {
     element as i64
 }
 
-fn duration(_: &Plan, _: usize) -> usize {
+fn duration(_: &Plan, _: &usize) -> usize {
     1
 }
 
-fn successors(_: &Plan, _: usize, _: &mut Vec<usize>) {}
+fn successors(_: &Plan, _: &usize, _: &mut Vec<usize>) {}
 
 #[derive(Clone, Copy, Debug)]
 enum Scenario {

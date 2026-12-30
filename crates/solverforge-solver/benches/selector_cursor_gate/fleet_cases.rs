@@ -75,7 +75,12 @@ fn list_precedence() {
         unreachable!()
     };
     let slot = slot
-        .with_precedence_hooks(Some(duration), Some(successors))
+        .with_precedence_hooks(
+            Some(|plan, task| duration(plan, *std::borrow::Borrow::<usize>::borrow(&task))),
+            Some(|plan, task, out| {
+                successors(plan, *std::borrow::Borrow::<usize>::borrow(&task), out)
+            }),
+        )
         .with_element_owner_fn(Some(|plan, task| machine(plan, *task)));
     let context = SearchContext::new(
         fleet_descriptor(),

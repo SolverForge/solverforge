@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn graph_borrows_non_clone_nodes_for_fixed_edges() {
+    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
+    #[derive(PartialEq)]
+    struct Node(usize);
+
+    let nodes = [Node(7), Node(3)];
+    let graph = build_precedence_route_graph(
+        &nodes,
+        &nodes,
+        |source, node, out| {
+            assert!(source.iter().any(|entry| std::ptr::eq(entry, node)));
+            if node.0 == 7 {
+                out.push(Node(3));
+            }
+        },
+        |_| 0,
+        |_, _| unreachable!(),
+        |_, _, _| unreachable!(),
+    );
+    assert_eq!(graph.fixed_successors(0), &[1]);
+    assert!(graph.fixed_successors(1).is_empty());
+}
+
+#[test]
 fn splice_probes_inspect_only_boundary_arcs() {
     use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
     let route: Vec<usize> = (0..512).collect();
@@ -34,7 +58,7 @@ fn separated_blocks_match_full_rebuild_with_fixed_edges() {
             let mut graph = build_precedence_route_graph(
                 &route,
                 &route,
-                |_, task, out| {
+                |_, &task, out| {
                     if task == from {
                         out.push(to);
                     }
@@ -75,7 +99,7 @@ fn support_swaps_check_the_joint_cycle_in_each_owner_rotation() {
     let mut graph = build_precedence_route_graph(
         &routes,
         &[0, 1, 2, 3, 4, 5],
-        |_, task, out| {
+        |_, &task, out| {
             if task % 2 == 0 {
                 out.push((task + 3) % 6);
             }
@@ -105,7 +129,7 @@ fn support_swap_boundaries_match_rebuilt_routes() {
             let mut graph = build_precedence_route_graph(
                 &routes,
                 &elements,
-                |_, task, out| {
+                |_, &task, out| {
                     if task % 4 == outgoing {
                         out.push((task / 4 + 1) % 3 * 4 + incoming);
                     }
@@ -144,7 +168,7 @@ fn sublist_probe_matches_reinsertion_for_every_fixed_pair() {
             let mut graph = build_precedence_route_graph(
                 &route,
                 &route,
-                |_, task, out| {
+                |_, &task, out| {
                     if task == from {
                         out.push(to);
                     }

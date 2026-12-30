@@ -23,8 +23,8 @@ fn constraints(_: &Plan) -> ListPrecedenceMakespanConstraint<Plan> {
         ConstraintRef::new("", "makespan"),
         0,
         element_count,
-        duration,
-        successors,
+        |p, i| duration(p, &i),
+        |p, i, out| successors(p, &i, out),
         entity_count,
         list_len,
         list_get,
@@ -57,8 +57,8 @@ fn solve_with_hooks(
     seed: u64,
     durations: [usize; 5],
     predecessor: Option<usize>,
-    node_duration: fn(&Plan, usize) -> usize,
-    edges: fn(&Plan, usize, &mut Vec<usize>),
+    node_duration: fn(&Plan, &usize) -> usize,
+    edges: fn(&Plan, &usize, &mut Vec<usize>),
 ) -> Vec<usize> {
     let mut cfg = SolverConfig::from_toml_str(&format!(
         r#"
@@ -160,9 +160,9 @@ type = "first_accepted"
 #[test]
 fn compiled_precedence_borrows_only_matching_forward_labels() {
     use crate::heuristic::selector::list_kernel::CriticalAnalysis;
-    fn other_edges(p: &Plan, i: usize, out: &mut Vec<usize>) {
+    fn other_edges(p: &Plan, i: &usize, out: &mut Vec<usize>) {
         // Same out-degree, different target, still acyclic.
-        if i == 0 {
+        if *i == 0 {
             out.push(2);
         } else {
             successors(p, i, out);
@@ -188,7 +188,7 @@ fn compiled_precedence_borrows_only_matching_forward_labels() {
     assert_eq!(
         run(
             seed,
-            |p, i| duration(p, i) + usize::from(i == 4),
+            |p, i| duration(p, i) + usize::from(*i == 4),
             successors
         ),
         (0, 5)

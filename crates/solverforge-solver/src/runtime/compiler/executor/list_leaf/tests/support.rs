@@ -146,11 +146,11 @@ fn element_source_key(_: &ListPlan, element: &usize) -> usize {
     *element
 }
 
-fn precedence_duration(_: &ListPlan, _: usize) -> usize {
+fn precedence_duration(_: &ListPlan, _: &usize) -> usize {
     1
 }
 
-fn precedence_successors(_: &ListPlan, element: usize, successors: &mut Vec<usize>) {
+fn precedence_successors(_: &ListPlan, &element: &usize, successors: &mut Vec<usize>) {
     if element % 4 != 3 {
         successors.push(element + 1);
     }

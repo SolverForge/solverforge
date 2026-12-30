@@ -34,7 +34,7 @@ where
         if !self.construction_order_policy().is_explicit() {
             return 0;
         }
-        ListAccess::construction_order_key(self, solution, element.clone())
+        ListAccess::construction_order_key(self, solution, element)
             .expect("compiled round-robin construction order must be validated before execution")
     }
 

@@ -18,20 +18,20 @@ use super::support::{director, initial_plan, native_slot, ListPlan, PositionMetr
 /// Elements below `GROUPED` pair up as (0, 1), (2, 3); the rest are alone.
 const GROUPED: usize = 8;
 
-fn pairs(_: &ListPlan, element: usize, members: &mut Vec<usize>) {
-    if element < GROUPED {
+fn pairs(_: &ListPlan, element: &usize, members: &mut Vec<usize>) {
+    if *element < GROUPED {
         let first = element - element % 2;
         members.extend([first, first + 1]);
     }
 }
 
-fn first_pair_only(_: &ListPlan, element: usize, members: &mut Vec<usize>) {
-    if element < 2 {
+fn first_pair_only(_: &ListPlan, element: &usize, members: &mut Vec<usize>) {
+    if *element < 2 {
         members.extend([0, 1]);
     }
 }
 
-fn grouped_slot(hook: fn(&ListPlan, usize, &mut Vec<usize>)) -> Slot {
+fn grouped_slot(hook: fn(&ListPlan, &usize, &mut Vec<usize>)) -> Slot {
     Slot::from_static(native_slot().with_element_group_fn(Some(hook)), 0)
 }
 
@@ -313,8 +313,8 @@ fn fixed_owner_prevents_elimination() {
         }
     }
 }
-fn three_pairs(plan: &ListPlan, element: usize, members: &mut Vec<usize>) {
-    if element < 6 {
+fn three_pairs(plan: &ListPlan, element: &usize, members: &mut Vec<usize>) {
+    if *element < 6 {
         pairs(plan, element, members);
     }
 }

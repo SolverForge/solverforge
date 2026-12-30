@@ -52,7 +52,7 @@ pub(crate) struct StaticRuntimeListMoveAccess<S, V> {
     sublist_remove: fn(&mut S, usize, usize, usize) -> Vec<V>,
     sublist_insert: fn(&mut S, usize, usize, Vec<V>),
     element_owner: Option<fn(&S, &V) -> Option<usize>>,
-    precedence_successors: Option<fn(&S, V, &mut Vec<V>)>,
+    precedence_successors: Option<fn(&S, &V, &mut Vec<V>)>,
     list_field: Option<ListField<S>>,
 }
 

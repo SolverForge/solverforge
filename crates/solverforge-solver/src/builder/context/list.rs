@@ -101,12 +101,12 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     /// ownership; `None` from the hook means any entity.
     pub element_owner_fn: Option<fn(&S, &V) -> Option<usize>>,
     /// Construction order key of an element; lower keys are placed first.
-    pub construction_element_order_key: Option<fn(&S, V) -> i64>,
+    pub construction_element_order_key: Option<fn(&S, &V) -> i64>,
     /// Duration of an element for precedence-aware list moves.
-    pub precedence_duration_fn: Option<fn(&S, V) -> usize>,
+    pub precedence_duration_fn: Option<fn(&S, &V) -> usize>,
     /// The precedence-successor or element-group hook; the two exclude each
     /// other, so they share one field read through `element_relation`.
-    element_relation_fn: Option<fn(&S, V, &mut Vec<V>)>,
+    element_relation_fn: Option<fn(&S, &V, &mut Vec<V>)>,
     element_relation: ElementRelation,
     /// Set only on macro-generated `usize` slots: reads the slot's own hooks
     /// as `usize` hooks for direct field access, so they are not stored twice.
@@ -117,7 +117,7 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
 pub(crate) struct GeneratedListHooks<S> {
     pub(crate) index_to_element: fn(&S, usize) -> usize,
     pub(crate) owner: Option<fn(&S, &usize) -> Option<usize>>,
-    pub(crate) successors: Option<fn(&S, usize, &mut Vec<usize>)>,
+    pub(crate) successors: Option<fn(&S, &usize, &mut Vec<usize>)>,
 }
 
 impl<S> Copy for GeneratedListHooks<S> {}
@@ -307,7 +307,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
     /// Sets the construction order key hook.
     pub fn with_construction_element_order_key(
         mut self,
-        construction_element_order_key: Option<fn(&S, V) -> i64>,
+        construction_element_order_key: Option<fn(&S, &V) -> i64>,
     ) -> Self {
         self.construction_element_order_key = construction_element_order_key;
         self
@@ -316,8 +316,8 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
     /// Sets both precedence hooks.
     pub fn with_precedence_hooks(
         mut self,
-        duration_fn: Option<fn(&S, V) -> usize>,
-        successors_fn: Option<fn(&S, V, &mut Vec<V>)>,
+        duration_fn: Option<fn(&S, &V) -> usize>,
+        successors_fn: Option<fn(&S, &V, &mut Vec<V>)>,
     ) -> Self {
         assert!(
             successors_fn.is_none() || self.element_group_fn().is_none(),
@@ -337,7 +337,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
     /// owner.
     pub fn with_element_group_fn(
         mut self,
-        element_group_fn: Option<fn(&S, V, &mut Vec<V>)>,
+        element_group_fn: Option<fn(&S, &V, &mut Vec<V>)>,
     ) -> Self {
         assert!(
             element_group_fn.is_none() || self.precedence_successors_fn().is_none(),
@@ -351,13 +351,13 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
     }
 
     /// The hook appending an element's precedence successors, if declared.
-    pub fn precedence_successors_fn(&self) -> Option<fn(&S, V, &mut Vec<V>)> {
+    pub fn precedence_successors_fn(&self) -> Option<fn(&S, &V, &mut Vec<V>)> {
         self.element_relation_fn
             .filter(|_| self.element_relation == ElementRelation::Precedence)
     }
 
     /// The hook appending an element's group members, if declared.
-    pub fn element_group_fn(&self) -> Option<fn(&S, V, &mut Vec<V>)> {
+    pub fn element_group_fn(&self) -> Option<fn(&S, &V, &mut Vec<V>)> {
         self.element_relation_fn
             .filter(|_| self.element_relation == ElementRelation::Groups)
     }

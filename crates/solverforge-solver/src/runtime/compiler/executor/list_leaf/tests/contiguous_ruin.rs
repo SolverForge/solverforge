@@ -160,8 +160,8 @@ fn segments_stop_at_ineligible_stops_and_recreate_keeps_owner_restrictions() {
 }
 
 /// Stops 0 and 1 form a group that leaves and returns together.
-fn first_pair(_: &ListPlan, element: usize, members: &mut Vec<usize>) {
-    if element < 2 {
+fn first_pair(_: &ListPlan, element: &usize, members: &mut Vec<usize>) {
+    if *element < 2 {
         members.extend([0, 1]);
     }
 }

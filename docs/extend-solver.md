@@ -42,6 +42,12 @@ callback explicitly declares a narrow impact, assume it depends on all of `S`.
 
 ## [Construction routing](https://solverforge.org/docs/solverforge/solver/construction/)
 
+When wiring a `ListVariableSlot` directly, borrow the element in construction
+order, precedence duration, successor and group callbacks. The solver retains
+the original payload until placement. Append related values to the supplied
+output vector in declaration order. The generated `planning_model!` callbacks
+continue to receive the element index by value.
+
 ## [Canonical selector defaults](https://solverforge.org/reference/extend-solver/#canonical-selector-defaults)
 
 An explicit `value_candidate_limit` or `selected_count_limit` must be positive. Check the key path in the configuration error.

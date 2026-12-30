@@ -23,14 +23,14 @@ fn absent_typed_metadata_is_bound_to_named_public_policies() {
         Ok(None)
     );
     assert_eq!(
-        ListAccess::construction_order_key(&slot, &plan, RuntimeListElement::Static(2)),
+        ListAccess::construction_order_key(&slot, &plan, &RuntimeListElement::Static(2)),
         Ok(0)
     );
     assert_eq!(
         ListAccess::extend_precedence_successors(
             &slot,
             &plan,
-            RuntimeListElement::Static(2),
+            &RuntimeListElement::Static(2),
             &mut Vec::new(),
         )
         .expect_err("absent precedence must not enter precedence-only kernels")
@@ -57,13 +57,13 @@ fn typed_successors_only_precedence_preserves_list_ruin_metadata() {
     ListAccess::extend_precedence_successors(
         &slot,
         &plan,
-        RuntimeListElement::Static(2),
+        &RuntimeListElement::Static(2),
         &mut successors,
     )
     .expect("successor-only policy remains available to ListRuin");
     assert_eq!(successors, vec![RuntimeListElement::Static(3)]);
     assert_eq!(
-        ListAccess::precedence_duration(&slot, &plan, RuntimeListElement::Static(2))
+        ListAccess::precedence_duration(&slot, &plan, &RuntimeListElement::Static(2))
             .expect_err("scored precedence requires an explicit duration")
             .capability,
         ListAccessCapability::Precedence
@@ -102,11 +102,11 @@ fn typed_explicit_metadata_remains_available_to_required_families() {
         Ok(Some(1))
     );
     assert_eq!(
-        ListAccess::construction_order_key(&slot, &plan, RuntimeListElement::Static(2)),
+        ListAccess::construction_order_key(&slot, &plan, &RuntimeListElement::Static(2)),
         Ok(-1)
     );
     assert_eq!(
-        ListAccess::precedence_duration(&slot, &plan, RuntimeListElement::Static(2)),
+        ListAccess::precedence_duration(&slot, &plan, &RuntimeListElement::Static(2)),
         Ok(1)
     );
 }
@@ -130,6 +130,6 @@ fn generated_hooks_read_the_slot_metadata_at_binding_time() {
     let hooks = bound.generated.expect("generated slot")(&bound);
     assert_eq!(hooks.owner.expect("owner hook")(&plan, &2), Some(1));
     let mut successors = Vec::new();
-    hooks.successors.expect("successor hook")(&plan, 2, &mut successors);
+    hooks.successors.expect("successor hook")(&plan, &2, &mut successors);
     assert_eq!(successors, vec![3]);
 }

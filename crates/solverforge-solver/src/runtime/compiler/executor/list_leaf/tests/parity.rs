@@ -353,7 +353,7 @@ fn precedence_open_defers_and_interrupts_each_input_scan() {
         assert!(READS.get()[stage + 1..].iter().all(|&n| n == 0));
         READS.set([0; 4]);
         while cursor.pull_move(d.working_solution(), &mut ()).is_some() {}
-        assert_eq!(READS.get(), [16, 8, 8, 8]);
+        assert_eq!(READS.get(), [8, 8, 8, 8]);
     }
     assert_eq!(solution_clones(), 0);
 }

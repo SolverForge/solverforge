@@ -9,7 +9,7 @@ use delta::{
 
 #[cfg(test)]
 pub(crate) struct PrecedenceRouteHooks<S, V> {
-    fixed_successors: fn(&S, V, &mut Vec<V>),
+    fixed_successors: fn(&S, &V, &mut Vec<V>),
     entity_count: fn(&S) -> usize,
     list_len: fn(&S, usize) -> usize,
     list_get: fn(&S, usize, usize) -> Option<V>,
@@ -29,7 +29,7 @@ impl<S, V> Copy for PrecedenceRouteHooks<S, V> {}
 #[cfg(test)]
 impl<S, V> PrecedenceRouteHooks<S, V> {
     pub(crate) fn new(
-        fixed_successors: fn(&S, V, &mut Vec<V>),
+        fixed_successors: fn(&S, &V, &mut Vec<V>),
         entity_count: fn(&S) -> usize,
         list_len: fn(&S, usize) -> usize,
         list_get: fn(&S, usize, usize) -> Option<V>,
@@ -49,7 +49,7 @@ impl<S, V> PrecedenceRouteHooks<S, V> {
         elements: &[V],
     ) -> PrecedenceRouteGraph
     where
-        V: Clone + PartialEq,
+        V: PartialEq,
     {
         build_precedence_route_graph(
             solution,

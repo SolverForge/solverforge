@@ -13,6 +13,47 @@ fn closing_a_step_hands_the_candidate_tables_to_the_next() {
     assert_eq!(check_reuse(2), 2 * single);
 }
 
+#[test]
+fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
+    let kind = ListLeafKind::Change;
+    let selector = RuntimeListNeighborhoodSelector::new(
+        RuntimeListNeighborhoodPlan::from_compiled(
+            kind,
+            &config(kind),
+            vec![static_slot_for(kind), static_slot_for(kind)],
+            Some(7),
+        )
+        .unwrap(),
+    );
+    let d = director(initial_plan());
+    let solution = d.working_solution();
+    for context in [
+        MoveStreamContext::default(),
+        MoveStreamContext::new(5, 89, Some(64)),
+    ] {
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let first = cursor.next_candidate(solution).unwrap();
+        assert!(cursor.pull_move(solution, &mut ()).is_some());
+        assert!(cursor
+            .next_owned_candidate_matching(solution, |_| true)
+            .is_some());
+        let second = cursor.next_candidate(solution).unwrap();
+        assert_eq!(second.index(), first.index() + 1);
+        assert!(cursor.release_candidate(second));
+        assert!(cursor.candidate(first).is_some());
+        cursor.take_candidate(first);
+        assert!(cursor.candidate(first).is_none());
+
+        let mut state = selector.new_stream_state();
+        let mut cursor = selector.open_cursor_with_stream_state(&mut state, &d, context);
+        let count = std::iter::from_fn(|| cursor.pull_move(solution, &mut ())).count();
+        assert!(count > 4);
+        state.reclaim(&mut cursor);
+        assert_eq!(state.pool_capacities().1, 0, "no slot union mappings");
+    }
+}
+
 fn check_reuse(slots: usize) -> usize {
     let selector = RuntimeListNeighborhoodSelector::new(
         RuntimeListNeighborhoodPlan::from_compiled(

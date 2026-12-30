@@ -109,31 +109,23 @@ where
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<CandidateId> {
         match self {
+            Self::Change(cursor) => cursor.next_candidate(solution),
+            Self::NearbyChange(cursor) => cursor.next_candidate(solution),
+            Self::Swap(cursor) => cursor.next_candidate(solution),
+            Self::Permute(cursor) => cursor.next_candidate(solution),
             Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
+            Self::NearbySwap(cursor) => cursor.next_candidate(solution),
+            Self::SublistChange(cursor) => cursor.next_candidate(solution),
+            Self::SublistSwap(cursor) => cursor.next_candidate(solution),
+            Self::Reverse(cursor) => cursor.next_candidate(solution),
+            Self::KOpt(cursor) => cursor.next_candidate(solution),
+            Self::NearbyKOpt(cursor) => cursor.next_candidate(solution),
             Self::Ruin(cursor) => cursor.pull(solution, work),
-            _ => self.next_candidate(solution),
-        }
-    }
-
-    pub(super) fn next_move(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        match self {
-            Self::Change(cursor) => cursor.next_owned_candidate(solution),
-            Self::NearbyChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::Swap(cursor) => cursor.next_owned_candidate(solution),
-            Self::Permute(cursor) => cursor.next_owned_candidate(solution),
-            Self::Precedence(cursor) => cursor.next_owned_candidate(solution),
-            Self::NearbySwap(cursor) => cursor.next_owned_candidate(solution),
-            Self::SublistChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::SublistSwap(cursor) => cursor.next_owned_candidate(solution),
-            Self::Reverse(cursor) => cursor.next_owned_candidate(solution),
-            Self::KOpt(cursor) => cursor.next_owned_candidate(solution),
-            Self::NearbyKOpt(cursor) => cursor.next_owned_candidate(solution),
-            Self::Ruin(cursor) => cursor.next_owned_candidate(solution),
-            Self::GroupRuin(cursor) => cursor.next_owned_candidate(solution),
-            Self::ContiguousRuin(cursor) => cursor.next_owned_candidate(solution),
-            Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),
-            Self::GroupChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::GroupSwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::GroupRuin(cursor) => cursor.next_candidate(solution),
+            Self::ContiguousRuin(cursor) => cursor.next_candidate(solution),
+            Self::ContiguousGroupRuin(cursor) => cursor.next_candidate(solution),
+            Self::GroupChange(cursor) => cursor.next_candidate(solution),
+            Self::GroupSwap(cursor) => cursor.next_candidate(solution),
             Self::Empty => None,
         }
     }
@@ -184,26 +176,7 @@ where
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        match self {
-            Self::Change(cursor) => cursor.next_candidate(solution),
-            Self::NearbyChange(cursor) => cursor.next_candidate(solution),
-            Self::Swap(cursor) => cursor.next_candidate(solution),
-            Self::Permute(cursor) => cursor.next_candidate(solution),
-            Self::Precedence(cursor) => cursor.next_candidate(solution),
-            Self::NearbySwap(cursor) => cursor.next_candidate(solution),
-            Self::SublistChange(cursor) => cursor.next_candidate(solution),
-            Self::SublistSwap(cursor) => cursor.next_candidate(solution),
-            Self::Reverse(cursor) => cursor.next_candidate(solution),
-            Self::KOpt(cursor) => cursor.next_candidate(solution),
-            Self::NearbyKOpt(cursor) => cursor.next_candidate(solution),
-            Self::Ruin(cursor) => cursor.next_candidate(solution),
-            Self::GroupRuin(cursor) => cursor.next_candidate(solution),
-            Self::ContiguousRuin(cursor) => cursor.next_candidate(solution),
-            Self::ContiguousGroupRuin(cursor) => cursor.next_candidate(solution),
-            Self::GroupChange(cursor) => cursor.next_candidate(solution),
-            Self::GroupSwap(cursor) => cursor.next_candidate(solution),
-            Self::Empty => None,
-        }
+        self.pull(solution, &mut (), |_| None)
     }
 
     fn candidate(
@@ -253,10 +226,6 @@ where
             Self::GroupSwap(cursor) => cursor.take_candidate(id),
             Self::Empty => panic!("empty runtime list slot has no candidate to take"),
         }
-    }
-
-    fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        self.next_move(solution)
     }
 
     fn release_candidate(&mut self, id: CandidateId) -> bool {

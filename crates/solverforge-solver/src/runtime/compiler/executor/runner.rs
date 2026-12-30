@@ -160,8 +160,8 @@ where
             executor.graph().phases().len(),
             "prepared runtime phases must retain the frozen graph order"
         );
-        let graph = executor.into_graph();
-        let solver_config = &graph.config;
+        let mut graph = executor.into_graph();
+        let solver_config = &mut graph.config;
         let mut mandatory_bindings = graph.default_bindings;
         let mut first_omitted = None;
         let mut prepared_phases = Vec::with_capacity(graph.phases.len());

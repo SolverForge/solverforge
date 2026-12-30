@@ -29,7 +29,7 @@ pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
     phase_index: usize,
     registration: PreparedRuntimePhase<Vec<PreparedListSlot>, Extension>,
     declared: CompiledRuntimePhase<S, V, DM, IDM>,
-    solver_config: &SolverConfig,
+    solver_config: &mut SolverConfig,
     mandatory_bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     first_omitted: &mut Option<usize>,
 ) -> RuntimeBuildResult<(
@@ -48,7 +48,12 @@ where
             PreparedRuntimePhase::Construction(slots),
             CompiledRuntimePhase::Construction(declared),
         ) => {
-            let construction = prepare_construction(declared, slots);
+            let solverforge_config::PhaseConfig::ConstructionHeuristic(config) =
+                &mut solver_config.phases[phase_index]
+            else {
+                unreachable!("construction must retain its configured phase index")
+            };
+            let construction = prepare_construction(declared, std::mem::take(config), slots);
             let declaration = prepared_construction_plan(&construction);
             Ok((
                 PreparedRuntimePhase::Construction(construction),

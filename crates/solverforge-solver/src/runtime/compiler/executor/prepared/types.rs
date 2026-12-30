@@ -291,11 +291,11 @@ pub(super) fn register_construction<S, V, DM, IDM>(
 
 pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM>(
     construction: CompiledConstruction<S, V, DM, IDM>,
+    config: solverforge_config::ConstructionHeuristicConfig,
     registered: Vec<PreparedListSlot>,
 ) -> PreparedConstruction<S, V, DM, IDM> {
     match construction {
         CompiledConstruction::ScalarOrMixed {
-            config,
             schedule,
             scalar_slots,
             list_slots: _,
@@ -307,11 +307,7 @@ pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM
             list_slots: registered,
             slot_order,
         },
-        CompiledConstruction::List {
-            kind,
-            config,
-            slots,
-        } => match kind {
+        CompiledConstruction::List { kind, slots } => match kind {
             ListConstructionKind::RoundRobin => PreparedConstruction::RoundRobin {
                 config,
                 slots: registered,
@@ -330,12 +326,11 @@ pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM
             },
             ListConstructionKind::KOpt => PreparedConstruction::KOpt { config, slots },
         },
-        CompiledConstruction::GroupedScalar {
-            config,
-            group_index,
-        } => PreparedConstruction::GroupedScalar {
-            config,
-            group_index,
-        },
+        CompiledConstruction::GroupedScalar { group_index } => {
+            PreparedConstruction::GroupedScalar {
+                config,
+                group_index,
+            }
+        }
     }
 }

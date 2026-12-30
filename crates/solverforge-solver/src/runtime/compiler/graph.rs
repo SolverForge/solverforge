@@ -1,6 +1,6 @@
 use solverforge_config::{
-    ConstructionHeuristicConfig, ConstructionHeuristicType, LocalSearchConfig, MoveSelectorConfig,
-    PartitionedSearchConfig, SelectionOrder, SolverConfig, UnionSelectionOrder, UnionWeighting,
+    ConstructionHeuristicType, LocalSearchConfig, MoveSelectorConfig, PartitionedSearchConfig,
+    SelectionOrder, SolverConfig, UnionSelectionOrder, UnionWeighting,
 };
 
 use crate::builder::{
@@ -324,7 +324,6 @@ pub(super) fn rebase_graph<S, V, DM, IDM>(
 #[derive(Clone, Debug)]
 pub(crate) enum CompiledConstruction<S, V, DM, IDM> {
     ScalarOrMixed {
-        config: ConstructionHeuristicConfig,
         /// Frozen selection semantics. The executor must consume this
         /// directly instead of rediscovering typed/dynamic shape from a
         /// model or solution.
@@ -339,11 +338,9 @@ pub(crate) enum CompiledConstruction<S, V, DM, IDM> {
     },
     List {
         kind: ListConstructionKind,
-        config: ConstructionHeuristicConfig,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     },
     GroupedScalar {
-        config: ConstructionHeuristicConfig,
         /// Index in the model's full declaration order, including candidate groups.
         group_index: usize,
     },

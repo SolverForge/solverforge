@@ -85,6 +85,17 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         SearchContext::new(scalar_descriptor(), model, config.resolved_random_seed()).unwrap();
     let input = RuntimeGraphInput::new(context, NoDynamicExtensions);
     let graph = compile_runtime_graph(&config, &input).unwrap();
+    let names: Vec<_> = graph
+        .config()
+        .phases
+        .iter()
+        .map(|phase| {
+            let PhaseConfig::ConstructionHeuristic(config) = phase else {
+                panic!()
+            };
+            config.group_name.as_ref().unwrap().as_ptr()
+        })
+        .collect();
     let table = graph.default_bindings().group_scalar_bindings.as_slice();
     assert_eq!(table.len(), 1);
     let table = std::ptr::from_ref(table);
@@ -95,12 +106,12 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
     assert_eq!(bindings.assignment_groups.len(), 1);
     assert_eq!(bindings.assignment_groups[0].group_index, 1);
     assert_eq!(phases.len(), 4);
-    for (phase, expected) in phases.iter().zip([0, 1, 0, 1]) {
+    for ((phase, expected), name) in phases.iter().zip([0, 1, 0, 1]).zip(names) {
         let PreparedRuntimePhase::Construction(construction) = phase else {
             panic!()
         };
         let (
-            _,
+            prepared_config,
             BorrowedConstruction::GroupedScalar {
                 group_index,
                 group,
@@ -110,6 +121,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         else {
             panic!()
         };
+        assert_eq!(prepared_config.group_name.as_ref().unwrap().as_ptr(), name);
         assert_eq!(group_index, expected);
         assert!(std::ptr::eq(group, &groups[expected]));
         assert!(std::ptr::eq(scalar_bindings, table));

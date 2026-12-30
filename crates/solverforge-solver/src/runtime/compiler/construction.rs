@@ -82,10 +82,7 @@ where
                 ));
             }
         }
-        return Ok(CompiledConstruction::GroupedScalar {
-            config: config.clone(),
-            group_index,
-        });
+        return Ok(CompiledConstruction::GroupedScalar { group_index });
     }
 
     if is_list_construction(heuristic) {
@@ -137,11 +134,7 @@ where
             }
             _ => {}
         }
-        return Ok(CompiledConstruction::List {
-            kind,
-            config: config.clone(),
-            slots,
-        });
+        return Ok(CompiledConstruction::List { kind, slots });
     }
 
     if matches!(
@@ -305,7 +298,6 @@ where
     );
 
     Ok(CompiledConstruction::ScalarOrMixed {
-        config: config.clone(),
         schedule,
         scalar_slots,
         list_slots,

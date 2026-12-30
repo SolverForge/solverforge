@@ -29,7 +29,7 @@ pub(crate) fn execute_runtime_list_clarke_wright<S, V, DM, IDM, D, ProgressCb>(
 ) -> Result<(), ListConstructionKernelError>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     D: Director<S>,

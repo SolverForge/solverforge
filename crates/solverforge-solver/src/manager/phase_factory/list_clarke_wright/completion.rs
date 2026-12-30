@@ -6,11 +6,8 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::owner_assignment::{ClassOwners, OwnerSlot, SavingsFeasibility};
-use super::route_state::{route_values, ConstructedRoute};
-use super::{
-    element_restriction, insertion_delta, ClarkeWrightAccess, CompletionAssignment,
-    RuntimeListSourceIndex,
-};
+use super::route_state::{ConstructedRoute, RouteSource};
+use super::{element_restriction, insertion_delta, ClarkeWrightAccess, CompletionAssignment};
 use crate::phase::construction::{record_construction_candidate, PendingConstructionMoveTelemetry};
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 use crate::stats::{
@@ -37,7 +34,7 @@ enum Trial {
 pub(super) fn complete_routes_by_insertion<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &RouteSource<'_, A::Element>,
     owner_slots: &[OwnerSlot],
     feasibility: &mut SavingsFeasibility,
     routes: &[ConstructedRoute],
@@ -61,9 +58,7 @@ where
         .collect::<Vec<_>>();
     let class_owners = ClassOwners::new(owner_slots);
     let mut element_order = Vec::new();
-    let route_values_by_source_index = (0..source_index.source_count())
-        .map(|index| access.route_value(source_index.element(index)))
-        .collect::<Vec<_>>();
+    let route_values_by_source_index = &source_index.values;
 
     for (route_idx, route) in routes.iter().enumerate() {
         if route.visits.is_empty() {
@@ -123,7 +118,7 @@ where
                             assignment,
                             insert_idx,
                             element_idx,
-                            &route_values_by_source_index,
+                            route_values_by_source_index,
                             selection,
                             control_policy,
                             &mut candidate_values,
@@ -150,7 +145,7 @@ where
                             assignment,
                             insert_idx,
                             element_idx,
-                            &route_values_by_source_index,
+                            route_values_by_source_index,
                             selection,
                             control_policy,
                             &mut candidate_values,
@@ -211,7 +206,7 @@ where
                 (!assignment.route_indices.is_empty()).then(|| {
                     (
                         assignment.owner_idx,
-                        route_values(access, source_index, &assignment.route_indices),
+                        source_index.finish_route(assignment.route_indices),
                     )
                 })
             })

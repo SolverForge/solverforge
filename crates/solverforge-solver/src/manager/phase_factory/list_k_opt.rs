@@ -22,7 +22,7 @@ pub(crate) use kernel::{run_list_k_opt, ListKOptAccess};
 impl<S, V, DM, IDM> ListKOptAccess<S> for RuntimeListSlot<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + std::fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {

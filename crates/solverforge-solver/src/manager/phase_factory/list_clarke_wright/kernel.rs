@@ -12,7 +12,7 @@ use super::owner_assignment::{
     assign_buffered_routes, match_route_owners, owner_slots, representative_owner_slots,
     ClassOwners, SavingsFeasibility,
 };
-use super::route_state::{route_elements_into, route_values, route_values_into, ConstructedRoute};
+use super::route_state::{ConstructedRoute, RouteSource};
 use super::savings::{generate_savings, sort_savings};
 use super::{element_restriction, ClarkeWrightAccess, RuntimeListSourceIndex};
 use crate::phase::construction::{
@@ -88,26 +88,29 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 )
         })
         .collect::<Vec<_>>();
-    let depot_values = available_entity_slots
-        .iter()
-        .map(|&entity_idx| access.savings_depot(solution, entity_idx))
-        .collect::<HashSet<_>>();
-    let unassigned = source_index
-        .entries(bound_unassigned)
-        .filter(|entry| !depot_values.contains(&access.route_value(entry.element)))
-        .collect::<Vec<_>>();
-    if unassigned.is_empty() {
-        tracing::info!("All elements already assigned, skipping Clarke-Wright construction");
+    if available_entity_slots.is_empty() || bound_unassigned.is_empty() {
+        if !bound_unassigned.is_empty() {
+            tracing::warn!(
+                unassigned_elements = bound_unassigned.len(),
+                "ListClarkeWright found no empty entity slots for remaining work; leaving preassigned routes untouched"
+            );
+        }
         phase_scope.calculate_score();
         phase_scope.update_best_solution();
         return;
     }
-
-    if available_entity_slots.is_empty() {
-        tracing::warn!(
-            unassigned_elements = unassigned.len(),
-            "ListClarkeWright found no empty entity slots for remaining work; leaving preassigned routes untouched"
-        );
+    let depot_values = available_entity_slots
+        .iter()
+        .map(|&entity_idx| access.savings_depot(solution, entity_idx))
+        .collect::<HashSet<_>>();
+    let source_index = &RouteSource::new(access, source_index, bound_unassigned);
+    let unassigned = bound_unassigned
+        .iter()
+        .copied()
+        .filter(|&idx| !depot_values.contains(&source_index.values[idx]))
+        .collect::<Vec<_>>();
+    if unassigned.is_empty() {
+        tracing::info!("All elements already assigned, skipping Clarke-Wright construction");
         phase_scope.calculate_score();
         phase_scope.update_best_solution();
         return;
@@ -125,23 +128,21 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
     let n = unassigned.len();
     let mut feasibility = SavingsFeasibility::new(access, &owner_slots);
     let mut routes = Vec::with_capacity(n);
-    for entry in &unassigned {
-        let singleton = [access.route_value(entry.element)];
+    for &idx in &unassigned {
+        let singleton = [source_index.values[idx]];
         feasibility.begin_route();
-        let restriction = element_restriction(access, solution, n_entities, entry.element);
+        let restriction =
+            element_restriction(access, solution, n_entities, source_index.element(idx));
         let feasible_for_all_owners = (0..owner_slots.len()).all(|slot_position| {
             feasibility.feasible(access, solution, &owner_slots, slot_position, &singleton)
                 && restriction.allows(owner_slots[slot_position].owner_idx)
         });
-        routes.push(ConstructedRoute::singleton(
-            entry.source_index,
-            feasible_for_all_owners,
-        ));
+        routes.push(ConstructedRoute::singleton(idx, feasible_for_all_owners));
     }
 
     let mut route_of = vec![None; n_elements];
-    for (route_idx, entry) in unassigned.iter().enumerate() {
-        route_of[entry.source_index] = Some(route_idx);
+    for (route_idx, &idx) in unassigned.iter().enumerate() {
+        route_of[idx] = Some(route_idx);
     }
 
     try_commit_balanced_assignment(
@@ -164,6 +165,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
         phase_scope,
         access,
         &unassigned,
+        &source_index.values,
         &representative_owner_slots,
         &trace_metric_class_by_value,
         savings_neighbors,
@@ -266,13 +268,11 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 candidate_indices.extend_from_slice(rj_visits);
             }
             let solution = phase_scope.score_director().working_solution();
-            route_values_into(
-                access,
-                source_index,
+            source_index.route_into(
                 &candidate_indices,
                 &mut candidate_route,
+                &mut candidate_elements,
             );
-            route_elements_into::<S, A>(source_index, &candidate_indices, &mut candidate_elements);
             let candidate_feasible_owners = feasibility.class_owners_admitting(
                 access,
                 solution,
@@ -322,8 +322,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
             let feasible_for_all_metric_class_owners =
                 proposal.feasible_for_all_metric_class_owners;
             pending_move_telemetry.record_accepted(phase_scope, trace_token);
-            routes[ri].visits.clear();
-            routes[ri].visits.extend_from_slice(&candidate_indices);
+            std::mem::swap(&mut routes[ri].visits, &mut candidate_indices);
             routes[ri].scored_metric_class = Some(entry.metric_class);
             routes[ri].feasible_for_all_owners = false;
             routes[ri].feasible_for_all_metric_class_owners = feasible_for_all_metric_class_owners;
@@ -331,7 +330,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
             routes[rj].scored_metric_class = None;
             routes[rj].feasible_for_all_owners = false;
             routes[rj].feasible_for_all_metric_class_owners = false;
-            for &source_idx in &candidate_indices[merged_ri_len..] {
+            for &source_idx in &routes[ri].visits[merged_ri_len..] {
                 route_of[source_idx] = Some(ri);
             }
             merged_in_pass = true;
@@ -355,11 +354,10 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
         // construction work away.
         if non_empty.len() < n {
             if let Some(completed_routes) = assign_buffered_routes(
-                access,
                 source_index,
                 &owner_slots,
                 &available_entity_slots,
-                &non_empty,
+                non_empty,
             ) {
                 commit_complete_routes(
                     phase_scope,
@@ -385,7 +383,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
         entity_count: n_entities,
     };
     let route_owner_sets = admission.into_owner_sets(&query, &routes, &mut feasibility);
-    let non_empty = routes
+    let mut non_empty = routes
         .into_iter()
         .filter(|route| !route.visits.is_empty())
         .collect::<Vec<_>>();
@@ -452,8 +450,8 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
             .zip(route_to_owner)
             .filter_map(|(route_index, entity_idx)| {
                 entity_idx.map(|entity_idx| {
-                    let route = route_values(access, source_index, &non_empty[route_index].visits);
-                    (entity_idx, route)
+                    let route = std::mem::take(&mut non_empty[route_index].visits);
+                    (entity_idx, source_index.finish_route(route))
                 })
             })
             .collect();

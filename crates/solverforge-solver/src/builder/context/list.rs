@@ -75,6 +75,8 @@ pub struct ListVariableSlot<S, V, DM, IDM> {
     pub route_distance_fn: Option<fn(&S, usize, usize, usize) -> i64>,
     /// Whether a candidate route for an entity is feasible.
     pub route_feasible_fn: Option<fn(&S, usize, &[usize]) -> bool>,
+    /// Projects a declaration to its route node, independent of the source key.
+    pub savings_node_fn: Option<fn(&V) -> usize>,
     /// Depot of an entity for Clarke-Wright savings.
     pub savings_depot_fn: Option<fn(&S, usize) -> usize>,
     /// Metric class of an entity; owners in one class share depot and distance
@@ -176,6 +178,7 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for ListVariableSlot<S, V, DM, IDM> {
             route_depot_fn: self.route_depot_fn,
             route_distance_fn: self.route_distance_fn,
             route_feasible_fn: self.route_feasible_fn,
+            savings_node_fn: self.savings_node_fn,
             savings_depot_fn: self.savings_depot_fn,
             savings_metric_class_fn: self.savings_metric_class_fn,
             savings_distance_fn: self.savings_distance_fn,
@@ -256,6 +259,7 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             route_depot_fn,
             route_distance_fn,
             route_feasible_fn,
+            savings_node_fn: None,
             savings_depot_fn,
             savings_metric_class_fn,
             savings_distance_fn,
@@ -271,6 +275,13 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             generated: None,
             _phantom: PhantomData,
         }
+    }
+
+    /// Maps a borrowed element to the node used by savings and route replacement.
+    /// Required for Clarke-Wright. This need not equal the element source key.
+    pub fn with_savings_node_fn(mut self, node: fn(&V) -> usize) -> Self {
+        self.savings_node_fn = Some(node);
+        self
     }
 
     /// Declares whether `savings_feasible_fn` answers the same for every
@@ -380,10 +391,11 @@ impl<S, V, DM, IDM> ListVariableSlot<S, V, DM, IDM> {
             .any(|entity_index| (self.list_len)(solution, entity_index) > 0)
     }
 
-    /// Whether the route-replacement and savings depot, distance and
+    /// Whether the route-replacement and savings node, depot, distance and
     /// feasibility hooks needed by Clarke-Wright construction are present.
     pub fn supports_clarke_wright(&self) -> bool {
         self.route_set_fn.is_some()
+            && self.savings_node_fn.is_some()
             && self.savings_depot_fn.is_some()
             && self.savings_distance_fn.is_some()
             && self.savings_feasible_fn.is_some()

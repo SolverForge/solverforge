@@ -1,8 +1,5 @@
-use solverforge_core::domain::PlanningSolution;
-
 use super::{ClarkeWrightAccess, RuntimeListSourceIndex};
 
-#[derive(Clone)]
 pub(crate) struct ConstructedRoute {
     pub(crate) visits: Vec<usize>,
     pub(crate) scored_metric_class: Option<usize>,
@@ -26,44 +23,53 @@ impl ConstructedRoute {
     }
 }
 
-pub(crate) fn route_values<S, A>(
-    access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
-    route: &[usize],
-) -> Vec<usize>
-where
-    A: ClarkeWrightAccess<S>,
-{
-    route
-        .iter()
-        .map(|&idx| access.route_value(source_index.element(idx)))
-        .collect()
+/// Frozen payloads remain available for solution-dependent owner queries.
+/// Only unassigned declarations participate in the phase; keep their metric
+/// values at the original source offsets even when some offsets are skipped.
+pub(super) struct RouteSource<'a, E> {
+    declarations: &'a RuntimeListSourceIndex<E>,
+    pub(super) values: Vec<usize>,
 }
 
-pub(crate) fn route_values_into<S, A>(
-    access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
-    route: &[usize],
-    values: &mut Vec<usize>,
-) where
-    A: ClarkeWrightAccess<S>,
-{
-    values.clear();
-    values.extend(
+impl<'a, E> RouteSource<'a, E> {
+    pub(super) fn new<S, A: ClarkeWrightAccess<S, Element = E>>(
+        access: &A,
+        declarations: &'a RuntimeListSourceIndex<E>,
+        unassigned: &[usize],
+    ) -> Self {
+        let mut values = vec![0; declarations.source_count()];
+        for entry in declarations.entries(unassigned) {
+            values[entry.source_index] = access.route_value(entry.element);
+        }
+        Self {
+            declarations,
+            values,
+        }
+    }
+
+    pub(super) fn element(&self, index: usize) -> &'a E {
+        self.declarations.element(index)
+    }
+
+    /// Once matching is final the source offsets are no longer needed.
+    pub(super) fn finish_route(&self, mut route: Vec<usize>) -> Vec<usize> {
+        for idx in &mut route {
+            *idx = self.values[*idx];
+        }
         route
-            .iter()
-            .map(|&idx| access.route_value(source_index.element(idx))),
-    );
-}
+    }
 
-pub(crate) fn route_elements_into<'source, S, A>(
-    source_index: &'source RuntimeListSourceIndex<A::Element>,
-    route: &[usize],
-    elements: &mut Vec<&'source A::Element>,
-) where
-    S: PlanningSolution,
-    A: ClarkeWrightAccess<S>,
-{
-    elements.clear();
-    elements.extend(route.iter().map(|&idx| source_index.element(idx)));
+    pub(super) fn route_into(
+        &self,
+        route: &[usize],
+        values: &mut Vec<usize>,
+        elements: &mut Vec<&'a E>,
+    ) {
+        values.clear();
+        elements.clear();
+        for &idx in route {
+            values.push(self.values[idx]);
+            elements.push(self.element(idx));
+        }
+    }
 }

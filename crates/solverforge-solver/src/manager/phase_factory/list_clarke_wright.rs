@@ -9,7 +9,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::distance_arithmetic::sum_two_minus_one;
 use crate::builder::context::list_access::{ListAccess, RouteSequenceAccess, SavingsAccess};
 use crate::builder::context::{
-    ListSourceAccess, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex, SourceElement,
+    ListSourceAccess, RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::list_placement::OwnerRestriction;
@@ -67,7 +67,7 @@ pub(crate) trait ClarkeWrightAccess<S>: ListSourceAccess<S> {
 impl<S, V, DM, IDM> ClarkeWrightAccess<S> for RuntimeListSlot<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + std::fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
@@ -84,9 +84,13 @@ where
     }
 
     fn route_value(&self, element: &Self::Element) -> usize {
-        match element {
-            RuntimeListElement::Static(value) => value.clone().into(),
-            RuntimeListElement::Dynamic(value) => *value,
+        match (self, element) {
+            (Self::Static { slot, .. }, RuntimeListElement::Static(value)) => {
+                slot.savings_node_fn
+                    .expect("validated savings node projection")(value)
+            }
+            (Self::Dynamic(_), RuntimeListElement::Dynamic(value)) => *value,
+            _ => unreachable!("source and savings slot must share a binding"),
         }
     }
 

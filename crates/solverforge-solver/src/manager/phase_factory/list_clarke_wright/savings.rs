@@ -4,7 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::owner_assignment::OwnerSlot;
-use super::{ClarkeWrightAccess, SourceElement};
+use super::ClarkeWrightAccess;
 use crate::phase::construction::record_construction_candidate;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 use crate::stats::{
@@ -37,10 +37,12 @@ pub(crate) fn sort_savings(entries: &mut [SavingsEntry]) {
 /// left before right in `unassigned` order, so a bound of at least
 /// `unassigned.len() - 1` yields exactly the unbounded savings. Returns the
 /// savings and whether configured termination interrupted the generation.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn generate_savings<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     access: &A,
-    unassigned: &[SourceElement<'_, A::Element>],
+    unassigned: &[usize],
+    values: &[usize],
     representative_owner_slots: &[OwnerSlot],
     trace_metric_class_by_value: &HashMap<usize, u64>,
     savings_neighbors: Option<usize>,
@@ -55,6 +57,7 @@ where
     let mut generator = SavingsGenerator {
         access,
         unassigned,
+        values,
         trace_metric_class_by_value,
         control_policy,
         savings: Vec::new(),
@@ -66,15 +69,16 @@ where
     (generator.savings, interrupted)
 }
 
-struct SavingsGenerator<'a, A, E> {
+struct SavingsGenerator<'a, A> {
     access: &'a A,
-    unassigned: &'a [SourceElement<'a, E>],
+    unassigned: &'a [usize],
+    values: &'a [usize],
     trace_metric_class_by_value: &'a HashMap<usize, u64>,
     control_policy: StepControlPolicy,
     savings: Vec<SavingsEntry>,
 }
 
-impl<A, E> SavingsGenerator<'_, A, E> {
+impl<A> SavingsGenerator<'_, A> {
     fn all_pairs<S, D, BestCb>(
         &mut self,
         phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -82,7 +86,7 @@ impl<A, E> SavingsGenerator<'_, A, E> {
     ) -> bool
     where
         S: PlanningSolution,
-        A: ClarkeWrightAccess<S, Element = E>,
+        A: ClarkeWrightAccess<S>,
         D: Director<S>,
         BestCb: ProgressCallback<S>,
     {
@@ -119,7 +123,7 @@ impl<A, E> SavingsGenerator<'_, A, E> {
     ) -> bool
     where
         S: PlanningSolution,
-        A: ClarkeWrightAccess<S, Element = E>,
+        A: ClarkeWrightAccess<S>,
         D: Director<S>,
         BestCb: ProgressCallback<S>,
     {
@@ -128,7 +132,7 @@ impl<A, E> SavingsGenerator<'_, A, E> {
         let values: Vec<usize> = self
             .unassigned
             .iter()
-            .map(|entry| self.access.route_value(entry.element))
+            .map(|&idx| self.values[idx])
             .collect();
         let mut neighbors = Vec::with_capacity(n.saturating_mul(stride));
         self.savings.reserve(
@@ -186,14 +190,14 @@ impl<A, E> SavingsGenerator<'_, A, E> {
     ) -> bool
     where
         S: PlanningSolution,
-        A: ClarkeWrightAccess<S, Element = E>,
+        A: ClarkeWrightAccess<S>,
         D: Director<S>,
         BestCb: ProgressCallback<S>,
     {
         let access = self.access;
         let owner_idx = owner_slot.owner_idx;
-        let left = &self.unassigned[left];
-        let right = &self.unassigned[right];
+        let left = self.unassigned[left];
+        let right = self.unassigned[right];
         let trace_token = phase_scope.record_candidate_operation(
             CandidateTraceSource::ListClarkeWrightSavings,
             None,
@@ -207,14 +211,14 @@ impl<A, E> SavingsGenerator<'_, A, E> {
             [
                 owner_idx as u64,
                 self.trace_metric_class_by_value[&owner_slot.metric_class],
-                left.source_index as u64,
-                right.source_index as u64,
+                left as u64,
+                right as u64,
             ],
         );
         let solution = phase_scope.score_director().working_solution();
         let depot = access.savings_depot(solution, owner_idx);
-        let left_value = access.route_value(left.element);
-        let right_value = access.route_value(right.element);
+        let left_value = self.values[left];
+        let right_value = self.values[right];
         let saving = super::sum_two_minus_one(
             access.savings_distance(solution, owner_idx, depot, left_value),
             access.savings_distance(solution, owner_idx, depot, right_value),
@@ -223,8 +227,8 @@ impl<A, E> SavingsGenerator<'_, A, E> {
         self.savings.push(SavingsEntry {
             saving,
             metric_class: owner_slot.metric_class,
-            left_idx: left.source_index,
-            right_idx: right.source_index,
+            left_idx: left,
+            right_idx: right,
         });
         if let Some(token) = trace_token {
             phase_scope

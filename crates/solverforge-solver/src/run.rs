@@ -1,7 +1,6 @@
 //! Solver entry point.
 
 use std::fmt;
-use std::hash::Hash;
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Duration;
@@ -156,7 +155,7 @@ where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
     C: ConstraintSet<S, S::Score>,
-    V: Clone + Copy + PartialEq + Eq + Hash + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
         + Clone
         + Send
@@ -203,7 +202,7 @@ where
     S::Score: Score + Copy + Ord + ParseableScore,
     C: ConstraintSet<S, S::Score>,
     M: WeightMode,
-    V: Clone + Copy + PartialEq + Eq + Hash + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
         + Clone
         + Send
@@ -250,7 +249,7 @@ pub(crate) fn compile_runtime_runner<S, V, DM, IDM, Registry>(
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
         + Clone
         + Send

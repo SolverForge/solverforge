@@ -1,5 +1,4 @@
 use std::fmt::Debug;
-use std::hash::Hash;
 
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::{ParseableScore, Score};
@@ -97,7 +96,7 @@ pub trait Search<
 > where
     S: PlanningSolution + 'static,
     S::Score: Score + ParseableScore,
-    V: Clone + Copy + PartialEq + Eq + Hash + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
     IDM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
 {
@@ -135,7 +134,7 @@ impl<S, V, DM, IDM, Extensions> SearchBuilder<S, V, DM, IDM, Extensions>
 where
     S: PlanningSolution + 'static,
     S::Score: Score + ParseableScore,
-    V: Clone + Copy + PartialEq + Eq + Hash + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
     IDM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
     Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>,
@@ -188,7 +187,7 @@ impl<S, V, DM, IDM, Extensions> Search<S, V, DM, IDM> for SearchBuilder<S, V, DM
 where
     S: PlanningSolution + 'static,
     S::Score: Score + ParseableScore,
-    V: Clone + Copy + PartialEq + Eq + Hash + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
     IDM: CrossEntityDistanceMeter<S> + Clone + Debug + Send + 'static,
     Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>,

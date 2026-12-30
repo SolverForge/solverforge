@@ -329,6 +329,7 @@ fn interrupted_clarke_wright_completion_discards_local_assignments() {
     let access = phase();
     let source_index =
         RuntimeListSourceIndex::bind(&access, &plan).expect("completion source should bind");
+    let source_index = super::super::route_state::RouteSource::new(&access, &source_index, &[0, 1]);
     let owner_slots = [OwnerSlot {
         owner_idx: 0,
         metric_class: 0,

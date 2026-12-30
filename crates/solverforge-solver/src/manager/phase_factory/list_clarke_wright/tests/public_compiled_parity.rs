@@ -117,6 +117,7 @@ fn static_slot() -> Slot {
             Some(distance),
             Some(feasible),
         )
+        .with_savings_node_fn(|node| *node)
         .with_element_owner_fn(Some(owner)),
         0,
     )

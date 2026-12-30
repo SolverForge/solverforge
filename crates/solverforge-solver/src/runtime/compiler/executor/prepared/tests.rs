@@ -184,7 +184,8 @@ fn model() -> Model {
         None,
         Some(distance),
         Some(feasible),
-    );
+    )
+    .with_savings_node_fn(|node| *node);
     RuntimeModel::new(vec![VariableSlot::List(slot)])
 }
 

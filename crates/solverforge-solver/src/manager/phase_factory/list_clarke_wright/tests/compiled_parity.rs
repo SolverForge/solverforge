@@ -29,6 +29,7 @@ use crate::stats::{
     CandidateTraceTelemetry,
 };
 
+mod ownership;
 mod refresh;
 
 type Slot =
@@ -165,7 +166,8 @@ fn static_slot() -> Slot {
             Some(metric_class),
             Some(distance),
             Some(feasible),
-        ),
+        )
+        .with_savings_node_fn(|node| *node),
         0,
     )
 }

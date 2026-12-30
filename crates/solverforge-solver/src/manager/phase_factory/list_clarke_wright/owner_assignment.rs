@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use solverforge_core::domain::PlanningSolution;
 
-use super::route_state::{route_values, ConstructedRoute};
-use super::{route_restriction, ClarkeWrightAccess, RuntimeListSourceIndex};
+use super::route_state::{ConstructedRoute, RouteSource};
+use super::{route_restriction, ClarkeWrightAccess};
 use crate::list_placement::OwnerRestriction;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,17 +348,12 @@ where
 ///
 /// Returns `None` when a buffered route cannot be placed from that evidence, so
 /// the caller keeps whatever complete assignment is already committed.
-pub(crate) fn assign_buffered_routes<S, A>(
-    access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+pub(crate) fn assign_buffered_routes<E>(
+    source_index: &RouteSource<'_, E>,
     owner_slots: &[OwnerSlot],
     available_entity_slots: &[usize],
-    routes: &[ConstructedRoute],
-) -> Option<Vec<(usize, Vec<usize>)>>
-where
-    S: PlanningSolution,
-    A: ClarkeWrightAccess<S>,
-{
+    routes: Vec<ConstructedRoute>,
+) -> Option<Vec<(usize, Vec<usize>)>> {
     let mut free_owners_by_class: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for slot in owner_slots {
         free_owners_by_class
@@ -385,8 +380,7 @@ where
                 if !available_slots.remove(&owner_idx) {
                     return None;
                 }
-                completed_routes
-                    .push((owner_idx, route_values(access, source_index, &route.visits)));
+                completed_routes.push((owner_idx, source_index.finish_route(route.visits)));
             }
             None if route.feasible_for_all_owners => unscored.push(route),
             _ => return None,
@@ -402,7 +396,7 @@ where
         if !available_slots.remove(&owner_idx) {
             return None;
         }
-        completed_routes.push((owner_idx, route_values(access, source_index, &route.visits)));
+        completed_routes.push((owner_idx, source_index.finish_route(route.visits)));
     }
 
     Some(completed_routes)

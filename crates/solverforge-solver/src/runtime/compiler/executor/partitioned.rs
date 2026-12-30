@@ -100,7 +100,7 @@ pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
 ) where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,

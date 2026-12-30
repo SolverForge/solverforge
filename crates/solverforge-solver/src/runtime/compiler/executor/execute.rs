@@ -54,7 +54,7 @@ pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, Progres
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     D: Director<S>,
@@ -317,7 +317,7 @@ fn execute_list_slots<S, V, DM, IDM, Extension, D, ProgressCb>(
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     D: Director<S>,

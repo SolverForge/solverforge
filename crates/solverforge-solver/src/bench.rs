@@ -71,7 +71,7 @@ impl<S, V, DM, IDM> CompiledRuntimeRunner<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
@@ -130,7 +130,7 @@ impl<S, V, DM, IDM, D, ProgressCb> Phase<S, D, ProgressCb> for CompiledRuntimeRu
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     D: Director<S>,

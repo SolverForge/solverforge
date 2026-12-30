@@ -167,7 +167,8 @@ where
 {
     fn validate_savings(&self) -> Result<(), ListAccessError> {
         self.validate_route_sequence()?;
-        (self.savings_depot_fn.is_some()
+        (self.savings_node_fn.is_some()
+            && self.savings_depot_fn.is_some()
             && self.savings_metric_class_fn.is_some()
             && self.savings_distance_fn.is_some()
             && self.savings_feasible_fn.is_some())

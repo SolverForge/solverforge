@@ -214,6 +214,7 @@ fn savings_slot() -> ListVariableSlot<Plan, usize, Meter, Meter> {
         Some(savings_distance),
         Some(route_feasible),
     )
+    .with_savings_node_fn(|node| *node)
 }
 
 fn compile(
@@ -330,6 +331,26 @@ fn clarke_wright_compiles_as_its_own_savings_construction_kind() {
         panic!("Clarke-Wright must lower to one explicit list construction node");
     };
     assert_eq!(*kind, ListConstructionKind::ClarkeWright);
+}
+
+#[test]
+fn clarke_wright_requires_a_route_node_even_with_a_source_key() {
+    let mut slot = savings_slot();
+    assert!(slot.supports_clarke_wright());
+    slot.savings_node_fn = None;
+    assert!(!slot.supports_clarke_wright());
+    let error = compile_construction(
+        RuntimeModel::new(vec![VariableSlot::List(slot)]),
+        ConstructionHeuristicType::ListClarkeWright,
+    )
+    .expect_err("a source key does not identify a savings node");
+    assert!(matches!(
+        error.kind,
+        RuntimeCompileErrorKind::MissingCapability {
+            capability: RuntimeCapability::ListSavings,
+            ..
+        }
+    ));
 }
 
 #[test]

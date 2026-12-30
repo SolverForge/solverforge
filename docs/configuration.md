@@ -117,7 +117,7 @@ selectors.
 
 For Rust `UnionMoveSelectorConfig` literals, wrap explicit `selection_order` and `weighting` values in `Some(...)`. Use `None` or a default struct update to leave them unspecified. TOML keeps omitted fields absent on round-trip. The compiler resolves them to `stratified_random` and `equal`.
 
-For manually built Rust `ListVariableSlot` instances, change the element argument of construction order, precedence and group callbacks from `V` to `&V`. For index-based models, use `|solution, &index|` or `|solution, &index, out|`. Generated model callbacks, dynamic bindings and TOML are unchanged.
+For manually built Rust `ListVariableSlot` instances, change the element argument of construction order, precedence and group callbacks from `V` to `&V`. For index-based models, use `|solution, &index|` or `|solution, &index, out|`. For Clarke-Wright, also set `with_savings_node_fn` to project the borrowed element to its route node. Generated model callbacks, dynamic bindings and TOML are unchanged.
 
 Set `search_policy = "adaptive"` at the top level or on a local-search phase to let productive branches of a `stratified_random` union receive more turns. The phase setting takes precedence for that phase only. A top-level adaptive policy also prioritizes scarce required grouped assignments during construction. A local-search override does not change construction order. Set `search_policy = "static"` to keep the original schedule. Omitting both keeps existing behavior. Rust callers using exhaustive `SolverConfig` or `LocalSearchConfig` literals must add `search_policy: None` or use a default struct update.
 

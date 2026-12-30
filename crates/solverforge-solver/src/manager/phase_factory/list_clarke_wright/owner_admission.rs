@@ -18,8 +18,8 @@ use super::owner_assignment::{
     feasible_owners_for_scored_elements, has_feasible_owner, match_route_owners, OwnerSlot,
     SavingsFeasibility,
 };
-use super::route_state::{route_elements_into, route_values_into, ConstructedRoute};
-use super::{ClarkeWrightAccess, RuntimeListSourceIndex};
+use super::route_state::{ConstructedRoute, RouteSource};
+use super::ClarkeWrightAccess;
 
 /// How a live route counts in the metric-class fast path.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,7 +73,7 @@ where
 {
     pub(crate) access: &'q A,
     pub(crate) solution: &'q S,
-    pub(crate) source_index: &'q RuntimeListSourceIndex<A::Element>,
+    pub(crate) source_index: &'q RouteSource<'q, A::Element>,
     pub(crate) owner_slots: &'q [OwnerSlot],
     pub(crate) entity_count: usize,
 }
@@ -328,13 +328,9 @@ impl OwnerAdmission {
             if route.visits.is_empty() || self.ownerless[route_idx].is_some() {
                 continue;
             }
-            route_values_into(
-                query.access,
-                query.source_index,
-                &route.visits,
-                &mut self.values_scratch,
-            );
-            route_elements_into::<S, A>(query.source_index, &route.visits, &mut elements);
+            query
+                .source_index
+                .route_into(&route.visits, &mut self.values_scratch, &mut elements);
             let ownerless = !has_feasible_owner(
                 query.access,
                 query.solution,
@@ -382,13 +378,9 @@ impl OwnerAdmission {
         S: PlanningSolution,
         A: ClarkeWrightAccess<S>,
     {
-        route_values_into(
-            query.access,
-            query.source_index,
-            &route.visits,
-            &mut self.values_scratch,
-        );
-        route_elements_into::<S, A>(query.source_index, &route.visits, elements);
+        query
+            .source_index
+            .route_into(&route.visits, &mut self.values_scratch, elements);
         feasible_owners_for_scored_elements(
             query.access,
             query.solution,

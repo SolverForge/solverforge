@@ -5,8 +5,8 @@ use solverforge_scoring::Director;
 
 use super::completion::{complete_routes_by_insertion, CompletionSelection};
 use super::owner_assignment::{OwnerSlot, SavingsFeasibility};
-use super::route_state::ConstructedRoute;
-use super::{ClarkeWrightAccess, RuntimeListSourceIndex};
+use super::route_state::{ConstructedRoute, RouteSource};
+use super::ClarkeWrightAccess;
 use crate::phase::construction::PendingConstructionMoveTelemetry;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
 
@@ -14,7 +14,7 @@ use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
 pub(super) fn try_commit_balanced_assignment<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &RouteSource<'_, A::Element>,
     owner_slots: &[OwnerSlot],
     feasibility: &mut SavingsFeasibility,
     routes: &[ConstructedRoute],

@@ -1100,7 +1100,10 @@ Runtime helpers:
   starts absent and is attached with `with_savings_neighbors_fn(...)`; it is
   the nearest-neighbour source bounded Clarke-Wright (`savings_neighbors`)
   requires, and the compiler rejects a bounded `ListClarkeWright` on a slot
-  without it. `ListVariableSlot` carries the same fields and builders. Its
+  without it. `ListVariableSlot` carries the same fields and builders.
+  Clarke-Wright additionally requires `savings_node_fn`, set by
+  `with_savings_node_fn(fn(&V) -> usize)`, to project a borrowed element to
+  its route node. Generated slots supply the index directly. Its
   construction order and precedence duration callbacks borrow the element
   (`&V`). The precedence-successor and element-group hooks likewise take
   `fn(&S, &V, &mut Vec<V>)` and share one private field, read

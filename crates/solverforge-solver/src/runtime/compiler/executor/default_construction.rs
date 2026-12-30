@@ -41,7 +41,7 @@ pub(crate) fn execute_prepared_default_construction<S, V, DM, IDM, Extension, D,
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     D: Director<S>,
@@ -101,7 +101,7 @@ fn list_slots_needing_completion<S, V, DM, IDM, Extension>(
 ) -> Result<Vec<bool>, RuntimeInstantiationError>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
@@ -170,7 +170,7 @@ fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, Progr
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     D: Director<S>,

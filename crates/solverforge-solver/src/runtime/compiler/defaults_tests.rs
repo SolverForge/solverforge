@@ -229,7 +229,8 @@ fn static_model(scenario: Scenario) -> Model {
             .with_element_owner_fn(Some(owner))
             .with_construction_element_order_key(Some(order))
             .with_precedence_hooks(Some(duration), Some(successors)),
-        Scenario::Cheapest | Scenario::Cvrp => slot,
+        Scenario::Cvrp => slot.with_savings_node_fn(|node| *node),
+        Scenario::Cheapest => slot,
     };
     RuntimeModel::new(vec![VariableSlot::List(slot)])
 }

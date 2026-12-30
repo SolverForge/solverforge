@@ -194,6 +194,7 @@ fn typed_list_slot(
         Some(savings_distance),
         Some(savings_feasible),
     )
+    .with_savings_node_fn(|node| *node)
 }
 
 fn typed_slot(

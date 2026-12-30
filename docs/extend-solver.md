@@ -48,6 +48,11 @@ the original payload until placement. Append related values to the supplied
 output vector in declaration order. The generated `planning_model!` callbacks
 continue to receive the element index by value.
 
+For Clarke-Wright, attach `with_savings_node_fn(|node| *node)` to a manual
+index slot. For other payloads, return the node used by the distance and route
+replacement callbacks. Source keys identify declarations and may differ from
+route nodes.
+
 ## [Canonical selector defaults](https://solverforge.org/reference/extend-solver/#canonical-selector-defaults)
 
 An explicit `value_candidate_limit` or `selected_count_limit` must be positive. Check the key path in the configuration error.

@@ -214,7 +214,7 @@ where
 impl<S, V, DM, IDM> SavingsAccess<S> for RuntimeListSlot<S, V, DM, IDM>
 where
     S: Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Into<usize> + Send + Sync + fmt::Debug + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {

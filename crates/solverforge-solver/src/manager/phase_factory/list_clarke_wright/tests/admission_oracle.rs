@@ -8,7 +8,7 @@ use super::super::owner_assignment::{
     feasible_owners_for_scored_elements, match_route_owners, owner_slots, OwnerSlot,
     SavingsFeasibility,
 };
-use super::super::route_state::{route_elements_into, route_values, ConstructedRoute};
+use super::super::route_state::{ConstructedRoute, RouteSource};
 use super::*;
 use crate::builder::context::bind_runtime_list_source;
 
@@ -18,15 +18,13 @@ thread_local! {
 }
 
 fn route_elements<'source, A>(
-    source_index: &'source crate::builder::context::RuntimeListSourceIndex<A::Element>,
+    source_index: &'source RouteSource<'_, A::Element>,
     route: &[usize],
 ) -> Vec<&'source A::Element>
 where
     A: ClarkeWrightAccess<Plan>,
 {
-    let mut elements = Vec::new();
-    route_elements_into::<Plan, A>(source_index, route, &mut elements);
-    elements
+    route.iter().map(|&idx| source_index.element(idx)).collect()
 }
 
 fn mix(mut value: u64) -> u64 {
@@ -75,7 +73,7 @@ fn hash_distance(_: &Plan, _: usize, a: usize, b: usize) -> i64 {
 fn recomputed_admission<A>(
     access: &A,
     plan: &Plan,
-    source_index: &crate::builder::context::RuntimeListSourceIndex<A::Element>,
+    source_index: &RouteSource<'_, A::Element>,
     routes: &[ConstructedRoute],
     proposal: &MergeProposal<'_>,
     candidate_route: &[usize],
@@ -138,7 +136,10 @@ where
         } else {
             (route.visits.as_slice(), route.scored_metric_class)
         };
-        let values = route_values(access, source_index, visits);
+        let values = visits
+            .iter()
+            .map(|&idx| source_index.values[idx])
+            .collect::<Vec<_>>();
         let elements = route_elements::<A>(source_index, visits);
         let owners = feasible_owners_for_scored_elements(
             access,
@@ -193,9 +194,10 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
     .with_metric_class_fn(random_class)
     .with_element_owner_fn(Some(sometimes_fixed_owner))
     .with_savings_feasible_shared_by_metric_class(shared_by_class);
-    let source_index = bind_runtime_list_source(&access, &plan)
+    let (declarations, unassigned) = bind_runtime_list_source(&access, &plan)
         .expect("test source binds")
-        .into_source_index();
+        .into_parts();
+    let source_index = RouteSource::new(&access, &declarations, &unassigned);
     let slots = owner_slots(&access, &plan, &(0..owner_count).collect::<Vec<_>>());
     let mut feasibility = SavingsFeasibility::new(&access, &slots);
     let mut routes = (0..n_elements)
@@ -241,7 +243,10 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
             .chain(&routes[removed].visits)
             .copied()
             .collect::<Vec<_>>();
-        let values = route_values(&access, &source_index, &candidate);
+        let values = candidate
+            .iter()
+            .map(|&idx| source_index.values[idx])
+            .collect::<Vec<_>>();
         let elements =
             route_elements::<ListClarkeWrightPhase<Plan, usize>>(&source_index, &candidate);
         let owners = feasible_owners_for_scored_elements(
@@ -318,7 +323,11 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
                 &plan,
                 &slots,
                 &mut fresh,
-                &route_values(&access, &source_index, &route.visits),
+                &route
+                    .visits
+                    .iter()
+                    .map(|&idx| source_index.values[idx])
+                    .collect::<Vec<_>>(),
                 &route_elements::<ListClarkeWrightPhase<Plan, usize>>(&source_index, &route.visits),
                 route.scored_metric_class,
                 owner_count,

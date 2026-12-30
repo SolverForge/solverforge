@@ -143,7 +143,8 @@ impl<S> StaticRouteBindings<S> {
                 .unwrap_or(unavailable_savings_feasible::<S>),
             savings_feasible_shared_by_metric_class: slot.savings_feasible_shared_by_metric_class,
             route_hooks_declared: slot.route_depot_fn.is_some() && slot.route_distance_fn.is_some(),
-            savings_hooks_declared: slot.savings_depot_fn.is_some()
+            savings_hooks_declared: slot.savings_node_fn.is_some()
+                && slot.savings_depot_fn.is_some()
                 && slot.savings_distance_fn.is_some()
                 && slot.savings_feasible_fn.is_some(),
         }

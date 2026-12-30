@@ -186,6 +186,7 @@ pub(super) fn generate_runtime_phase_support(
                                     metadata.savings_distance_fn,
                                     metadata.savings_feasible_fn,
                                 )
+                                .with_savings_node_fn(|node| *node)
                                 .with_element_owner_fn(metadata.element_owner_fn)
                                 .with_savings_feasible_shared_by_metric_class(
                                     metadata.savings_feasible_shared_by_metric_class,

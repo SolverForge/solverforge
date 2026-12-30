@@ -12,6 +12,26 @@ thread_local! {
 
 pub(super) struct PositionMetric;
 
+#[test]
+fn three_opt_borrows_the_static_reconnections() {
+    use super::super::RuntimeListNeighborhoodPlan;
+    use super::support::{config, static_slot};
+    use crate::heuristic::r#move::k_opt_reconnection::THREE_OPT_RECONNECTIONS;
+    use crate::runtime::compiler::graph::ListLeafKind;
+    use solverforge_config::MoveSelectorConfig;
+
+    let kind = ListLeafKind::KOpt;
+    let mut selector = config(kind);
+    let MoveSelectorConfig::KOptMoveSelector(options) = &mut selector else {
+        unreachable!()
+    };
+    options.k = 3;
+    let plan =
+        RuntimeListNeighborhoodPlan::from_compiled(kind, &selector, vec![static_slot()], None)
+            .unwrap();
+    assert!(std::ptr::eq(&*plan.kopt_patterns, THREE_OPT_RECONNECTIONS));
+}
+
 impl Clone for PositionMetric {
     fn clone(&self) -> Self {
         METER_CLONES.set(METER_CLONES.get() + 1);

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 
 use smallvec::SmallVec;
@@ -32,7 +33,7 @@ pub(crate) struct RuntimeListNeighborhoodPlan<S, V, DM, IDM> {
     /// Reconnection alternatives are structural compiled data, not cursor or
     /// solve state. Keeping them with the plan makes the selector facade a
     /// pure immutable opener.
-    pub(super) kopt_patterns: Vec<KOptReconnection>,
+    pub(super) kopt_patterns: Cow<'static, [KOptReconnection]>,
 }
 
 impl<S, V, DM, IDM> fmt::Debug for RuntimeListNeighborhoodPlan<S, V, DM, IDM> {
@@ -191,10 +192,12 @@ where
             return Err(RuntimeListNeighborhoodPlanError::EmptySlots { kind });
         }
         let spec = RuntimeListNeighborhoodSpec::from_config(kind, config)?;
-        let kopt_patterns = match spec {
-            RuntimeListNeighborhoodSpec::KOpt { k: 3, .. } => THREE_OPT_RECONNECTIONS.to_vec(),
-            RuntimeListNeighborhoodSpec::KOpt { k, .. } => enumerate_reconnections(k),
-            _ => Vec::new(),
+        let kopt_patterns: Cow<'static, [KOptReconnection]> = match spec {
+            RuntimeListNeighborhoodSpec::KOpt { k: 3, .. } => {
+                Cow::Borrowed(THREE_OPT_RECONNECTIONS)
+            }
+            RuntimeListNeighborhoodSpec::KOpt { k, .. } => Cow::Owned(enumerate_reconnections(k)),
+            _ => Cow::Borrowed(&[]),
         };
         Ok(Self {
             kind,

@@ -1,7 +1,7 @@
 //! Round-robin over repaired owner pairs. A pair's depth is the next
 //! gap rank around its changed boundary; settled pairs have no depth.
 use super::{
-    final_rows, run, Director, Edit, GroupRuinPlan, ListRuinAccess, PlanningSolution, RuinUndo,
+    insertion_gap, run, Director, Edit, GroupRuinPlan, ListRuinAccess, PlanningSolution, RuinUndo,
     MAX_TRIALS,
 };
 
@@ -29,8 +29,9 @@ pub(super) fn replace<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
     d: &mut D,
     values: &mut [Option<A::Element>],
     [a, b]: [usize; 2],
-    from: &RuinUndo,
-    to: &RuinUndo,
+    rows: &mut RuinUndo,
+    edit: &Edit<'_>,
+    undo: bool,
 ) {
     let descriptor = access.descriptor_index();
     d.before_variable_changed(descriptor, a);
@@ -38,13 +39,16 @@ pub(super) fn replace<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
         d.before_variable_changed(descriptor, b);
     }
     let solution = d.working_solution_mut();
-    for &(owner, pos, i) in from.iter().rev() {
+    for (index, &(owner, _, i)) in rows.iter().enumerate().rev() {
         if owner == a || owner == b {
+            let pos = insertion_gap(rows, index);
             values[i] = Some(access.list_remove(solution, owner, pos));
         }
     }
-    for &(owner, pos, i) in to {
+    edit.apply(rows, undo);
+    for (index, &(owner, _, i)) in rows.iter().enumerate() {
         if owner == a || owner == b {
+            let pos = insertion_gap(rows, index);
             access.list_insert(
                 solution,
                 owner,
@@ -63,10 +67,9 @@ pub(super) fn search(
     plan: &GroupRuinPlan,
     owners: &[usize],
     lengths: &[usize],
-    steps: &mut RuinUndo,
-    mut score: impl FnMut([usize; 2], &RuinUndo, &RuinUndo) -> Option<bool>,
+    rows: &mut RuinUndo,
+    mut score: impl FnMut([usize; 2], &mut RuinUndo, &Edit<'_>) -> Option<bool>,
 ) {
-    let mut rows = final_rows(steps);
     let mut retained = [0; OWNERS];
     for (a, &e) in owners.iter().enumerate() {
         retained[a] = lengths[a] - rows.iter().filter(|r| r.0 == e).count();
@@ -85,7 +88,7 @@ pub(super) fn search(
         };
         let mut more = false;
         let outcome = visit(
-            &mut rows,
+            rows,
             plan,
             [(owners[a], retained[a]), (owners[b], retained[b])],
             rank,
@@ -95,8 +98,8 @@ pub(super) fn search(
                     return None;
                 }
                 remaining -= 1;
-                edit.probe(rows, steps, plan, |current, candidate| {
-                    score([owners[a], owners[b]], current, candidate)
+                edit.probe(rows, plan, |rows| {
+                    score([owners[a], owners[b]], rows, &edit)
                 })
             },
         );

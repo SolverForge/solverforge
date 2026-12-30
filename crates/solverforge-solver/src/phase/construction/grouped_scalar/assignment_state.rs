@@ -47,6 +47,7 @@ pub(crate) struct ScalarAssignmentState {
     pub(crate) guide_penalties: bool,
     pub(crate) sequence_target: Option<usize>,
     pressure_keys: Vec<pressure::PressureKey>,
+    target_keys: Vec<pressure::TargetKey>,
     run_lengths: Vec<usize>,
 }
 
@@ -140,6 +141,7 @@ impl ScalarAssignmentState {
             guide_penalties: false,
             sequence_target: None,
             pressure_keys: Vec::new(),
+            target_keys: Vec::new(),
             run_lengths: Vec::new(),
         };
         for entity in 0..entity_count {

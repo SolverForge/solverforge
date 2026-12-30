@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "placement_prefix.rs"]
 mod placement_prefix;
+#[path = "target_pressure.rs"]
+mod target_pressure;
 
 #[test]
 fn membership_preserves_full_width_keys_independently() {

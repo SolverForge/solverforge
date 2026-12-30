@@ -4,6 +4,8 @@ use std::cmp::Reverse;
 
 pub(super) type PressureKey = (Reverse<usize>, Reverse<usize>, Option<i64>, usize);
 
+pub(super) type TargetKey = (usize, usize, usize, usize, usize);
+
 impl ScalarAssignmentState {
     pub(in super::super) fn assigned_by_pressure<S>(
         &mut self,
@@ -48,7 +50,7 @@ impl ScalarAssignmentState {
     }
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(
-        &self,
+        &mut self,
         support: &solverforge_core::fast_hash::FastMap<usize, usize>,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
@@ -61,13 +63,11 @@ impl ScalarAssignmentState {
         }
         // Evaluate each binding key once. The original slot preserves priority
         // ties, including repeated values. Never resume a half-ranked row.
-        let mut ranked = smallvec::SmallVec::<[_; 16]>::with_capacity(values.len());
-        for (index, &value) in values.iter().enumerate() {
-            if super::super::assignment_candidate::check_chunk(index, stop).is_none() {
-                values.clear();
-                return None;
-            }
-            ranked.push((
+        self.target_keys.clear();
+        self.target_keys.reserve(values.len());
+        for (index, value) in values.drain(..).enumerate() {
+            super::super::assignment_candidate::check_chunk(index, stop)?;
+            self.target_keys.push((
                 self.target_sequence_neighbor_count(group, solution, entity_index, value),
                 support.get(&value).copied().unwrap_or(usize::MAX),
                 self.assigned_count(value),
@@ -76,13 +76,10 @@ impl ScalarAssignmentState {
             ));
         }
         if stop() {
-            values.clear();
             return None;
         }
-        ranked.sort_unstable();
-        for (slot, key) in values.iter_mut().zip(&ranked) {
-            *slot = key.4;
-        }
+        self.target_keys.sort_unstable();
+        values.extend(self.target_keys.drain(..).map(|key| key.4));
         Some(())
     }
 

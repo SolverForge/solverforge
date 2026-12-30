@@ -51,7 +51,7 @@ impl Draws {
         min: usize,
         max: usize,
         work: &mut impl Observe,
-        mut swap: impl FnMut(usize, usize),
+        mut swap: impl FnMut(usize, usize, usize),
     ) -> Option<()> {
         let (count, left) = self.runs.front_mut()?;
         let entities = *count;
@@ -81,7 +81,7 @@ impl Draws {
             if let Some(cost) = work.meter() {
                 cost.index_rows += 1;
             }
-            swap(index, other);
+            swap(index, other, range.end);
         }
         self.partial = None;
         *left -= 1;
@@ -196,8 +196,10 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
         // last destination so only repeated yields need a duplicate payload.
         if self.context.selection_order() == SelectionOrder::Random && self.last_use.is_empty() {
             let mut scan = Scan::new(&mut *work);
-            let mut last = Vec::new();
-            for _ in 0..self.len {
+            scan.check()?;
+            let mut last = Vec::with_capacity(self.len);
+            last.push(usize::MAX);
+            for _ in 1..self.len {
                 scan.check()?;
                 last.push(usize::MAX);
             }
@@ -213,15 +215,24 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
         let opening = self.opening.as_deref_mut()?;
         let draws = &mut opening.draws;
         while draws.runs.len() > 1 || draws.runs.front()?.1 > self.len {
-            draws.next(self.min, self.max, work, |_, _| {})?;
+            draws.next(self.min, self.max, work, |_, _, _| {})?;
+        }
+        if self.batches.is_empty() {
+            if work.stopped() {
+                return None;
+            }
+            self.batches.reserve_exact(self.len);
         }
         while self.batches.len() < self.len {
             if self.last_use.get(self.batches.len()) == Some(&usize::MAX) {
-                draws.next(self.min, self.max, work, |_, _| {})?;
+                draws.next(self.min, self.max, work, |_, _, _| {})?;
                 self.batches.push(Vec::new());
                 continue;
             }
-            draws.next(self.min, self.max, work, |index, other| {
+            draws.next(self.min, self.max, work, |index, other, size| {
+                if index == 0 {
+                    opening.batch.reserve_exact(size);
+                }
                 let displaced = &mut opening.displaced;
                 let at_index = displaced.get(&index).copied().unwrap_or(index);
                 opening
@@ -246,15 +257,11 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             for entity in 0..count {
                 assigned.push(scan.read(|| self.slot.current_value(solution, entity).is_some())?);
             }
+            // Eligibility needs a witness, not the domain used later by recreation.
+            let witness_limit = Some(self.value_candidate_limit.unwrap_or(1).min(1));
             for entity in 0..count {
                 let mut found = false;
-                scan.domain(
-                    self.slot,
-                    solution,
-                    entity,
-                    self.value_candidate_limit,
-                    |_| found = true,
-                )?;
+                scan.domain(self.slot, solution, entity, witness_limit, |_| found = true)?;
                 recreatable.push(found);
             }
             self.snapshot = Some(RuinSnapshot {

@@ -160,8 +160,10 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
         stream.stream.as_mut().unwrap().draws.rng = SmallRng::seed_from_u64(42);
         let address = std::ptr::from_ref(stream.stream.as_deref().unwrap());
         for step in 0..5 {
-            let mut expected = full_reset_batches(6, 1, 5, 9, &mut rng);
-            context.apply_selection_order(&mut expected, 0x5CA1_A2C0_7A11_0001);
+            let batches = full_reset_batches(6, 1, 5, 9, &mut rng);
+            let expected = (0..batches.len()).map(|offset| {
+                &batches[context.selection_index(offset, batches.len(), 0x5CA1_A2C0_7A11_0001)]
+            });
             let mut cursor = leaf.open_cursor_with_stream_state(&mut state, &director, context);
             if step == 0 {
                 cursor.reclaim_stream(&mut state);
@@ -188,7 +190,7 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
                 };
                 actual.push(entity_indices);
             }
-            assert_eq!(actual, expected);
+            assert!(actual.iter().eq(expected));
             cursor.reclaim_stream(&mut state);
             let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &state else {
                 unreachable!()
@@ -199,4 +201,75 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
             );
         }
     }
+}
+
+#[test]
+fn wide_domains_charge_only_one_witness_per_row_and_keep_exact_batches() {
+    use crate::builder::{ScalarVariableSlot, ValueSource};
+
+    const N: usize = 4096;
+    let director = scalar_director((0..N).map(Some).collect(), vec![]);
+    let mut leaf = leaf(4, 8, N);
+    leaf.slot = RuntimeScalarSlot::Static(ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |_| N,
+        "value",
+        |_, row, _| Some(row),
+        |_, _, _, _| unreachable!(),
+        ValueSource::CountableRange { from: 0, to: N },
+        false,
+    ));
+    let mut state = leaf.new_stream_state();
+    let mut cursor =
+        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut control = Control::default();
+    let mut draws = 0u128;
+    for _ in 0..N {
+        let mov = cursor
+            .pull_move(director.working_solution(), &mut control)
+            .unwrap();
+        let RuntimeScalarRecipe::RuinRecreate {
+            entity_indices,
+            value_candidate_limit,
+            ..
+        } = mov.into_recipe()
+        else {
+            unreachable!()
+        };
+        assert_eq!(value_candidate_limit, None);
+        assert!((4..=8).contains(&entity_indices.len()));
+        assert_eq!(entity_indices.capacity(), entity_indices.len());
+        draws += entity_indices.len() as u128;
+    }
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut control)
+        .is_none());
+    assert_eq!(control.cost.index_rows, draws);
+    // Assignment, lookup and witness per row; size, batch and first assigned
+    // per batch; assignment and recreation checks per drawn entity.
+    assert_eq!(control.cost.probes, 6 * N as u128 + 2 * draws);
+}
+
+#[test]
+fn zero_source_limit_does_not_admit_a_witness() {
+    let director = scalar_director(vec![Some(1)], vec![1, 2]);
+    let mut leaf = leaf(1, 1, 1);
+    let ScalarNeighborhoodSpec::RuinRecreate {
+        value_candidate_limit,
+        ..
+    } = &mut leaf.spec
+    else {
+        unreachable!()
+    };
+    *value_candidate_limit = Some(0);
+    let mut state = leaf.new_stream_state();
+    let mut cursor =
+        leaf.open_cursor_with_stream_state(&mut state, &director, MoveStreamContext::default());
+    let mut control = Control::default();
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut control)
+        .is_none());
+    assert_eq!(control.cost.probes, 6);
 }

@@ -123,11 +123,31 @@ impl UnionScheduler {
         work: &mut W,
         mut pull: impl FnMut(usize, &mut W) -> Option<CandidateId>,
     ) -> Option<(usize, CandidateId)> {
+        Self::next_in(
+            self,
+            |scheduler| scheduler,
+            count,
+            node,
+            work,
+            |_, index, work| pull(index, work),
+        )
+    }
+
+    /// Borrow the scheduler only to reserve a turn or retire a child. During
+    /// descent the whole arena is available, including nested schedulers.
+    pub(crate) fn next_in<A, W: crate::stats::choice::Observe>(
+        arena: &mut A,
+        scheduler: impl Fn(&mut A) -> &mut Self,
+        count: usize,
+        node: usize,
+        work: &mut W,
+        mut pull: impl FnMut(&mut A, usize, &mut W) -> Option<CandidateId>,
+    ) -> Option<(usize, CandidateId)> {
         let pending = work.ledger().and_then(|w| w.resume[node].take());
-        let mut next = pending.or_else(|| self.choose(count, node, work));
+        let mut next = pending.or_else(|| scheduler(arena).choose(count, node, work));
         while let Some(index) = next {
             let start = work.ledger().map(|w| w.meter);
-            let result = pull(index, work);
+            let result = pull(arena, index, work);
             // A cancelled child has not exhausted its stream.
             if result.is_none() && work.stopped() {
                 return None;
@@ -152,14 +172,15 @@ impl UnionScheduler {
             if let Some(id) = result {
                 return Some((index, id));
             }
-            if self.selection_order == UnionSelectionOrder::Sequential {
-                self.current_cursor += 1;
+            let schedule = scheduler(arena);
+            if schedule.selection_order == UnionSelectionOrder::Sequential {
+                schedule.current_cursor += 1;
             } else {
-                self.exhausted[index] = true;
-                self.live_cursor_count -= 1;
-                self.total_live_weight -= u128::from(self.weights[index]);
+                schedule.exhausted[index] = true;
+                schedule.live_cursor_count -= 1;
+                schedule.total_live_weight -= u128::from(schedule.weights[index]);
             }
-            next = self.choose(count, node, work);
+            next = schedule.choose(count, node, work);
         }
         None
     }

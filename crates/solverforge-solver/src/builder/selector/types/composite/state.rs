@@ -6,7 +6,7 @@ use super::{
     SequentialMoveCarrier, StatefulComposedFlat,
 };
 use crate::heuristic::selector::decorator::{
-    resolve_union_weights, union_child_context, LimitedCursorBudget,
+    resolve_union_weights, union_child_context, LimitedCursorBudget, UnionScheduler,
 };
 use crate::heuristic::selector::move_selector::{
     CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
@@ -49,8 +49,7 @@ where
     }
 }
 
-/// Structural cursor state. A flat node's cursor lives in its own slot, so a
-/// structural pull moves only this small node, never a leaf cursor.
+/// Structural state stays in the arena across union and limited pulls.
 #[allow(clippy::large_enum_variant)]
 enum CursorNode {
     Flat,
@@ -62,8 +61,7 @@ enum CursorNode {
     Cartesian(SelectorCompositionCartesianCursor),
 }
 
-/// Only IDs connect nodes. Taking a node for a recursive pull gives exclusive
-/// access to descendants without aliasing or storing self-references.
+/// Only IDs connect nodes. A child cannot reopen or close an ancestor.
 pub(crate) struct SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
@@ -316,39 +314,57 @@ where
             }
             return cursor.pull_observed(director, resources, work);
         }
-        let mut node = self.nodes[node_id.index()]
-            .take()
-            .expect("composition cursor must be open");
-        let result = match &mut node {
+        let node = node_id.index();
+        match self.nodes[node]
+            .as_mut()
+            .expect("composition cursor must be open")
+        {
             CursorNode::Flat => unreachable!("flat cursors are pulled in place"),
             CursorNode::Limited { child, budget } => {
                 if !budget.can_pull() {
-                    None
-                } else {
-                    let result = self.pull_at(*child, director, resources, work);
-                    if result.is_some() {
-                        budget.record_pull();
-                    }
-                    result
+                    return None;
                 }
+                let child = *child;
+                let id = self.pull_at(child, director, resources, work)?;
+                let Some(CursorNode::Limited { budget, .. }) = &mut self.nodes[node] else {
+                    unreachable!()
+                };
+                budget.record_pull();
+                Some(id)
             }
             CursorNode::Union(cursor) => {
-                let SelectorCompositionNode::Union { children, .. } =
-                    &self.selector.nodes[node_id.index()]
+                let SelectorCompositionNode::Union { children, .. } = &self.selector.nodes[node]
                 else {
                     unreachable!()
                 };
-                cursor.next(children, node_id.index(), work, |child, work| {
-                    self.pull_at(child, director, resources, work)
-                })
+                cursor.activate(node, work);
+                let (index, id) = UnionScheduler::next_in(
+                    self,
+                    |arena| &mut arena.union_at(node).scheduler,
+                    children.len(),
+                    node,
+                    work,
+                    |arena, index, work| arena.pull_at(children[index], director, resources, work),
+                )?;
+                Some(self.union_at(node).discover(index, children[index], id))
             }
             CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
-            CursorNode::Cartesian(cursor) => work.product(node_id.index(), |scan| {
-                cursor.next(self, director, resources, scan)
+            CursorNode::Cartesian(_) => work.product(node, |scan| {
+                let Some(CursorNode::Cartesian(mut cursor)) = self.nodes[node].take() else {
+                    unreachable!()
+                };
+                let result = cursor.next(self, director, resources, scan);
+                self.nodes[node] = Some(CursorNode::Cartesian(cursor));
+                result
             }),
+        }
+    }
+
+    fn union_at(&mut self, node: usize) -> &mut SelectorCompositionUnionCursor {
+        let Some(CursorNode::Union(cursor)) = &mut self.nodes[node] else {
+            unreachable!()
         };
-        self.nodes[node_id.index()] = Some(node);
-        result
+        cursor
     }
 
     pub(super) fn candidate_at(

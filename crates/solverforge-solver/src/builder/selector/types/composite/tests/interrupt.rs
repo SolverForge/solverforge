@@ -84,3 +84,64 @@ fn nested_cartesian_generation_restores_every_active_row_on_stop() {
     }
     panic!("a fresh cursor must reach a valid pair");
 }
+
+#[test]
+fn limited_union_resumes_the_reserved_preview_without_spending_its_limit() {
+    let mut graph = Graph::new();
+    let mut children = Vec::new();
+    for value in [1, 2] {
+        let left = graph.push(SelectorCompositionNode::Flat(CustomFlat {
+            entity: 0,
+            values: vec![value],
+        }));
+        let right = graph.push(SelectorCompositionNode::Flat(CustomFlat {
+            entity: 1,
+            values: vec![-1],
+        }));
+        children.push(graph.push(SelectorCompositionNode::Cartesian {
+            left,
+            right,
+            require_hard_improvement: false,
+        }));
+    }
+    let union = graph.push(SelectorCompositionNode::Union {
+        selection_order: UnionSelectionOrder::StratifiedRandom,
+        weighting: UnionWeighting::Equal,
+        weights: vec![],
+        children,
+    });
+    graph.push(SelectorCompositionNode::Limited {
+        selector: union,
+        selected_count_limit: 1,
+    });
+    let mut director = create_nqueens_director(&[0, 0]);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
+    let mut source = state.borrowed_source();
+    let mut ledger = Ledger::new(source.choice_layout(), 2);
+    ledger.protect_effects = true;
+    let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::default());
+    ledger.slot(1);
+    assert!(cursor
+        .pull_observed(&mut director, &mut (), &mut ledger)
+        .is_none());
+    assert!(ledger.policies[union.index()].is_some());
+    let reserved = ledger.resume[union.index()].unwrap();
+    ledger.close_window(false);
+    let id = cursor
+        .pull_observed(&mut director, &mut (), &mut ledger)
+        .unwrap();
+    assert_eq!(cursor.selector_index(id), Some(reserved));
+    assert!(ledger.resume[union.index()].is_none());
+    assert!(cursor
+        .pull_observed(&mut director, &mut (), &mut ledger)
+        .is_none());
+    cursor.apply_owned_candidate(id, &mut director);
+    assert_eq!(
+        get_queen_row(director.working_solution(), 0, 0),
+        Some(reserved as i64 + 1)
+    );
+    assert_eq!(
+        get_queen_row(director.working_solution(), 1, 0),
+        Some(reserved as i64 + 11)
+    );
+}

@@ -225,7 +225,7 @@ impl MoveStreamContext {
         }
     }
 
-    pub(crate) fn apply_selection_order<T: Clone>(self, values: &mut [T], salt: u64) {
+    pub(crate) fn apply_selection_order<T: Copy>(self, values: &mut [T], salt: u64) {
         let len = values.len();
         if self.is_canonical() || len < 2 {
             return;
@@ -235,7 +235,7 @@ impl MoveStreamContext {
             return;
         }
         // Random draws may repeat. Fill destinations whose original payload is
-        // no longer needed, moving the last use and cloning only extra draws.
+        // no longer needed. Repeated draws copy coordinates or shared references.
         let mut draws = vec![(0usize, 0usize); len];
         for dst in 0..len {
             let src = self.selection_index(dst, len, salt);
@@ -249,7 +249,7 @@ impl MoveStreamContext {
                 draws[dst].0 = dst;
                 draws[src].1 -= 1;
                 if draws[src].1 != 0 {
-                    values[dst] = values[src].clone();
+                    values[dst] = values[src];
                     break;
                 }
                 values.swap(dst, src);

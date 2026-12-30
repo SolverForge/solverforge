@@ -14,7 +14,7 @@ pub(crate) use registry::RuntimeProviderRegistry;
 pub(crate) use resolver::RuntimeProviderSlotResolver;
 pub(crate) use types::{
     ProviderNormalizationState, ProviderReasonArena, ProviderReasonId, ProviderResolutionError,
-    RawProviderCandidate, RawProviderEdit, ResolvedProviderCandidate, ResolvedProviderEdit,
+    RawProviderCandidate, RawProviderEdit, ResolvedProviderCandidate,
     RuntimeConflictRepairProviderBinding, RuntimeHostProviderErrorBoundary, RuntimeProviderHandle,
     RuntimeProviderLimits, RuntimeScalarGroupProviderBinding, StaticConflictRepairProviderBinding,
     StaticScalarGroupProviderBinding,

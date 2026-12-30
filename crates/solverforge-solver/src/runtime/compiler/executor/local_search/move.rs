@@ -35,6 +35,8 @@ where
     List(RuntimeListMove<'a, S, V, DM, IDM>),
     Grouped(CompoundScalarMove<S>),
     Provider(RuntimeCompoundMove<S>),
+    // Internal flat-store coordinate resolved before lending a product.
+    Draw(usize),
     Sequential(SequentialCompositeMove<S, Self>),
 }
 
@@ -46,6 +48,7 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    Indexed(Vec<Self>),
     Leaf(RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>),
     Sequential(Vec<RuntimeNeighborhoodLeafUndo<'a, S, V, DM, IDM>>),
 }
@@ -74,6 +77,7 @@ where
 {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Draw(i) => formatter.debug_tuple("Draw").field(i).finish(),
             Self::Scalar(mov) => formatter
                 .debug_tuple("RuntimeNeighborhoodMove::Scalar")
                 .field(mov)
@@ -113,6 +117,7 @@ where
             Self::Scalar(mov) => mov.is_doable(score_director),
             Self::List(mov) => mov.is_doable(score_director),
             Self::Grouped(mov) => mov.is_doable(score_director),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.is_doable(score_director),
             Self::Sequential(mov) => mov.is_doable(score_director),
         }
@@ -123,6 +128,7 @@ where
             Self::Scalar(mov) => mov.is_doable_with_working_preview(score_director),
             Self::List(mov) => mov.is_doable_with_working_preview(score_director),
             Self::Grouped(mov) => mov.is_doable_with_working_preview(score_director),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.is_doable_with_working_preview(score_director),
             Self::Sequential(mov) => mov.is_doable_with_working_preview(score_director),
         }
@@ -147,6 +153,7 @@ where
             Self::Scalar(mov) => mov.descriptor_index(),
             Self::List(mov) => mov.descriptor_index(),
             Self::Grouped(mov) => mov.descriptor_index(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.descriptor_index(),
             Self::Sequential(mov) => mov.descriptor_index(),
         }
@@ -157,6 +164,7 @@ where
             Self::Scalar(mov) => mov.entity_indices(),
             Self::List(mov) => mov.entity_indices(),
             Self::Grouped(mov) => mov.entity_indices(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.entity_indices(),
             Self::Sequential(mov) => mov.entity_indices(),
         }
@@ -167,6 +175,7 @@ where
             Self::Scalar(mov) => mov.variable_name(),
             Self::List(mov) => mov.variable_name(),
             Self::Grouped(mov) => mov.variable_name(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.variable_name(),
             Self::Sequential(mov) => mov.variable_name(),
         }
@@ -177,6 +186,7 @@ where
             Self::Scalar(mov) => mov.telemetry_label(),
             Self::List(mov) => mov.telemetry_label(),
             Self::Grouped(mov) => mov.telemetry_label(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.telemetry_label(),
             Self::Sequential(mov) => mov.telemetry_label(),
         }
@@ -196,10 +206,6 @@ where
             (
                 Self::Grouped(mov),
                 RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Grouped(undo)),
-            ) => mov.left_solution_unchanged(undo),
-            (
-                Self::Provider(mov),
-                RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Provider(undo)),
             ) => mov.left_solution_unchanged(undo),
             _ => false,
         }
@@ -221,6 +227,7 @@ where
             Self::Scalar(mov) => mov.requires_hard_improvement(),
             Self::List(mov) => mov.requires_hard_improvement(),
             Self::Grouped(mov) => mov.requires_hard_improvement(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.requires_hard_improvement(),
             Self::Sequential(mov) => mov.requires_hard_improvement(),
         }
@@ -231,6 +238,7 @@ where
             Self::Scalar(mov) => mov.requires_score_improvement(),
             Self::List(mov) => mov.requires_score_improvement(),
             Self::Grouped(mov) => mov.requires_score_improvement(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.requires_score_improvement(),
             Self::Sequential(mov) => mov.requires_score_improvement(),
         }
@@ -241,6 +249,7 @@ where
             Self::Scalar(mov) => mov.tabu_signature(score_director),
             Self::List(mov) => mov.tabu_signature(score_director),
             Self::Grouped(mov) => mov.tabu_signature(score_director),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.tabu_signature(score_director),
             Self::Sequential(mov) => mov.tabu_signature(score_director),
         }
@@ -251,6 +260,7 @@ where
             Self::Scalar(mov) => mov.candidate_trace_identity(),
             Self::List(mov) => mov.candidate_trace_identity(),
             Self::Grouped(mov) => mov.candidate_trace_identity(),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.candidate_trace_identity(),
             Self::Sequential(mov) => mov.candidate_trace_identity(),
         }
@@ -261,6 +271,7 @@ where
             Self::Scalar(mov) => mov.for_each_affected_entity(visitor),
             Self::List(mov) => mov.for_each_affected_entity(visitor),
             Self::Grouped(mov) => mov.for_each_affected_entity(visitor),
+            Self::Draw(_) => unreachable!("unresolved draw"),
             Self::Provider(mov) => mov.for_each_affected_entity(visitor),
             Self::Sequential(mov) => mov.for_each_affected_entity(visitor),
         }
@@ -334,6 +345,9 @@ where
         retained: Option<&mut Option<RuinUndo>>,
     ) {
         match undo {
+            RuntimeNeighborhoodMoveUndo::Indexed(_) => {
+                unreachable!("indexed undo belongs to a borrowed product")
+            }
             RuntimeNeighborhoodMoveUndo::Leaf(undo) => {
                 self.undo_leaf(score_director, undo, retained)
             }
@@ -377,7 +391,7 @@ where
             Self::List(mov) => RuntimeNeighborhoodLeafUndo::List(mov.do_move(director)),
             Self::Grouped(mov) => RuntimeNeighborhoodLeafUndo::Grouped(mov.do_move(director)),
             Self::Provider(mov) => RuntimeNeighborhoodLeafUndo::Provider(mov.do_move(director)),
-            Self::Sequential(_) => unreachable!("a sequential move is not a leaf"),
+            Self::Draw(_) | Self::Sequential(_) => unreachable!("not a leaf"),
         }
     }
 
@@ -409,84 +423,4 @@ where
     }
 }
 
-impl<'a, S, V, DM, IDM> SequentialMoveCarrier<S> for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    S::Score: Score,
-    V: Clone + PartialEq + Send + Sync + Debug + 'static,
-    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
-{
-    fn interval(&self) -> Option<&CompoundScalarMove<S>> {
-        match self {
-            Self::Grouped(mov) if mov.prefix_ends().is_some() => Some(mov),
-            _ => None,
-        }
-    }
-    fn select_prefix(&mut self, end: usize) {
-        let Self::Grouped(mov) = self else {
-            unreachable!("only grouped moves carry an interval")
-        };
-        mov.select_prefix(end);
-    }
-    fn is_repair(&self) -> bool {
-        match self {
-            Self::Grouped(mov) => mov.prefix_ends().is_some(),
-            Self::List(mov) => mov.is_repair(),
-            Self::Sequential(pair) => pair.children()[1].is_repair(),
-            _ => false,
-        }
-    }
-    fn trial<D: Director<S>, F: Fn() -> bool>(
-        &self,
-        director: &mut D,
-        budget: &mut RepairBudget<'_, F>,
-    ) -> Self::Undo {
-        if let Self::List(mov) = self {
-            return RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(
-                mov.trial(director, budget),
-            ));
-        }
-        if matches!(self, Self::Sequential(_)) {
-            let mut trail = Vec::with_capacity(self.leaf_count());
-            self.trial_to_trail(director, &mut trail, budget);
-            return RuntimeNeighborhoodMoveUndo::Sequential(trail);
-        }
-        self.do_move(director)
-    }
-    fn undo_trial<D: Director<S>>(
-        &self,
-        director: &mut D,
-        undo: Self::Undo,
-        retained: &mut Option<RuinUndo>,
-    ) {
-        self.rollback(director, undo, Some(retained));
-    }
-    fn replay<D: Director<S>>(&self, steps: &RuinUndo, director: &mut D) {
-        match self {
-            Self::List(mov) => mov.replay(steps, director),
-            Self::Sequential(pair) => {
-                pair.children()[0].do_move(director);
-                pair.children()[1].replay(steps, director);
-            }
-            _ => unreachable!("repair belongs to a list candidate"),
-        }
-    }
-
-    fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self {
-        Self::Sequential(composite)
-    }
-
-    fn apply_owned<D: Director<S>>(self, director: &mut D) {
-        match self {
-            Self::Sequential(composite) => {
-                let [left, right] = composite.into_moves();
-                left.apply_owned(director);
-                right.apply_owned(director);
-            }
-            leaf => {
-                leaf.do_move(director);
-            }
-        }
-    }
-}
+mod carrier;

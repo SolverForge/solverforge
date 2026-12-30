@@ -403,18 +403,6 @@ impl<S> RuntimeScalarSlot<S> {
         }
     }
 
-    pub(crate) fn edit(
-        &self,
-        entity_index: usize,
-        to_value: Option<usize>,
-    ) -> RuntimeScalarEdit<S> {
-        RuntimeScalarEdit {
-            slot: self.clone(),
-            entity_index,
-            to_value,
-        }
-    }
-
     pub(crate) fn is_dynamic(&self) -> bool {
         matches!(self, Self::Dynamic(_))
     }
@@ -428,16 +416,6 @@ pub(crate) struct RuntimeScalarEdit<S> {
     pub slot: RuntimeScalarSlot<S>,
     pub entity_index: usize,
     pub to_value: Option<usize>,
-}
-
-impl<S> Clone for RuntimeScalarEdit<S> {
-    fn clone(&self) -> Self {
-        Self {
-            slot: self.slot.clone(),
-            entity_index: self.entity_index,
-            to_value: self.to_value,
-        }
-    }
 }
 
 impl<S> fmt::Debug for RuntimeScalarEdit<S> {

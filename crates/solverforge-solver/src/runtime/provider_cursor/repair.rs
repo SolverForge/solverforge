@@ -256,25 +256,29 @@ where
                 else {
                     unreachable!("static repair policy must retain a static repair handle")
                 };
-                let mut native = registry.pull_static_repair(provider_index, solution, limits);
+                let native = registry.pull_static_repair(provider_index, solution, limits);
                 telemetry.provider_generated += native.len() as u64;
                 if work.stopped() {
                     return;
                 }
-                self.context.apply_selection_order(
-                    &mut native,
-                    spec_rotation_seed_salt ^ binding.declared_schema_index as u64,
-                );
-                native.truncate(max_repairs_per_match);
                 if let Some(cost) = work.meter() {
-                    cost.probes += native.len() as u128;
+                    cost.probes += native.len().min(max_repairs_per_match) as u128;
                 }
-                for candidate in registry.normalize_static_repair(
-                    solution,
+                for candidate in super::normalize_draws(
+                    self.context,
                     native,
-                    &binding.allowed_slots,
+                    spec_rotation_seed_salt ^ binding.declared_schema_index as u64,
+                    max_repairs_per_match,
                     normalization,
-                    reason_arena,
+                    |batch, state| {
+                        registry.normalize_static_repair(
+                            solution,
+                            batch,
+                            &binding.allowed_slots,
+                            state,
+                            reason_arena,
+                        )
+                    },
                 ) {
                     if work.stopped() || self.store.len() >= max_moves_per_step {
                         return;

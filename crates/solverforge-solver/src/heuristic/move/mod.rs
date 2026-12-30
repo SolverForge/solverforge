@@ -84,10 +84,6 @@ pub(crate) use list_union::ListMoveUnion;
 pub(crate) use metadata::MoveTabuSignature;
 #[cfg(test)]
 pub(crate) use ruin::RuinMove;
-#[cfg(test)]
-pub(crate) use runtime_compound::{
-    reset_runtime_compound_move_clone_count, runtime_compound_move_clone_count,
-};
 pub(crate) use runtime_compound::{RuntimeCompoundMove, RuntimeCompoundMoveKind};
 pub(crate) use segment_layout::{SegmentRelocationCoords, SegmentSwapCoords};
 #[cfg(test)]

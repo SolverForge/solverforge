@@ -142,8 +142,12 @@ where
                     return None;
                 }
                 let candidate = cursor.next_candidate(solution, resources, work)?;
-                let mov = cursor.cursor_mut().take_candidate(candidate);
-                Some(store.push(RuntimeNeighborhoodMove::Provider(mov)))
+                let (source, mov) = cursor.cursor_mut().transfer(candidate);
+                if let Some(mov) = mov {
+                    let stored = store.push(RuntimeNeighborhoodMove::Provider(mov));
+                    debug_assert_eq!(stored, source);
+                }
+                Some(candidate)
             }
         }
     }
@@ -180,10 +184,34 @@ where
         &self,
         index: CandidateId,
     ) -> Option<MoveCandidateRef<'_, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>> {
+        let index = match &self.inner {
+            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => cursor.source(index)?,
+            _ => index,
+        };
         self.store.candidate(index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> RuntimeNeighborhoodMove<'a, S, V, DM, IDM> {
+        let index = match &mut self.inner {
+            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                let (source, last) = cursor.cursor_mut().release_draw(index).expect("live draw");
+                // Cartesian retention moves the unique source into the step arena.
+                // Leave just its coordinate in this opening until the last draw.
+                if let Some(slot) = cursor.retaining.filter(|_| !last) {
+                    let stored = self.store.get_mut(source).unwrap();
+                    if let RuntimeNeighborhoodMove::Draw(i) = stored {
+                        return RuntimeNeighborhoodMove::Draw(*i);
+                    }
+                    return std::mem::replace(stored, RuntimeNeighborhoodMove::Draw(slot));
+                }
+                if !last {
+                    cursor.cursor_mut().select_source(source);
+                }
+                cursor.retaining = None;
+                source
+            }
+            _ => index,
+        };
         self.store.take_candidate(index)
     }
 
@@ -192,10 +220,17 @@ where
         index: CandidateId,
         score_director: &mut D,
     ) {
-        self.take_candidate(index).do_move(score_director);
+        use crate::builder::selector::types::SequentialMoveCarrier;
+        self.take_candidate(index).apply_owned(score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
+        if let RuntimeNeighborhoodLeafCursorInner::Provider(cursor) = &mut self.inner {
+            return cursor
+                .cursor_mut()
+                .release_draw(index)
+                .is_some_and(|(source, last)| !last || self.store.release_candidate(source));
+        }
         self.store.release_candidate(index)
     }
 
@@ -296,100 +331,25 @@ where
         }
     }
 
-    fn prepare_order<D: Director<S>>(
+    pub(super) fn retain(
         &mut self,
-        director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
-        work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<()> {
-        if self.ordered_candidates.is_some() {
-            return Some(());
+        id: CandidateId,
+        slot: usize,
+    ) -> (RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, bool) {
+        let index = self.inner.selector_index(id).unwrap();
+        if let RuntimeNeighborhoodLeafCursorInner::Provider(cursor) =
+            &mut self.inner.child_cursors_mut()[index].inner
+        {
+            cursor.retaining = Some(slot);
         }
-        let metric = self
-            .candidate_metric
-            .as_ref()
-            .expect("sorted and probabilistic selectors must retain their compiled metric");
-        let mut candidates = Vec::new();
-        // The metric can signal cancellation itself. Do not start another
-        // pull or publish a partially ranked stream after that callback.
-        loop {
-            if work.stopped() {
-                return None;
+        let mov = self.inner.take_candidate(id);
+        let pinned = match &mut self.inner.child_cursors_mut()[index].inner {
+            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                cursor.retaining.take().is_some()
             }
-            let Some(candidate_id) = self.inner.pull_observed(
-                director,
-                resources,
-                &mut crate::stats::choice::ControlOnly(work),
-            ) else {
-                break;
-            };
-            if work.stopped() {
-                return None;
-            }
-            let candidate = self
-                .inner
-                .candidate(candidate_id)
-                .expect("discovered metric candidate must remain valid");
-            let identity = candidate
-                .candidate_trace_identity()
-                .expect("compiled runtime candidate must expose a logical identity");
-            // The enclosing choice pays for the complete scan on first use,
-            // including candidates that receive zero probability.
-            if let Some(cost) = work.meter() {
-                cost.probes += 1;
-            }
-            let value = metric.measure(director.working_solution(), &identity);
-            assert!(
-                value.is_finite(),
-                "candidate metric `{}` returned a non-finite value",
-                metric.name()
-            );
-            candidates.push((candidate_id, value));
-        }
-
-        match self.candidate_order {
-            SelectionOrder::Sorted => {}
-            SelectionOrder::Probabilistic => {
-                let mut rng = StdRng::seed_from_u64(self.candidate_seed);
-                let mut weighted = Vec::with_capacity(candidates.len());
-                for (candidate_id, weight) in candidates {
-                    if work.stopped() {
-                        return None;
-                    }
-                    assert!(
-                        weight >= 0.0,
-                        "candidate metric `{}` returned a negative probabilistic weight",
-                        metric.name()
-                    );
-                    if weight == 0.0 {
-                        assert!(self.inner.release_candidate(candidate_id));
-                        continue;
-                    }
-                    let draw = rng.random::<f64>().max(f64::MIN_POSITIVE);
-                    weighted.push((candidate_id, -draw.ln() / weight));
-                }
-                candidates = weighted;
-            }
-            SelectionOrder::Original | SelectionOrder::Random | SelectionOrder::Shuffled => {
-                unreachable!("only metric-backed candidate orders materialize a stream")
-            }
-        }
-        candidates.sort_by(|(_, left), (_, right)| {
-            if let Some(cost) = work.meter() {
-                cost.comparisons += 1;
-            }
-            left.total_cmp(right)
-        });
-        if work.stopped() {
-            return None;
-        }
-        self.ordered_candidates = Some(
-            candidates
-                .into_iter()
-                .map(|(candidate_id, _)| candidate_id)
-                .collect(),
-        );
-        Some(())
+            _ => false,
+        };
+        (mov, pinned)
     }
 }
 
@@ -472,3 +432,4 @@ where
         self.inner.selector_index(index)
     }
 }
+mod order;

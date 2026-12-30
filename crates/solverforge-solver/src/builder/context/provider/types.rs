@@ -4,7 +4,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use super::super::RuntimeScalarSlot;
+use super::super::RuntimeScalarEdit;
 use crate::{ConflictRepair, ScalarCandidateProvider, ScalarGroupLimits};
 
 /// One raw callback edit. It deliberately has names, not descriptor indexes
@@ -394,19 +394,10 @@ impl<S> fmt::Debug for StaticConflictRepairProviderBinding<S> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedProviderEdit<S> {
-    pub descriptor_index: usize,
-    pub variable_index: usize,
-    pub slot: RuntimeScalarSlot<S>,
-    pub entity_index: usize,
-    pub to_value: Option<usize>,
-}
-
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ResolvedProviderCandidate<S> {
     pub reason: ProviderReasonId,
-    pub edits: Vec<ResolvedProviderEdit<S>>,
+    pub edits: Vec<RuntimeScalarEdit<S>>,
 }
 
 /// Deduplication state for one explicit provider result stream.

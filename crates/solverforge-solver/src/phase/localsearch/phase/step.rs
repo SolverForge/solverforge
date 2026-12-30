@@ -218,7 +218,7 @@ where
                     let mov = match &selected_move {
                         MoveCandidateRef::Borrowed(mov) => *mov,
                         MoveCandidateRef::Sequential(pair) => {
-                            pair.first().do_move(director);
+                            pair.apply_before_last(director);
                             pair.second()
                         }
                     };

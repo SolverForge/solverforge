@@ -20,7 +20,9 @@ use crate::stats::CandidateTraceIdentity;
 
 use super::{Move, MoveAffectedEntity, MoveTabuSignature};
 
+mod nested;
 mod preview;
+pub(crate) use nested::Nested;
 
 // Each nested scope owns its typed undo and restores its own parent, even
 // when the inspection returns an error. Capture the mark before any lazy
@@ -121,6 +123,7 @@ where
     S: PlanningSolution,
     M: Move<S>,
 {
+    nested: Option<Nested<'a, S, M>>,
     first: &'a M,
     second: &'a M,
     descriptor_index: usize,
@@ -182,6 +185,7 @@ where
         require_hard_improvement: bool,
     ) -> Self {
         Self {
+            nested: None,
             first,
             second,
             descriptor_index,
@@ -212,6 +216,10 @@ where
     type Undo = (M::Undo, M::Undo);
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
+        if self.nested.is_some() {
+            let mut d = SequentialPreviewDirector::from_director(score_director);
+            return self.is_doable_with_working_preview(&mut d);
+        }
         if !self.first.is_doable(score_director) {
             return false;
         }
@@ -225,24 +233,24 @@ where
     /// director, right checked against the previewed state, score state
     /// restored before returning. No solution clone.
     fn is_doable_with_working_preview<D: Director<S>>(&self, score_director: &mut D) -> bool {
-        if !self.first.is_doable_with_working_preview(score_director) {
+        let mark = score_director.snapshot_score_state();
+        let ok = self.check_side(0, score_director);
+        if !ok {
             return false;
         }
-        let score_state = score_director.snapshot_score_state();
-        with_preview(score_director, score_state, self.first, |d, _| {
-            self.second.is_doable_with_working_preview(d)
-        })
+        let left = self.apply_side(0, score_director, |m, d| Some(m.do_move(d)));
+        let ok = self.check_side(1, score_director);
+        self.undo_side(0, score_director, left, |m, d, u| m.undo_move(d, u));
+        score_director.restore_score_state(mark);
+        ok
     }
-
-    fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
-        let first = self.first.do_move(score_director);
-        let second = self.second.do_move(score_director);
-        (first, second)
+    fn do_move<D: Director<S>>(&self, d: &mut D) -> Self::Undo {
+        let mut apply = |i| self.apply_side(i, d, |m, d| Some(m.do_move(d)));
+        (apply(0), apply(1))
     }
-
-    fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        self.second.undo_move(score_director, undo.1);
-        self.first.undo_move(score_director, undo.0);
+    fn undo_move<D: Director<S>>(&self, d: &mut D, u: Self::Undo) {
+        self.undo_side(1, d, u.1, |m, d, u| m.undo_move(d, u));
+        self.undo_side(0, d, u.0, |m, d, u| m.undo_move(d, u));
     }
 
     fn descriptor_index(&self) -> usize {
@@ -259,20 +267,34 @@ where
 
     fn requires_hard_improvement(&self) -> bool {
         self.require_hard_improvement
+            || self.nested.as_ref().is_some_and(|n| {
+                n.leaves
+                    .iter()
+                    .any(|(i, _)| self.at(*i).requires_hard_improvement())
+            })
             || self.first.requires_hard_improvement()
             || self.second.requires_hard_improvement()
     }
 
     fn requires_score_improvement(&self) -> bool {
+        if let Some(n) = &self.nested {
+            return n
+                .leaves
+                .iter()
+                .any(|(i, _)| self.at(*i).requires_score_improvement());
+        }
         self.first.requires_score_improvement() || self.second.requires_score_improvement()
     }
 
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
-        self.first.left_solution_unchanged(&undo.0) && self.second.left_solution_unchanged(&undo.1)
+        self.nested.is_none()
+            && self.first.left_solution_unchanged(&undo.0)
+            && self.second.left_solution_unchanged(&undo.1)
     }
 
     fn left_lists_reversed<D: Director<S>>(&self, undo: &Self::Undo, score_director: &D) -> bool {
-        self.first.left_lists_reversed(&undo.0, score_director)
+        self.nested.is_none()
+            && self.first.left_lists_reversed(&undo.0, score_director)
             && self.second.left_lists_reversed(&undo.1, score_director)
     }
 
@@ -284,6 +306,9 @@ where
     }
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {
+        if let Some(n) = &self.nested {
+            return n.identity();
+        }
         Some(CandidateTraceIdentity::composite(
             "sequential_composite",
             [
@@ -294,6 +319,13 @@ where
     }
 
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
+        if let Some(n) = &self.nested {
+            for (i, _) in n.leaves {
+                let m = self.at(*i);
+                m.for_each_affected_entity(visitor);
+            }
+            return;
+        }
         self.first.for_each_affected_entity(visitor);
         self.second.for_each_affected_entity(visitor);
     }

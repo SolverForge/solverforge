@@ -4,14 +4,20 @@
 //! older typed group/repair selectors. A source policy is data in the compiled
 //! graph; this cursor is the only code that interprets it.
 
+use solverforge_config::SelectionOrder;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
     ProviderNormalizationState, ProviderReasonArena, RawProviderCandidate,
     ResolvedProviderCandidate, RuntimeProviderLimits, RuntimeProviderRegistry,
 };
+#[cfg(test)]
+use crate::builder::RuntimeScalarEdit;
+#[path = "provider_cursor/samples.rs"]
+mod samples;
 use crate::heuristic::r#move::{RuntimeCompoundMove, RuntimeCompoundMoveKind};
-use crate::heuristic::selector::move_selector::{CandidateId, CandidateStore, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
+use samples::Samples;
 
 use super::compiler::{
     CompiledProviderPlan, ProviderBindingPlan, ProviderBindingPolicy, ProviderMoveKind,
@@ -21,6 +27,10 @@ use super::provider_telemetry::ConflictRepairCounts;
 
 #[path = "provider_cursor/repair.rs"]
 mod repair;
+
+#[cfg(test)]
+#[path = "provider_cursor/tests.rs"]
+mod tests;
 
 /// Cursor-owned, lazily initialized compound-provider stream.
 ///
@@ -35,7 +45,7 @@ where
     plan: &'p CompiledProviderPlan,
     context: MoveStreamContext,
     require_hard_improvement: bool,
-    store: CandidateStore<S, RuntimeCompoundMove<S>>,
+    store: Samples<S>,
     next_index: usize,
     prepared: bool,
 }
@@ -51,9 +61,10 @@ where
     ) -> Self {
         Self {
             plan,
+
             context,
             require_hard_improvement,
-            store: CandidateStore::new(),
+            store: Samples::new(),
             next_index: 0,
             prepared: false,
         }
@@ -140,7 +151,7 @@ where
                 continue;
             }
             let mut normalization = ProviderNormalizationState::default();
-            let mut candidates = match binding.policy {
+            let candidates = match binding.policy {
                 ProviderBindingPolicy::CallbackGroup {
                     rotation_seed_salt, ..
                 } => {
@@ -166,8 +177,22 @@ where
                     // Callback order is normalized/deduped first, capped in
                     // callback order, then step-rotated.
                     candidates.truncate(max_moves);
-                    self.context
-                        .apply_selection_order(&mut candidates, rotation_seed_salt);
+                    if self.context.selection_order() == SelectionOrder::Random
+                        && candidates.len() > 1
+                    {
+                        self.push_random_group(
+                            solution,
+                            &mut candidates,
+                            rotation_seed_salt,
+                            max_moves,
+                            work,
+                        );
+                        continue;
+                    }
+                    self.context.apply_selection_order_without_replacement(
+                        &mut candidates,
+                        rotation_seed_salt,
+                    );
                     candidates
                 }
                 ProviderBindingPolicy::StaticGroup {
@@ -178,7 +203,7 @@ where
                     else {
                         unreachable!("static group policy must retain a static group handle")
                     };
-                    let mut native = registry.pull_static_group(
+                    let native = registry.pull_static_group(
                         provider_index,
                         solution,
                         value_candidate_limit,
@@ -190,23 +215,30 @@ where
                     // Native groups historically rotate provider output before
                     // validity/dedup filtering. Keep that source policy while
                     // resolving typed edits through the shared semantic kernel.
-                    self.context
-                        .apply_selection_order(&mut native, rotation_seed_salt);
                     if let Some(cost) = work.meter() {
                         cost.probes += native.len() as u128;
                     }
-                    registry.normalize_static_group(
-                        solution,
+                    normalize_draws(
+                        self.context,
                         native,
-                        &binding.allowed_slots,
+                        rotation_seed_salt,
+                        usize::MAX,
                         &mut normalization,
-                        reason_arena,
+                        |batch, state| {
+                            registry.normalize_static_group(
+                                solution,
+                                batch,
+                                &binding.allowed_slots,
+                                state,
+                                reason_arena,
+                            )
+                        },
                     )
                 }
                 ProviderBindingPolicy::CallbackRepair { .. }
                 | ProviderBindingPolicy::StaticRepair { .. } => unreachable!(),
             };
-            for candidate in candidates.drain(..) {
+            for candidate in candidates {
                 if work.stopped() || self.store.len() >= max_moves {
                     break;
                 }
@@ -227,18 +259,59 @@ where
         registry.normalize_or_raise(solution, raw, &binding.allowed_slots, state, reason_arena)
     }
 
-    /// Stores `candidate` when it is doable on `solution`; returns whether it
-    /// was stored.
+    // Callback draws occur after normalization, so repeats survive as distinct
+    // occurrences. Each sampled source supplies its edits exactly once.
+    fn push_random_group(
+        &mut self,
+        solution: &S,
+        candidates: &mut [ResolvedProviderCandidate<S>],
+        salt: u64,
+        max_moves: usize,
+        work: &mut impl crate::stats::choice::Observe,
+    ) {
+        let len = candidates.len();
+        enum Source {
+            Unseen,
+            Filtered,
+            Ready(CandidateId),
+        }
+        let mut sources: Vec<_> = (0..len).map(|_| Source::Unseen).collect();
+        for offset in 0..len {
+            if work.stopped() || self.store.len() >= max_moves {
+                break;
+            }
+            let index = self.context.selection_index(offset, len, salt);
+            // All draws in this opening see the same preview. A no-op stays
+            // a no-op; it consumes its draw but not the move allowance.
+            match sources[index] {
+                Source::Filtered => continue,
+                Source::Ready(id) => {
+                    self.store.repeat(id);
+                    continue;
+                }
+                Source::Unseen => {}
+            }
+            let candidate = &mut candidates[index];
+            let id = CandidateId::new(self.store.len());
+            sources[index] = if self.push_candidate(
+                solution,
+                ResolvedProviderCandidate {
+                    reason: candidate.reason,
+                    edits: std::mem::take(&mut candidate.edits),
+                },
+            ) {
+                Source::Ready(id)
+            } else {
+                Source::Filtered
+            };
+        }
+    }
+
     fn push_candidate(&mut self, solution: &S, candidate: ResolvedProviderCandidate<S>) -> bool {
-        let edits = candidate
-            .edits
-            .into_iter()
-            .map(|edit| edit.slot.edit(edit.entity_index, edit.to_value))
-            .collect();
         let mov = RuntimeCompoundMove::new(
             runtime_move_kind(self.plan.move_kind),
             candidate.reason,
-            edits,
+            candidate.edits,
             self.require_hard_improvement,
         );
         let doable = mov.is_doable_on(solution);
@@ -249,7 +322,7 @@ where
     }
 }
 
-impl<S> RuntimeProviderCursor<'_, S>
+impl<'p, S> RuntimeProviderCursor<'p, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -273,7 +346,7 @@ where
         while self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);
             self.next_index += 1;
-            if self.store.candidate(id).is_some() {
+            if self.store.source(id).is_some() {
                 if matches!(self.plan.schedule, ProviderSchedule::Repair { .. }) {
                     telemetry.exposed += 1;
                 }
@@ -283,8 +356,44 @@ where
         None
     }
 
+    pub(crate) fn transfer(
+        &mut self,
+        id: CandidateId,
+    ) -> (CandidateId, Option<RuntimeCompoundMove<S>>) {
+        let source = self.store.source(id).expect("live provider occurrence");
+        (source, self.store.moves[source.index()].take())
+    }
+
+    pub(crate) fn source(&self, id: CandidateId) -> Option<CandidateId> {
+        self.store.source(id)
+    }
+
+    pub(crate) fn select_source(&mut self, source: CandidateId) {
+        self.store.select(source);
+    }
+
+    pub(crate) fn release_draw(&mut self, id: CandidateId) -> Option<(CandidateId, bool)> {
+        self.store.release(id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_candidate(&mut self, id: CandidateId) -> RuntimeCompoundMove<S> {
-        self.store.take_candidate(id)
+        let (source, mov) = self.transfer(id);
+        self.release(id);
+        self.select_source(source);
+        mov.expect("winner taken once")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn storage(&self, id: CandidateId) -> Option<*const RuntimeScalarEdit<S>> {
+        self.store.moves[self.source(id)?.index()]
+            .as_ref()
+            .map(RuntimeCompoundMove::storage)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release(&mut self, id: CandidateId) -> bool {
+        self.release_draw(id).is_some()
     }
 }
 
@@ -294,4 +403,39 @@ fn runtime_move_kind(kind: ProviderMoveKind) -> RuntimeCompoundMoveKind {
         ProviderMoveKind::ConflictRepair => RuntimeCompoundMoveKind::ConflictRepair,
         ProviderMoveKind::CompoundConflictRepair => RuntimeCompoundMoveKind::CompoundConflictRepair,
     }
+}
+
+// Native draws precede normalization. A second draw of a valid source is
+// necessarily a duplicate; an illegal source stays illegal on every draw.
+// Move each selected payload into the owned registry API exactly once.
+fn normalize_draws<T, U>(
+    context: MoveStreamContext,
+    mut native: Vec<T>,
+    salt: u64,
+    limit: usize,
+    state: &mut ProviderNormalizationState,
+    mut normalize: impl FnMut(Vec<T>, &mut ProviderNormalizationState) -> Vec<U>,
+) -> Vec<U> {
+    let len = native.len();
+    if context.selection_order() != SelectionOrder::Random || len < 2 {
+        context.apply_selection_order_without_replacement(&mut native, salt);
+        native.truncate(limit);
+        return normalize(native, state);
+    }
+    let mut sources = native.into_iter().map(Some).collect::<Vec<_>>();
+    let mut illegal = vec![false; len];
+    let mut normalized = Vec::new();
+    for offset in 0..len.min(limit) {
+        let index = context.selection_index(offset, len, salt);
+        if let Some(source) = sources[index].take() {
+            let before = state.illegal_filtered;
+            normalized.extend(normalize(vec![source], state));
+            illegal[index] = state.illegal_filtered != before;
+        } else if illegal[index] {
+            state.illegal_filtered += 1;
+        } else {
+            state.duplicate_filtered += 1;
+        }
+    }
+    normalized
 }

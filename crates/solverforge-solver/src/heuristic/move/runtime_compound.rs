@@ -7,9 +7,6 @@
 use std::borrow::Cow;
 use std::fmt::{self, Debug};
 
-#[cfg(test)]
-use std::cell::Cell;
-
 use smallvec::{smallvec, SmallVec};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
@@ -20,21 +17,6 @@ use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 
 use super::metadata::{encode_option_debug, encode_usize, hash_str, MoveTabuScope};
 use super::{Move, MoveAffectedEntity, MoveTabuSignature};
-
-#[cfg(test)]
-thread_local! {
-    static CLONE_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn reset_runtime_compound_move_clone_count() {
-    CLONE_COUNT.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-pub(crate) fn runtime_compound_move_clone_count() -> usize {
-    CLONE_COUNT.with(Cell::get)
-}
 
 /// Stable provider-family discriminator. The value is part of the exact tabu
 /// identity, so identical edits emitted by distinct provider kinds cannot
@@ -126,6 +108,11 @@ impl<S> RuntimeCompoundMove<S> {
             changes_value |= edit.slot.current_value(solution, edit.entity_index) != edit.to_value;
         }
         changes_value
+    }
+
+    #[cfg(test)]
+    pub(crate) fn storage(&self) -> *const RuntimeScalarEdit<S> {
+        self.edits.as_ptr()
     }
 
     #[cfg(test)]

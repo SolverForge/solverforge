@@ -1,5 +1,14 @@
 mod list;
 
+use crate::builder::selector::types::SequentialMoveCarrier;
+use crate::heuristic::r#move::{
+    list_kernel::RepairBudget, SequentialCompositeMove, SequentialCompositeMoveRef,
+};
+use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
+use crate::phase::localsearch::evaluation::recorded_trial;
+use crate::runtime::compiler::executor::local_search::RuntimeNeighborhoodMove;
+type Carrier = RuntimeNeighborhoodMove<'static, Allocation, usize, Meter, Meter>;
+
 use crate::heuristic::r#move::compound_scalar::{CompoundScalarEdit, CompoundScalarMove};
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};
@@ -105,7 +114,6 @@ fn nested_failure_restores_parent_not_root() {
 }
 #[test]
 fn cancel_at_each_edit_restores_exactly() {
-    use crate::heuristic::r#move::SequentialCompositeMoveRef;
     use crate::phase::localsearch::evaluation::controlled_trial;
     let left = change(0, 2);
     let right = change(1, 4);
@@ -144,11 +152,7 @@ fn cancel_at_each_edit_restores_exactly() {
 }
 #[test]
 fn last_score_spent_inside_right_child_rolls_back_both_edits() {
-    use crate::heuristic::r#move::{
-        list_kernel::{Control, RepairBudget},
-        Move, SequentialCompositeMoveRef,
-    };
-    use crate::phase::localsearch::evaluation::recorded_trial;
+    use crate::heuristic::r#move::{list_kernel::Control, Move};
     let left = change(0, 2);
     let right = change(1, 4);
     let pair = MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
@@ -187,16 +191,9 @@ fn last_score_spent_inside_right_child_rolls_back_both_edits() {
         assert_eq!(d.calculate_score(), baseline);
     }
 }
+
 #[test]
 fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
-    use crate::builder::selector::types::SequentialMoveCarrier;
-    use crate::heuristic::r#move::{
-        list_kernel::RepairBudget, SequentialCompositeMove, SequentialCompositeMoveRef,
-    };
-    use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
-    use crate::phase::localsearch::evaluation::recorded_trial;
-    use crate::runtime::compiler::executor::local_search::RuntimeNeighborhoodMove;
-    type Carrier = RuntimeNeighborhoodMove<'static, Allocation, usize, Meter, Meter>;
     let join = |a, b| {
         Carrier::Sequential(SequentialCompositeMove::new(
             a,
@@ -218,6 +215,31 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
         None,
         false,
     ));
+    check_interruptions(&pair);
+}
+
+#[test]
+fn indexed_subtrees_stop_between_leaves_and_restore_the_next_trial() {
+    use crate::heuristic::r#move::composite::Nested;
+    let moves = [(0, 2), (1, 3), (0, 4), (1, 5), (0, 6), (1, 7)]
+        .map(|(i, v)| Some(Carrier::Grouped(change(i, v))));
+    let nested = Nested::new(&moves, &[(0, 0), (1, 0), (2, 2), (3, 0), (4, 1), (5, 2)], 3);
+    let pair = MoveCandidateRef::Sequential(
+        SequentialCompositeMoveRef::from_parts(
+            moves[0].as_ref().unwrap(),
+            moves[5].as_ref().unwrap(),
+            0,
+            &[0, 1, 2],
+            "nested",
+            None,
+            false,
+        )
+        .with_nested(nested),
+    );
+    check_interruptions(&pair);
+}
+
+fn check_interruptions(pair: &MoveCandidateRef<'_, Allocation, Carrier>) {
     let mut d = director();
     let baseline = d.calculate_score();
     for boundary in 1..=12 {
@@ -228,7 +250,7 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
         };
         let mut budget = RepairBudget::new(&stop, None);
         let outcome = recorded_trial(
-            &pair,
+            pair,
             &mut d,
             baseline,
             Carrier::trial,

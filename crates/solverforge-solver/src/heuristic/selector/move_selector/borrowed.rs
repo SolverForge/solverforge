@@ -152,8 +152,7 @@ where
         match self {
             Self::Borrowed(mov) => MoveCandidateUndo::Borrowed(mov.do_move(score_director)),
             Self::Sequential(mov) => {
-                let first = mov.first().do_move(score_director);
-                let second = mov.second().do_move(score_director);
+                let (first, second) = mov.do_move(score_director);
                 MoveCandidateUndo::Sequential { first, second }
             }
         }
@@ -165,8 +164,7 @@ where
                 mov.undo_move(score_director, undo);
             }
             (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
-                mov.second().undo_move(score_director, second);
-                mov.first().undo_move(score_director, first);
+                mov.undo_move(score_director, (first, second));
             }
             _ => panic!("move candidate undo shape must match candidate shape"),
         }
@@ -227,7 +225,8 @@ where
                 mov.left_solution_unchanged(undo)
             }
             (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
-                mov.first().left_solution_unchanged(first)
+                !mov.is_nested()
+                    && mov.first().left_solution_unchanged(first)
                     && mov.second().left_solution_unchanged(second)
             }
             _ => panic!("move candidate undo shape must match candidate shape"),
@@ -240,7 +239,8 @@ where
                 mov.left_lists_reversed(undo, score_director)
             }
             (Self::Sequential(mov), MoveCandidateUndo::Sequential { first, second }) => {
-                mov.first().left_lists_reversed(first, score_director)
+                !mov.is_nested()
+                    && mov.first().left_lists_reversed(first, score_director)
                     && mov.second().left_lists_reversed(second, score_director)
             }
             _ => panic!("move candidate undo shape must match candidate shape"),

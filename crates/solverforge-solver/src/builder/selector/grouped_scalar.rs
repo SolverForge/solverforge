@@ -209,19 +209,18 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 if work.stopped() {
                     return;
                 }
-                let mut candidates =
+                let candidates =
                     candidate_provider(solution, self.selector.limits(max_moves_per_step));
                 let mut interrupted = || should_stop() || work.stopped();
                 if interrupted() {
                     return;
                 }
-                context.apply_selection_order(
-                    &mut candidates,
-                    0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64,
-                );
+                let salt = 0xC0A1_E5CE_AAA0_0001 ^ group.group_name.len() as u64;
                 let mut seen_candidates = Vec::new();
                 let mut targets = std::collections::HashSet::new();
-                for candidate in candidates {
+                for offset in 0..candidates.len() {
+                    let candidate =
+                        &candidates[context.selection_index(offset, candidates.len(), salt)];
                     if interrupted() {
                         self.next_index = self.store.len();
                         return;
@@ -229,11 +228,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                     if self.store.len() >= max_moves_per_step {
                         break;
                     }
-                    if candidate.edits().is_empty()
-                        || seen_candidates
-                            .iter()
-                            .any(|seen_candidate| seen_candidate == &candidate)
-                    {
+                    if candidate.edits().is_empty() || seen_candidates.contains(&candidate) {
                         continue;
                     }
                     targets.clear();
@@ -250,7 +245,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                     let Some(mov) = crate::phase::construction::grouped_scalar::compound_move_for_group_candidate(
                         group,
                         solution,
-                        &candidate,
+                        candidate,
                     ) else {
                         continue;
                     };

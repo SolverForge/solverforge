@@ -1,4 +1,4 @@
-use crate::heuristic::r#move::list_kernel::{RepairBudget, RuinUndo};
+use crate::heuristic::r#move::list_kernel::{Control, RepairBudget, RuinUndo};
 use std::time::{Duration, Instant};
 
 use solverforge_core::domain::PlanningSolution;
@@ -149,8 +149,7 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
         return single_trial(mov, director, reference, apply, rollback, budget);
     };
     let stop = budget.stop;
-    if move_changes_pinned(mov, director) || !pair.first().is_doable_with_working_preview(director)
-    {
+    if move_changes_pinned(mov, director) || !pair.check_side(0, director) {
         return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
     if stop() {
@@ -160,11 +159,13 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
         };
     }
     let root = director.snapshot_score_state();
-    let undo = apply(pair.first(), director, budget);
+    let undo = pair.apply_side(0, director, |m, d| {
+        (!pair.many(0) || (!budget.interrupted && budget.poll())).then(|| apply(m, d, budget))
+    });
     let result = with_applied_preview(
         director,
         root,
-        |d, u| pair.first().undo_move(d, u),
+        |d, u| pair.undo_side(0, d, u, |m, d, u| m.undo_move(d, u)),
         undo,
         |d, left| {
             if budget.interrupted || stop() {
@@ -173,15 +174,22 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
                     applied: true,
                 };
             }
-            if !pair.second().is_doable_with_working_preview(d) {
+            if !pair.check_side(1, d) {
                 return TrialOutcome::NotDoable(Discard::Unchanged);
             }
             let parent = d.snapshot_score_state();
-            let undo = apply(pair.second(), d, budget);
+            let undo = pair.apply_side(1, d, |m, d| {
+                (!pair.many(1) || (!budget.interrupted && budget.poll()))
+                    .then(|| apply(m, d, budget))
+            });
             with_applied_preview(
                 d,
                 parent,
-                |d, u| rollback(pair.second(), d, u, &mut budget.record.placements),
+                |d, u| {
+                    pair.undo_side(1, d, u, |m, d, u| {
+                        rollback(m, d, u, &mut budget.record.placements)
+                    })
+                },
                 undo,
                 |d, right| {
                     if budget.interrupted || stop() {
@@ -191,7 +199,8 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
                         };
                     }
                     if budget.incomplete
-                        || (pair.first().left_solution_unchanged(left)
+                        || (!pair.is_nested()
+                            && pair.first().left_solution_unchanged(left)
                             && pair.second().left_solution_unchanged(right))
                     {
                         return TrialOutcome::NotDoable(Discard::Unchanged);
@@ -211,6 +220,7 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
                         };
                     }
                     if score == reference
+                        && !pair.is_nested()
                         && pair.first().left_lists_reversed(left, d)
                         && pair.second().left_lists_reversed(right, d)
                     {

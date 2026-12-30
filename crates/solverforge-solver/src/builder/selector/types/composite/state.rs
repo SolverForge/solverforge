@@ -14,16 +14,17 @@ use crate::heuristic::selector::move_selector::{
 use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
+mod retained;
 mod union;
+use retained::Retained;
+pub(super) use retained::{Handle, Pair};
 use union::SelectorCompositionUnionCursor;
 
 /// Retained leaf states use declaration coordinates. Structural nodes own no
 /// duplicate state graph; their edges remain in the immutable declaration.
 pub(super) struct SelectorCompositionStreamState<FlatState> {
     pub(super) leaves: Vec<Option<FlatState>>,
-    /// Per cartesian node, the row and pair counts its last cursor reached,
-    /// so the next step's cursor allocates its row and pair lists once at
-    /// that size instead of regrowing them pull by pull.
+    /// Previous Cartesian sizes reserve row and pair lists on the next open.
     pub(super) cartesian_sizes: Vec<CartesianSizes>,
 }
 
@@ -51,18 +52,14 @@ where
 /// Structural cursor state. A flat node's cursor lives in its own slot, so a
 /// structural pull moves only this small node, never a leaf cursor.
 #[allow(clippy::large_enum_variant)]
-enum CursorNode<S, M>
-where
-    S: PlanningSolution,
-    M: SequentialMoveCarrier<S>,
-{
+enum CursorNode {
     Flat,
     Limited {
         child: CompositionNodeId,
         budget: LimitedCursorBudget,
     },
     Union(SelectorCompositionUnionCursor),
-    Cartesian(SelectorCompositionCartesianCursor<S, M>),
+    Cartesian(SelectorCompositionCartesianCursor),
 }
 
 /// Only IDs connect nodes. Taking a node for a recursive pull gives exclusive
@@ -75,8 +72,10 @@ where
 {
     selector: &'a SelectorComposition<S, Flat, FlatState>,
     stream_state: SelectorCompositionStreamState<FlatState>,
-    nodes: Vec<Option<CursorNode<S, M>>>,
+    nodes: Vec<Option<CursorNode>>,
     flats: Vec<Option<Flat::Cursor>>,
+    retained: Retained<M>,
+    marker: std::marker::PhantomData<fn() -> (M, Resources)>,
 }
 
 pub(super) fn open_cursor_with_owned_stream_state<'a, S, M, Flat, FlatState, Resources, D>(
@@ -94,6 +93,8 @@ where
 {
     let mut cursor = SelectorCompositionCursor {
         selector,
+        retained: Retained::new(),
+        marker: std::marker::PhantomData,
         stream_state,
         nodes: (0..selector.nodes.len()).map(|_| None).collect(),
         flats: (0..selector.nodes.len()).map(|_| None).collect(),
@@ -231,6 +232,7 @@ where
                 let state = self.stream_state.leaves[i].as_mut().expect("flat state");
                 Flat::reclaim_cursor_state::<true>(cursor, state);
                 self.flats[i] = None;
+                self.unpin(i);
             }
             CursorNode::Limited { child, .. } => self.close_node(child),
             CursorNode::Union(_) => {
@@ -247,6 +249,9 @@ where
                 self.stream_state.cartesian_sizes[id.index()] = cursor.sizes();
                 self.close_node(cursor.left());
                 self.close_node(cursor.right());
+                if let Some(left) = cursor.active_left() {
+                    self.release_handle(left);
+                }
             }
         }
     }
@@ -352,82 +357,22 @@ where
         id: CandidateId,
     ) -> Option<MoveCandidateRef<'_, S, M>> {
         match self.nodes[node.index()].as_ref()? {
-            CursorNode::Flat => self.flats[node.index()].as_ref()?.candidate(id),
+            CursorNode::Flat => {
+                let candidate = self.flats[node.index()].as_ref()?.candidate(id)?;
+                if let MoveCandidateRef::Borrowed(m) = candidate {
+                    if let Some(index) = m.retained_index() {
+                        return self.view(Handle(index));
+                    }
+                }
+                Some(candidate)
+            }
             CursorNode::Limited { child, .. } => self.candidate_at(*child, id),
             CursorNode::Union(cursor) => {
                 let (child, id) = cursor.coordinate(id)?;
                 self.candidate_at(child, id)
             }
-            CursorNode::Cartesian(cursor) => cursor.candidate(id),
+            CursorNode::Cartesian(cursor) => self.view(cursor.handle(id)?),
         }
-    }
-
-    pub(super) fn take_at(&mut self, node_id: CompositionNodeId, id: CandidateId) -> M {
-        if let Some(cursor) = self.flats[node_id.index()].as_mut() {
-            return cursor.take_candidate(id);
-        }
-        let mut node = self.nodes[node_id.index()]
-            .take()
-            .expect("composition cursor must be open");
-        let result = match &mut node {
-            CursorNode::Flat => unreachable!("flat cursors are taken from in place"),
-            CursorNode::Limited { child, .. } => self.take_at(*child, id),
-            CursorNode::Union(cursor) => {
-                let (child, id) = cursor
-                    .coordinate(id)
-                    .expect("selected union candidate must exist");
-                self.take_at(child, id)
-            }
-            CursorNode::Cartesian(cursor) => cursor.take(self, id),
-        };
-        self.nodes[node_id.index()] = Some(node);
-        result
-    }
-
-    pub(super) fn release_at(&mut self, node_id: CompositionNodeId, id: CandidateId) -> bool {
-        if let Some(cursor) = self.flats[node_id.index()].as_mut() {
-            return cursor.release_candidate(id);
-        }
-        let mut node = self.nodes[node_id.index()]
-            .take()
-            .expect("composition cursor must be open");
-        let result = match &mut node {
-            CursorNode::Flat => unreachable!("flat cursors release in place"),
-            CursorNode::Limited { child, .. } => self.release_at(*child, id),
-            CursorNode::Union(cursor) => cursor
-                .coordinate(id)
-                .is_some_and(|(child, id)| self.release_at(child, id)),
-            CursorNode::Cartesian(cursor) => cursor.release(id),
-        };
-        self.nodes[node_id.index()] = Some(node);
-        result
-    }
-
-    fn apply_at<D: Director<S>>(
-        &mut self,
-        node_id: CompositionNodeId,
-        id: CandidateId,
-        director: &mut D,
-    ) {
-        if let Some(cursor) = self.flats[node_id.index()].as_mut() {
-            cursor.apply_owned_candidate(id, director);
-            return;
-        }
-        let mut node = self.nodes[node_id.index()]
-            .take()
-            .expect("composition cursor must be open");
-        match &mut node {
-            CursorNode::Flat => unreachable!("flat cursors apply in place"),
-            CursorNode::Limited { child, .. } => self.apply_at(*child, id, director),
-            CursorNode::Union(cursor) => {
-                let (child, id) = cursor
-                    .coordinate(id)
-                    .expect("selected union candidate must exist");
-                self.apply_at(child, id, director);
-            }
-            CursorNode::Cartesian(cursor) => cursor.apply(self, id, director),
-        }
-        self.nodes[node_id.index()] = Some(node);
     }
 
     fn selector_index_at(&self, node: CompositionNodeId, id: CandidateId) -> Option<usize> {

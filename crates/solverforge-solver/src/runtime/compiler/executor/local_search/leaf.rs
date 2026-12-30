@@ -11,6 +11,7 @@ use crate::builder::context::{ProviderReasonArena, RuntimeProviderRegistry};
 use crate::builder::selector::types::{ComposedFlat, StatefulComposedFlat};
 use crate::builder::selector::GroupedScalarSelector;
 use crate::builder::RuntimeCandidateMetricBinding;
+
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::{CandidateId, MoveSelector, MoveStreamContext};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -92,13 +93,14 @@ impl RuntimeProviderNeighborhoodLeaf {
         }
     }
 
-    fn open_cursor<S: PlanningSolution + Clone + 'static, D: Director<S>>(
+    fn open_cursor<S: PlanningSolution + 'static, D: Director<S>>(
         &self,
         _score_director: &D,
         context: MoveStreamContext,
     ) -> RuntimeProviderNeighborhoodCursor<'_, S> {
         RuntimeProviderNeighborhoodCursor {
             plan: &self.plan,
+            retaining: None,
             context,
             require_hard_improvement: self.require_hard_improvement,
             cursor: None,
@@ -407,6 +409,13 @@ where
         )
     }
 
+    fn retain(
+        cursor: &mut Self::Cursor,
+        id: CandidateId,
+        slot: usize,
+    ) -> (RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, bool) {
+        cursor.retain(id, slot)
+    }
     fn reclaim_cursor_state<const ROW_CLOSE: bool>(
         cursor: &mut Self::Cursor,
         stream_state: &mut RuntimeNeighborhoodFlatStreamState,
@@ -423,8 +432,10 @@ where
     S: PlanningSolution + Clone + 'static,
 {
     plan: &'a CompiledProviderPlan,
+
     context: MoveStreamContext,
     require_hard_improvement: bool,
+    pub(super) retaining: Option<usize>,
     cursor: Option<RuntimeProviderCursor<'a, S>>,
 }
 
@@ -437,7 +448,7 @@ where
         solution: &S,
         resources: &mut ProviderExecutionResources<S>,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<crate::heuristic::selector::move_selector::CandidateId> {
+    ) -> Option<CandidateId> {
         let cursor = self.cursor.get_or_insert_with(|| {
             RuntimeProviderCursor::new(self.plan, self.context, self.require_hard_improvement)
         });
@@ -450,6 +461,9 @@ where
         )
     }
 
+    pub(super) fn source(&self, id: CandidateId) -> Option<CandidateId> {
+        self.cursor.as_ref()?.source(id)
+    }
     pub(super) fn cursor_mut(&mut self) -> &mut RuntimeProviderCursor<'a, S> {
         self.cursor
             .as_mut()

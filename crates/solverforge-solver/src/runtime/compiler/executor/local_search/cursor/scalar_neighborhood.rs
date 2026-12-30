@@ -309,3 +309,5 @@ fn interrupted_generation_retries_the_same_seeded_stream() {
         }
     }
 }
+
+mod retained;

@@ -60,6 +60,12 @@ where
         unreachable!("carrier has no retained repair")
     }
 
+    fn retained_index(&self) -> Option<usize> {
+        None
+    }
+    fn pack_trail(trail: Vec<Self::Undo>) -> Self::Undo;
+    fn unpack_trail(undo: Self::Undo) -> Vec<Self::Undo>;
+
     fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self;
 
     fn apply_owned<D: Director<S>>(self, director: &mut D) {
@@ -108,6 +114,15 @@ where
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor;
+
+    /// Move a flat source into the indexed product. A true flag pins it for later draws.
+    fn retain(
+        cursor: &mut Self::Cursor,
+        id: crate::heuristic::selector::move_selector::CandidateId,
+        _slot: usize,
+    ) -> (M, bool) {
+        (cursor.take_candidate(id), false)
+    }
 
     /// Return persistent streams on every close. A finished Cartesian row
     /// must not publish pools built against its temporary preview.

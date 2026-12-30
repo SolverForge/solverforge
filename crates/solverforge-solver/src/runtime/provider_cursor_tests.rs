@@ -1,8 +1,9 @@
-use crate::builder::context::provider::types::ProviderResolutionError;
-use crate::builder::context::provider::types::RawProviderEdit;
-use crate::builder::context::provider::types::RuntimeHostCompoundProvider;
-use crate::builder::context::provider::types::RuntimeHostProviderErrorBoundary;
-use crate::builder::context::provider::types::RuntimeScalarGroupProviderBinding;
+#[path = "provider_cursor_tests/draws.rs"]
+pub(super) mod draws;
+use crate::builder::context::provider::types::{
+    ProviderResolutionError, RawProviderEdit, RuntimeHostCompoundProvider,
+    RuntimeHostProviderErrorBoundary, RuntimeScalarGroupProviderBinding,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -12,9 +13,6 @@ use solverforge_core::score::SoftScore;
 use crate::builder::context::{
     ProviderReasonArena, RawProviderCandidate, RuntimeProviderLimits, RuntimeProviderRegistry,
     RuntimeScalarSlot, ScalarGroupBinding, ScalarVariableSlot, ValueSource,
-};
-use crate::heuristic::r#move::{
-    reset_runtime_compound_move_clone_count, runtime_compound_move_clone_count,
 };
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::runtime::compiler::{
@@ -47,43 +45,6 @@ impl Clone for CursorSolution {
             values: self.values.clone(),
         }
     }
-}
-
-#[test]
-fn provider_cursor_lends_the_activation_solution_without_snapshotting() {
-    let scalar = slot();
-    let allowed_slot = scalar.id();
-    let pulls = Arc::new(AtomicUsize::new(0));
-    let mut registry = RuntimeProviderRegistry::new(
-        vec![RuntimeScalarGroupProviderBinding {
-            declared_index: 0,
-            group_name: Arc::from("callbacks"),
-            callback: Arc::new(CountingGroupProvider {
-                pulls: Arc::clone(&pulls),
-            }),
-        }],
-        Vec::new(),
-        Arc::new(PanicBoundary),
-    )
-    .unwrap();
-    registry.freeze(&[scalar], &[], &[]).unwrap();
-    let plan = callback_group_plan(allowed_slot);
-    let solution = CursorSolution {
-        score: None,
-        values: vec![Some(0)],
-    };
-    SOLUTION_CLONES.with(|count| count.set(0));
-    let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
-    let mut reasons = ProviderReasonArena::default();
-    let mut counts = ConflictRepairCounts::default();
-    let id = cursor
-        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
-        .expect("candidate");
-    let mov = cursor.take_candidate(id);
-    assert_eq!(pulls.load(Ordering::SeqCst), 1);
-    assert_eq!(reasons.label(mov.reason_id()), "candidate");
-    assert_eq!(solution.values, vec![Some(0)]);
-    assert_eq!(SOLUTION_CLONES.with(|count| count.get()), 0);
 }
 
 impl PlanningSolution for CursorSolution {
@@ -298,7 +259,6 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
 
     let mut reasons = ProviderReasonArena::default();
     let mut counts = ConflictRepairCounts::default();
-    reset_runtime_compound_move_clone_count();
     let mut cursor = RuntimeProviderCursor::new(&plan, MoveStreamContext::default(), false);
     assert_eq!(pulls.load(Ordering::SeqCst), 0);
 
@@ -315,7 +275,6 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
     drop(cursor);
     assert_eq!(reasons.label(reason_id), "candidate");
     assert_eq!(reasons.len(), 1);
-    assert_eq!(runtime_compound_move_clone_count(), 0);
 }
 
 #[test]

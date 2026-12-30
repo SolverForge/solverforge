@@ -83,6 +83,11 @@ where
             .map(|stored| MoveCandidateRef::Borrowed(&stored.mov))
     }
 
+    pub(crate) fn get_mut(&mut self, id: CandidateId) -> Option<&mut M> {
+        let position = self.positions.get(id.index()).copied().flatten()?;
+        Some(&mut self.live.get_mut(position)?.mov)
+    }
+
     pub(crate) fn take_candidate(&mut self, id: CandidateId) -> M {
         let position = self
             .positions
@@ -117,7 +122,6 @@ where
     pub(crate) fn len(&self) -> usize {
         self.positions.len()
     }
-
 }
 
 impl<S, M> Default for CandidateStore<S, M>
@@ -173,7 +177,6 @@ where
     {
         self.store.extend(iter);
     }
-
 }
 
 impl<S, M> Default for ArenaMoveCursor<S, M>

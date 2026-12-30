@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::super::{RuntimeScalarSlot, RuntimeScalarSlotId};
+use super::super::{RuntimeScalarEdit, RuntimeScalarSlot, RuntimeScalarSlotId};
 use super::types::ProviderCandidateReason;
 use super::{
     ProviderNormalizationState, ProviderReasonArena, ProviderResolutionError, RawProviderCandidate,
-    RawProviderEdit, ResolvedProviderCandidate, ResolvedProviderEdit,
+    RawProviderEdit, ResolvedProviderCandidate,
 };
 use crate::{RepairCandidate, ScalarCandidate, ScalarEdit};
 
@@ -308,9 +308,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
                         to_value,
                     });
                 }
-                edits.push(ResolvedProviderEdit {
-                    descriptor_index: slot.id.descriptor_index,
-                    variable_index: slot.id.variable_index,
+                edits.push(RuntimeScalarEdit {
                     slot: slot.slot.clone(),
                     entity_index,
                     to_value,
@@ -324,8 +322,8 @@ impl<S> RuntimeProviderSlotResolver<S> {
                 .iter()
                 .map(|edit| {
                     (
-                        edit.descriptor_index,
-                        edit.variable_index,
+                        edit.descriptor_index(),
+                        edit.variable_index(),
                         edit.entity_index,
                         edit.to_value,
                     )

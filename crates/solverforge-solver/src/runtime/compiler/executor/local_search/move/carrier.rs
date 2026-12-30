@@ -1,0 +1,98 @@
+use super::*;
+impl<'a, S, V, DM, IDM> SequentialMoveCarrier<S> for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
+{
+    fn interval(&self) -> Option<&CompoundScalarMove<S>> {
+        match self {
+            Self::Grouped(mov) if mov.prefix_ends().is_some() => Some(mov),
+            _ => None,
+        }
+    }
+    fn select_prefix(&mut self, end: usize) {
+        let Self::Grouped(mov) = self else {
+            unreachable!("only grouped moves carry an interval")
+        };
+        mov.select_prefix(end);
+    }
+    fn is_repair(&self) -> bool {
+        match self {
+            Self::Grouped(mov) => mov.prefix_ends().is_some(),
+            Self::List(mov) => mov.is_repair(),
+            Self::Sequential(pair) => pair.children()[1].is_repair(),
+            _ => false,
+        }
+    }
+    fn trial<D: Director<S>, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> Self::Undo {
+        if let Self::List(mov) = self {
+            return RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(
+                mov.trial(director, budget),
+            ));
+        }
+        if matches!(self, Self::Sequential(_)) {
+            let mut trail = Vec::with_capacity(self.leaf_count());
+            self.trial_to_trail(director, &mut trail, budget);
+            return RuntimeNeighborhoodMoveUndo::Sequential(trail);
+        }
+        self.do_move(director)
+    }
+    fn undo_trial<D: Director<S>>(
+        &self,
+        director: &mut D,
+        undo: Self::Undo,
+        retained: &mut Option<RuinUndo>,
+    ) {
+        self.rollback(director, undo, Some(retained));
+    }
+    fn replay<D: Director<S>>(&self, steps: &RuinUndo, director: &mut D) {
+        match self {
+            Self::List(mov) => mov.replay(steps, director),
+            Self::Sequential(pair) => {
+                pair.children()[0].do_move(director);
+                pair.children()[1].replay(steps, director);
+            }
+            _ => unreachable!("repair belongs to a list candidate"),
+        }
+    }
+
+    fn retained_index(&self) -> Option<usize> {
+        if let Self::Draw(i) = self {
+            Some(*i)
+        } else {
+            None
+        }
+    }
+    fn pack_trail(trail: Vec<Self::Undo>) -> Self::Undo {
+        RuntimeNeighborhoodMoveUndo::Indexed(trail)
+    }
+    fn unpack_trail(undo: Self::Undo) -> Vec<Self::Undo> {
+        let RuntimeNeighborhoodMoveUndo::Indexed(trail) = undo else {
+            unreachable!()
+        };
+        trail
+    }
+    fn from_sequential(composite: SequentialCompositeMove<S, Self>) -> Self {
+        Self::Sequential(composite)
+    }
+
+    fn apply_owned<D: Director<S>>(self, director: &mut D) {
+        match self {
+            Self::Sequential(composite) => {
+                let [left, right] = composite.into_moves();
+                left.apply_owned(director);
+                right.apply_owned(director);
+            }
+            leaf => {
+                leaf.do_move(director);
+            }
+        }
+    }
+}

@@ -125,7 +125,7 @@ fn unqualified_name_resolves_in_allowed_model_order_not_global_first_match() {
         .unwrap();
 
     assert_eq!(resolved.len(), 1);
-    assert_eq!(resolved[0].edits[0].descriptor_index, 1);
+    assert_eq!(resolved[0].edits[0].descriptor_index(), 1);
     assert!(matches!(
         &resolved[0].edits[0].slot,
         RuntimeScalarSlot::Static(slot) if slot.entity_type_name == "Second"

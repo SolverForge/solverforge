@@ -245,7 +245,6 @@ where
         )?),
         MoveSelectorConfig::GroupedScalarMoveSelector(grouped) => {
             compile_grouped_or_provider_selector(
-                config,
                 grouped,
                 candidate_order,
                 candidate_metric,

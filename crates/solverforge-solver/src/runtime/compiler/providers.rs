@@ -2,8 +2,8 @@ use solverforge_config::{MoveSelectorConfig, SelectionOrder, VariableTargetConfi
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::{
-    RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProviderHandle, RuntimeScalarSlot,
-    RuntimeScalarSlotId, ScalarGroupBinding, VariableSlot,
+    RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProviderHandle, RuntimeScalarSlotId,
+    ScalarGroupBinding, VariableSlot,
 };
 
 use super::graph::{
@@ -30,6 +30,7 @@ where
         max_repairs_per_match,
         max_moves_per_step,
         include_soft_matches,
+        require_hard_improvement,
         move_kind,
     ) = match config {
         MoveSelectorConfig::ConflictRepairMoveSelector(repair) => (
@@ -38,6 +39,7 @@ where
             repair.max_repairs_per_match,
             repair.max_moves_per_step,
             repair.include_soft_matches,
+            repair.require_hard_improvement,
             ProviderMoveKind::ConflictRepair,
         ),
         MoveSelectorConfig::CompoundConflictRepairMoveSelector(repair) => (
@@ -46,6 +48,7 @@ where
             repair.max_repairs_per_match,
             repair.max_moves_per_step,
             repair.include_soft_matches,
+            repair.require_hard_improvement,
             ProviderMoveKind::CompoundConflictRepair,
         ),
         _ => unreachable!("compile_conflict_repair requires a conflict-repair selector"),
@@ -125,7 +128,7 @@ where
         );
     }
     Ok(CompiledSelectorNode::Provider {
-        config: config.clone(),
+        require_hard_improvement,
         candidate_order,
         candidate_metric,
         plan: CompiledProviderPlan {
@@ -162,7 +165,7 @@ where
             return Err(RuntimeCompileError {
                 path: path.to_string(),
                 kind: RuntimeCompileErrorKind::AssignmentOwnedScalar {
-                    slot: RuntimeScalarSlot::Dynamic(slot.clone()).id(),
+                    slot: RuntimeScalarSlotId::from_dynamic_slot(slot),
                 },
             });
         }
@@ -195,7 +198,7 @@ where
         .iter()
         .filter_map(|variable| match variable {
             VariableSlot::Scalar(slot) if !model.assignment_group_covers_scalar_variable(slot) => {
-                Some(RuntimeScalarSlot::Static(*slot).id())
+                Some(RuntimeScalarSlotId::from_static_slot(slot))
             }
             VariableSlot::Scalar(_)
             | VariableSlot::DynamicScalar(_)
@@ -234,13 +237,13 @@ where
                     if slot.descriptor_index == member.descriptor_index
                         && slot.variable_index == member.variable_index =>
                 {
-                    Some(RuntimeScalarSlot::Static(*slot).id())
+                    Some(RuntimeScalarSlotId::from_static_slot(slot))
                 }
                 VariableSlot::DynamicScalar(slot)
                     if slot.descriptor_index() == member.descriptor_index
                         && slot.descriptor_variable_index() == member.variable_index =>
                 {
-                    Some(RuntimeScalarSlot::Dynamic(slot.clone()).id())
+                    Some(RuntimeScalarSlotId::from_dynamic_slot(slot))
                 }
                 VariableSlot::Scalar(_)
                 | VariableSlot::DynamicScalar(_)

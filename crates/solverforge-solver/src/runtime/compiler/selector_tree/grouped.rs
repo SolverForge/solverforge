@@ -1,8 +1,6 @@
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_grouped_or_provider_selector<S, V, DM, IDM>(
-    config: &MoveSelectorConfig,
     grouped: &solverforge_config::GroupedScalarMoveSelectorConfig,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
@@ -50,7 +48,9 @@ where
         // Assignment is the one intentional distinct algorithm. It never
         // enters a generic provider node or callback universe.
         return Ok(builder.push(CompiledSelectorNode::GroupedScalar {
-            config: config.clone(),
+            value_candidate_limit: grouped.value_candidate_limit,
+            max_moves_per_step: grouped.max_moves_per_step,
+            require_hard_improvement: grouped.require_hard_improvement,
             candidate_order,
             candidate_metric,
             group,
@@ -63,7 +63,7 @@ where
             .get(binding.declared_index)
             .expect("frozen static group binding must refer to its runtime model group");
         return Ok(builder.push(CompiledSelectorNode::Provider {
-            config: config.clone(),
+            require_hard_improvement: grouped.require_hard_improvement,
             candidate_order,
             candidate_metric,
             plan: CompiledProviderPlan {
@@ -107,7 +107,7 @@ where
             })
             .collect();
         return Ok(builder.push(CompiledSelectorNode::Provider {
-            config: config.clone(),
+            require_hard_improvement: grouped.require_hard_improvement,
             candidate_order,
             candidate_metric,
             plan: CompiledProviderPlan {

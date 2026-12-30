@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use solverforge_config::{MoveSelectorConfig, SelectionOrder, SolverConfig, UnionSelectionOrder};
+use solverforge_config::{SelectionOrder, SolverConfig, UnionSelectionOrder};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 
@@ -232,41 +232,32 @@ where
             )?)
         }
         CompiledSelectorNode::GroupedScalar {
-            config,
+            value_candidate_limit,
+            max_moves_per_step,
+            require_hard_improvement,
             candidate_order,
             candidate_metric,
             group,
-            ..
-        } => {
-            let MoveSelectorConfig::GroupedScalarMoveSelector(grouped) = config else {
-                return Err(RuntimeLocalSearchLoweringError::new(
-                    "compiled grouped scalar node retained an incompatible selector configuration",
-                ));
-            };
-            Ok(flat(
-                vec![RuntimeNeighborhoodLeaf::Grouped(
-                    crate::builder::selector::GroupedScalarSelector::new(
-                        group,
-                        grouped.value_candidate_limit,
-                        grouped.max_moves_per_step,
-                        grouped.require_hard_improvement,
-                    ),
-                )],
-                candidate_order,
-                candidate_metric,
-            )?)
-        }
+        } => Ok(flat(
+            vec![RuntimeNeighborhoodLeaf::Grouped(
+                crate::builder::selector::GroupedScalarSelector::new(
+                    group,
+                    value_candidate_limit,
+                    max_moves_per_step,
+                    require_hard_improvement,
+                ),
+            )],
+            candidate_order,
+            candidate_metric,
+        )?),
         CompiledSelectorNode::Provider {
-            config,
+            require_hard_improvement,
             candidate_order,
             candidate_metric,
             plan,
         } => Ok(flat(
             vec![RuntimeNeighborhoodLeaf::Provider(
-                RuntimeProviderNeighborhoodLeaf::new(
-                    plan,
-                    provider_requires_hard_improvement(&config)?,
-                ),
+                RuntimeProviderNeighborhoodLeaf::new(plan, require_hard_improvement),
             )],
             candidate_order,
             candidate_metric,
@@ -369,23 +360,4 @@ where
         candidate_order,
         candidate_metric,
     )))
-}
-
-fn provider_requires_hard_improvement(
-    config: &MoveSelectorConfig,
-) -> Result<bool, RuntimeLocalSearchLoweringError> {
-    match config {
-        MoveSelectorConfig::GroupedScalarMoveSelector(config) => {
-            Ok(config.require_hard_improvement)
-        }
-        MoveSelectorConfig::ConflictRepairMoveSelector(config) => {
-            Ok(config.require_hard_improvement)
-        }
-        MoveSelectorConfig::CompoundConflictRepairMoveSelector(config) => {
-            Ok(config.require_hard_improvement)
-        }
-        _ => Err(RuntimeLocalSearchLoweringError::new(
-            "compiled provider node retained an incompatible selector configuration",
-        )),
-    }
 }

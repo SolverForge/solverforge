@@ -129,7 +129,9 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     },
     GroupedScalar {
-        config: MoveSelectorConfig,
+        value_candidate_limit: Option<usize>,
+        max_moves_per_step: Option<usize>,
+        require_hard_improvement: bool,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
         group: ScalarGroupBinding<S>,
@@ -138,7 +140,7 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
     /// shape.  The eventual cursor dispatches only the frozen handle/policy;
     /// it does not choose a typed versus callback selector tree.
     Provider {
-        config: MoveSelectorConfig,
+        require_hard_improvement: bool,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
         plan: CompiledProviderPlan,

@@ -260,3 +260,87 @@ fn family_opens_share_one_validated_position_order_and_sparse_axes() {
         }
     }
 }
+
+#[test]
+fn capacity_reuses_canonical_buckets_and_rechecks_solution_order() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let (binding, mut plan) = fixture_with("capacity", |s| {
+        s.with_capacity_key(|_, _, v| Some(v))
+            .with_required_entity(|_, row| row == 1)
+            .with_entity_order(|p, row| {
+                READS.fetch_add(1, Ordering::Relaxed);
+                if p.values[5].is_none() {
+                    -(row as i64)
+                } else {
+                    row as i64
+                }
+            })
+    });
+    plan.values = vec![Some(0), Some(1), Some(0), Some(1), Some(0), None];
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let spill = state.capacity_occupants(0).as_ptr();
+    for _ in 0..2 {
+        READS.store(0, Ordering::Relaxed);
+        state
+            .prepare_capacity_conflicts(&binding, &plan, &mut || false)
+            .unwrap();
+        assert_eq!(state.capacity_conflict(0), Some([1, 3].as_slice()));
+        let rows = state.capacity_conflict(1).unwrap();
+        assert_eq!(rows, [4, 2, 0]);
+        assert_eq!(rows.as_ptr(), spill);
+    }
+    // One validation per occupant and per conflict head, no re-sort.
+    assert_eq!(READS.load(Ordering::Relaxed), 7);
+    plan.values[5] = Some(2);
+    state.refresh_rows(&binding, &plan, [(5, Some(2))], false);
+    state
+        .prepare_capacity_conflicts(&binding, &plan, &mut || false)
+        .unwrap();
+    assert_eq!(state.capacity_conflict(1).unwrap(), [0, 2, 4]);
+    plan.values[1] = Some(2);
+    state.refresh_rows(&binding, &plan, [(1, Some(2))], false);
+    state
+        .prepare_capacity_conflicts(&binding, &plan, &mut || false)
+        .unwrap();
+    assert_eq!(state.capacity_conflict(0).unwrap(), [1, 5]);
+    assert_eq!(state.capacity_conflict(1).unwrap(), [0, 2, 4]);
+    assert!(state.capacity_conflict(2).is_none());
+}
+
+#[test]
+fn capacity_retry_preserves_order_at_every_poll() {
+    let (binding, mut plan) = fixture_with("capacity", |s| {
+        s.with_capacity_key(|_, _, v| Some(v))
+            .with_entity_order(|_, row| -(row as i64))
+    });
+    plan.values = vec![Some(0), Some(1), Some(1), Some(0)];
+    let family = AssignmentMoveFamily::Capacity;
+    let drain = |cancel| {
+        let options =
+            ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 16, 7);
+        let state = ScalarAssignmentState::new(&binding, &plan);
+        let mut cursor = ScalarAssignmentMoveCursor::<_, false>::from_family_range_with_state(
+            options, family, family, false, state,
+        );
+        let mut polls = 0;
+        let mut rows = Vec::new();
+        loop {
+            let start = polls;
+            let mov = cursor.next_move_with_control(&binding, &plan, &mut || {
+                polls += 1;
+                polls == cancel
+            });
+            if let Some(mov) = mov {
+                rows.extend(union_edit_rows(&mov));
+            } else if start >= cancel || polls != cancel {
+                break;
+            }
+        }
+        (rows, polls)
+    };
+    let (expected, polls) = drain(0);
+    assert_eq!(expected, [(3, None), (0, None), (2, None), (1, None)]);
+    for cancel in 1..=polls {
+        assert_eq!(drain(cancel).0, expected, "poll {cancel}");
+    }
+}

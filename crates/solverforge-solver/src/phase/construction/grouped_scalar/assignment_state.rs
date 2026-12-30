@@ -33,6 +33,9 @@ pub(crate) struct ScalarAssignmentState {
     placement_prefix: usize,
     pub(super) only_required: bool,
     occupancy: FastMap<usize, Members>,
+    // Before the first repair open, capacity buckets use numeric membership.
+    // Thereafter repair owns their order. An empty key list needs a rescan.
+    conflict_keys: Option<Vec<usize>>,
     assigned_by_value: FastMap<usize, Members>,
     assigned_by_sequence: FastMap<(usize, usize), Members>,
     pub(super) axes: Option<Box<super::assignment_value_index::SequenceAxes>>,
@@ -54,11 +57,6 @@ grown. */
 pub(super) struct PathScratch {
     pub(super) visiting: FastSet<usize>,
     pub(super) blockers: Vec<usize>,
-}
-
-pub(super) struct CapacityConflict {
-    pub(super) key: usize,
-    pub(super) occupants: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -132,6 +130,7 @@ impl ScalarAssignmentState {
             placement_prefix: 0,
             only_required: true,
             occupancy: FastMap::default(),
+            conflict_keys: None,
             assigned_by_value: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
             axes: None,
@@ -261,6 +260,7 @@ impl ScalarAssignmentState {
         self.placement_prefix = self.placement_prefix.max(entity + 1);
         self.run_lengths.clear();
         self.occupancy.clear();
+        self.conflict_keys = None;
         self.assigned_by_value.clear();
         self.assigned_by_sequence.clear();
         self.axes = None;
@@ -359,58 +359,58 @@ impl ScalarAssignmentState {
         verdict
     }
 
-    pub(super) fn capacity_conflicts<S>(
-        &self,
+    pub(super) fn prepare_capacity_conflicts<S>(
+        &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         stop: &mut impl FnMut() -> bool,
-    ) -> Option<Vec<CapacityConflict>> {
-        use crate::phase::control::GENERATION_POLL_INTERVAL;
-        let mut conflicts = Vec::new();
-        for (i, (&key, occupants)) in self.occupancy.iter().enumerate() {
-            super::assignment_candidate::check_chunk(i, stop)?;
-            if occupants.len() <= 1 {
-                continue;
-            }
-            let mut ordered_occupants = Vec::with_capacity(occupants.len());
-            for (part, chunk) in occupants.chunks(GENERATION_POLL_INTERVAL).enumerate() {
-                if part != 0 && stop() {
+    ) -> Option<()> {
+        use super::assignment_candidate::check_chunk;
+        let keys = self.conflict_keys.get_or_insert_default();
+        if keys.is_empty() {
+            for (i, (&key, members)) in self.occupancy.iter().enumerate() {
+                if check_chunk(i, stop).is_none() {
+                    keys.clear();
                     return None;
                 }
-                ordered_occupants.extend_from_slice(chunk);
+                if members.len() > 1 {
+                    keys.push(key);
+                }
             }
-            ordered_occupants.sort_by_key(|entity_index| {
-                self.occupant_order_key(group, solution, *entity_index)
-            });
-            conflicts.push(CapacityConflict {
-                key,
-                occupants: ordered_occupants,
-            });
+        }
+        // Solution-wide order hooks can change even when no membership changed.
+        // Check the retained order before sorting. A stop leaves complete buckets
+        // and a complete key set; retry revalidates both against the solution.
+        let required = &self.required;
+        let rank = |&row: &usize| (!required[row], group.entity_order_key(solution, row), row);
+        for (i, key) in keys.iter().enumerate() {
+            check_chunk(i, stop)?;
+            let members = self.occupancy.get_mut(key).unwrap();
+            let mut previous = rank(&members[0]);
+            let mut ordered = true;
+            for (pos, row) in members.iter().enumerate().skip(1) {
+                check_chunk(pos, stop)?;
+                let current = rank(row);
+                ordered &= previous <= current;
+                previous = current;
+            }
+            if !ordered {
+                members.sort_unstable_by_key(rank);
+            }
         }
         if stop() {
             return None;
         }
-        conflicts.sort_by_key(|conflict| {
-            let first_occupant = conflict.occupants[0];
-            (
-                self.occupant_order_key(group, solution, first_occupant),
-                conflict.key,
-            )
-        });
-        Some(conflicts)
+        let first = |key: &usize| (rank(&self.occupancy[key][0]), *key);
+        if !keys.iter().map(first).is_sorted() {
+            keys.sort_unstable_by_key(first);
+        }
+        Some(())
     }
 
-    fn occupant_order_key<S>(
-        &self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity_index: usize,
-    ) -> (bool, Option<i64>, usize) {
-        (
-            !self.is_required(entity_index),
-            group.entity_order_key(solution, entity_index),
-            entity_index,
-        )
+    pub(super) fn capacity_conflict(&self, position: usize) -> Option<&[usize]> {
+        let key = self.conflict_keys.as_ref()?.get(position)?;
+        Some(&self.occupancy[key])
     }
 }
 

@@ -115,7 +115,20 @@ impl ScalarAssignmentState {
                     }
                 }
                 if let Some(key) = self.rows[entity].capacity() {
-                    remove_member(&mut self.occupancy, key, entity);
+                    if let Some(keys) = &mut self.conflict_keys {
+                        let members = self.occupancy.get_mut(&key).unwrap();
+                        let pos = members.iter().position(|&row| row == entity).unwrap();
+                        members.remove(pos);
+                        match members.len() {
+                            0 => {
+                                self.occupancy.remove(&key);
+                            }
+                            1 => keys.clear(),
+                            _ => {}
+                        }
+                    } else {
+                        remove_member(&mut self.occupancy, key, entity);
+                    }
                 }
             }
         }
@@ -146,7 +159,15 @@ impl ScalarAssignmentState {
                     }
                 }
                 if let Some(key) = update.capacity_key {
-                    insert_member(&mut self.occupancy, key, entity);
+                    if let Some(keys) = &mut self.conflict_keys {
+                        let members = self.occupancy.entry(key).or_default();
+                        members.push(entity);
+                        if members.len() == 2 {
+                            keys.clear();
+                        }
+                    } else {
+                        insert_member(&mut self.occupancy, key, entity);
+                    }
                 }
             }
         }

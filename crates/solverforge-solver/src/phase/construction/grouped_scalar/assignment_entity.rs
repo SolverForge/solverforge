@@ -8,11 +8,11 @@ use super::assignment_path::{
     assignment_move_for_entity_value, move_from_edits, AssignmentRequest,
 };
 use super::assignment_scarcity::{required_value_degrees, sort_values_by_required_scarcity};
-use super::assignment_state::{CapacityConflict, ScalarAssignmentState};
+use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::planning::ScalarEdit;
-use solverforge_core::fast_hash::{FastMap, FastSet};
+use solverforge_core::fast_hash::FastMap;
 
 pub(super) struct EntityValueCursor {
     pub(super) entities: Vec<usize>,
@@ -242,10 +242,8 @@ impl AssignmentMoveKind {
 }
 
 pub(super) struct CapacityCursor {
-    conflicts: Vec<CapacityConflict>,
     conflict_pos: usize,
     occupant_pos: usize,
-    seen_entities: FastSet<usize>,
     repair_cursor: Option<EntityValueCursor>,
     options: ScalarAssignmentMoveOptions,
 }
@@ -254,15 +252,14 @@ impl CapacityCursor {
     pub(super) fn new<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        state: &ScalarAssignmentState,
+        state: &mut ScalarAssignmentState,
         options: ScalarAssignmentMoveOptions,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
+        state.prepare_capacity_conflicts(group, solution, stop)?;
         Some(Self {
-            conflicts: state.capacity_conflicts(group, solution, stop)?,
             conflict_pos: 0,
             occupant_pos: 0,
-            seen_entities: FastSet::default(),
             repair_cursor: None,
             options,
         })
@@ -294,18 +291,15 @@ impl CapacityCursor {
                 self.repair_cursor = None;
             }
 
-            let conflict = self.conflicts.get(self.conflict_pos)?;
-            if self.occupant_pos >= conflict.occupants.len() {
+            let occupants = state.capacity_conflict(self.conflict_pos)?;
+            if self.occupant_pos >= occupants.len() {
                 self.conflict_pos += 1;
                 self.occupant_pos = 0;
                 continue;
             }
 
-            let entity_index = conflict.occupants[self.occupant_pos];
+            let entity_index = occupants[self.occupant_pos];
             self.occupant_pos += 1;
-            if !self.seen_entities.insert(entity_index) {
-                continue;
-            }
 
             if !state.is_required(entity_index) {
                 let edits = [(entity_index, None)];

@@ -490,7 +490,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 )?)
             }
             AssignmentMoveFamily::Capacity => AssignmentFamilyCursor::Capacity(
-                CapacityCursor::new(group, solution, &self.state, options, &mut stop_open)?,
+                CapacityCursor::new(group, solution, &mut self.state, options, &mut stop_open)?,
             ),
             AssignmentMoveFamily::Done => AssignmentFamilyCursor::Empty,
         };

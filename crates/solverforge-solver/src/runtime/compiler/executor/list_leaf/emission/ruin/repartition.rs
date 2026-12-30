@@ -7,7 +7,12 @@ use crate::stats::choice::Observe;
 use rand::{rngs::SmallRng, seq::SliceRandom, RngExt, SeedableRng};
 
 mod descent;
+mod edits;
 mod regret;
+#[cfg(all(test, target_pointer_width = "64"))]
+mod tests;
+
+use edits::{Checkpoint, Trial};
 
 const FANOUT: usize = 6;
 const WIDTH: usize = FANOUT * 2;
@@ -145,23 +150,37 @@ where
         route: [0; SIZE],
         distance: slot.static_route_distance(),
     };
-    let winner = if extended && dense {
-        search.rebuild()
+    if extended && dense {
+        search.rebuild(&mut rows)
     } else if extended {
-        search.walk::<true>(rows, true)
+        search.walk::<true>(&mut rows, true)
     } else {
-        search.walk::<false>(rows, wide).or_else(|| {
+        search.walk::<false>(&mut rows, wide).or_else(|| {
             if dense && region.owners.len() == FANOUT && !search.work.stopped() {
-                search.rebuild()
+                region.restore(&mut rows, u16::MAX);
+                search.rebuild(&mut rows)
             } else {
                 None
             }
         })
     }?;
-    region.plan(&winner)
+    region.plan(&rows)
 }
 
 impl Region {
+    // Regret trials always start at the source permutation. Its inverse
+    // needs just a bit for each touched row, including descent partners.
+    fn restore(&self, rows: &mut Rows, touched: u16) {
+        let mut start = 0;
+        for (i, &end) in self.ends.iter().enumerate() {
+            if touched & (1 << i) != 0 {
+                rows[i].clear();
+                rows[i].extend(start..end);
+            }
+            start = end;
+        }
+    }
+
     fn plan(&self, rows: &Rows) -> Option<Repartition> {
         let mut plan = Repartition {
             owners: SmallVec::new(),
@@ -252,7 +271,14 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
         }
         Some(sum)
     }
-    fn insert(&mut self, rows: &mut Rows, active: &[usize], id: u8) -> Option<bool> {
+    fn insert(
+        &mut self,
+        rows: &mut Rows,
+        active: &[usize],
+        id: u8,
+        trial: &mut Trial,
+        checkpoint: &mut Checkpoint,
+    ) -> Option<bool> {
         let node = self.region.nodes[id as usize];
         let mut gaps = SmallVec::<[(i128, u8, u8); 128]>::new();
         for &i in active {
@@ -291,43 +317,43 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
             let row = &mut rows[i as usize];
             row.insert(pos as usize, id);
             if self.valid(i as usize, row)? {
+                trial.inserted(checkpoint, i, pos, row);
                 return Some(true);
             }
             row.remove(pos as usize);
         }
         Some(false)
     }
-    fn walk<const RETIRE: bool>(&mut self, mut current: Rows, wide: bool) -> Option<Rows> {
+    fn walk<const RETIRE: bool>(&mut self, rows: &mut Rows, wide: bool) -> Option<()> {
         let rounds = if wide { ROUNDS * 8 } else { ROUNDS };
-        let mut cost = self.length(&current)?;
+        let mut cost = self.length(rows)?;
         let mut best = cost;
-        let mut result = Rows::new();
-        let scale = cost as f64 / (self.region.nodes.len() + current.len()) as f64;
-        let mut active: SmallVec<[usize; WIDTH]> = (0..current.len()).collect();
+        let mut checkpoint = Checkpoint::new();
+        let original = cost;
+        let scale = cost as f64 / (self.region.nodes.len() + rows.len()) as f64;
+        let mut active: SmallVec<[usize; WIDTH]> = (0..rows.len()).collect();
         'next: for round in 0..rounds {
             if self.work.stopped() {
                 return None;
             }
             active.shuffle(&mut self.rng);
-            let chosen = &active[..self.rng.random_range(2..=current.len().min(FANOUT))];
+            let chosen = &active[..self.rng.random_range(2..=rows.len().min(FANOUT))];
             let anchor = if wide {
-                let Some(row) = chosen.iter().map(|&i| &current[i]).find(|r| !r.is_empty()) else {
+                let Some(row) = chosen.iter().map(|&i| &rows[i]).find(|r| !r.is_empty()) else {
                     continue;
                 };
                 Some(self.region.nodes[row[self.rng.random_range(0..row.len())] as usize])
             } else {
                 None
             };
-            let mut rows = Rows::new();
-            for row in &current {
-                rows.push(Row::from_slice(row));
-            }
-            let mut removed = Row::new();
+            let mut trial = Trial::default();
             // During sustained escape, occasionally redistribute a complete
             // route without letting greedy insertion immediately recreate it.
             let retire = RETIRE && round % 8 == 0 && !rows[chosen[0]].is_empty();
             let destinations = if retire {
-                removed.extend(rows[chosen[0]].drain(..));
+                let i = chosen[0];
+                let size = rows[i].len();
+                trial.cut(&mut checkpoint, i, &mut rows[i], 0, size);
                 &chosen[1..]
             } else {
                 chosen
@@ -350,36 +376,42 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
                 } else {
                     self.rng.random_range(0..=row.len() - size)
                 };
-                removed.extend(row.drain(start..start + size));
+                trial.cut(&mut checkpoint, i, row, start, size);
             }
-            removed.shuffle(&mut self.rng);
-            for id in removed {
-                if !self.insert(&mut rows, destinations, id)? {
+            let mut order: Row = (0..trial.removed.len() as u8).collect();
+            order.shuffle(&mut self.rng);
+            for &index in &order {
+                let id = trial.removed[index as usize];
+                if !self.insert(rows, destinations, id, &mut trial, &mut checkpoint)? {
+                    trial.rollback(rows);
                     continue 'next;
                 }
             }
             for &i in chosen {
                 if !self.valid(i, &rows[i])? {
+                    trial.rollback(rows);
                     continue 'next;
                 }
             }
-            let new = self.length(&rows)?;
+            let new = self.length(rows)?;
             let temperature = scale * 0.25 * 0.01_f64.powf(round as f64 / rounds as f64);
             if new <= cost
                 || (temperature > 0.0
                     && self.rng.random::<f64>() < ((cost - new) as f64 / temperature).exp())
             {
                 cost = new;
-                current = rows;
                 if cost < best {
                     best = cost;
-                    result.clear();
-                    for row in &current {
-                        result.push(Row::from_slice(row));
-                    }
+                    checkpoint = Checkpoint::new();
                 }
+            } else {
+                trial.rollback(rows);
             }
         }
-        (!result.is_empty()).then_some(result)
+        if best == original {
+            return None;
+        }
+        checkpoint.restore(rows);
+        Some(())
     }
 }

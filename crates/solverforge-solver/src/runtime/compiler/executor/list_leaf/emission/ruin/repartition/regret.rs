@@ -2,16 +2,11 @@
 use super::*;
 
 impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
-    pub(super) fn rebuild(&mut self) -> Option<Rows> {
-        let mut base = Rows::new();
-        let mut start = 0;
-        for &end in &self.region.ends {
-            base.push((start..end).collect());
-            start = end;
-        }
-        let original = self.length(&base)?;
+    pub(super) fn rebuild(&mut self, rows: &mut Rows) -> Option<()> {
+        let original = self.length(rows)?;
+        let mut touched = 0;
         let mut active: [usize; FANOUT] = std::array::from_fn(|i| i);
-        let active = &mut active[..base.len()];
+        let active = &mut active[..rows.len()];
         let mut gaps = [[None; FANOUT]; SIZE];
         'trial: for _ in 0..ROUNDS {
             if self.work.stopped() {
@@ -23,11 +18,13 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
             } else {
                 &active[..]
             };
-            let mut rows: Rows = base.iter().map(|r| Row::from_slice(r)).collect();
+            self.region.restore(rows, touched);
+            touched = 0;
             let mut pool = Row::new();
             let mode = self.rng.random_range(0..4);
             let width = self.rng.random_range(2..=6);
             for &i in chosen {
+                touched |= 1 << i;
                 let row = &mut rows[i];
                 let size = self.rng.random_range(1..=width).min(row.len());
                 if mode == 0 {
@@ -79,9 +76,9 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
                     continue 'trial;
                 }
             }
-            self.descend(&mut rows)?;
-            if self.length(&rows)? < original {
-                return Some(rows);
+            touched |= self.descend(rows)?;
+            if self.length(rows)? < original {
+                return Some(());
             }
         }
         None

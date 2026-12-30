@@ -40,7 +40,8 @@ impl Path<'_> {
 }
 
 impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
-    pub(super) fn descend(&mut self, rows: &mut Rows) -> Option<()> {
+    pub(super) fn descend(&mut self, rows: &mut Rows) -> Option<u16> {
+        let mut touched = 0;
         let mut dirty = [[true; WIDTH]; WIDTH];
         'restart: for _ in 0..16 {
             for a in 0..rows.len() {
@@ -68,6 +69,7 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
                     };
                     if improved {
                         for x in [a, b] {
+                            touched |= 1 << x;
                             for y in 0..rows.len() {
                                 dirty[x.min(y)][x.max(y)] = true;
                             }
@@ -78,7 +80,7 @@ impl<S, A: RouteAccess<S>, W: Observe> Search<'_, S, A, W> {
             }
             break;
         }
-        Some(())
+        Some(touched)
     }
 
     fn path<'r>(&mut self, owner: usize, row: &'r mut Row) -> Option<Path<'r>>

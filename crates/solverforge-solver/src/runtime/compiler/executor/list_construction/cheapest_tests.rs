@@ -273,10 +273,9 @@ fn assert_rejected_before_candidate_work(
         candidate_callbacks: 0,
     };
 
-    let result = bind_runtime_list_source(slot, &observer.plan).and_then(|binding| {
+    let result = bind_runtime_list_source(slot, &observer.plan).map(|binding| {
         let (mut source_index, unassigned) = binding.into_parts();
         run_cheapest(slot, &mut source_index, &unassigned, &mut observer);
-        Ok(())
     });
     assert_eq!(result, Err(expected));
     assert_eq!(observer.candidate_callbacks, 0);

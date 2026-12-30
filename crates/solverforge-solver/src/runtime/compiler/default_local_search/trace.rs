@@ -329,7 +329,7 @@ fn target_signature<'a>(
     slots: &'a [RuntimeScalarSlotId],
 ) -> TargetSignature<'a> {
     match slots {
-        [id] => TargetSignature(&id.entity_class, &id.variable_name),
+        [id] => TargetSignature(id.entity_class, id.variable_name),
         _ => TargetSignature(
             target.entity_class.as_deref().unwrap_or("*"),
             target.variable_name.as_deref().unwrap_or("*"),

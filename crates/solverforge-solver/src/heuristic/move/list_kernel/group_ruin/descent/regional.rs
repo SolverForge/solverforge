@@ -164,10 +164,11 @@ fn visit(
                     // Only exchange tails made entirely of reinserted stops.
                     if !same && from + left.len() == len {
                         let right = run(rows, j);
-                        if pos + right.len() == dest_len && left.len() + right.len() > 2 {
-                            if attempt(rows, Edit::SwapRuns(&left, &right))? {
-                                return Some(true);
-                            }
+                        if pos + right.len() == dest_len
+                            && left.len() + right.len() > 2
+                            && attempt(rows, Edit::SwapRuns(&left, &right))?
+                        {
+                            return Some(true);
                         }
                     }
                 }

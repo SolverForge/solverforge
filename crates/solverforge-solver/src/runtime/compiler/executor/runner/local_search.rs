@@ -37,10 +37,6 @@ pub(super) enum SelectorBinding<T> {
     },
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "runtime local search owns its per-solve state without heap dispatch"
-)]
 pub(super) enum RuntimeLocalSearch<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,

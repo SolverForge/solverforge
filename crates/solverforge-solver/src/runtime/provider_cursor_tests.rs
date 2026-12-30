@@ -166,10 +166,11 @@ fn callback_group_plan_with_limit(
             value_candidate_limit: None,
             requested_max_moves_per_step,
         },
+        callback_slots: vec![allowed_slot],
+        static_slots: Vec::new(),
         bindings: vec![ProviderBindingPlan {
             handle: crate::builder::RuntimeProviderHandle::CallbackGroup(0),
             declared_schema_index: 0,
-            allowed_slots: vec![allowed_slot],
             policy: ProviderBindingPolicy::CallbackGroup {
                 rotation_seed_salt: 0,
                 pull_timing: ProviderPullTiming::FirstReachableNext,
@@ -186,10 +187,11 @@ fn static_group_plan(allowed_slot: crate::builder::RuntimeScalarSlotId) -> Compi
             value_candidate_limit: Some(2),
             requested_max_moves_per_step: Some(2),
         },
+        callback_slots: Vec::new(),
+        static_slots: vec![allowed_slot],
         bindings: vec![ProviderBindingPlan {
             handle: crate::builder::RuntimeProviderHandle::StaticGroup(0),
             declared_schema_index: 0,
-            allowed_slots: vec![allowed_slot],
             policy: ProviderBindingPolicy::StaticGroup {
                 rotation_seed_salt: 0,
                 declared_max_moves_per_step: None,
@@ -210,10 +212,11 @@ fn static_repair_plan(allowed_slot: crate::builder::RuntimeScalarSlotId) -> Comp
             max_moves_per_step: 2,
             include_soft_matches: false,
         },
+        callback_slots: Vec::new(),
+        static_slots: vec![allowed_slot],
         bindings: vec![ProviderBindingPlan {
             handle: crate::builder::RuntimeProviderHandle::StaticRepair(0),
             declared_schema_index: 0,
-            allowed_slots: vec![allowed_slot],
             policy: ProviderBindingPolicy::StaticRepair {
                 constraint_rotation_seed_salt: 0,
                 provider_rotation_seed_salt: 0,

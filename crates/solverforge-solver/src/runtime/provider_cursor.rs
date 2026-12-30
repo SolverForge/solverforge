@@ -8,8 +8,8 @@ use solverforge_config::SelectionOrder;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
-    ProviderNormalizationState, ProviderReasonArena, RawProviderCandidate,
-    ResolvedProviderCandidate, RuntimeProviderLimits, RuntimeProviderRegistry,
+    ProviderNormalizationState, ProviderReasonArena, ResolvedProviderCandidate,
+    RuntimeProviderLimits, RuntimeProviderRegistry,
 };
 #[cfg(test)]
 use crate::builder::RuntimeScalarEdit;
@@ -20,8 +20,7 @@ use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 use samples::Samples;
 
 use super::compiler::{
-    CompiledProviderPlan, ProviderBindingPlan, ProviderBindingPolicy, ProviderMoveKind,
-    ProviderSchedule,
+    CompiledProviderPlan, ProviderBindingPolicy, ProviderMoveKind, ProviderSchedule,
 };
 use super::provider_telemetry::ConflictRepairCounts;
 
@@ -166,11 +165,10 @@ where
                     if let Some(cost) = work.meter() {
                         cost.probes += raw.len() as u128;
                     }
-                    let mut candidates = self.normalize(
+                    let mut candidates = registry.normalize_or_raise(
                         solution,
-                        registry,
-                        binding,
                         raw,
+                        &self.plan.callback_slots,
                         &mut normalization,
                         reason_arena,
                     );
@@ -228,7 +226,7 @@ where
                             registry.normalize_static_group(
                                 solution,
                                 batch,
-                                &binding.allowed_slots,
+                                &self.plan.static_slots,
                                 state,
                                 reason_arena,
                             )
@@ -245,18 +243,6 @@ where
                 self.push_candidate(solution, candidate);
             }
         }
-    }
-
-    fn normalize(
-        &self,
-        solution: &S,
-        registry: &'p RuntimeProviderRegistry<S>,
-        binding: &ProviderBindingPlan,
-        raw: Vec<RawProviderCandidate>,
-        state: &mut ProviderNormalizationState,
-        reason_arena: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<'p, S>> {
-        registry.normalize_or_raise(solution, raw, &binding.allowed_slots, state, reason_arena)
     }
 
     // Callback draws occur after normalization, so repeats survive as distinct

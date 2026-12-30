@@ -159,11 +159,10 @@ where
             if let Some(cost) = work.meter() {
                 cost.probes += raw.len() as u128;
             }
-            let mut candidates = self.normalize(
+            let mut candidates = registry.normalize_or_raise(
                 solution,
-                registry,
-                binding,
                 raw,
+                &self.plan.callback_slots,
                 &mut normalization,
                 reason_arena,
             );
@@ -274,7 +273,7 @@ where
                         registry.normalize_static_repair(
                             solution,
                             batch,
-                            &binding.allowed_slots,
+                            &self.plan.static_slots,
                             state,
                             reason_arena,
                         )

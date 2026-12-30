@@ -87,7 +87,7 @@ where
         None
     };
     let mut bindings = Vec::new();
-    if let Some(allowed_slots) = callback_allowed {
+    if callback_allowed.is_some() {
         bindings.extend(
             registry
                 .repairs()
@@ -96,7 +96,6 @@ where
                 .map(|(index, provider)| ProviderBindingPlan {
                     handle: RuntimeProviderHandle::CallbackRepair(index),
                     declared_schema_index: provider.declared_index,
-                    allowed_slots: allowed_slots.clone(),
                     policy: ProviderBindingPolicy::CallbackRepair {
                         rotation_seed_salt: REPAIR_PROVIDER_ROTATION_SALT
                             ^ max_moves_per_step as u64,
@@ -106,7 +105,7 @@ where
                 }),
         );
     }
-    if let Some(allowed_slots) = static_allowed {
+    if static_allowed.is_some() {
         bindings.extend(
             registry
                 .static_repairs()
@@ -115,7 +114,6 @@ where
                 .map(|(index, provider)| ProviderBindingPlan {
                     handle: RuntimeProviderHandle::StaticRepair(index),
                     declared_schema_index: provider.declared_index,
-                    allowed_slots: allowed_slots.clone(),
                     policy: ProviderBindingPolicy::StaticRepair {
                         constraint_rotation_seed_salt: STATIC_REPAIR_CONSTRAINT_ROTATION_SALT
                             ^ max_moves_per_step as u64,
@@ -140,6 +138,8 @@ where
                 max_moves_per_step,
                 include_soft_matches,
             },
+            callback_slots: callback_allowed.unwrap_or_default(),
+            static_slots: static_allowed.unwrap_or_default(),
             bindings,
         },
     })

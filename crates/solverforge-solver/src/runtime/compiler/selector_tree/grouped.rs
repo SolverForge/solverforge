@@ -72,10 +72,11 @@ where
                     value_candidate_limit: grouped.value_candidate_limit,
                     requested_max_moves_per_step: grouped.max_moves_per_step,
                 },
+                callback_slots: Vec::new(),
+                static_slots: scalar_group_provider_slots(model, group, path)?,
                 bindings: vec![ProviderBindingPlan {
                     handle: RuntimeProviderHandle::StaticGroup(static_index),
                     declared_schema_index: binding.declared_index,
-                    allowed_slots: scalar_group_provider_slots(model, group, path)?,
                     policy: ProviderBindingPolicy::StaticGroup {
                         rotation_seed_salt: STATIC_GROUP_PROVIDER_ROTATION_SALT
                             ^ grouped.group_name.len() as u64,
@@ -96,7 +97,6 @@ where
                 ProviderBindingPlan {
                     handle: RuntimeProviderHandle::CallbackGroup(index),
                     declared_schema_index: binding.declared_index,
-                    allowed_slots: allowed_slots.clone(),
                     policy: ProviderBindingPolicy::CallbackGroup {
                         rotation_seed_salt: GROUP_PROVIDER_ROTATION_SALT
                             ^ grouped.group_name.len() as u64,
@@ -116,6 +116,8 @@ where
                     value_candidate_limit: grouped.value_candidate_limit,
                     requested_max_moves_per_step: grouped.max_moves_per_step,
                 },
+                callback_slots: allowed_slots,
+                static_slots: Vec::new(),
                 bindings,
             },
         }));

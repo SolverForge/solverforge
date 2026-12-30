@@ -13,7 +13,6 @@ pub(crate) struct ProviderBindingPlan {
     /// Immutable source-schema provenance; never substitute a filtered vector
     /// position when emitting trace/provenance.
     pub declared_schema_index: usize,
-    pub allowed_slots: Vec<RuntimeScalarSlotId>,
     pub policy: ProviderBindingPolicy,
     pub candidate_contract: ProviderCandidateContract,
 }
@@ -84,6 +83,9 @@ pub(crate) struct CompiledProviderPlan {
     /// signature with this kind. Callback reason is deliberately excluded.
     pub move_kind: ProviderMoveKind,
     pub schedule: ProviderSchedule,
+    /// All sources of a given kind share the same ordered slot universe.
+    pub callback_slots: Vec<RuntimeScalarSlotId>,
+    pub static_slots: Vec<RuntimeScalarSlotId>,
     pub bindings: Vec<ProviderBindingPlan>,
 }
 

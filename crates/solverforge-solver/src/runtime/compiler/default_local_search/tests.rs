@@ -80,12 +80,12 @@ fn paired_defaults_bind_only_the_declared_slot_even_when_names_match() {
     let mut order = Vec::new();
     for (i, graph) in bindings.local_search_nodes.into_iter().enumerate() {
         let (nodes, _) = graph.into_parts();
-        let [Some(CompiledSelectorNode::List { slots, config, .. })] = nodes.as_slice() else {
+        let [Some(CompiledSelectorNode::List { slots, .. })] = nodes.as_slice() else {
             panic!("expected one list leaf")
         };
         assert_eq!(slots.len(), 1);
         assert_eq!(plan.selectors[i].slots, [slots[0].identity()]);
-        let target = match config {
+        let target = match &plan.selectors[i].config {
             MoveSelectorConfig::ListGroupChangeMoveSelector(c) => &c.target,
             MoveSelectorConfig::ListGroupSwapMoveSelector(c) => &c.target,
             MoveSelectorConfig::ListPrecedenceMoveSelector(c) => &c.target,

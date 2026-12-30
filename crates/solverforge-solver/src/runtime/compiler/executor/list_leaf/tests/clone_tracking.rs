@@ -28,7 +28,7 @@ fn three_opt_borrows_the_static_reconnections() {
     options.k = 3;
     let plan = RuntimeListNeighborhoodPlan::from_compiled(
         kind,
-        &selector,
+        super::super::RuntimeListNeighborhoodSpec::from_config(kind, &selector).unwrap(),
         vec![static_slot().compiled],
         None,
     )

@@ -10,7 +10,7 @@ use std::fmt;
 
 use rand::rngs::SmallRng;
 use rand::SeedableRng;
-use solverforge_config::MoveSelectorConfig;
+
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
@@ -27,10 +27,9 @@ use crate::heuristic::selector::move_selector::{
 use crate::heuristic::selector::seed::scoped_seed;
 
 use super::r#move::RuntimeScalarMove;
-use super::spec::{
-    RuntimeScalarRecipe, ScalarNeighborhoodBindingError, ScalarNeighborhoodKind,
-    ScalarNeighborhoodSpec,
-};
+#[cfg(test)]
+use super::spec::ScalarNeighborhoodBindingError;
+use super::spec::{RuntimeScalarRecipe, ScalarNeighborhoodSpec};
 
 use change::{ChangeCursor, NearbyChangeCursor};
 use pillar::{PillarChangeCursor, PillarSwapCursor};
@@ -66,19 +65,6 @@ impl<T> ScalarNeighborhoodLeaf<T> {
 }
 
 impl ScalarNeighborhoodLeaf<CompiledScalarSlot> {
-    pub(crate) fn new(
-        kind: ScalarNeighborhoodKind,
-        config: &MoveSelectorConfig,
-        slot: CompiledScalarSlot,
-        random_seed: Option<u64>,
-    ) -> Result<Self, ScalarNeighborhoodBindingError> {
-        Ok(Self {
-            spec: ScalarNeighborhoodSpec::from_config(kind, config)?,
-            slot,
-            random_seed,
-            automatic_plan: false,
-        })
-    }
     pub(crate) fn with_automatic_plan(mut self, automatic: bool) -> Self {
         self.automatic_plan = automatic;
         self
@@ -89,8 +75,7 @@ impl ScalarNeighborhoodLeaf<CompiledScalarSlot> {
     ) -> BoundScalarLeaf<'a, S> {
         self.with_slot(self.slot.bind(providers))
     }
-    #[cfg(test)]
-    pub(crate) fn for_test(
+    pub(crate) fn new(
         spec: ScalarNeighborhoodSpec,
         slot: CompiledScalarSlot,
         random_seed: Option<u64>,

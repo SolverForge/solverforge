@@ -11,7 +11,7 @@ use crate::runtime::compiler::executor::{
 };
 use crate::runtime::compiler::ListLeafKind;
 use crate::scope::SolverScope;
-use solverforge_config::{MoveSelectorConfig, NearbyListChangeMoveConfig, SolverConfig};
+use solverforge_config::SolverConfig;
 use solverforge_core::domain::{
     EntityClassId, EntityCollectionExtractor, EntityDescriptor, PlanningSolution,
     SolutionDescriptor, VariableDescriptor, VariableId,
@@ -75,12 +75,9 @@ fn leaf() -> (Leaf, Providers) {
         CompiledListNeighborhoodLeafAdapter::from_solver_config(&SolverConfig::default())
             .lower_compiled_list(
                 ListLeafKind::NearbyChange,
-                MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
-                    selection_order: None,
-                    selection_metric: None,
+                crate::runtime::compiler::executor::RuntimeListNeighborhoodSpec::NearbyChange {
                     max_nearby: 2,
-                    target: Default::default(),
-                }),
+                },
                 vec![fixture.compiled],
             )
             .unwrap(),

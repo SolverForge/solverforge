@@ -28,7 +28,8 @@ pub(crate) use execution_record::{
 };
 pub(crate) use list_leaf::{
     contiguous_source_routes, CompiledListNeighborhoodLeafAdapter, RuntimeListMove,
-    RuntimeListNeighborhoodCursor, RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodStreamState,
+    RuntimeListNeighborhoodCursor, RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodSpec,
+    RuntimeListNeighborhoodStreamState,
 };
 pub(crate) use prepared::{
     CompiledRuntimeExecutor, PreparedConstruction, PreparedDefaultRuntime, PreparedListSlot,

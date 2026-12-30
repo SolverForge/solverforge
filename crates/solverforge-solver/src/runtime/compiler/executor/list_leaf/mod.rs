@@ -21,8 +21,6 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) use compiled_leaf::RuntimeListNeighborhoodLeafError;
 pub(crate) use compiled_leaf::{CompiledListNeighborhoodLeafAdapter, RuntimeListNeighborhoodLeaf};
 pub(crate) use cursor::{
     RuntimeListNeighborhoodCursor, RuntimeListNeighborhoodSelector,
@@ -31,5 +29,5 @@ pub(crate) use cursor::{
 pub(crate) use r#move::RuntimeListMove;
 pub(crate) use spec::{
     contiguous_source_routes, RuntimeListNeighborhoodPlan, RuntimeListNeighborhoodPlanError,
-    RuntimeListRecipe,
+    RuntimeListNeighborhoodSpec, RuntimeListRecipe,
 };

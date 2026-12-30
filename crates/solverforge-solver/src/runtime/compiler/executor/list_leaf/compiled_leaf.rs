@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use solverforge_config::{MoveSelectorConfig, SolverConfig};
+use solverforge_config::SolverConfig;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
@@ -109,7 +109,7 @@ impl CompiledListNeighborhoodLeafAdapter {
     pub(crate) fn lower_compiled_list<S, V, DM, IDM>(
         self,
         kind: ListLeafKind,
-        config: MoveSelectorConfig,
+        spec: super::RuntimeListNeighborhoodSpec,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     ) -> Result<RuntimeListNeighborhoodLeaf<S, V, DM, IDM>, RuntimeListNeighborhoodLeafError>
     where
@@ -119,7 +119,7 @@ impl CompiledListNeighborhoodLeafAdapter {
         DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
         IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     {
-        RuntimeListNeighborhoodPlan::from_compiled(kind, &config, slots, self.random_seed)
+        RuntimeListNeighborhoodPlan::from_compiled(kind, spec, slots, self.random_seed)
             .map(RuntimeListNeighborhoodLeaf::new)
             .map_err(RuntimeListNeighborhoodLeafError::Plan)
     }

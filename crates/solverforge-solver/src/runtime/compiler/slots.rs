@@ -1,3 +1,5 @@
+use crate::heuristic::selector::scalar_neighborhood::spec::ScalarNeighborhoodSpec;
+use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodKind;
 use solverforge_config::{MoveSelectorConfig, SelectionOrder, VariableTargetConfig};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor, VariableType};
 
@@ -9,7 +11,7 @@ use crate::builder::{
 use crate::descriptor::{collect_bindings, ResolvedVariableBinding};
 
 use super::executor::contiguous_source_routes;
-use super::graph::{CompiledSelectorNode, ListLeafKind, ScalarLeafKind};
+use super::graph::{CompiledSelectorNode, ListLeafKind};
 use super::types::{
     CompiledListSlot, CompiledScalarSlot, RuntimeCapability, RuntimeCompileError,
     RuntimeCompileErrorKind, RuntimeSlotId,
@@ -343,7 +345,7 @@ pub(super) enum ScalarTarget<'a> {
 }
 
 pub(super) fn compile_scalar_leaf<S, V, DM, IDM>(
-    kind: ScalarLeafKind,
+    kind: ScalarNeighborhoodKind,
     config: &MoveSelectorConfig,
     candidate_order: SelectionOrder,
     candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
@@ -367,21 +369,27 @@ where
     };
 
     let required = match kind {
-        ScalarLeafKind::Change
-        | ScalarLeafKind::PillarChange
-        | ScalarLeafKind::PillarSwap
-        | ScalarLeafKind::RuinRecreate => Some(RuntimeCapability::ScalarCandidates),
-        ScalarLeafKind::NearbyChange => Some(RuntimeCapability::ScalarNearbyValue),
-        ScalarLeafKind::NearbySwap => Some(RuntimeCapability::ScalarNearbyEntity),
-        ScalarLeafKind::Swap => None,
+        ScalarNeighborhoodKind::Change
+        | ScalarNeighborhoodKind::PillarChange
+        | ScalarNeighborhoodKind::PillarSwap
+        | ScalarNeighborhoodKind::RuinRecreate => Some(RuntimeCapability::ScalarCandidates),
+        ScalarNeighborhoodKind::NearbyChange => Some(RuntimeCapability::ScalarNearbyValue),
+        ScalarNeighborhoodKind::NearbySwap => Some(RuntimeCapability::ScalarNearbyEntity),
+        ScalarNeighborhoodKind::Swap => None,
     };
     if let Some(capability) = required {
         require_scalar_capability(model.providers(), &slots, capability, path)?;
     }
 
+    let spec =
+        ScalarNeighborhoodSpec::from_config(kind, config).map_err(|error| RuntimeCompileError {
+            path: path.to_owned(),
+            kind: RuntimeCompileErrorKind::InvalidValue {
+                message: error.to_string(),
+            },
+        })?;
     Ok(CompiledSelectorNode::Scalar {
-        kind,
-        config: config.clone(),
+        spec,
         candidate_order,
         candidate_metric,
         slots,
@@ -464,9 +472,17 @@ where
         require_list_capability(model.providers(), &slots, capability, path)?;
     }
 
+    let spec = super::executor::RuntimeListNeighborhoodSpec::from_config(kind, config).map_err(
+        |error| RuntimeCompileError {
+            path: path.to_owned(),
+            kind: RuntimeCompileErrorKind::InvalidValue {
+                message: error.to_string(),
+            },
+        },
+    )?;
     Ok(CompiledSelectorNode::List {
         kind,
-        config: config.clone(),
+        spec,
         candidate_order,
         candidate_metric,
         slots,

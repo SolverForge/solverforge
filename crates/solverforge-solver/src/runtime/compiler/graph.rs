@@ -1,6 +1,6 @@
+use crate::heuristic::selector::scalar_neighborhood::spec::ScalarNeighborhoodSpec;
 use solverforge_config::{
-    ConstructionHeuristicType, MoveSelectorConfig, SearchPolicy, SelectionOrder,
-    UnionSelectionOrder, UnionWeighting,
+    ConstructionHeuristicType, SearchPolicy, SelectionOrder, UnionSelectionOrder, UnionWeighting,
 };
 
 use crate::builder::{
@@ -30,19 +30,6 @@ pub(super) use provider::{
     STATIC_REPAIR_CONSTRAINT_ROTATION_SALT, STATIC_REPAIR_PROVIDER_ROTATION_SALT,
     STATIC_REPAIR_SPEC_ROTATION_SALT,
 };
-
-/// Scalar leaf families whose execution will be shared by typed and dynamic
-/// `ScalarAccess` kernels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScalarLeafKind {
-    Change,
-    Swap,
-    NearbyChange,
-    NearbySwap,
-    PillarChange,
-    PillarSwap,
-    RuinRecreate,
-}
 
 /// List leaf families whose execution will be shared by typed and dynamic
 /// `ListAccess` kernels.
@@ -114,15 +101,14 @@ impl CompiledSelectorNodeId {
 )]
 pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
     Scalar {
-        kind: ScalarLeafKind,
-        config: MoveSelectorConfig,
+        spec: ScalarNeighborhoodSpec,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
         slots: Vec<CompiledScalarSlot>,
     },
     List {
         kind: ListLeafKind,
-        config: MoveSelectorConfig,
+        spec: super::executor::RuntimeListNeighborhoodSpec,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
@@ -196,7 +182,7 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
             matches!(
                 node,
                 CompiledSelectorNode::Scalar {
-                    kind: ScalarLeafKind::RuinRecreate,
+                    spec: ScalarNeighborhoodSpec::RuinRecreate { .. },
                     ..
                 } | CompiledSelectorNode::List {
                     kind: ListLeafKind::Ruin,

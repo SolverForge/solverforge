@@ -12,12 +12,9 @@ use crate::builder::selector::types::{
 };
 use crate::builder::RuntimeCandidateMetricBinding;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::heuristic::selector::scalar_neighborhood::{
-    ScalarNeighborhoodKind, ScalarNeighborhoodLeaf,
-};
+use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodLeaf;
 use crate::runtime::compiler::graph::{
     CompiledSelectorGraph, CompiledSelectorNode, CompiledSelectorNodeId, ListLeafKind,
-    ScalarLeafKind,
 };
 use crate::runtime::compiler::RuntimeConfig;
 
@@ -183,8 +180,7 @@ where
 {
     let declaration = match node {
         CompiledSelectorNode::Scalar {
-            kind,
-            config,
+            spec,
             candidate_order,
             candidate_metric,
             slots,
@@ -192,36 +188,28 @@ where
             let leaves = slots
                 .into_iter()
                 .map(|slot| {
-                    ScalarNeighborhoodLeaf::new(
-                        scalar_neighborhood_kind(kind),
-                        &config,
-                        slot,
-                        solver_config.root().resolved_random_seed(),
-                    )
-                    .map(|leaf| {
-                        RuntimeNeighborhoodLeaf::Scalar(
-                            leaf.with_automatic_plan(solver_config.phases().is_empty()),
+                    RuntimeNeighborhoodLeaf::Scalar(
+                        ScalarNeighborhoodLeaf::new(
+                            spec,
+                            slot,
+                            solver_config.root().resolved_random_seed(),
                         )
-                    })
-                    .map_err(|error| {
-                        RuntimeLocalSearchLoweringError::new(format!(
-                            "compiled scalar neighborhood leaf could not instantiate: {error}"
-                        ))
-                    })
+                        .with_automatic_plan(solver_config.phases().is_empty()),
+                    )
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect();
             Ok(flat(leaves, candidate_order, candidate_metric)?)
         }
         CompiledSelectorNode::List {
             kind,
-            config,
+            spec,
             candidate_order,
             candidate_metric,
             slots,
         } => {
             let leaf =
                 CompiledListNeighborhoodLeafAdapter::from_solver_config(solver_config.root())
-                    .lower_compiled_list(kind, config, slots)
+                    .lower_compiled_list(kind, spec, slots)
                     .map_err(|error| {
                         RuntimeLocalSearchLoweringError::new(format!(
                             "compiled list neighborhood leaf could not instantiate: {error}"
@@ -306,18 +294,6 @@ where
         }
     }?;
     Ok(arena.push(declaration))
-}
-
-fn scalar_neighborhood_kind(kind: ScalarLeafKind) -> ScalarNeighborhoodKind {
-    match kind {
-        ScalarLeafKind::Change => ScalarNeighborhoodKind::Change,
-        ScalarLeafKind::Swap => ScalarNeighborhoodKind::Swap,
-        ScalarLeafKind::NearbyChange => ScalarNeighborhoodKind::NearbyChange,
-        ScalarLeafKind::NearbySwap => ScalarNeighborhoodKind::NearbySwap,
-        ScalarLeafKind::PillarChange => ScalarNeighborhoodKind::PillarChange,
-        ScalarLeafKind::PillarSwap => ScalarNeighborhoodKind::PillarSwap,
-        ScalarLeafKind::RuinRecreate => ScalarNeighborhoodKind::RuinRecreate,
-    }
 }
 
 fn flat<S, V, DM, IDM>(

@@ -50,7 +50,7 @@ impl<S, V, DM, IDM> fmt::Debug for RuntimeListNeighborhoodPlan<S, V, DM, IDM> {
 
 /// How a list-ruin cursor picks the positions one move removes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RuinSourceShape {
+pub(crate) enum RuinSourceShape {
     /// Random positions of one list.
     Random,
     /// Consecutive positions around a seed and around its nearest position
@@ -67,7 +67,7 @@ pub(crate) fn contiguous_source_routes(config: &ListRuinMoveSelectorConfig) -> O
 
 /// Family-specific settings copied directly from the compiled selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RuntimeListNeighborhoodSpec {
+pub(crate) enum RuntimeListNeighborhoodSpec {
     Change,
     NearbyChange {
         max_nearby: usize,
@@ -182,14 +182,13 @@ where
 {
     pub(crate) fn from_compiled(
         kind: ListLeafKind,
-        config: &MoveSelectorConfig,
+        spec: RuntimeListNeighborhoodSpec,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
         random_seed: Option<u64>,
     ) -> Result<Self, RuntimeListNeighborhoodPlanError> {
         if slots.is_empty() {
             return Err(RuntimeListNeighborhoodPlanError::EmptySlots { kind });
         }
-        let spec = RuntimeListNeighborhoodSpec::from_config(kind, config)?;
         let kopt_patterns: Cow<'static, [KOptReconnection]> = match spec {
             RuntimeListNeighborhoodSpec::KOpt { k: 3, .. } => {
                 Cow::Borrowed(THREE_OPT_RECONNECTIONS)
@@ -221,7 +220,7 @@ where
 }
 
 impl RuntimeListNeighborhoodSpec {
-    fn from_config(
+    pub(crate) fn from_config(
         kind: ListLeafKind,
         config: &MoveSelectorConfig,
     ) -> Result<Self, RuntimeListNeighborhoodPlanError> {

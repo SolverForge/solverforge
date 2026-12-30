@@ -1,3 +1,4 @@
+use crate::heuristic::selector::scalar_neighborhood::ScalarNeighborhoodKind;
 use solverforge_config::{MoveSelectorConfig, SelectionOrder};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 
@@ -6,7 +7,7 @@ use crate::builder::{RuntimeCandidateMetricBinding, RuntimeModel, RuntimeProvide
 use super::graph::{
     rebase_graph, CompiledProviderPlan, CompiledSelectorGraph, CompiledSelectorNode,
     CompiledSelectorNodeId, ListLeafKind, ProviderBindingPlan, ProviderBindingPolicy,
-    ProviderMoveKind, ProviderPullTiming, ProviderSchedule, ScalarLeafKind, SelectorGraphBuilder,
+    ProviderMoveKind, ProviderPullTiming, ProviderSchedule, SelectorGraphBuilder,
     GROUP_PROVIDER_ROTATION_SALT, PYTHON_PROVIDER_CANDIDATE_CONTRACT,
     STATIC_GROUP_PROVIDER_ROTATION_SALT,
 };
@@ -84,7 +85,7 @@ where
     };
     let root = match config {
         MoveSelectorConfig::ChangeMoveSelector(selector) => builder.push(compile_scalar_leaf(
-            ScalarLeafKind::Change,
+            ScalarNeighborhoodKind::Change,
             config,
             candidate_order,
             candidate_metric,
@@ -93,7 +94,7 @@ where
             model,
         )?),
         MoveSelectorConfig::SwapMoveSelector(selector) => builder.push(compile_scalar_leaf(
-            ScalarLeafKind::Swap,
+            ScalarNeighborhoodKind::Swap,
             config,
             candidate_order,
             candidate_metric,
@@ -103,7 +104,7 @@ where
         )?),
         MoveSelectorConfig::NearbyChangeMoveSelector(selector) => {
             builder.push(compile_scalar_leaf(
-                ScalarLeafKind::NearbyChange,
+                ScalarNeighborhoodKind::NearbyChange,
                 config,
                 candidate_order,
                 candidate_metric,
@@ -113,7 +114,7 @@ where
             )?)
         }
         MoveSelectorConfig::NearbySwapMoveSelector(selector) => builder.push(compile_scalar_leaf(
-            ScalarLeafKind::NearbySwap,
+            ScalarNeighborhoodKind::NearbySwap,
             config,
             candidate_order,
             candidate_metric,
@@ -123,7 +124,7 @@ where
         )?),
         MoveSelectorConfig::PillarChangeMoveSelector(selector) => {
             builder.push(compile_scalar_leaf(
-                ScalarLeafKind::PillarChange,
+                ScalarNeighborhoodKind::PillarChange,
                 config,
                 candidate_order,
                 candidate_metric,
@@ -133,7 +134,7 @@ where
             )?)
         }
         MoveSelectorConfig::PillarSwapMoveSelector(selector) => builder.push(compile_scalar_leaf(
-            ScalarLeafKind::PillarSwap,
+            ScalarNeighborhoodKind::PillarSwap,
             config,
             candidate_order,
             candidate_metric,
@@ -143,7 +144,7 @@ where
         )?),
         MoveSelectorConfig::RuinRecreateMoveSelector(selector) => {
             builder.push(compile_scalar_leaf(
-                ScalarLeafKind::RuinRecreate,
+                ScalarNeighborhoodKind::RuinRecreate,
                 config,
                 candidate_order,
                 candidate_metric,

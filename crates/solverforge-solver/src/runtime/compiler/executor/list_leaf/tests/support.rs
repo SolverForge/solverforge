@@ -361,7 +361,13 @@ impl SelectorFixture {
         seed: Option<u64>,
     ) -> Self {
         let (providers, handles) = Slot::collect(slots);
-        let plan = RuntimeListNeighborhoodPlan::from_compiled(kind, config, handles, seed).unwrap();
+        let plan = RuntimeListNeighborhoodPlan::from_compiled(
+            kind,
+            super::super::RuntimeListNeighborhoodSpec::from_config(kind, config).unwrap(),
+            handles,
+            seed,
+        )
+        .unwrap();
         Self {
             providers,
             selector: RuntimeListNeighborhoodSelector::new(plan),

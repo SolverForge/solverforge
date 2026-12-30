@@ -56,7 +56,7 @@ fn ruin(moves_per_step: usize) -> Spec {
 fn compiled_leaf(
     spec: Spec,
 ) -> ScalarNeighborhoodLeaf<crate::builder::context::scalar_access::CompiledScalarSlot> {
-    ScalarNeighborhoodLeaf::for_test(
+    ScalarNeighborhoodLeaf::new(
         spec,
         crate::builder::context::scalar_access::CompiledScalarSlot(0),
         Some(17),

@@ -1,4 +1,4 @@
-use solverforge_config::{MoveSelectorConfig, SolverConfig};
+use solverforge_config::SolverConfig;
 
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::MoveCursor;
@@ -6,7 +6,7 @@ use crate::heuristic::selector::move_selector::MoveCursor;
 use super::super::super::super::graph::ListLeafKind;
 use super::super::{
     CompiledListNeighborhoodLeafAdapter, RuntimeListNeighborhoodLeaf,
-    RuntimeListNeighborhoodLeafError, RuntimeListNeighborhoodSelector,
+    RuntimeListNeighborhoodSelector, RuntimeListNeighborhoodSpec,
 };
 use super::support::{
     config, director, dynamic_slot, initial_plan, static_slot, static_slot_for, ListPlan,
@@ -36,7 +36,11 @@ fn every_compiled_list_leaf_lowers_once_with_its_frozen_slots_config_and_seed() 
     for kind in ALL_KINDS {
         let fixture = static_slot_for(kind);
         let leaf = adapter(Some(41))
-            .lower_compiled_list(kind, config(kind), vec![fixture.compiled])
+            .lower_compiled_list(
+                kind,
+                RuntimeListNeighborhoodSpec::from_config(kind, &config(kind)).unwrap(),
+                vec![fixture.compiled],
+            )
             .unwrap_or_else(|_| panic!("{kind:?} lowers through the list leaf adapter"));
         assert_eq!(leaf.plan().kind(), kind);
         assert_eq!(leaf.plan().random_seed(), Some(41));
@@ -61,7 +65,7 @@ fn adapter_preserves_compiled_declaration_order_without_schema_rediscovery() {
     let leaf = adapter(Some(17))
         .lower_compiled_list(
             ListLeafKind::Change,
-            config(ListLeafKind::Change),
+            RuntimeListNeighborhoodSpec::Change,
             super::support::Slot::collect(vec![static_slot(), dynamic_slot()]).1,
         )
         .expect("frozen list slots lower directly");
@@ -83,7 +87,7 @@ fn adapter_moves_a_frozen_list_declaration_into_the_runtime_plan() {
     let leaf = CompiledListNeighborhoodLeafAdapter::from_solver_config(&SolverConfig::default())
         .lower_compiled_list(
             ListLeafKind::Change,
-            config(ListLeafKind::Change),
+            RuntimeListNeighborhoodSpec::Change,
             vec![static_slot().compiled],
         )
         .expect("a compiled list leaf lowers on its owned declaration");
@@ -91,15 +95,23 @@ fn adapter_moves_a_frozen_list_declaration_into_the_runtime_plan() {
 }
 
 #[test]
-fn adapter_rejects_a_mismatched_family_instead_of_substituting_a_selector() {
-    let error = adapter(None)
-        .lower_compiled_list(
-            ListLeafKind::Change,
-            MoveSelectorConfig::ListSwapMoveSelector(
-                solverforge_config::ListSwapMoveConfig::default(),
-            ),
-            vec![static_slot().compiled],
-        )
-        .expect_err("family mismatch never falls back");
-    assert!(matches!(error, RuntimeListNeighborhoodLeafError::Plan(_)));
+fn compilation_rejects_mismatched_families_before_lowering() {
+    use super::support::{descriptor, native_slot};
+    use crate::builder::{RuntimeModel, VariableSlot};
+    use crate::runtime::compiler::slots::{compile_list_leaf, ListTarget};
+
+    let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
+    let error = compile_list_leaf(
+        ListLeafKind::Change,
+        &config(ListLeafKind::Swap),
+        solverforge_config::SelectionOrder::Original,
+        None,
+        ListTarget::Configured(&Default::default()),
+        "selector[2]",
+        &descriptor(),
+        &model,
+    )
+    .expect_err("family mismatch never falls back");
+    assert_eq!(error.path, "selector[2]");
+    assert!(error.to_string().contains("another selector config family"));
 }

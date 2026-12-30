@@ -1,5 +1,8 @@
 use std::marker::PhantomData;
 
+#[cfg(test)]
+mod tests;
+
 use crate::api::analysis::EntityRef;
 use crate::stream::{
     collector::{Accumulator, Collector},
@@ -74,12 +77,16 @@ where
         Some(handle)
     }
 
-    fn remove_handle(&mut self, handle: RowHandle) -> bool {
-        let Some(row) = self.rows.retract(handle) else {
-            return false;
-        };
+    fn remove_handle(&mut self, handle: RowHandle, detached: RowOwner) {
+        let row = self
+            .rows
+            .retract(handle)
+            .expect("live projected owner handle");
         self.by_coordinate.remove(&row.coordinate);
         row.coordinate.for_each_owner(|owner| {
+            if owner == detached {
+                return;
+            }
             let remove_bucket = if let Some(handles) = self.by_owner.get_mut(&owner) {
                 handles.retain(|candidate| *candidate != handle);
                 handles.is_empty()
@@ -90,7 +97,6 @@ where
                 self.by_owner.remove(&owner);
             }
         });
-        true
     }
 
     fn localized_owners(
@@ -195,14 +201,22 @@ where
         removed.clear();
         inserted.clear();
         let owners = self.localized_owners(descriptor, index);
-        for owner in &owners {
-            if let Some(handles) = self.by_owner.get(owner) {
-                removed.extend_from_slice(handles);
+        // Detach before retiring rows: never rescan the shrinking owner bucket.
+        // Removing a shared row also unlinks it from later owners, so each
+        // handle reaches the output once, in source and emission order.
+        for &owner in &owners {
+            let Some(handles) = self.by_owner.remove(&owner) else {
+                continue;
+            };
+            for &handle in &handles {
+                self.remove_handle(handle, owner);
+            }
+            if removed.is_empty() && handles.capacity() >= removed.capacity() {
+                *removed = handles;
+            } else {
+                removed.extend(handles);
             }
         }
-        // Both slots may name the same row. The first removal retires its
-        // handle, so later occurrences drop out without a separate seen set.
-        removed.retain(|&handle| self.remove_handle(handle));
         if let Some(state) = self.source_state.as_mut() {
             for owner in owners {
                 self.source.retract_entity_state(

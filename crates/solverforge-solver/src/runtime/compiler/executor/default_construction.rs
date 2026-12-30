@@ -15,13 +15,15 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::runtime::compiler::{DefaultConstructionStepKind, DefaultRuntimeBindings};
 use crate::scope::{ProgressCallback, SolverScope};
 
-use super::execute::execute_prepared_construction;
+use super::super::graph::ListConstructionKind;
+use super::execute::{execute_borrowed_construction, BorrowedConstruction};
 use super::{
     DefaultConstructionStageExecutionRecord, DefaultRuntimeConstructionExecution,
-    PreparedConstruction, PreparedDefaultRuntime, PreparedRuntimeExecution,
+    PreparedDefaultRuntime, PreparedListSlot, PreparedRuntimeExecution,
     ResolvedConstructionExecutionOutcome, ResolvedConstructionExecutionStep,
     RuntimeInstantiationError,
 };
+use crate::phase::construction::ScalarOrMixedSlotOrder;
 
 /// Executes the staged omitted-construction profile through the same prepared
 /// dispatcher as an explicitly configured construction phase.
@@ -58,7 +60,7 @@ where
                     bindings,
                     record.stages.last(),
                     solver_scope.working_solution(),
-                )?;
+                );
                 super::super::defaults::resolve_default_list_completion(bindings, &needs_completion)
             } else {
                 super::super::defaults::resolve_default_preconstruction_stage(
@@ -100,7 +102,7 @@ fn list_slots_needing_completion<S, V, DM, IDM, Extension>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     list_construction: Option<&DefaultConstructionStageExecutionRecord>,
     solution: &S,
-) -> Result<Vec<bool>, RuntimeInstantiationError>
+) -> Vec<bool>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -109,9 +111,10 @@ where
 {
     let steps = list_construction.map_or(&[][..], |stage| stage.steps.as_slice());
     let mut needs_completion = vec![false; bindings.list_slots.len()];
-    for (needs, (slot, step)) in needs_completion
+    for (list_index, (needs, (slot, step))) in needs_completion
         .iter_mut()
         .zip(bindings.list_slots.iter().zip(steps))
+        .enumerate()
     {
         let clarke_wright_ran = step.kind
             == DefaultConstructionStepKind::ListConstruction(
@@ -121,21 +124,15 @@ where
         if clarke_wright_ran {
             // The source is bound by the construction that just ran, so
             // comparing list lengths with it reads no element keys.
-            *needs = match execution.bound_list_source_len(default.phase_index, slot)? {
-                Some(source_len) => {
-                    let assigned: usize = (0..ListAccess::entity_count(slot, solution))
-                        .map(|entity| ListAccess::list_len(slot, solution, entity))
-                        .sum();
-                    assigned < source_len
-                }
-                None => {
-                    execution.current_list_unassigned_count(default.phase_index, slot, solution)?
-                        > 0
-                }
-            };
+            let source = PreparedListSlot::new(default.phase_index, list_index);
+            let source_len = execution.bound_list_source_mut(source).source_count();
+            let assigned: usize = (0..ListAccess::entity_count(slot, solution))
+                .map(|entity| ListAccess::list_len(slot, solution, entity))
+                .sum();
+            *needs = assigned < source_len;
         }
     }
-    Ok(needs_completion)
+    needs_completion
 }
 
 /// Share of a time-limited solve, in percent, after which the optional
@@ -167,7 +164,7 @@ fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, Progr
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
-    resolved: crate::runtime::compiler::ResolvedDefaultConstructionPlan<S, V, DM, IDM>,
+    resolved: crate::runtime::compiler::ResolvedDefaultConstructionPlan,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultConstructionStageExecutionRecord, RuntimeInstantiationError>
 where
@@ -181,19 +178,25 @@ where
 {
     let mut steps = Vec::with_capacity(resolved.steps.len());
     for step in resolved.steps {
-        let construction =
-            execution.prepare_resolved_construction(default.phase_index, step.construction)?;
-        let time_budget = (step.kind == DefaultConstructionStepKind::AssignmentOptional
-            && matches!(construction, PreparedConstruction::GroupedScalar { .. }))
-        .then(|| optional_construction_budget(solver_scope))
-        .flatten();
-        let execution = execute_prepared_construction(
-            execution,
-            &construction,
-            &bindings.list_slots,
-            step.required_only,
-            time_budget,
-            solver_scope,
+        let time_budget = (step.kind == DefaultConstructionStepKind::AssignmentOptional)
+            .then(|| optional_construction_budget(solver_scope))
+            .flatten();
+        let execution = with_default_construction(
+            default.phase_index,
+            step.kind,
+            step.binding_index,
+            bindings,
+            |work| {
+                execute_borrowed_construction(
+                    execution,
+                    work,
+                    &bindings.list_slots,
+                    &step.config,
+                    step.required_only,
+                    time_budget,
+                    solver_scope,
+                )
+            },
         )?;
         steps.push(ResolvedConstructionExecutionStep {
             kind: step.kind,
@@ -223,4 +226,55 @@ where
         outcome,
         steps,
     })
+}
+/// Borrow a single frozen binding for the duration of a default invocation.
+/// The one-entry source and scalar order slices live only on this stack.
+pub(super) fn with_default_construction<S, V, DM, IDM, R>(
+    phase_index: usize,
+    kind: DefaultConstructionStepKind,
+    index: usize,
+    bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    run: impl FnOnce(BorrowedConstruction<'_, S, V, DM, IDM>) -> R,
+) -> R {
+    let source;
+    let order;
+    let work = match kind {
+        DefaultConstructionStepKind::ListConstruction(_)
+        | DefaultConstructionStepKind::ListCompletion => {
+            source = PreparedListSlot::new(phase_index, index);
+            let kind = match kind {
+                DefaultConstructionStepKind::ListConstruction(heuristic) => {
+                    ListConstructionKind::from_heuristic(heuristic).expect("default list heuristic")
+                }
+                _ => ListConstructionKind::CheapestInsertion,
+            };
+            BorrowedConstruction::List(kind, std::slice::from_ref(&source))
+        }
+        DefaultConstructionStepKind::ListKOpt => {
+            BorrowedConstruction::KOpt(std::slice::from_ref(&bindings.list_slots[index]))
+        }
+        DefaultConstructionStepKind::AssignmentRequired
+        | DefaultConstructionStepKind::AssignmentOptional => {
+            let binding = &bindings.assignment_groups[index];
+            BorrowedConstruction::GroupedScalar {
+                group_index: binding.group_index,
+                group: &binding.group,
+                scalar_bindings: &bindings.group_scalar_bindings,
+            }
+        }
+        DefaultConstructionStepKind::ScalarFirstFit => {
+            let binding = &bindings.scalar_slots[index];
+            order = ScalarOrMixedSlotOrder::Scalar {
+                scalar_index: 0,
+                construction_slot_index: binding.construction_slot_index,
+            };
+            BorrowedConstruction::ScalarOrMixed {
+                schedule: binding.schedule,
+                scalar_slots: std::slice::from_ref(&binding.slot),
+                list_slots: &[],
+                slot_order: std::slice::from_ref(&order),
+            }
+        }
+    };
+    run(work)
 }

@@ -8,18 +8,15 @@ use std::fmt;
 
 use solverforge_config::{
     ConstructionHeuristicConfig, ConstructionHeuristicType, ConstructionObligation,
-    VariableTargetConfig,
 };
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::builder::RuntimeScalarSlotId;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::phase::construction::ScalarOrMixedSlotOrder;
 
-use super::super::graph::{CompiledConstruction, ListConstructionKind};
 use super::super::types::CompiledListSlot;
-use super::{DefaultAssignmentBinding, DefaultRuntimeBindings, DefaultScalarBinding};
+use super::{DefaultRuntimeBindings, DefaultScalarBinding};
 
 /// Ordered default construction boundaries. The runner resolves each boundary
 /// from the current working solution, executes it, then moves to the next.
@@ -129,11 +126,13 @@ pub(crate) struct DefaultListPolicyProvenance {
 }
 
 /// One exact child selected by per-solve default construction expansion.
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedDefaultConstructionStep<S, V, DM, IDM> {
+#[derive(Debug)]
+pub(crate) struct ResolvedDefaultConstructionStep {
     pub kind: DefaultConstructionStepKind,
     pub reason: DefaultConstructionReason,
-    pub construction: CompiledConstruction<S, V, DM, IDM>,
+    /// Position in the full list, assignment or scalar binding slice, before filtering.
+    pub binding_index: usize,
+    pub config: ConstructionHeuristicConfig,
     /// Required-only selection changes which assignment rows are considered;
     /// it never changes the configured termination policy.
     pub required_only: bool,
@@ -142,17 +141,17 @@ pub(crate) struct ResolvedDefaultConstructionStep<S, V, DM, IDM> {
 }
 
 /// The solution-state-dependent default construction sequence.
-#[derive(Clone, Debug)]
-pub(crate) struct ResolvedDefaultConstructionPlan<S, V, DM, IDM> {
+#[derive(Debug)]
+pub(crate) struct ResolvedDefaultConstructionPlan {
     pub stage: DefaultConstructionStage,
-    pub steps: Vec<ResolvedDefaultConstructionStep<S, V, DM, IDM>>,
+    pub steps: Vec<ResolvedDefaultConstructionStep>,
 }
 
 pub(crate) fn resolve_default_preconstruction_stage<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     stage: DefaultPreconstructionStage,
     solution: &S,
-) -> ResolvedDefaultConstructionPlan<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionPlan
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -163,7 +162,8 @@ where
         DefaultPreconstructionStage::ListConstruction => bindings
             .list_slots
             .iter()
-            .map(list_construction_step)
+            .enumerate()
+            .map(|(index, binding)| list_construction_step(index, binding))
             .collect(),
         DefaultPreconstructionStage::ListCompletion => {
             unreachable!("the executor resolves list completion from each slot's source work")
@@ -171,30 +171,33 @@ where
         DefaultPreconstructionStage::AssignmentRequired => bindings
             .assignment_groups
             .iter()
-            .filter(|binding| {
+            .enumerate()
+            .filter(|(_, binding)| {
                 binding
                     .group
                     .assignment()
                     .is_some_and(|assignment| assignment.remaining_required_count(solution) > 0)
             })
-            .map(|binding| assignment_step(binding, &bindings.group_scalar_bindings, true))
+            .map(|(index, _)| assignment_step(index, true))
             .collect(),
         DefaultPreconstructionStage::AssignmentOptional => bindings
             .assignment_groups
             .iter()
-            .filter(|binding| {
+            .enumerate()
+            .filter(|(_, binding)| {
                 binding.group.assignment().is_some_and(|assignment| {
                     assignment.remaining_required_count(solution) == 0
                         && assignment.unassigned_count(solution) > 0
                 })
             })
-            .map(|binding| assignment_step(binding, &bindings.group_scalar_bindings, false))
+            .map(|(index, _)| assignment_step(index, false))
             .collect(),
         DefaultPreconstructionStage::ScalarFirstFit => bindings
             .scalar_slots
             .iter()
-            .filter(|binding| !binding.assignment_owned)
-            .map(scalar_first_fit_step)
+            .enumerate()
+            .filter(|(_, binding)| !binding.assignment_owned)
+            .map(|(index, binding)| scalar_first_fit_step(index, binding))
             .collect(),
     };
 
@@ -207,7 +210,7 @@ where
 pub(crate) fn resolve_default_postconstruction_kopt<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     solution: &S,
-) -> ResolvedDefaultConstructionPlan<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionPlan
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -217,11 +220,12 @@ where
     let steps = bindings
         .list_slots
         .iter()
-        .filter(|slot| {
+        .enumerate()
+        .filter(|(_, slot)| {
             slot.supports(crate::builder::context::list_access::ListAccessCapability::Route)
                 && list_has_content(slot, solution)
         })
-        .map(kopt_step)
+        .map(|(index, binding)| kopt_step(index, binding))
         .collect();
 
     ResolvedDefaultConstructionPlan {
@@ -231,8 +235,9 @@ where
 }
 
 fn list_construction_step<S, V, DM, IDM>(
+    binding_index: usize,
     slot: &CompiledListSlot<S, V, DM, IDM>,
-) -> ResolvedDefaultConstructionStep<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -244,16 +249,13 @@ where
     ResolvedDefaultConstructionStep {
         kind: DefaultConstructionStepKind::ListConstruction(heuristic),
         reason,
-        construction: CompiledConstruction::List {
-            kind: ListConstructionKind::from_heuristic(heuristic)
-                .expect("default list construction must map to a compiled list kind"),
-            config: ConstructionHeuristicConfig {
-                max_group_owners: (reason == DefaultConstructionReason::ElementGroupsDeclared)
-                    .then_some(crate::list_groups::DEFAULT_GROUP_OWNERS),
-                savings_neighbors: default_savings_neighbors(slot, heuristic),
-                ..list_config(heuristic, &target)
-            },
-            slots: vec![slot.clone()],
+        binding_index,
+        config: ConstructionHeuristicConfig {
+            max_group_owners: (reason == DefaultConstructionReason::ElementGroupsDeclared)
+                .then_some(crate::list_groups::DEFAULT_GROUP_OWNERS),
+            savings_neighbors: default_savings_neighbors(slot, heuristic),
+            construction_heuristic_type: heuristic,
+            ..Default::default()
         },
         required_only: false,
         target: Some(target),
@@ -261,9 +263,10 @@ where
     }
 }
 
-fn scalar_first_fit_step<S, V, DM, IDM>(
+fn scalar_first_fit_step<S>(
+    binding_index: usize,
     binding: &DefaultScalarBinding<S>,
-) -> ResolvedDefaultConstructionStep<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution,
 {
@@ -271,15 +274,10 @@ where
     ResolvedDefaultConstructionStep {
         kind: DefaultConstructionStepKind::ScalarFirstFit,
         reason: DefaultConstructionReason::UngroupedScalarSlot,
-        construction: CompiledConstruction::ScalarOrMixed {
-            config: scalar_first_fit_config(&target),
-            schedule: binding.schedule,
-            scalar_slots: vec![binding.slot.clone()],
-            list_slots: Vec::new(),
-            slot_order: vec![ScalarOrMixedSlotOrder::Scalar {
-                scalar_index: 0,
-                construction_slot_index: binding.construction_slot_index,
-            }],
+        binding_index,
+        config: ConstructionHeuristicConfig {
+            construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+            ..Default::default()
         },
         required_only: false,
         target: Some(target),
@@ -288,8 +286,9 @@ where
 }
 
 fn kopt_step<S, V, DM, IDM>(
+    binding_index: usize,
     slot: &CompiledListSlot<S, V, DM, IDM>,
-) -> ResolvedDefaultConstructionStep<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -300,10 +299,10 @@ where
     ResolvedDefaultConstructionStep {
         kind: DefaultConstructionStepKind::ListKOpt,
         reason: DefaultConstructionReason::RouteWithContent,
-        construction: CompiledConstruction::List {
-            kind: ListConstructionKind::KOpt,
-            config: list_config(ConstructionHeuristicType::ListKOpt, &target),
-            slots: vec![slot.clone()],
+        binding_index,
+        config: ConstructionHeuristicConfig {
+            construction_heuristic_type: ConstructionHeuristicType::ListKOpt,
+            ..Default::default()
         },
         required_only: false,
         target: Some(target),
@@ -375,16 +374,11 @@ fn default_list_construction_heuristic<S, V, DM, IDM>(
     }
 }
 
-fn assignment_step<S, V, DM, IDM>(
-    binding: &DefaultAssignmentBinding<S>,
-    scalar_bindings: &[crate::descriptor::ResolvedVariableBinding<S>],
-    required_only: bool,
-) -> ResolvedDefaultConstructionStep<S, V, DM, IDM> {
+fn assignment_step(binding_index: usize, required_only: bool) -> ResolvedDefaultConstructionStep {
     let construction_heuristic_type = default_assignment_heuristic(required_only);
     let config = ConstructionHeuristicConfig {
         construction_heuristic_type,
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
-        group_name: Some(binding.group.group_name.to_string()),
         ..ConstructionHeuristicConfig::default()
     };
     ResolvedDefaultConstructionStep {
@@ -398,12 +392,8 @@ fn assignment_step<S, V, DM, IDM>(
         } else {
             DefaultConstructionReason::OnlyOptionalAssignmentsRemain
         },
-        construction: CompiledConstruction::GroupedScalar {
-            config,
-            group_index: binding.group_index,
-            group: binding.group.clone(),
-            scalar_bindings: scalar_bindings.to_vec(),
-        },
+        binding_index,
+        config,
         required_only,
         target: None,
         list_policies: None,
@@ -415,32 +405,6 @@ fn default_assignment_heuristic(required_only: bool) -> ConstructionHeuristicTyp
         ConstructionHeuristicType::FirstFit
     } else {
         ConstructionHeuristicType::CheapestInsertion
-    }
-}
-
-fn scalar_first_fit_config(slot: &RuntimeScalarSlotId) -> ConstructionHeuristicConfig {
-    ConstructionHeuristicConfig {
-        construction_heuristic_type: ConstructionHeuristicType::FirstFit,
-        target: target_config(slot),
-        ..ConstructionHeuristicConfig::default()
-    }
-}
-
-pub(super) fn list_config(
-    heuristic: ConstructionHeuristicType,
-    slot: &RuntimeScalarSlotId,
-) -> ConstructionHeuristicConfig {
-    ConstructionHeuristicConfig {
-        construction_heuristic_type: heuristic,
-        target: target_config(slot),
-        ..ConstructionHeuristicConfig::default()
-    }
-}
-
-fn target_config(slot: &RuntimeScalarSlotId) -> VariableTargetConfig {
-    VariableTargetConfig {
-        entity_class: Some(slot.entity_class.to_string()),
-        variable_name: Some(slot.variable_name.to_string()),
     }
 }
 

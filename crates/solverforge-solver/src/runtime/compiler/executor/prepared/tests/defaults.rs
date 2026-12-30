@@ -1,4 +1,8 @@
+use super::super::super::{
+    default_construction::with_default_construction, execute::BorrowedConstruction,
+};
 use super::*;
+use crate::runtime::compiler::graph::ListConstructionKind;
 
 #[test]
 fn fully_counted_default_rejects_duplicate_assigned_source_key() {
@@ -132,14 +136,39 @@ fn staged_default_prepares_clarke_wright_from_the_structural_catalog() {
         panic!("savings-capable default must choose exactly one CW child");
     };
 
-    let resolved = prepared
-        .prepare_resolved_construction(phase_index, step.construction)
-        .expect("staged CW resolves the structural source catalog");
-    assert!(matches!(
-        resolved,
-        PreparedConstruction::ClarkeWright { ref slots, .. }
-            if slots.len() == 1 && slots[0].catalog_index == 0
-    ));
+    with_default_construction(
+        phase_index,
+        step.kind,
+        step.binding_index,
+        &bindings,
+        |work| {
+            let BorrowedConstruction::List(ListConstructionKind::ClarkeWright, [source]) = work
+            else {
+                panic!("expected one savings source")
+            };
+            assert_eq!(*source, PreparedListSlot::new(phase_index, 0));
+        },
+    );
+    let after = plan(vec![1, 2, 3], vec![vec![1, 2, 3]]);
+    let kopt = crate::runtime::compiler::defaults::resolve_default_postconstruction_kopt(
+        &bindings, &after,
+    );
+    let [step] = kopt.steps.as_slice() else {
+        panic!("expected a route with content")
+    };
+    with_default_construction(
+        phase_index,
+        step.kind,
+        step.binding_index,
+        &bindings,
+        |work| {
+            let BorrowedConstruction::KOpt([slot]) = work else {
+                panic!("expected one route")
+            };
+            assert!(std::ptr::eq(slot, &bindings.list_slots[0]));
+        },
+    );
+    assert_eq!(prepared.bound_list_source_count(), 0);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
 }
 
@@ -169,6 +198,25 @@ fn staged_default_executes_canonical_clarke_wright_at_the_reached_boundary() {
     assert_eq!(scope.working_solution().routes.iter().flatten().count(), 3);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 3);
     assert_eq!(prepared.bound_list_source_count(), 1);
+    let mut placed = assigned(scope.working_solution());
+    placed.sort_unstable();
+    assert_eq!(placed, [1, 2, 3]);
+    scope.mutate(|director| {
+        let plan = director.working_solution_mut();
+        plan.elements = vec![7, 8];
+        plan.routes[0].clear();
+    });
+    prepared.reset_list_source_bindings();
+    assert_eq!(prepared.bound_list_source_count(), 0);
+    let result =
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+            .expect("same default rebinds the changed source");
+    assert!(result.ran_child_phase);
+    assert_eq!(prepared.bound_list_source_count(), 1);
+    assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 5);
+    let mut placed = assigned(scope.working_solution());
+    placed.sort_unstable();
+    assert_eq!(placed, [7, 8]);
 }
 
 #[derive(Debug)]
@@ -286,4 +334,124 @@ fn optional_construction_in_a_partition_shares_the_inherited_deadline() {
             && share <= std::time::Duration::from_secs(12),
         "a fifth of the 60 s the partition inherits, less the time already spent: {share:?}"
     );
+}
+
+#[test]
+fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
+    use crate::builder::context::scalar::group::bind_scalar_groups;
+    use crate::builder::{ScalarVariableSlot, ValueSource};
+    use crate::phase::construction::ScalarOrMixedSlotOrder;
+    use crate::planning::{scalar::target::ScalarTarget, ScalarGroup};
+    use crate::runtime::compiler::defaults::{
+        compile_default_runtime_bindings, resolve_default_preconstruction_stage,
+    };
+    use DefaultPreconstructionStage::{AssignmentOptional, AssignmentRequired, ScalarFirstFit};
+
+    // Each row is a prefix of assigned scalar values. The first group is complete.
+    let slot = |index, name| {
+        ScalarVariableSlot::new(
+            0,
+            index,
+            "Vehicle",
+            entity_count,
+            name,
+            |plan, row, col| plan.routes[row].get(col).copied(),
+            |plan, row, col, value| {
+                plan.routes[row].truncate(col);
+                plan.routes[row].extend(value);
+            },
+            ValueSource::EntitySlice {
+                values_for_entity: |plan, _, _| &plan.elements,
+            },
+            true,
+        )
+    };
+    let slots = [slot(0, "first"), slot(1, "second"), slot(2, "other")];
+    let groups = bind_scalar_groups(
+        vec![
+            ScalarGroup::assignment(
+                "first_group",
+                ScalarTarget::from_descriptor_index(0, "first"),
+            )
+            .with_required_entity(|_, _| false),
+            ScalarGroup::assignment(
+                "second_group",
+                ScalarTarget::from_descriptor_index(0, "second"),
+            )
+            .with_required_entity(|_, row| row == 0),
+        ],
+        &slots,
+    );
+    let model: Model = RuntimeModel::new(slots.into_iter().map(VariableSlot::Scalar).collect())
+        .with_scalar_groups(groups);
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
+        EntityDescriptor::new("Vehicle", TypeId::of::<Vec<usize>>(), "routes").with_variable(
+            VariableDescriptor::genuine("first").with_usize_accessors(
+                |entity| {
+                    entity
+                        .downcast_ref::<Vec<usize>>()
+                        .unwrap()
+                        .first()
+                        .copied()
+                },
+                |entity, value| {
+                    let row = entity.downcast_mut::<Vec<usize>>().unwrap();
+                    row.clear();
+                    row.extend(value);
+                },
+            ),
+        ),
+    );
+    let bindings = compile_default_runtime_bindings(&descriptor, &model, false, None).unwrap();
+    assert!(!bindings.group_scalar_bindings.is_empty());
+    let mut input = plan(vec![0, 1], vec![vec![0], vec![1]]);
+    assert!(
+        resolve_default_preconstruction_stage(&bindings, AssignmentOptional, &input)
+            .steps
+            .is_empty()
+    );
+    for stage in [AssignmentRequired, AssignmentOptional, ScalarFirstFit] {
+        if stage == AssignmentOptional {
+            input.routes[0].push(1);
+        }
+        let plan = resolve_default_preconstruction_stage(&bindings, stage, &input);
+        let [step] = plan.steps.as_slice() else {
+            panic!("expected one child at {stage:?}")
+        };
+        assert_eq!(step.required_only, stage == AssignmentRequired);
+        with_default_construction(
+            0,
+            step.kind,
+            step.binding_index,
+            &bindings,
+            |work| match work {
+                BorrowedConstruction::GroupedScalar {
+                    group_index,
+                    group,
+                    scalar_bindings,
+                } => {
+                    assert_ne!(stage, ScalarFirstFit);
+                    assert_eq!(group_index, 1);
+                    assert!(std::ptr::eq(group, &bindings.assignment_groups[1].group));
+                    assert!(std::ptr::eq(
+                        scalar_bindings,
+                        bindings.group_scalar_bindings.as_slice()
+                    ));
+                }
+                BorrowedConstruction::ScalarOrMixed {
+                    scalar_slots: [slot],
+                    slot_order:
+                        [ScalarOrMixedSlotOrder::Scalar {
+                            scalar_index: 0,
+                            construction_slot_index: 2,
+                        }],
+                    ..
+                } => {
+                    assert_eq!(stage, ScalarFirstFit);
+                    assert!(std::ptr::eq(slot, &bindings.scalar_slots[2].slot));
+                }
+                _ => panic!("unexpected default work at {stage:?}"),
+            },
+        );
+    }
 }

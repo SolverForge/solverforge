@@ -24,7 +24,8 @@ use crate::phase::construction::{
 use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 
-use super::super::types::CompiledListSlot;
+use super::super::graph::ListConstructionKind;
+use super::super::types::{CompiledListSlot, CompiledScalarSlot};
 use super::list_construction::{
     execute_runtime_list_cheapest_insertion, execute_runtime_list_clarke_wright,
     execute_runtime_list_k_opt, execute_runtime_list_regret_insertion,
@@ -34,6 +35,9 @@ use super::{
     ConstructionExecution, PreparedConstruction, PreparedListSlot, PreparedRuntimeExecution,
     RuntimeInstantiationError,
 };
+use crate::builder::ScalarGroupBinding;
+use crate::descriptor::ResolvedVariableBinding;
+use crate::phase::construction::ScalarConstructionSchedule;
 
 /// Executes one explicitly prepared construction node.
 ///
@@ -62,20 +66,113 @@ where
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
-    let control_policy = StepControlPolicy::for_required_construction(required_only);
-    match construction {
+    use BorrowedConstruction as Work;
+    let (config, work) = match construction {
         PreparedConstruction::ScalarOrMixed {
             config,
             schedule,
             scalar_slots,
             list_slots,
             slot_order,
-        } => execute_with_construction_termination(
+        } => (
             config,
-            control_policy,
-            time_budget,
-            solver_scope,
-            |solver_scope| {
+            Work::ScalarOrMixed {
+                schedule: *schedule,
+                scalar_slots,
+                list_slots,
+                slot_order,
+            },
+        ),
+        PreparedConstruction::GroupedScalar {
+            config,
+            group_index,
+            group,
+            scalar_bindings,
+        } => (
+            config,
+            Work::GroupedScalar {
+                group_index: *group_index,
+                group,
+                scalar_bindings,
+            },
+        ),
+        PreparedConstruction::KOpt { config, slots } => (config, Work::KOpt(slots)),
+        PreparedConstruction::RoundRobin { config, slots } => {
+            (config, Work::List(ListConstructionKind::RoundRobin, slots))
+        }
+        PreparedConstruction::CheapestInsertion { config, slots } => (
+            config,
+            Work::List(ListConstructionKind::CheapestInsertion, slots),
+        ),
+        PreparedConstruction::RegretInsertion { config, slots } => (
+            config,
+            Work::List(ListConstructionKind::RegretInsertion, slots),
+        ),
+        PreparedConstruction::ClarkeWright { config, slots } => (
+            config,
+            Work::List(ListConstructionKind::ClarkeWright, slots),
+        ),
+    };
+    execute_borrowed_construction(
+        execution,
+        work,
+        declarations,
+        config,
+        required_only,
+        time_budget,
+        solver_scope,
+    )
+}
+
+/// One invocation borrows its model data from either a configured declaration
+/// or the default bindings. Only source-backed lists use the mutable cache.
+pub(super) enum BorrowedConstruction<'a, S, V, DM, IDM> {
+    ScalarOrMixed {
+        schedule: ScalarConstructionSchedule,
+        scalar_slots: &'a [CompiledScalarSlot<S>],
+        list_slots: &'a [PreparedListSlot],
+        slot_order: &'a [ScalarOrMixedSlotOrder],
+    },
+    GroupedScalar {
+        group_index: usize,
+        group: &'a ScalarGroupBinding<S>,
+        scalar_bindings: &'a [ResolvedVariableBinding<S>],
+    },
+    KOpt(&'a [CompiledListSlot<S, V, DM, IDM>]),
+    List(ListConstructionKind, &'a [PreparedListSlot]),
+}
+
+pub(super) fn execute_borrowed_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
+    execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
+    work: BorrowedConstruction<'_, S, V, DM, IDM>,
+    declarations: &[CompiledListSlot<S, V, DM, IDM>],
+    config: &ConstructionHeuristicConfig,
+    required_only: bool,
+    time_budget: Option<Duration>,
+    solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
+) -> Result<ConstructionExecution, RuntimeInstantiationError>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score + Copy + Ord + ParseableScore,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    D: Director<S>,
+    ProgressCb: ProgressCallback<S>,
+{
+    let control_policy = StepControlPolicy::for_required_construction(required_only);
+    execute_with_construction_termination(
+        config,
+        control_policy,
+        time_budget,
+        solver_scope,
+        |solver_scope| match work {
+            BorrowedConstruction::ScalarOrMixed {
+                schedule,
+                scalar_slots,
+                list_slots,
+                slot_order,
+            } => {
                 if control_policy.should_terminate_construction(solver_scope) {
                     return Ok(false);
                 }
@@ -115,142 +212,19 @@ where
                     return Ok(false);
                 }
                 Ok(FrozenScalarOrMixedConstruction::new(
-                    *schedule,
+                    schedule,
                     config,
                     scalar_slots,
                     frozen_list_slots,
                     compact_slot_order,
                 )
                 .solve(solver_scope))
-            },
-        ),
-        PreparedConstruction::RoundRobin { config, slots } => {
-            execute_with_construction_termination(
-                config,
-                control_policy,
-                time_budget,
-                solver_scope,
-                |solver_scope| {
-                    execute_list_slots(
-                        execution,
-                        slots,
-                        declarations,
-                        control_policy,
-                        solver_scope,
-                        execute_runtime_list_round_robin,
-                    )
-                },
-            )
-        }
-        PreparedConstruction::CheapestInsertion { config, slots } => {
-            execute_with_construction_termination(
-                config,
-                control_policy,
-                time_budget,
-                solver_scope,
-                |solver_scope| {
-                    execute_list_slots(
-                        execution,
-                        slots,
-                        declarations,
-                        control_policy,
-                        solver_scope,
-                        |slot, source_index, unassigned, control_policy, solver_scope| {
-                            execute_runtime_list_cheapest_insertion(
-                                slot,
-                                source_index,
-                                unassigned,
-                                joint_bounds(config),
-                                control_policy,
-                                solver_scope,
-                            )
-                        },
-                    )
-                },
-            )
-        }
-        PreparedConstruction::RegretInsertion { config, slots } => {
-            execute_with_construction_termination(
-                config,
-                control_policy,
-                time_budget,
-                solver_scope,
-                |solver_scope| {
-                    execute_list_slots(
-                        execution,
-                        slots,
-                        declarations,
-                        control_policy,
-                        solver_scope,
-                        |slot, source_index, unassigned, control_policy, solver_scope| {
-                            execute_runtime_list_regret_insertion(
-                                slot,
-                                source_index,
-                                unassigned,
-                                joint_bounds(config),
-                                control_policy,
-                                solver_scope,
-                            )
-                        },
-                    )
-                },
-            )
-        }
-        PreparedConstruction::ClarkeWright { config, slots } => {
-            execute_with_construction_termination(
-                config,
-                control_policy,
-                time_budget,
-                solver_scope,
-                |solver_scope| {
-                    execute_list_slots(
-                        execution,
-                        slots,
-                        declarations,
-                        control_policy,
-                        solver_scope,
-                        |slot, source_index, unassigned, control_policy, solver_scope| {
-                            execute_runtime_list_clarke_wright(
-                                slot,
-                                source_index,
-                                unassigned,
-                                config
-                                    .savings_neighbors
-                                    .map(|k| usize::try_from(k.get()).unwrap_or(usize::MAX)),
-                                control_policy,
-                                solver_scope,
-                            )
-                        },
-                    )
-                },
-            )
-        }
-        PreparedConstruction::KOpt { config, slots } => execute_with_construction_termination(
-            config,
-            control_policy,
-            time_budget,
-            solver_scope,
-            |solver_scope| {
-                for slot in slots {
-                    if control_policy.should_terminate_construction(solver_scope) {
-                        return Ok(false);
-                    }
-                    execute_runtime_list_k_opt(slot, config.k, control_policy, solver_scope);
-                }
-                Ok(!slots.is_empty())
-            },
-        ),
-        PreparedConstruction::GroupedScalar {
-            config,
-            group_index,
-            group,
-            scalar_bindings,
-        } => execute_with_construction_termination(
-            config,
-            control_policy,
-            time_budget,
-            solver_scope,
-            |solver_scope| {
+            }
+            BorrowedConstruction::GroupedScalar {
+                group_index,
+                group,
+                scalar_bindings,
+            } => {
                 if control_policy.should_terminate_construction(solver_scope) {
                     return Ok(false);
                 }
@@ -260,7 +234,7 @@ where
                 record_scalar_assignment_remaining(group, solver_scope);
                 let mut phase = build_scalar_group_construction(
                     Some(config),
-                    *group_index,
+                    group_index,
                     group,
                     scalar_bindings,
                     required_only,
@@ -269,9 +243,65 @@ where
                 phase.solve(solver_scope);
                 record_scalar_assignment_remaining(group, solver_scope);
                 Ok(true)
-            },
-        ),
-    }
+            }
+            BorrowedConstruction::KOpt(slots) => {
+                for slot in slots {
+                    if control_policy.should_terminate_construction(solver_scope) {
+                        return Ok(false);
+                    }
+                    execute_runtime_list_k_opt(slot, config.k, control_policy, solver_scope);
+                }
+                Ok(!slots.is_empty())
+            }
+            BorrowedConstruction::List(kind, slots) => execute_list_slots(
+                execution,
+                slots,
+                declarations,
+                control_policy,
+                solver_scope,
+                |slot, source_index, unassigned, control_policy, solver_scope| match kind {
+                    ListConstructionKind::RoundRobin => execute_runtime_list_round_robin(
+                        slot,
+                        source_index,
+                        unassigned,
+                        control_policy,
+                        solver_scope,
+                    ),
+                    ListConstructionKind::CheapestInsertion => {
+                        execute_runtime_list_cheapest_insertion(
+                            slot,
+                            source_index,
+                            unassigned,
+                            joint_bounds(config),
+                            control_policy,
+                            solver_scope,
+                        )
+                    }
+                    ListConstructionKind::RegretInsertion => execute_runtime_list_regret_insertion(
+                        slot,
+                        source_index,
+                        unassigned,
+                        joint_bounds(config),
+                        control_policy,
+                        solver_scope,
+                    ),
+                    ListConstructionKind::ClarkeWright => execute_runtime_list_clarke_wright(
+                        slot,
+                        source_index,
+                        unassigned,
+                        config
+                            .savings_neighbors
+                            .map(|k| usize::try_from(k.get()).unwrap_or(usize::MAX)),
+                        control_policy,
+                        solver_scope,
+                    ),
+                    ListConstructionKind::KOpt => {
+                        unreachable!("K-opt borrows route declarations without binding a source")
+                    }
+                },
+            ),
+        },
+    )
 }
 
 /// Applies the configured construction termination overlay and captures its

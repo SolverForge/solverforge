@@ -325,3 +325,28 @@ fn k_opt_requires_reverse_not_sublist() {
         .expect("k-opt is excluded without reverse");
     assert_eq!(k_opt.reason, "missing=reverse");
 }
+
+#[test]
+fn completion_and_kopt_keep_the_unfiltered_list_index() {
+    use super::super::defaults::{
+        compile_default_runtime_bindings, resolve_default_list_completion,
+        resolve_default_postconstruction_kopt,
+    };
+    let bind = |scenario| {
+        compile_default_runtime_bindings(&descriptor(), &static_model(scenario), false, None)
+            .unwrap()
+    };
+    let mut bindings = bind(Scenario::Cheapest);
+    bindings.list_slots.extend(bind(Scenario::Cvrp).list_slots);
+    let mut input = initial_plan();
+    input.routes[0].push(1);
+    for plan in [
+        resolve_default_list_completion(&bindings, &[false, true]),
+        resolve_default_postconstruction_kopt(&bindings, &input),
+    ] {
+        let [step] = plan.steps.as_slice() else {
+            panic!("expected only the second slot")
+        };
+        assert_eq!(step.binding_index, 1);
+    }
+}

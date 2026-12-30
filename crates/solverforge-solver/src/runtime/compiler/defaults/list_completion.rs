@@ -7,10 +7,9 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
-use super::super::graph::{CompiledConstruction, ListConstructionKind};
 use super::super::types::CompiledListSlot;
 use super::stages::{
-    list_config, list_policies, DefaultConstructionReason, DefaultConstructionStage,
+    list_policies, DefaultConstructionReason, DefaultConstructionStage,
     DefaultConstructionStepKind, DefaultPreconstructionStage, ResolvedDefaultConstructionPlan,
     ResolvedDefaultConstructionStep,
 };
@@ -21,7 +20,7 @@ use super::DefaultRuntimeBindings;
 pub(crate) fn resolve_default_list_completion<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     needs_completion: &[bool],
-) -> ResolvedDefaultConstructionPlan<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionPlan
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -31,9 +30,10 @@ where
     let steps = bindings
         .list_slots
         .iter()
+        .enumerate()
         .zip(needs_completion)
         .filter(|(_, &needs)| needs)
-        .map(|(slot, _)| list_completion_step(slot))
+        .map(|((index, slot), _)| list_completion_step(index, slot))
         .collect();
     ResolvedDefaultConstructionPlan {
         stage: DefaultConstructionStage::Preconstruction(
@@ -44,8 +44,9 @@ where
 }
 
 fn list_completion_step<S, V, DM, IDM>(
+    binding_index: usize,
     slot: &CompiledListSlot<S, V, DM, IDM>,
-) -> ResolvedDefaultConstructionStep<S, V, DM, IDM>
+) -> ResolvedDefaultConstructionStep
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -57,16 +58,14 @@ where
     ResolvedDefaultConstructionStep {
         kind: DefaultConstructionStepKind::ListCompletion,
         reason: DefaultConstructionReason::ListElementsRemainUnassigned,
-        construction: CompiledConstruction::List {
-            kind: ListConstructionKind::CheapestInsertion,
-            config: ConstructionHeuristicConfig {
-                max_group_owners: slot
-                    .element_group_policy()
-                    .is_explicit()
-                    .then_some(crate::list_groups::DEFAULT_GROUP_OWNERS),
-                ..list_config(heuristic, &target)
-            },
-            slots: vec![slot.clone()],
+        binding_index,
+        config: ConstructionHeuristicConfig {
+            max_group_owners: slot
+                .element_group_policy()
+                .is_explicit()
+                .then_some(crate::list_groups::DEFAULT_GROUP_OWNERS),
+            construction_heuristic_type: heuristic,
+            ..Default::default()
         },
         required_only: false,
         target: Some(target),

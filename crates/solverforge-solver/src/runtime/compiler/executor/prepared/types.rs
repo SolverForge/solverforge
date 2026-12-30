@@ -1,7 +1,7 @@
 //! Prepared runtime node types and construction lowering.
 //!
-//! The graph instantiator and staged-default executor use this one lowering:
-//! both resolve list declarations to compact catalog indexes.  The live
+//! Configured phases resolve list declarations to compact catalog indexes.
+//! Default stages already carry indexes in that same binding order. The live
 //! executor owns source binding at the first reached construction boundary.
 
 use std::collections::HashMap;
@@ -34,7 +34,10 @@ pub(crate) struct PreparedListSlot {
 }
 
 impl PreparedListSlot {
-    pub(super) fn new(phase_index: usize, catalog_index: usize) -> Self {
+    pub(in crate::runtime::compiler::executor) fn new(
+        phase_index: usize,
+        catalog_index: usize,
+    ) -> Self {
         Self {
             catalog_index,
             phase_index,
@@ -189,21 +192,6 @@ where
         .map(|unassigned| unassigned.len())
     }
 
-    /// The element count of a slot's source when a construction already
-    /// bound it; `None` while unbound.
-    pub(crate) fn bound_list_source_len(
-        &self,
-        phase_index: usize,
-        slot: &CompiledListSlot<S, V, DM, IDM>,
-    ) -> Result<Option<usize>, RuntimeInstantiationError> {
-        let catalog_index = self
-            .list_source_catalog
-            .index_for(phase_index, slot.identity())?;
-        Ok(self.list_source_indices[catalog_index]
-            .as_ref()
-            .map(|source_index| source_index.source_count()))
-    }
-
     /// Lends unassigned payloads to a single construction kernel.
     pub(crate) fn bound_list_source_mut(
         &mut self,
@@ -252,21 +240,6 @@ where
             .filter(|source| source.is_some())
             .count()
     }
-
-    /// Prepares a construction child resolved by a staged default runtime.
-    ///
-    /// The default graph can select a child only after earlier construction
-    /// has changed the working solution. This conversion resolves its frozen
-    /// structural catalog entries only; the reached child binds and validates
-    /// a source later, before deciding whether current work remains.
-    pub(crate) fn prepare_resolved_construction(
-        &self,
-        phase_index: usize,
-        construction: CompiledConstruction<S, V, DM, IDM>,
-    ) -> Result<PreparedConstruction<S, V, DM, IDM>, RuntimeInstantiationError> {
-        let slots = register_construction(phase_index, &construction, &self.list_source_catalog)?;
-        Ok(prepare_construction(construction, slots))
-    }
 }
 
 /// Indexes the complete default binding slice, not the subset selected by a phase.
@@ -299,7 +272,7 @@ impl PreparedListSourceCatalog {
     }
 }
 
-/// Resolve configured and staged construction against the same source indexes.
+/// Resolve configured construction against the default binding order.
 pub(super) fn register_construction<S, V, DM, IDM>(
     phase_index: usize,
     construction: &CompiledConstruction<S, V, DM, IDM>,

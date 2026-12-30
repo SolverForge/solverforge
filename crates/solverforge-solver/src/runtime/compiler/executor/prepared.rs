@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use solverforge_config::PhaseConfig;
+
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::RuntimeExtensionRegistry;
@@ -130,35 +132,40 @@ where
         phase_index: usize,
         extension: &CompiledRuntimeExtension,
     ) -> Result<SourceExtension<S, V, DM, IDM, H>, RuntimeInstantiationError> {
-        match extension {
-            CompiledRuntimeExtension::Custom { name } => self
-                .graph
-                .extensions()
-                .instantiate_custom(name, self.graph.context())
-                .map(RuntimeExtensionInstance::Custom)
-                .ok_or_else(|| RuntimeInstantiationError {
-                    phase_index,
-                    kind: RuntimeInstantiationErrorKind::MissingInstantiatedCustomExtension {
-                        name: name.clone(),
-                    },
-                }),
-            CompiledRuntimeExtension::Partitioned { name, config } => self
-                .graph
-                .extensions()
-                .instantiate_partitioner(name, self.graph.context())
-                .map(|partitioner| {
-                    RuntimeExtensionInstance::Partitioned(PartitionedInstance::new(
-                        partitioner,
-                        config,
-                        self.graph.config(),
-                    ))
-                })
-                .ok_or_else(|| RuntimeInstantiationError {
-                    phase_index,
-                    kind: RuntimeInstantiationErrorKind::MissingInstantiatedPartitioner {
-                        name: name.clone(),
-                    },
-                }),
+        match (extension, &self.graph.config().phases[phase_index]) {
+            (CompiledRuntimeExtension::Custom, PhaseConfig::Custom(config)) => {
+                let name = &config.name;
+                self.graph
+                    .extensions()
+                    .instantiate_custom(name, self.graph.context())
+                    .map(RuntimeExtensionInstance::Custom)
+                    .ok_or_else(|| RuntimeInstantiationError {
+                        phase_index,
+                        kind: RuntimeInstantiationErrorKind::MissingInstantiatedCustomExtension {
+                            name: name.clone(),
+                        },
+                    })
+            }
+            (CompiledRuntimeExtension::Partitioned, PhaseConfig::PartitionedSearch(config)) => {
+                let name = config.partitioner.as_ref().expect("validated partitioner");
+                self.graph
+                    .extensions()
+                    .instantiate_partitioner(name, self.graph.context())
+                    .map(|partitioner| {
+                        RuntimeExtensionInstance::Partitioned(PartitionedInstance::new(
+                            partitioner,
+                            config,
+                            self.graph.config(),
+                        ))
+                    })
+                    .ok_or_else(|| RuntimeInstantiationError {
+                        phase_index,
+                        kind: RuntimeInstantiationErrorKind::MissingInstantiatedPartitioner {
+                            name: name.clone(),
+                        },
+                    })
+            }
+            _ => unreachable!("compiled extension must match its phase declaration"),
         }
     }
 }

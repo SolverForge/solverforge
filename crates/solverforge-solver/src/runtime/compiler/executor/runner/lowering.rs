@@ -311,8 +311,8 @@ fn policy_plan(
 
 fn extension_trace_kind(extension: &CompiledRuntimeExtension) -> &'static str {
     match extension {
-        CompiledRuntimeExtension::Custom { .. } => "custom",
-        CompiledRuntimeExtension::Partitioned { .. } => "partitioned_search",
+        CompiledRuntimeExtension::Custom => "custom",
+        CompiledRuntimeExtension::Partitioned => "partitioned_search",
     }
 }
 

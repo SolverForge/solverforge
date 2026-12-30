@@ -234,9 +234,7 @@ where
         ));
     }
     Ok(CompiledRuntimePhase::Extension(
-        CompiledRuntimeExtension::Custom {
-            name: name.to_string(),
-        },
+        CompiledRuntimeExtension::Custom,
     ))
 }
 
@@ -276,10 +274,7 @@ where
         ));
     }
     Ok(CompiledRuntimePhase::Extension(
-        CompiledRuntimeExtension::Partitioned {
-            name: name.to_string(),
-            config: config.clone(),
-        },
+        CompiledRuntimeExtension::Partitioned,
     ))
 }
 

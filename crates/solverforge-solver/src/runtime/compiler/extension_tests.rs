@@ -140,17 +140,19 @@ fn typed_extensions_lower_names_without_invoking_builders_and_freeze_config() {
     assert_eq!(graph.phases().len(), 2);
     assert!(matches!(
         &graph.phases()[0],
-        CompiledRuntimePhase::Extension(CompiledRuntimeExtension::Custom { name })
-            if name == "repair"
+        CompiledRuntimePhase::Extension(CompiledRuntimeExtension::Custom)
     ));
-    let CompiledRuntimePhase::Extension(CompiledRuntimeExtension::Partitioned {
-        name,
-        config: frozen,
-    }) = &graph.phases()[1]
-    else {
-        panic!("partitioned extension should be lowered as one immutable graph node");
+    assert!(matches!(
+        &graph.phases()[1],
+        CompiledRuntimePhase::Extension(CompiledRuntimeExtension::Partitioned)
+    ));
+    let PhaseConfig::Custom(custom) = &graph.config().phases[0] else {
+        panic!()
     };
-    assert_eq!(name, "by_task");
+    assert_eq!(custom.name, "repair");
+    let PhaseConfig::PartitionedSearch(frozen) = &graph.config().phases[1] else {
+        panic!()
+    };
     assert_eq!(frozen.partitioner.as_deref(), Some("by_task"));
     assert_eq!(
         frozen.thread_count,

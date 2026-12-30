@@ -1,6 +1,6 @@
 use solverforge_config::{
-    ConstructionHeuristicType, MoveSelectorConfig, PartitionedSearchConfig, SearchPolicy,
-    SelectionOrder, SolverConfig, UnionSelectionOrder, UnionWeighting,
+    ConstructionHeuristicType, MoveSelectorConfig, SearchPolicy, SelectionOrder, SolverConfig,
+    UnionSelectionOrder, UnionWeighting,
 };
 
 use crate::builder::{
@@ -389,20 +389,12 @@ pub(crate) enum CompiledRuntimePhase<S, V, DM, IDM> {
     DefaultRuntime,
 }
 
-/// Immutable declaration of one typed extension phase.
-///
-/// It contains only the selected registry name and frozen configuration.
-/// Concrete extension builders are deliberately deferred to per-solve graph
-/// execution so compilation has no callback, allocation, or phase side effect.
-#[derive(Clone, Debug)]
+/// Registry kind validated at compilation. The graph owns the name and
+/// child phases in its configuration at the same phase index.
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum CompiledRuntimeExtension {
-    Custom {
-        name: String,
-    },
-    Partitioned {
-        name: String,
-        config: PartitionedSearchConfig,
-    },
+    Custom,
+    Partitioned,
 }
 
 /// Immutable per-config graph.  It deliberately contains no current solution,

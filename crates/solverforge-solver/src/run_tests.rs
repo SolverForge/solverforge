@@ -314,14 +314,13 @@ fn config_best_score_limit_stops_active_phase_loop() {
         |_, _| 1,
     );
 
-    let mut solver = Solver::new(IncrementScorePhase { max_score: 5 })
-        .with_config(config)
-        .with_termination(termination);
+    let mut solver =
+        Solver::new(IncrementScorePhase { max_score: 5 }).with_termination(termination);
     if let Some(time_limit) = time_limit {
         solver = solver.with_time_limit(time_limit);
     }
 
-    let result = solver.solve(director);
+    let result = solver.solve(director, Some(&config));
 
     assert_eq!(
         result.terminal_reason,
@@ -352,9 +351,8 @@ fn every_configured_criterion_applies() {
     );
 
     let result = Solver::new(IncrementScorePhase { max_score: 10 })
-        .with_config(config)
         .with_termination(termination)
-        .solve(director);
+        .solve(director, Some(&config));
 
     assert_eq!(
         result.terminal_reason,
@@ -421,15 +419,15 @@ fn qualified_solver_trace_preserves_exact_attestation_without_upgrading_normal_t
     .expect("complete externally supplied run provenance qualifies");
 
     let result = Solver::new(IncrementScorePhase { max_score: 0 })
-        .with_config(config)
         .with_qualified_candidate_trace_run_provenance(qualified.clone())
-        .solve(director);
+        .solve(director, Some(&config));
     let trace = result
         .stats
         .snapshot()
         .candidate_trace
         .expect("enabled trace is retained in final telemetry");
 
+    assert_eq!(trace.header.configured_input, config.canonical_toml());
     assert_eq!(trace.require_qualified_run_provenance(), Ok(&qualified));
     assert_eq!(
         trace.provenance_status().qualification,

@@ -152,7 +152,7 @@ fn phase_default_terminal_hook_preserves_ordinary_solver_semantics() {
     let result = Solver::new(OrdinaryPhase {
         solve_count: Arc::clone(&solve_count),
     })
-    .solve(create_minimal_director());
+    .solve(create_minimal_director(), None);
 
     assert_eq!(solve_count.load(Ordering::SeqCst), 1);
     assert_eq!(result.stats.step_count(), 1);
@@ -165,7 +165,7 @@ fn terminal_hook_runs_once_when_cancellation_skips_the_phase() {
     let cancel = AtomicBool::new(true);
     let result = Solver::new(recording_phase("only", &events))
         .with_terminate(&cancel)
-        .solve(create_minimal_director());
+        .solve(create_minimal_director(), None);
 
     assert_eq!(result.terminal_reason, SolverTerminalReason::Cancelled);
     assert_eq!(recorded_events(&events), ["terminal:only"]);
@@ -176,7 +176,7 @@ fn terminal_hook_runs_once_when_config_termination_skips_the_phase() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let result = Solver::new(recording_phase("only", &events))
         .with_termination(StepCountTermination::new(0))
-        .solve(create_minimal_director());
+        .solve(create_minimal_director(), None);
 
     assert_eq!(
         result.terminal_reason,
@@ -204,8 +204,7 @@ fn terminal_hook_can_finalize_candidate_trace_before_final_stats_are_taken() {
         terminal_count: Arc::clone(&terminal_count),
         terminal_plan: terminal_plan.clone(),
     })
-    .with_config(config)
-    .solve(create_minimal_director());
+    .solve(create_minimal_director(), Some(&config));
 
     assert_eq!(terminal_count.load(Ordering::SeqCst), 1);
     let trace = result
@@ -233,7 +232,7 @@ fn cancellation_accepted_during_terminal_hook_is_settled_before_result_extractio
             release: worker_release,
         })
         .with_terminate(worker_cancel.as_ref())
-        .solve(create_minimal_director());
+        .solve(create_minimal_director(), None);
         sender
             .send(result.terminal_reason)
             .expect("test receiver remains alive");

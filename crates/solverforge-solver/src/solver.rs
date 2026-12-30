@@ -5,7 +5,6 @@ use std::marker::PhantomData;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use solverforge_config::SolverConfig;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -56,7 +55,6 @@ pub(crate) struct Solver<'t, P, T, S: PlanningSolution, D, ProgressCb = ()> {
     termination: T,
     terminate: Option<&'t AtomicBool>,
     runtime: Option<SolverRuntime<S>>,
-    config: Option<SolverConfig>,
     /// Canonical resolved policy supplied by the configured runtime entrypoint.
     /// Direct generic `Solver` construction leaves this absent on purpose: an
     /// arbitrary Rust termination cannot be reconstructed honestly from the
@@ -93,7 +91,6 @@ where
             termination: NoTermination,
             terminate: None,
             runtime: None,
-            config: None,
             candidate_trace_execution_policy: None,
             candidate_trace_qualified_run_provenance: None,
             time_limit: None,
@@ -112,7 +109,6 @@ where
             termination: Some(termination),
             terminate: self.terminate,
             runtime: self.runtime,
-            config: self.config,
             candidate_trace_execution_policy: self.candidate_trace_execution_policy,
             candidate_trace_qualified_run_provenance: self.candidate_trace_qualified_run_provenance,
             time_limit: self.time_limit,
@@ -139,7 +135,6 @@ where
             termination: self.termination,
             terminate: Some(terminate),
             runtime: self.runtime,
-            config: self.config,
             candidate_trace_execution_policy: self.candidate_trace_execution_policy,
             candidate_trace_qualified_run_provenance: self.candidate_trace_qualified_run_provenance,
             time_limit: self.time_limit,
@@ -151,11 +146,6 @@ where
 
     pub(crate) fn with_time_limit(mut self, limit: Duration) -> Self {
         self.time_limit = Some(limit);
-        self
-    }
-
-    pub(crate) fn with_config(mut self, config: SolverConfig) -> Self {
-        self.config = Some(config);
         self
     }
 
@@ -192,7 +182,6 @@ where
             termination: self.termination,
             terminate: self.terminate,
             runtime: self.runtime,
-            config: self.config,
             candidate_trace_execution_policy: self.candidate_trace_execution_policy,
             candidate_trace_qualified_run_provenance: self.candidate_trace_qualified_run_provenance,
             time_limit: self.time_limit,

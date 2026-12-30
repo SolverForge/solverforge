@@ -125,16 +125,16 @@ fn compiled_runtime_fails_incomplete_list_work_without_publishing_a_best_solutio
         descriptor(),
         |plan, _| entity_count(plan),
     );
-    let solver = Solver::new(runner)
-        .with_config(config)
-        .with_progress_callback(move |progress: SolverProgressRef<'_, Plan>| {
+    let solver =
+        Solver::new(runner).with_progress_callback(move |progress: SolverProgressRef<'_, Plan>| {
             if progress.kind == SolverProgressKind::BestSolution {
                 observed_events.fetch_add(1, Ordering::SeqCst);
             }
         });
 
-    let payload = std::panic::catch_unwind(AssertUnwindSafe(|| solver.solve(director)))
-        .expect_err("incomplete mandatory list work must fail");
+    let payload =
+        std::panic::catch_unwind(AssertUnwindSafe(|| solver.solve(director, Some(&config))))
+            .expect_err("incomplete mandatory list work must fail");
     let error = take_runtime_execution_failure(payload)
         .expect("compiled-runtime incompleteness must use the typed failure channel");
     assert!(matches!(
@@ -164,9 +164,8 @@ fn compiled_runtime_publishes_only_after_list_work_is_complete() {
         descriptor(),
         |plan, _| entity_count(plan),
     );
-    let solver = Solver::new(runner)
-        .with_config(config)
-        .with_progress_callback(move |progress: SolverProgressRef<'_, Plan>| {
+    let solver =
+        Solver::new(runner).with_progress_callback(move |progress: SolverProgressRef<'_, Plan>| {
             if progress.kind == SolverProgressKind::BestSolution {
                 let solution = progress
                     .solution
@@ -176,7 +175,7 @@ fn compiled_runtime_publishes_only_after_list_work_is_complete() {
             }
         });
 
-    let result = solver.solve(director);
+    let result = solver.solve(director, Some(&config));
 
     assert_eq!(result.solution.routes.iter().flatten().count(), 3);
     assert_eq!(best_solution_events.load(Ordering::SeqCst), 1);
@@ -278,7 +277,6 @@ fn already_complete_list_work_can_terminate_by_config_and_publish() {
         |plan, _| entity_count(plan),
     );
     let solver = Solver::new(runner)
-        .with_config(config)
         .with_time_limit(Duration::ZERO)
         .with_progress_callback(move |progress: SolverProgressRef<'_, Plan>| {
             if progress.kind == SolverProgressKind::BestSolution {
@@ -286,7 +284,7 @@ fn already_complete_list_work_can_terminate_by_config_and_publish() {
             }
         });
 
-    let result = solver.solve(director);
+    let result = solver.solve(director, Some(&config));
 
     assert_eq!(
         result.terminal_reason,

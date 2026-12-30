@@ -10,6 +10,7 @@
 //! notifications, result extraction) still happens exactly once.
 
 use super::*;
+use solverforge_config::SolverConfig;
 
 pub(crate) struct SolveSession<'t, P, T, S: PlanningSolution, D: Director<S>, ProgressCb> {
     phase: P,
@@ -56,8 +57,8 @@ where
     /// Starts, runs and finishes a session in one call, for solves that
     /// never switch the director's weight mode.
     #[cfg(test)]
-    pub(crate) fn solve(self, score_director: D) -> SolveResult<S> {
-        let mut session = self.start_session(score_director);
+    pub(crate) fn solve(self, score_director: D, config: Option<&SolverConfig>) -> SolveResult<S> {
+        let mut session = self.start_session(score_director, config);
         let switch_requested = session.run();
         debug_assert!(
             !switch_requested,
@@ -71,13 +72,13 @@ where
     pub(crate) fn start_session(
         self,
         score_director: D,
+        config: Option<&SolverConfig>,
     ) -> SolveSession<'t, P, T, S, D, ProgressCb> {
         let Solver {
             phase,
             termination,
             terminate,
             runtime,
-            config,
             candidate_trace_execution_policy,
             candidate_trace_qualified_run_provenance,
             time_limit,
@@ -89,49 +90,46 @@ where
         let mut solver_scope =
             SolverScope::new_with_callback(score_director, progress_callback, terminate, runtime);
         solver_scope.set_weight_mode_control(weight_mode_control);
-        if let Some(trace_config) = config.as_ref().and_then(|config| config.candidate_trace) {
-            let resolved_phase_plan = CandidateTracePhasePlan::known(
-                "solverforge.solver",
-                [("top_level_phase_count", "1".to_string())],
-                vec![phase.candidate_trace_plan()],
-            );
-            let configured_input = config
-                .as_ref()
-                .expect("candidate trace configuration requires SolverConfig")
-                .canonical_toml();
-            let execution_policy = candidate_trace_execution_policy.unwrap_or_else(|| {
-                CandidateTraceExecutionPolicy::opaque_with_attributes(
-                    "solverforge.execution_policy.direct_generic_termination",
-                    [(
-                        "solver_with_time_limit_ns",
-                        time_limit.map_or_else(
-                            || "none".to_string(),
-                            |limit| limit.as_nanos().to_string(),
-                        ),
-                    )],
-                )
-            });
-            let header = match candidate_trace_qualified_run_provenance {
-                Some(provenance) => CandidateTraceHeader::new_qualified(
-                    configured_input,
-                    execution_policy,
-                    resolved_phase_plan,
-                    provenance,
-                ),
-                None => CandidateTraceHeader::new(
-                    configured_input,
-                    execution_policy,
-                    resolved_phase_plan,
-                    None,
-                ),
-            };
-            solver_scope.enable_candidate_trace(header, trace_config.max_entries.get());
-        }
-        if let Some(environment_mode) = config.as_ref().map(|cfg| cfg.environment_mode) {
-            solver_scope = solver_scope.with_environment_mode(environment_mode);
-        }
-        if let Some(seed) = config.as_ref().and_then(|cfg| cfg.resolved_random_seed()) {
-            solver_scope = solver_scope.with_seed(seed);
+        if let Some(config) = config {
+            if let Some(trace_config) = config.candidate_trace {
+                let resolved_phase_plan = CandidateTracePhasePlan::known(
+                    "solverforge.solver",
+                    [("top_level_phase_count", "1".to_string())],
+                    vec![phase.candidate_trace_plan()],
+                );
+                let configured_input = config.canonical_toml();
+                let execution_policy = candidate_trace_execution_policy.unwrap_or_else(|| {
+                    CandidateTraceExecutionPolicy::opaque_with_attributes(
+                        "solverforge.execution_policy.direct_generic_termination",
+                        [(
+                            "solver_with_time_limit_ns",
+                            time_limit.map_or_else(
+                                || "none".to_string(),
+                                |limit| limit.as_nanos().to_string(),
+                            ),
+                        )],
+                    )
+                });
+                let header = match candidate_trace_qualified_run_provenance {
+                    Some(provenance) => CandidateTraceHeader::new_qualified(
+                        configured_input,
+                        execution_policy,
+                        resolved_phase_plan,
+                        provenance,
+                    ),
+                    None => CandidateTraceHeader::new(
+                        configured_input,
+                        execution_policy,
+                        resolved_phase_plan,
+                        None,
+                    ),
+                };
+                solver_scope.enable_candidate_trace(header, trace_config.max_entries.get());
+            }
+            solver_scope = solver_scope.with_environment_mode(config.environment_mode);
+            if let Some(seed) = config.resolved_random_seed() {
+                solver_scope = solver_scope.with_seed(seed);
+            }
         }
         if let Some(limit) = time_limit {
             solver_scope.set_time_limit(limit);

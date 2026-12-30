@@ -198,7 +198,6 @@ where
         let (termination, time_limit) = build_solver_termination::<S>(self.config);
         let execution_policy = configured_execution_policy::<S>(self.config);
         let mut solver = Solver::new(self.runner)
-            .with_config(self.config.clone())
             .with_candidate_trace_execution_policy(execution_policy)
             .with_termination(termination)
             .with_runtime(self.runtime)
@@ -212,6 +211,6 @@ where
         }
         solver
             .with_terminate(self.runtime.cancel_flag())
-            .start_session(director)
+            .start_session(director, Some(self.config))
     }
 }

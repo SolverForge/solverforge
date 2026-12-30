@@ -133,6 +133,6 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         scalar_descriptor(),
         |p, _| entity_count(p),
     );
-    let result = Solver::new(runner).with_config(config).solve(director);
+    let result = Solver::new(runner).solve(director, Some(&config));
     assert_eq!(result.solution.routes, [vec![1], vec![0]]);
 }

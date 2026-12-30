@@ -30,7 +30,6 @@ where
     move_index: usize,
     multi_swap_index: usize,
     multi_ruin_index: usize,
-    ruins: Option<RuinIndex>,
     emitter: E,
     descriptor_index: usize,
 }
@@ -55,7 +54,6 @@ where
             move_index: 0,
             multi_swap_index: 0,
             multi_ruin_index: 0,
-            ruins: None,
             emitter,
             descriptor_index,
         }
@@ -183,9 +181,6 @@ where
                 work,
             )?;
         }
-        let Opening::Ready(support) = &self.analysis.opening else {
-            unreachable!()
-        };
         loop {
             if work.stopped() {
                 return None;
@@ -200,37 +195,42 @@ where
                     continue;
                 }
             }
-            if self.multi_swap_index < support.len() {
-                let move_index = crate::heuristic::selector::list_support::ordered_index(
-                    self.multi_swap_index,
-                    support.len(),
-                    self.context,
-                    0xC917_1EAF_5EED_0004 ^ self.descriptor_index as u64,
-                );
-                self.multi_swap_index += 1;
-                let swaps = support.swaps(&self.analysis.blocks, move_index);
-                if self
-                    .analysis
-                    .route_graph
-                    .multi_intra_list_swaps_introduce_cycle(&swaps)
-                {
-                    continue;
+            if let Opening::Swaps(support) = &self.analysis.opening {
+                if self.multi_swap_index < support.len() {
+                    let move_index = crate::heuristic::selector::list_support::ordered_index(
+                        self.multi_swap_index,
+                        support.len(),
+                        self.context,
+                        0xC917_1EAF_5EED_0004 ^ self.descriptor_index as u64,
+                    );
+                    self.multi_swap_index += 1;
+                    let swaps = support.swaps(&self.analysis.blocks, move_index);
+                    if self
+                        .analysis
+                        .route_graph
+                        .multi_intra_list_swaps_introduce_cycle(&swaps)
+                    {
+                        continue;
+                    }
+                    return Some(self.store.push(self.emitter.emit_multi_swap(swaps)));
                 }
-                return Some(self.store.push(self.emitter.emit_multi_swap(swaps)));
+                // Recreate builds its own trial graph. Release the exhausted
+                // support rows before the first ruin can be evaluated.
+                self.analysis.opening = Opening::Ruins(RuinIndex::new(&self.analysis.blocks));
             }
-            let ruins = self
-                .ruins
-                .get_or_insert_with(|| RuinIndex::new(&self.analysis.blocks));
-            if self.multi_ruin_index < ruins.len() {
-                let move_index = crate::heuristic::selector::list_support::ordered_index(
-                    self.multi_ruin_index,
-                    ruins.len(),
-                    self.context,
-                    0xC917_1EAF_5EED_0003 ^ self.descriptor_index as u64,
-                );
-                self.multi_ruin_index += 1;
-                let sources = ruins.sources(&self.analysis.blocks, move_index);
-                return Some(self.store.push(self.emitter.emit_ruin(sources)));
+            if let Opening::Ruins(ruins) = &self.analysis.opening {
+                if self.multi_ruin_index < ruins.len() {
+                    let move_index = crate::heuristic::selector::list_support::ordered_index(
+                        self.multi_ruin_index,
+                        ruins.len(),
+                        self.context,
+                        0xC917_1EAF_5EED_0003 ^ self.descriptor_index as u64,
+                    );
+                    self.multi_ruin_index += 1;
+                    let sources = ruins.sources(&self.analysis.blocks, move_index);
+                    return Some(self.store.push(self.emitter.emit_ruin(sources)));
+                }
+                self.analysis.opening = Opening::Blocks;
             }
             if self.block_index >= self.analysis.blocks.len() {
                 return None;

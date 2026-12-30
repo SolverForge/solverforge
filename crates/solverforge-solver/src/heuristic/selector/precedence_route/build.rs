@@ -66,12 +66,10 @@ pub(crate) fn build_indexed_route_graph<V, W: Observe>(
         route_nodes: Vec::with_capacity(owner_count),
         ..PrecedenceRouteGraph::default()
     };
-    let mut seen_from = Vec::with_capacity(node_count);
     for _ in 0..node_count {
         if work.stopped() {
             return None;
         }
-        seen_from.push(usize::MAX);
         graph.fixed_successors.push(Vec::new());
         graph.fixed_predecessors.push(Vec::new());
         graph.successors.push(Vec::new());
@@ -89,10 +87,11 @@ pub(crate) fn build_indexed_route_graph<V, W: Observe>(
                 return None;
             }
             if let Some(to) = resolve(successor, work).ok()? {
-                if seen_from[to] == from {
+                // Sources are processed in order, so a repeated edge from
+                // this source must be the last predecessor inserted here.
+                if graph.fixed_predecessors[to].last() == Some(&from) {
                     continue;
                 }
-                seen_from[to] = from;
                 graph.push_edge(from, to);
                 graph.fixed_successors[from].push(to);
                 graph.fixed_predecessors[to].push(from);

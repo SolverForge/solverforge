@@ -92,6 +92,9 @@ where
             if !control.poll() {
                 break;
             }
+            // The previous placement invalidated the old graph. Release its
+            // storage before constructing the replacement.
+            drop(precedence_graph.take());
             let Ok(graph) = access.recreate_precedence_graph(
                 score_director.working_solution(),
                 &mut RepairScan(control),

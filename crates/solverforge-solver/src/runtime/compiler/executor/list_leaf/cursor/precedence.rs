@@ -83,6 +83,39 @@ fn precedence_durations<S>(
     Ok(Some(durations))
 }
 
+#[cfg(test)]
+#[path = "../tests/precedence_keys.rs"]
+mod tests;
+
+// Generated list elements commonly use their source index as their key.
+// Only the suffix after the first mismatch needs a lookup table.
+#[derive(Default)]
+struct SourceIndices {
+    identity_len: usize,
+    suffix: HashMap<usize, usize>,
+}
+
+impl SourceIndices {
+    fn insert(&mut self, index: usize, key: usize, count: usize) {
+        if index == self.identity_len && key == index {
+            self.identity_len += 1;
+        } else if key >= self.identity_len {
+            if self.suffix.is_empty() {
+                self.suffix.reserve(count - index);
+            }
+            self.suffix.entry(key).or_insert(index);
+        }
+    }
+
+    fn resolve(&self, key: usize) -> Option<usize> {
+        if key < self.identity_len {
+            Some(key)
+        } else {
+            self.suffix.get(&key).copied()
+        }
+    }
+}
+
 fn precedence_graph<S>(
     slot: &impl ListAccess<S>,
     solution: &S,
@@ -92,7 +125,7 @@ fn precedence_graph<S>(
         return Err(());
     }
     let count = slot.element_count(solution);
-    let mut indices = HashMap::with_capacity(count);
+    let mut indices = SourceIndices::default();
     let mut elements = Vec::with_capacity(count);
     for index in 0..count {
         if work.stopped() {
@@ -101,9 +134,7 @@ fn precedence_graph<S>(
         let Some(element) = slot.index_to_element(solution, index) else {
             return Ok(None);
         };
-        indices
-            .entry(slot.element_source_key(solution, &element))
-            .or_insert(index);
+        indices.insert(index, slot.element_source_key(solution, &element), count);
         elements.push(element);
     }
     // Successor hooks consume each declared element in order. Only stable keys
@@ -115,11 +146,7 @@ fn precedence_graph<S>(
             slot.extend_precedence_successors(solution, elements.next().unwrap(), successors)
                 .expect("compiled precedence leaf requires validated successor metadata");
         },
-        |element, _| {
-            Ok(indices
-                .get(&slot.element_source_key(solution, element))
-                .copied())
-        },
+        |element, _| Ok(indices.resolve(slot.element_source_key(solution, element))),
         slot.entity_count(solution),
         |entity| slot.list_len(solution, entity),
         |entity, position| slot.list_get(solution, entity, position),

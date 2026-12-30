@@ -25,12 +25,14 @@ use crate::heuristic::selector::precedence_route::PrecedenceRouteHooks;
 
 use super::coordinates::CriticalBlock;
 
-use super::support::{support_adjacent_swaps, SupportIndex};
+use super::support::{support_adjacent_swaps, RuinIndex, SupportIndex};
 use crate::stats::choice::Observe;
 
 pub(super) enum Opening {
     Pending(Vec<i64>),
-    Ready(SupportIndex),
+    Swaps(SupportIndex),
+    Ruins(RuinIndex),
+    Blocks,
 }
 
 pub(crate) struct CriticalAnalysis {
@@ -77,7 +79,7 @@ impl CriticalAnalysis {
         // Publish all traversal state together; interruption leaves the inputs intact.
         self.blocks = blocks;
         self.priority = priority;
-        self.opening = Opening::Ready(support);
+        self.opening = Opening::Swaps(support);
         Some(())
     }
 }

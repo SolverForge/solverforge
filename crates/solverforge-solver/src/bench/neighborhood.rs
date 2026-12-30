@@ -11,7 +11,7 @@ use crate::heuristic::selector::move_selector::{
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::runtime::compiler::executor::local_search::{
-    ProviderExecutionResources, RuntimeNeighborhoodCursor, RuntimeNeighborhoodState,
+    ProviderExecutionResources, ProviderPhase, RuntimeNeighborhoodCursor, RuntimeNeighborhoodState,
 };
 
 use super::CandidateVisitor;
@@ -52,7 +52,8 @@ where
         context: MoveStreamContext,
     ) -> CompiledNeighborhoodCursor<'_, S, V, DM, IDM> {
         let Self { state, resources } = self;
-        let cursor = state.open_cursor_with_resources(resources, score_director, context);
+        let mut resources = resources.state.bind(&resources.registry);
+        let cursor = state.open_cursor_with_resources(&mut resources, score_director, context);
         CompiledNeighborhoodCursor { cursor, resources }
     }
 }
@@ -83,7 +84,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     cursor: RuntimeNeighborhoodCursor<'a, S, V, DM, IDM>,
-    resources: &'a mut ProviderExecutionResources<S>,
+    resources: ProviderPhase<'a, S>,
 }
 
 impl<S, V, DM, IDM> CompiledNeighborhoodCursor<'_, S, V, DM, IDM>
@@ -97,7 +98,7 @@ where
     /// Pulls the next candidate while lending the live director.
     pub fn next_candidate<D: Director<S>>(&mut self, director: &mut D) -> Option<CandidateId> {
         self.cursor
-            .next_candidate_with_resources(director, self.resources)
+            .next_candidate_with_resources(director, &mut self.resources)
     }
 
     /// Visits a live candidate; `None` when `id` is not live.

@@ -10,7 +10,7 @@ where
     pub(super) fn prepare_order<D: Director<S>>(
         &mut self,
         director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<()> {
         if self.ordered_candidates.is_some() {

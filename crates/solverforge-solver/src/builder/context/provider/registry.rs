@@ -233,6 +233,11 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn frozen_slot(&self, index: usize) -> &RuntimeScalarSlot<S> {
+        self.resolver().slot(index)
+    }
+
     fn resolver(&self) -> &RuntimeProviderSlotResolver<S> {
         self.resolver.as_ref().unwrap_or_else(|| {
             panic!("runtime provider registry was invoked before descriptor resolution")
@@ -308,7 +313,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<S>> {
+    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
         match self.resolver().resolve_and_normalize_with_state(
             solution,
             raw,
@@ -328,7 +333,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<S>> {
+    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
         self.resolver()
             .resolve_static_group_and_normalize_with_state(
                 solution,
@@ -347,7 +352,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<S>> {
+    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
         self.resolver()
             .resolve_static_repair_and_normalize_with_state(
                 solution,

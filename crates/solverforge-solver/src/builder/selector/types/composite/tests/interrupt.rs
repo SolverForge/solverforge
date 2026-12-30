@@ -57,7 +57,7 @@ fn nested_cartesian_generation_restores_every_active_row_on_stop() {
         require_hard_improvement: true,
     });
     let mut director = create_nqueens_director(&[0, 0, 0]);
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     let score = director.calculate_score();
     for boundary in 1..=16 {
         let mut source = state.borrowed_source();

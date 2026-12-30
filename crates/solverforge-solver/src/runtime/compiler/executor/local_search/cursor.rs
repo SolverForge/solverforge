@@ -24,7 +24,7 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarNeighborhoodCursor;
 
 use super::super::RuntimeListNeighborhoodCursor;
-use super::leaf::{ProviderExecutionResources, RuntimeProviderNeighborhoodCursor};
+use super::leaf::{ProviderPhase, RuntimeProviderNeighborhoodCursor};
 use super::r#move::RuntimeNeighborhoodMove;
 
 #[allow(clippy::large_enum_variant)]
@@ -107,7 +107,7 @@ where
     fn push_next(
         &mut self,
         director: &impl Director<S>,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let solution = director.working_solution();
@@ -154,7 +154,7 @@ where
 }
 
 impl<'a, S, V, DM, IDM>
-    ResourceMoveCursor<S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, ProviderExecutionResources<S>>
+    ResourceMoveCursor<S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, ProviderPhase<'a, S>>
     for RuntimeNeighborhoodLeafCursor<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -166,7 +166,7 @@ where
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
     ) -> Option<CandidateId> {
         self.push_next(director, resources, &mut ())
     }
@@ -174,7 +174,7 @@ where
     fn pull_observed<D: Director<S>>(
         &mut self,
         director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         self.push_next(director, resources, work)
@@ -354,7 +354,7 @@ where
 }
 
 impl<'a, S, V, DM, IDM>
-    ResourceMoveCursor<S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, ProviderExecutionResources<S>>
+    ResourceMoveCursor<S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, ProviderPhase<'a, S>>
     for RuntimeNeighborhoodFlatCursor<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -366,7 +366,7 @@ where
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
     ) -> Option<CandidateId> {
         self.pull_observed(director, resources, &mut ())
     }
@@ -374,7 +374,7 @@ where
     fn pull_observed<D: Director<S>>(
         &mut self,
         director: &mut D,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         if self.candidate_order.requires_complete_stream() {

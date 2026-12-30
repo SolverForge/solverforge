@@ -4,8 +4,11 @@
 //! and one concrete extension registry. It contains no solve input, source
 //! binding, phase instance, cursor, callback view, or cache entry.
 
+use std::borrow::Borrow;
+
 use solverforge_core::domain::PlanningSolution;
 
+use crate::builder::context::RuntimeProviderRegistry;
 use crate::builder::{RuntimeExtensionRegistry, SearchContext};
 
 /// One typed or dynamic runtime declaration ready for immutable compilation.
@@ -51,6 +54,9 @@ where
 {
     type Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>;
 
+    type Providers: Borrow<RuntimeProviderRegistry<S>> + Send;
+
+    fn into_providers(self) -> Self::Providers;
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, Self::Extensions>;
 }
 
@@ -60,20 +66,64 @@ where
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
     type Extensions = E;
+    type Providers = RuntimeProviderRegistry<S>;
+
+    fn into_providers(self) -> Self::Providers {
+        self.context.into_runtime_provider_registry()
+    }
 
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, E> {
         self
     }
 }
 
-impl<S, V, DM, IDM, E> RuntimeSource<S, V, DM, IDM> for &RuntimeGraphInput<S, V, DM, IDM, E>
+impl<'a, S, V, DM, IDM, E> RuntimeSource<S, V, DM, IDM> for &'a RuntimeGraphInput<S, V, DM, IDM, E>
 where
     S: PlanningSolution,
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
     type Extensions = E;
+    type Providers = &'a RuntimeProviderRegistry<S>;
+
+    fn into_providers(self) -> Self::Providers {
+        self.context.model().runtime_provider_registry()
+    }
 
     fn input(&self) -> &RuntimeGraphInput<S, V, DM, IDM, E> {
         self
+    }
+}
+
+/// Only partitioned phases need the whole declaration for child compilation.
+pub(crate) enum RunnerSource<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>> {
+    Partitioned(Box<H>),
+    Providers(H::Providers),
+}
+
+impl<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>>
+    RunnerSource<S, V, DM, IDM, H>
+{
+    pub(crate) fn new(source: H, partitioned: bool) -> Self {
+        if partitioned {
+            Self::Partitioned(Box::new(source))
+        } else {
+            Self::Providers(source.into_providers())
+        }
+    }
+
+    pub(crate) fn registry(&self) -> &RuntimeProviderRegistry<S> {
+        match self {
+            Self::Partitioned(source) => {
+                source.input().context().model().runtime_provider_registry()
+            }
+            Self::Providers(registry) => registry.borrow(),
+        }
+    }
+
+    pub(crate) fn into_providers(self) -> H::Providers {
+        match self {
+            Self::Partitioned(source) => source.into_providers(),
+            Self::Providers(registry) => registry,
+        }
     }
 }

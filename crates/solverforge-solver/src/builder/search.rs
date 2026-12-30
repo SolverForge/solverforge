@@ -69,6 +69,12 @@ where
         &self.model
     }
 
+    pub(crate) fn into_runtime_provider_registry(
+        self,
+    ) -> super::context::RuntimeProviderRegistry<S> {
+        self.model.into_runtime_provider_registry()
+    }
+
     /// Random seed for the solve; `None` seeds from entropy.
     pub fn seed(&self) -> Option<u64> {
         self.random_seed

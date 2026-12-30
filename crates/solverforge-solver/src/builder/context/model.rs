@@ -131,6 +131,10 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         &self.runtime_provider_registry
     }
 
+    pub(crate) fn into_runtime_provider_registry(self) -> RuntimeProviderRegistry<S> {
+        self.runtime_provider_registry
+    }
+
     pub(crate) fn candidate_metrics(&self) -> &RuntimeCandidateMetricRegistry<S> {
         &self.candidate_metrics
     }

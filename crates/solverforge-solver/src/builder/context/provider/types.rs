@@ -395,9 +395,9 @@ impl<S> fmt::Debug for StaticConflictRepairProviderBinding<S> {
 }
 
 #[derive(Debug)]
-pub(crate) struct ResolvedProviderCandidate<S> {
+pub(crate) struct ResolvedProviderCandidate<'a, S> {
     pub reason: ProviderReasonId,
-    pub edits: Vec<RuntimeScalarEdit<S>>,
+    pub edits: Vec<RuntimeScalarEdit<'a, S>>,
 }
 
 /// Deduplication state for one explicit provider result stream.

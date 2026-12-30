@@ -27,12 +27,13 @@ use crate::scope::{ProgressCallback, SolverScope};
 use crate::stats::CandidateTracePhasePlan;
 
 use super::completion::{publish_if_mandatory_complete, require_mandatory_completion};
-use super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
+use super::local_search::{ProviderExecutionState, RuntimeNeighborhoodState};
 use super::partitioned::{solve_partitioned_instance, RuntimeExtensionInstance, SourceExtension};
 use super::{
     CompiledRuntimeExecutor, ConstructionExecution, DefaultRuntimeConstructionExecution,
     PreparedConstruction, PreparedRuntimeExecution, PreparedRuntimePhase,
 };
+use crate::runtime::compiler::input::RunnerSource;
 use crate::runtime::compiler::DefaultRuntimeBindings;
 pub(crate) use failure::panic_runtime_execution_error;
 use failure::{map_preparation_error, panic_execution_error};
@@ -57,17 +58,13 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     H: RuntimeSource<S, V, DM, IDM>,
 {
-    /// The declaration the graph was compiled from, kept only when a
-    /// partitioned phase compiles each partition's runner from it, so a
-    /// solve without one does not hold a second copy of the search context.
-    /// Boxed so the runner itself stays the size it is without one.
-    source: Option<Box<H>>,
+    source: RunnerSource<S, V, DM, IDM, H>,
     execution: PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
     prepared_phases: Vec<RetainedPhase<S, V, DM, IDM, H>>,
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
-    provider_resources: ProviderExecutionResources<S>,
+    provider_state: ProviderExecutionState,
     mandatory_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
     mandatory_completion_published: bool,
     terminal_notified: bool,
@@ -146,10 +143,9 @@ where
     H: RuntimeSource<S, V, DM, IDM>,
     RuntimeGraphInput<S, V, DM, IDM, H::Extensions>: Sync,
 {
-    /// Whether the runner kept its declaration for a partitioned phase.
     #[cfg(test)]
-    pub(crate) fn keeps_declaration(&self) -> bool {
-        self.source.is_some()
+    pub(crate) fn source_for_test(&self) -> &RunnerSource<S, V, DM, IDM, H> {
+        &self.source
     }
 
     /// Instantiates extensions in frozen configuration order, lowers every
@@ -158,20 +154,13 @@ where
     pub(crate) fn try_new(
         executor: CompiledRuntimeExecutor<S, V, DM, IDM, H>,
     ) -> RuntimeBuildResult<Self> {
-        let provider_resources = ProviderExecutionResources::new(
-            executor
-                .graph()
-                .context()
-                .model()
-                .runtime_provider_registry(),
-        );
         let mut execution = executor.instantiate().map_err(map_preparation_error)?;
-        let graph = executor.into_graph();
         assert_eq!(
             execution.phases.len(),
-            graph.phases().len(),
+            executor.graph().phases().len(),
             "prepared runtime phases must retain the frozen graph order"
         );
+        let graph = executor.into_graph();
         let solver_config = &graph.config;
         let mut mandatory_bindings = graph.default_bindings;
         let mut first_omitted = None;
@@ -205,12 +194,12 @@ where
             )
         });
         Ok(Self {
-            source: partitioned.then(|| Box::new(graph.source)),
+            source: RunnerSource::new(graph.source, partitioned),
             execution,
             prepared_phases,
             phases,
             omitted_selector,
-            provider_resources,
+            provider_state: ProviderExecutionState::default(),
             mandatory_bindings,
             mandatory_completion_published: false,
             terminal_notified: false,
@@ -252,7 +241,7 @@ where
             execution,
             prepared_phases,
             phases,
-            provider_resources,
+            provider_state,
             mandatory_bindings,
             mandatory_completion_published,
             ..
@@ -304,7 +293,7 @@ where
                 {
                     local_search.solve(
                         &mut self.omitted_selector,
-                        provider_resources,
+                        &mut provider_state.bind(source.registry()),
                         solver_scope,
                     );
                     *outcome = RunnerPhaseOutcome::Executed;
@@ -319,9 +308,9 @@ where
                 match extension {
                     RuntimeExtensionInstance::Custom(phase) => phase.solve(solver_scope),
                     RuntimeExtensionInstance::Partitioned(instance) => {
-                        let source = source
-                            .as_ref()
-                            .expect("a runner with a partitioned phase keeps its declaration");
+                        let RunnerSource::Partitioned(source) = source else {
+                            unreachable!("a runner with a partitioned phase keeps its declaration");
+                        };
                         solve_partitioned_instance(instance, source.input(), solver_scope);
                     }
                 }
@@ -368,7 +357,7 @@ where
                     if let Some(local_search) = local_search {
                         local_search.solve(
                             &mut self.omitted_selector,
-                            provider_resources,
+                            &mut provider_state.bind(source.registry()),
                             solver_scope,
                         );
                         true

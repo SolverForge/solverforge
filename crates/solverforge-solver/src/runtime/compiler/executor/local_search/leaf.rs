@@ -29,52 +29,47 @@ use super::super::{RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodStreamSta
 use super::cursor::{RuntimeNeighborhoodFlatCursor, RuntimeNeighborhoodLeafCursor};
 use super::r#move::RuntimeNeighborhoodMove;
 
-/// The one resource owner for every compiled provider leaf in a solve.
-///
-/// The runner creates this once from the frozen graph. It survives all
-/// sequential local-search phases and pause/resume; leaves and cursors only
-/// borrow it at a scheduler-reached pull boundary. Conflict-repair outcomes
-/// the provider cursors count wait here until the step flushes them.
-pub(crate) struct ProviderExecutionResources<S>
-where
-    S: PlanningSolution,
-{
-    pub(super) registry: RuntimeProviderRegistry<S>,
-    pub(super) reason_arena: ProviderReasonArena,
-    pub(super) conflict_repair: ConflictRepairCounts,
+/// Mutable state shared by successive phases and retained across pause/resume.
+#[derive(Default)]
+pub(crate) struct ProviderExecutionState {
+    reason_arena: ProviderReasonArena,
+    conflict_repair: ConflictRepairCounts,
 }
 
-impl<S> ProviderExecutionResources<S>
-where
-    S: PlanningSolution,
-{
-    pub(crate) fn new(registry: &RuntimeProviderRegistry<S>) -> Self {
-        Self {
-            registry: registry.clone(),
-            reason_arena: ProviderReasonArena::default(),
-            conflict_repair: ConflictRepairCounts::default(),
+/// The owned handoff for a standalone compiled neighborhood.
+pub(crate) struct ProviderExecutionResources<S> {
+    pub(crate) registry: RuntimeProviderRegistry<S>,
+    pub(crate) state: ProviderExecutionState,
+}
+
+impl<S> crate::builder::selector::types::ResourceFamily for ProviderExecutionResources<S> {
+    type View<'a>
+        = ProviderPhase<'a, S>
+    where
+        Self: 'a;
+}
+
+/// A phase lends frozen slots to moves independently of mutable pull state.
+pub(crate) struct ProviderPhase<'a, S> {
+    registry: &'a RuntimeProviderRegistry<S>,
+    state: &'a mut ProviderExecutionState,
+}
+
+impl ProviderExecutionState {
+    pub(crate) fn bind<'a, S>(
+        &'a mut self,
+        registry: &'a RuntimeProviderRegistry<S>,
+    ) -> ProviderPhase<'a, S> {
+        ProviderPhase {
+            registry,
+            state: self,
         }
     }
 }
 
-impl<S> CursorResources for ProviderExecutionResources<S>
-where
-    S: PlanningSolution,
-{
+impl<S> CursorResources for ProviderPhase<'_, S> {
     fn flush_step_telemetry(&mut self, stats: &mut PhaseStats) {
-        self.conflict_repair.flush_into(stats);
-    }
-}
-
-impl<S> Debug for ProviderExecutionResources<S>
-where
-    S: PlanningSolution,
-{
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProviderExecutionResources")
-            .field("registry", &self.registry)
-            .finish()
+        self.state.conflict_repair.flush_into(stats);
     }
 }
 
@@ -361,7 +356,7 @@ impl<'a, S, V, DM, IDM>
         S,
         RuntimeNeighborhoodMove<'a, S, V, DM, IDM>,
         RuntimeNeighborhoodFlatStreamState,
-        ProviderExecutionResources<S>,
+        ProviderPhase<'a, S>,
     > for RuntimeNeighborhoodFlat<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -375,7 +370,7 @@ where
     fn open_cursor_with_stream_state<D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeNeighborhoodFlatStreamState,
-        _resources: &mut ProviderExecutionResources<S>,
+        _resources: &mut ProviderPhase<'a, S>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor {
@@ -446,7 +441,7 @@ where
     pub(super) fn next_candidate(
         &mut self,
         solution: &S,
-        resources: &mut ProviderExecutionResources<S>,
+        resources: &mut ProviderPhase<'a, S>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
         let cursor = self.cursor.get_or_insert_with(|| {
@@ -454,9 +449,9 @@ where
         });
         cursor.next_candidate(
             solution,
-            &resources.registry,
-            &mut resources.reason_arena,
-            &mut resources.conflict_repair,
+            resources.registry,
+            &mut resources.state.reason_arena,
+            &mut resources.state.conflict_repair,
             work,
         )
     }

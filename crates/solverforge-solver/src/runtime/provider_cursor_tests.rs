@@ -307,7 +307,9 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
     let first_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static candidate");
-    let first_reason = cursor.take_candidate(first_id).reason_id();
+    let first = cursor.take_candidate(first_id);
+    assert!(std::ptr::eq(first.edit_slot(0), registry.frozen_slot(0)));
+    let first_reason = first.reason_id();
     let second_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second static candidate");
@@ -350,7 +352,9 @@ fn static_repair_stays_on_the_typed_candidate_path() {
     let first_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("first static repair");
-    let first_reason = cursor.take_candidate(first_id).reason_id();
+    let first = cursor.take_candidate(first_id);
+    assert!(std::ptr::eq(first.edit_slot(0), registry.frozen_slot(0)));
+    let first_reason = first.reason_id();
     let second_id = cursor
         .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut ())
         .expect("second static repair");

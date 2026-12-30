@@ -84,6 +84,11 @@ impl<S> RuntimeProviderSlotResolver<S> {
         Ok(Self { slots: resolved })
     }
 
+    #[cfg(test)]
+    pub(super) fn slot(&self, index: usize) -> &RuntimeScalarSlot<S> {
+        &self.slots[index].slot
+    }
+
     fn resolve_raw_index(
         &self,
         edit: &RawProviderEdit,
@@ -163,7 +168,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
         candidates: Vec<RawProviderCandidate>,
         allowed_slots: &[RuntimeScalarSlotId],
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<S>>, ProviderResolutionError> {
+    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
         self.resolve_and_normalize_with_state(
             solution,
             candidates,
@@ -182,7 +187,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<S>>, ProviderResolutionError> {
+    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -206,7 +211,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<S>>, ProviderResolutionError> {
+    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -230,7 +235,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
         allowed_slots: &[RuntimeScalarSlotId],
         state: &mut ProviderNormalizationState,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<S>>, ProviderResolutionError> {
+    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -257,7 +262,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
         reasons: &mut ProviderReasonArena,
         mut split: Split,
         mut resolve: Resolve,
-    ) -> Result<Vec<ResolvedProviderCandidate<S>>, ProviderResolutionError>
+    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError>
     where
         E: ProviderEditAccess,
         Split: FnMut(C) -> (ProviderCandidateReason, Vec<E>),
@@ -309,7 +314,7 @@ impl<S> RuntimeProviderSlotResolver<S> {
                     });
                 }
                 edits.push(RuntimeScalarEdit {
-                    slot: slot.slot.clone(),
+                    slot: &slot.slot,
                     entity_index,
                     to_value,
                 });

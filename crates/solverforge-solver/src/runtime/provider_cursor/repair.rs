@@ -16,7 +16,7 @@ use crate::RepairLimits;
 
 use super::RuntimeProviderCursor;
 
-impl<S> RuntimeProviderCursor<'_, S>
+impl<'p, S> RuntimeProviderCursor<'p, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -24,7 +24,7 @@ where
     pub(super) fn prepare_repair(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         constraints: &[String],
         max_matches_per_step: usize,
         max_repairs_per_match: usize,
@@ -85,7 +85,7 @@ where
     fn prepare_callback_repairs(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         constraints: &[String],
         limits: RepairLimits,
         include_soft_matches: bool,
@@ -184,7 +184,7 @@ where
     fn prepare_static_repairs(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         constraints: &[String],
         limits: RepairLimits,
         provider_invocations: &mut usize,

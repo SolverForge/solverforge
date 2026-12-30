@@ -30,7 +30,7 @@ fn skipped_legs_share_one_preview_and_terminal_pulls_cost_work() {
         children: vec![pair],
     });
     let mut director = create_nqueens_director(&[0, 0]);
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     let mut source = state.borrowed_source();
     let mut ledger = Ledger::new(source.choice_layout(), 1);
     let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::default());
@@ -93,7 +93,7 @@ fn nested_choice_is_not_double_counted() {
     let last = leaf(&mut graph, 2, vec![-1]);
     let root = product(&mut graph, inner, last);
     let mut director = create_nqueens_director(&[0, 0, 0]);
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     let mut source = state.borrowed_source();
     let mut ledger = Ledger::new(source.choice_layout(), 2);
     ledger.protect_effects = true;

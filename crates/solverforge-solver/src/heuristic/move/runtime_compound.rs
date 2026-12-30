@@ -56,20 +56,20 @@ impl RuntimeCompoundMoveKind {
 /// A selected runtime-provider result. The callback reason is a compact
 /// per-run arena ID. It deliberately never participates in tabu or
 /// candidate-trace identity, and candidate moves never clone/refcount labels.
-pub(crate) struct RuntimeCompoundMove<S> {
+pub(crate) struct RuntimeCompoundMove<'a, S> {
     kind: RuntimeCompoundMoveKind,
     reason: ProviderReasonId,
-    edits: Vec<RuntimeScalarEdit<S>>,
+    edits: Vec<RuntimeScalarEdit<'a, S>>,
     entity_indices: Vec<usize>,
     descriptor_index: usize,
     require_hard_improvement: bool,
 }
 
-impl<S> RuntimeCompoundMove<S> {
+impl<'a, S> RuntimeCompoundMove<'a, S> {
     pub(crate) fn new(
         kind: RuntimeCompoundMoveKind,
         reason: ProviderReasonId,
-        edits: Vec<RuntimeScalarEdit<S>>,
+        edits: Vec<RuntimeScalarEdit<'a, S>>,
         require_hard_improvement: bool,
     ) -> Self {
         let descriptor_index = edits
@@ -111,8 +111,13 @@ impl<S> RuntimeCompoundMove<S> {
     }
 
     #[cfg(test)]
-    pub(crate) fn storage(&self) -> *const RuntimeScalarEdit<S> {
+    pub(crate) fn storage(&self) -> *const RuntimeScalarEdit<'a, S> {
         self.edits.as_ptr()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn edit_slot(&self, index: usize) -> &'a crate::builder::RuntimeScalarSlot<S> {
+        self.edits[index].slot
     }
 
     #[cfg(test)]
@@ -121,7 +126,7 @@ impl<S> RuntimeCompoundMove<S> {
     }
 }
 
-impl<S> Debug for RuntimeCompoundMove<S> {
+impl<S> Debug for RuntimeCompoundMove<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeCompoundMove")
             .field("kind", &self.kind)
@@ -132,7 +137,7 @@ impl<S> Debug for RuntimeCompoundMove<S> {
     }
 }
 
-impl<S> Move<S> for RuntimeCompoundMove<S>
+impl<S> Move<S> for RuntimeCompoundMove<'_, S>
 where
     S: PlanningSolution,
 {
@@ -273,7 +278,7 @@ where
     }
 }
 
-fn has_duplicate_targets<S>(edits: &[RuntimeScalarEdit<S>]) -> bool {
+fn has_duplicate_targets<S>(edits: &[RuntimeScalarEdit<'_, S>]) -> bool {
     let mut targets = SmallVec::<[(usize, usize, usize); 8]>::with_capacity(edits.len());
     edits.iter().any(|edit| {
         let target = (
@@ -290,7 +295,9 @@ fn has_duplicate_targets<S>(edits: &[RuntimeScalarEdit<S>]) -> bool {
     })
 }
 
-fn unique_affected_entities<S>(edits: &[RuntimeScalarEdit<S>]) -> SmallVec<[(usize, usize); 8]> {
+fn unique_affected_entities<S>(
+    edits: &[RuntimeScalarEdit<'_, S>],
+) -> SmallVec<[(usize, usize); 8]> {
     let mut affected = SmallVec::new();
     for edit in edits {
         let entity = (edit.descriptor_index(), edit.entity_index);

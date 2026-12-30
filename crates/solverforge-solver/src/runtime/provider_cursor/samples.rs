@@ -2,12 +2,12 @@ use super::*;
 
 // A source transfers to the runtime carrier on its first pull. Pending draws
 // count as live, so releasing that first occurrence cannot erase a later one.
-pub(super) struct Samples<S> {
-    pub(super) moves: Vec<Option<RuntimeCompoundMove<S>>>,
+pub(super) struct Samples<'p, S> {
+    pub(super) moves: Vec<Option<RuntimeCompoundMove<'p, S>>>,
     occurrences: Vec<Option<CandidateId>>,
     remaining: Vec<usize>,
 }
-impl<S> Samples<S> {
+impl<'p, S> Samples<'p, S> {
     pub(super) fn new() -> Self {
         Self {
             moves: Vec::new(),
@@ -18,7 +18,7 @@ impl<S> Samples<S> {
     pub(super) fn len(&self) -> usize {
         self.occurrences.len()
     }
-    pub(super) fn push(&mut self, mov: RuntimeCompoundMove<S>) {
+    pub(super) fn push(&mut self, mov: RuntimeCompoundMove<'p, S>) {
         self.occurrences
             .push(Some(CandidateId::new(self.moves.len())));
         self.moves.push(Some(mov));

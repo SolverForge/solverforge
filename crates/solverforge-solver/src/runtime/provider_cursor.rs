@@ -36,8 +36,8 @@ mod tests;
 ///
 /// Sources activate only on a scheduler-reached pull, including static
 /// `OpenCursor` declarations. Unreached or limited-zero branches remain inert.
-/// The caller lends the preview-relative solution, registry and solve-owned
-/// reason arena at each pull; the cursor retains none of their borrows.
+/// Samples borrow frozen slots for the phase. The preview solution and
+/// reason arena are lent only for the duration of a pull.
 pub(crate) struct RuntimeProviderCursor<'p, S>
 where
     S: PlanningSolution + 'static,
@@ -45,7 +45,7 @@ where
     plan: &'p CompiledProviderPlan,
     context: MoveStreamContext,
     require_hard_improvement: bool,
-    store: Samples<S>,
+    store: Samples<'p, S>,
     next_index: usize,
     prepared: bool,
 }
@@ -73,7 +73,7 @@ where
     fn prepare(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
         work: &mut impl crate::stats::choice::Observe,
@@ -121,7 +121,7 @@ where
     fn prepare_group(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         value_candidate_limit: Option<usize>,
         requested_max_moves_per_step: Option<usize>,
         reason_arena: &mut ProviderReasonArena,
@@ -250,12 +250,12 @@ where
     fn normalize(
         &self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         binding: &ProviderBindingPlan,
         raw: Vec<RawProviderCandidate>,
         state: &mut ProviderNormalizationState,
         reason_arena: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<S>> {
+    ) -> Vec<ResolvedProviderCandidate<'p, S>> {
         registry.normalize_or_raise(solution, raw, &binding.allowed_slots, state, reason_arena)
     }
 
@@ -264,7 +264,7 @@ where
     fn push_random_group(
         &mut self,
         solution: &S,
-        candidates: &mut [ResolvedProviderCandidate<S>],
+        candidates: &mut [ResolvedProviderCandidate<'p, S>],
         salt: u64,
         max_moves: usize,
         work: &mut impl crate::stats::choice::Observe,
@@ -307,7 +307,11 @@ where
         }
     }
 
-    fn push_candidate(&mut self, solution: &S, candidate: ResolvedProviderCandidate<S>) -> bool {
+    fn push_candidate(
+        &mut self,
+        solution: &S,
+        candidate: ResolvedProviderCandidate<'p, S>,
+    ) -> bool {
         let mov = RuntimeCompoundMove::new(
             runtime_move_kind(self.plan.move_kind),
             candidate.reason,
@@ -333,7 +337,7 @@ where
     pub(crate) fn next_candidate(
         &mut self,
         solution: &S,
-        registry: &RuntimeProviderRegistry<S>,
+        registry: &'p RuntimeProviderRegistry<S>,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
         work: &mut impl crate::stats::choice::Observe,
@@ -359,7 +363,7 @@ where
     pub(crate) fn transfer(
         &mut self,
         id: CandidateId,
-    ) -> (CandidateId, Option<RuntimeCompoundMove<S>>) {
+    ) -> (CandidateId, Option<RuntimeCompoundMove<'p, S>>) {
         let source = self.store.source(id).expect("live provider occurrence");
         (source, self.store.moves[source.index()].take())
     }
@@ -377,7 +381,7 @@ where
     }
 
     #[cfg(test)]
-    pub(crate) fn take_candidate(&mut self, id: CandidateId) -> RuntimeCompoundMove<S> {
+    pub(crate) fn take_candidate(&mut self, id: CandidateId) -> RuntimeCompoundMove<'p, S> {
         let (source, mov) = self.transfer(id);
         self.release(id);
         self.select_source(source);
@@ -385,7 +389,7 @@ where
     }
 
     #[cfg(test)]
-    pub(crate) fn storage(&self, id: CandidateId) -> Option<*const RuntimeScalarEdit<S>> {
+    pub(crate) fn storage(&self, id: CandidateId) -> Option<*const RuntimeScalarEdit<'p, S>> {
         self.store.moves[self.source(id)?.index()]
             .as_ref()
             .map(RuntimeCompoundMove::storage)

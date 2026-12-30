@@ -397,22 +397,72 @@ fn partitioned_termination_rejects_limits_on_the_merged_score() {
 
 #[test]
 fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
+    use super::executor::CompiledRuntimePhaseRunner;
+    use super::input::RunnerSource;
     let runner = |phases: Vec<PhaseConfig>| {
         let config = SolverConfig {
             phases,
             ..SolverConfig::default()
         };
-        let declaration = context(config.resolved_random_seed())
+        let context: SearchContext<Plan> = SearchContext::new(
+            SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+            RuntimeModel::new(Vec::new())
+                .with_conflict_repairs(vec![crate::ConflictRepair::new("hard", |_, _| Vec::new())]),
+            config.resolved_random_seed(),
+        )
+        .unwrap();
+        let repairs = context.model().runtime_provider_registry().static_repairs();
+        assert_eq!(repairs.len(), 1);
+        let storage = repairs.as_ptr();
+        let declaration = context
             .defaults()
             .phase("repair", |_| MarkerExtension)
             .partitioner("by_task", |_| MarkerPartitioner);
         let (context, extensions) = declaration.into_runtime_parts();
         let graph = compile_runtime_graph(&config, RuntimeGraphInput::new(context, extensions))
             .expect("registered extensions compile");
-        super::executor::CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
-            .expect("the runner prepares")
+        let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
+            .expect("the runner prepares");
+        assert_eq!(
+            runner
+                .source_for_test()
+                .registry()
+                .static_repairs()
+                .as_ptr(),
+            storage
+        );
+        runner
     };
 
-    assert!(!runner(vec![custom("repair")]).keeps_declaration());
-    assert!(runner(vec![custom("repair"), partitioned(Some("by_task"))]).keeps_declaration());
+    let ordinary = runner(vec![custom("repair")]);
+    assert!(matches!(
+        ordinary.source_for_test(),
+        RunnerSource::Providers(_)
+    ));
+    let parent = runner(vec![custom("repair"), partitioned(Some("by_task"))]);
+    assert_ne!(
+        ordinary
+            .source_for_test()
+            .registry()
+            .static_repairs()
+            .as_ptr(),
+        parent
+            .source_for_test()
+            .registry()
+            .static_repairs()
+            .as_ptr()
+    );
+    let RunnerSource::Partitioned(input) = parent.source_for_test() else {
+        panic!("a partitioned phase must retain its declaration");
+    };
+    let config = SolverConfig {
+        phases: vec![custom("repair")],
+        ..SolverConfig::default()
+    };
+    let graph = compile_runtime_graph(&config, input.as_ref()).unwrap();
+    let child = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let RunnerSource::Providers(registry) = child.source_for_test() else {
+        panic!("a non-partitioned child only needs its parent's registry");
+    };
+    assert!(std::ptr::eq(*registry, parent.source_for_test().registry()));
 }

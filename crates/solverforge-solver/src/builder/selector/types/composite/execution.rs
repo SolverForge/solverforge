@@ -20,6 +20,17 @@ use super::{
     StatefulComposedFlat,
 };
 
+/// Maps a solve-owned resource to the view lent for a phase.
+pub(crate) trait ResourceFamily {
+    type View<'a>: CursorResources
+    where
+        Self: 'a;
+}
+
+impl ResourceFamily for () {
+    type View<'a> = ();
+}
+
 /// Retained state for one frozen indexed composition graph.
 ///
 /// Neither the move carrier nor the resource type is stored here. A runner can
@@ -38,7 +49,8 @@ where
     _resources: PhantomData<fn() -> Resources>,
 }
 
-impl<S, Flat, FlatState, Resources> SelectorCompositionState<S, Flat, FlatState, Resources>
+impl<S, Flat, FlatState, Resources: ResourceFamily>
+    SelectorCompositionState<S, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     Flat: ComposedFlat<S, FlatState>,
@@ -78,10 +90,10 @@ where
     /// and for pause/resume.
     pub(crate) fn borrowed_source<'a, M>(
         &'a mut self,
-    ) -> SelectorCompositionBorrowedSource<'a, S, M, Flat, FlatState, Resources>
+    ) -> SelectorCompositionBorrowedSource<'a, S, M, Flat, FlatState, Resources::View<'a>>
     where
         M: SequentialMoveCarrier<S>,
-        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
+        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources::View<'a>>,
     {
         SelectorCompositionBorrowedSource {
             adaptive: self.adaptive,
@@ -94,13 +106,13 @@ where
 
     pub(crate) fn open_cursor_with_resources<'a, M, D: Director<S>>(
         &'a mut self,
-        resources: &mut Resources,
+        resources: &mut Resources::View<'a>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> SelectorCompositionBorrowedCursor<'a, 'a, S, M, Flat, FlatState, Resources>
     where
         M: SequentialMoveCarrier<S>,
-        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
+        Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources::View<'a>>,
     {
         open_borrowed_cursor(
             &self.selector,
@@ -125,6 +137,11 @@ where
             .finish()
     }
 }
+
+/// The standalone step cursor borrows its resource owner for the same
+/// lifetime as the frozen selector.
+pub(crate) type SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Owner> =
+    CompositionCursor<'state, 'a, S, M, Flat, FlatState, <Owner as ResourceFamily>::View<'a>>;
 
 /// A phase-facing borrowed source over retained composition state.
 ///
@@ -157,7 +174,7 @@ where
         resources: &mut Resources,
         score_director: &D,
         context: MoveStreamContext,
-    ) -> SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources> {
+    ) -> CompositionCursor<'state, 'a, S, M, Flat, FlatState, Resources> {
         open_borrowed_cursor(
             self.selector,
             self.stream_state,
@@ -174,7 +191,7 @@ fn open_borrowed_cursor<'state, 'a, S, M, Flat, FlatState, Resources, D>(
     resources: &mut Resources,
     score_director: &D,
     context: MoveStreamContext,
-) -> SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources>
+) -> CompositionCursor<'state, 'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     M: SequentialMoveCarrier<S>,
@@ -191,7 +208,7 @@ where
         score_director,
         context,
     );
-    SelectorCompositionBorrowedCursor {
+    CompositionCursor {
         state_slot,
         cursor: Some(cursor),
     }
@@ -244,7 +261,7 @@ where
     }
 
     type Cursor<'state>
-        = SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources>
+        = CompositionCursor<'state, 'a, S, M, Flat, FlatState, Resources>
     where
         Self: 'state;
 
@@ -261,7 +278,7 @@ where
 /// A live cursor that returns its exact arena state. It owns no mutable
 /// resource; the shared phase loop lends a resource only to a reachable
 /// `next_candidate_with_resources` pull.
-pub(crate) struct SelectorCompositionBorrowedCursor<'state, 'a, S, M, Flat, FlatState, Resources>
+pub(crate) struct CompositionCursor<'state, 'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     M: SequentialMoveCarrier<S>,
@@ -272,7 +289,7 @@ where
 }
 
 impl<'a, S, M, Flat, FlatState, Resources> ResourceMoveCursor<S, M, Resources>
-    for SelectorCompositionBorrowedCursor<'_, 'a, S, M, Flat, FlatState, Resources>
+    for CompositionCursor<'_, 'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     M: SequentialMoveCarrier<S>,
@@ -358,7 +375,7 @@ where
 }
 
 impl<'a, S, M, Flat, FlatState, Resources>
-    SelectorCompositionBorrowedCursor<'_, 'a, S, M, Flat, FlatState, Resources>
+    CompositionCursor<'_, 'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     M: SequentialMoveCarrier<S>,
@@ -380,7 +397,7 @@ where
 }
 
 impl<'a, S, M, Flat, FlatState, Resources> Drop
-    for SelectorCompositionBorrowedCursor<'_, 'a, S, M, Flat, FlatState, Resources>
+    for CompositionCursor<'_, 'a, S, M, Flat, FlatState, Resources>
 where
     S: PlanningSolution,
     M: SequentialMoveCarrier<S>,

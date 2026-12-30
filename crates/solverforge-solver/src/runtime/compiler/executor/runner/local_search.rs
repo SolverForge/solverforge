@@ -24,7 +24,7 @@ use crate::runtime::compiler::{
 };
 use crate::scope::{ProgressCallback, SolverScope};
 
-use super::super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
+use super::super::local_search::{ProviderPhase, RuntimeNeighborhoodState};
 
 pub(super) enum SelectorBinding<T> {
     Owned(T),
@@ -73,10 +73,10 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
-    pub(super) fn solve<D, ProgressCb>(
-        &mut self,
-        omitted: &mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
-        resources: &mut ProviderExecutionResources<S>,
+    pub(super) fn solve<'a, D, ProgressCb>(
+        &'a mut self,
+        omitted: &'a mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
+        resources: &mut ProviderPhase<'a, S>,
         solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     ) where
         D: Director<S>,

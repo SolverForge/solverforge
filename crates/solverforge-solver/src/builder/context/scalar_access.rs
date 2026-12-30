@@ -412,13 +412,13 @@ impl<S> RuntimeScalarSlot<S> {
 /// is lowered to the outer move payload.  The kind/reason policy lives above
 /// this type; apply/undo ownership never needs a second typed/dynamic edit
 /// implementation.
-pub(crate) struct RuntimeScalarEdit<S> {
-    pub slot: RuntimeScalarSlot<S>,
+pub(crate) struct RuntimeScalarEdit<'a, S> {
+    pub slot: &'a RuntimeScalarSlot<S>,
     pub entity_index: usize,
     pub to_value: Option<usize>,
 }
 
-impl<S> fmt::Debug for RuntimeScalarEdit<S> {
+impl<S> fmt::Debug for RuntimeScalarEdit<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeScalarEdit")
             .field("slot", &self.slot)
@@ -428,7 +428,7 @@ impl<S> fmt::Debug for RuntimeScalarEdit<S> {
     }
 }
 
-impl<S> RuntimeScalarEdit<S> {
+impl<S> RuntimeScalarEdit<'_, S> {
     pub(crate) fn descriptor_index(&self) -> usize {
         self.slot.descriptor_index()
     }

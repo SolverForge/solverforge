@@ -101,7 +101,7 @@ fn arena_declarations_keep_stable_ids_and_concrete_nonclone_leaves() {
     assert_eq!(leaf.index(), 0);
     assert_eq!(root.index(), 100);
     let mut director = create_nqueens_director(&[0]);
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     let mut source = state.borrowed_source();
     let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::default());
     let id = cursor
@@ -131,7 +131,7 @@ fn arena_cartesian_defers_right_and_restores_exact_state_after_early_drop() {
         require_hard_improvement: false,
     });
     let mut director = create_nqueens_director(&[0, 0]);
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     {
         let mut source = state.borrowed_source();
         let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::default());
@@ -239,7 +239,7 @@ fn arena_cartesian_lends_the_left_preview_to_lazy_right_pulls() {
         right,
         require_hard_improvement: false,
     });
-    let mut state = SelectorCompositionState::new(graph);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
     let mut director = create_nqueens_director(&[0, 0]);
     crate::test_utils::reset_nqueens_clone_count();
     let mut source = state.borrowed_source();

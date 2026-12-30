@@ -34,7 +34,13 @@ where
     V: Clone + PartialEq + Send + Sync + Debug + 'static,
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
-    H: RuntimeSource<S, V, DM, IDM>,
+    H: RuntimeSource<
+        S,
+        V,
+        DM,
+        IDM,
+        Providers = crate::builder::context::RuntimeProviderRegistry<S>,
+    >,
 {
     /// Moves out the first phase's lowered acceptor/forager neighborhood and
     /// the solve's provider resources, or `None` when the first phase is not
@@ -57,7 +63,13 @@ where
                         .expect("runner lowered the omitted selector")
                         .with_policy(policy, true),
                 };
-                Some((selector, self.provider_resources))
+                Some((
+                    selector,
+                    ProviderExecutionResources {
+                        registry: self.source.into_providers(),
+                        state: self.provider_state,
+                    },
+                ))
             }
             _ => None,
         }

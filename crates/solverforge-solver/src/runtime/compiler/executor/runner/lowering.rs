@@ -6,14 +6,13 @@
 
 use std::fmt::Debug;
 
-use solverforge_config::SolverConfig;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{ParseableScore, Score};
 
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::runtime::compiler::{
     CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledRuntimeExtension,
-    CompiledRuntimePhase, DefaultLocalSearchEligibility, DefaultRuntimeBindings,
+    CompiledRuntimePhase, DefaultLocalSearchEligibility, DefaultRuntimeBindings, RuntimeConfig,
 };
 use crate::runtime_build_error::{RuntimeBuildError, RuntimeBuildResult};
 use crate::stats::CandidateTracePhasePlan;
@@ -25,15 +24,15 @@ use super::super::{PreparedConstruction, PreparedListSlot, PreparedRuntimePhase}
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{RunnerPhase, RunnerPhaseOutcome};
 
-pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
+pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension, C: RuntimeConfig>(
     phase_index: usize,
     registration: PreparedRuntimePhase<Vec<PreparedListSlot>, Extension>,
     declared: CompiledRuntimePhase<S, V, DM, IDM>,
-    solver_config: &mut SolverConfig,
+    solver_config: &mut C,
     mandatory_bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     first_omitted: &mut Option<usize>,
 ) -> RuntimeBuildResult<(
-    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM>, Extension>,
+    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM, C::Construction>, Extension>,
     RunnerPhase<S, V, DM, IDM>,
 )>
 where
@@ -48,12 +47,8 @@ where
             PreparedRuntimePhase::Construction(slots),
             CompiledRuntimePhase::Construction(declared),
         ) => {
-            let solverforge_config::PhaseConfig::ConstructionHeuristic(config) =
-                &mut solver_config.phases[phase_index]
-            else {
-                unreachable!("construction must retain its configured phase index")
-            };
-            let construction = prepare_construction(declared, std::mem::take(config), slots);
+            let construction =
+                prepare_construction(declared, solver_config.construction(phase_index), slots);
             let declaration = prepared_construction_plan(&construction);
             Ok((
                 PreparedRuntimePhase::Construction(construction),
@@ -97,13 +92,13 @@ where
                 mandatory_bindings.local_search_plan.as_ref(),
                 mandatory_bindings
                     .local_search_policy
-                    .eligibility::<S>(solver_config),
+                    .eligibility::<S>(solver_config.termination()),
             ) {
                 (Some(plan), DefaultLocalSearchEligibility::Eligible) => {
                     let mut declaration = plan.candidate_trace_plan();
                     let (eligible, report) = mandatory_bindings.default_eligibility_report();
                     // A sibling phase may have satisfied the solver-wide request.
-                    let resolved = solver_config.search_policy.filter(|policy| {
+                    let resolved = solver_config.root().search_policy.filter(|policy| {
                         eligible || *policy != solverforge_config::SearchPolicy::Adaptive
                     });
                     super::phase_plan::insert_attribute(
@@ -114,16 +109,13 @@ where
                     *first_omitted = Some(phase_index);
                     (
                         Some(RuntimeLocalSearch::AcceptorForager {
-                            phase_termination: None,
                             selector: SelectorBinding::Omitted {
                                 first: true,
                                 policy: resolved,
                             },
                             components: plan.components,
-                            acceptor: None,
-                            forager: None,
                             score_tie_break: solverforge_config::ScoreTieBreak::Random,
-                            random_seed: solver_config.resolved_random_seed(),
+                            random_seed: solver_config.root().resolved_random_seed(),
                         }),
                         Some(policy_plan(declaration, solver_config, None, resolved)),
                     )
@@ -153,7 +145,7 @@ where
 
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
-    solver_config: &mut SolverConfig,
+    solver_config: &impl RuntimeConfig,
     mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
     first_omitted: &mut Option<usize>,
@@ -165,19 +157,13 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
-    let solverforge_config::PhaseConfig::LocalSearch(config) =
-        &mut solver_config.phases[phase_index]
-    else {
-        unreachable!("local search must retain its configured phase index")
-    };
-    let mut config = std::mem::take(config);
+    let config = solver_config.local_search(phase_index);
     let requested = config.search_policy;
     match local_search {
         CompiledLocalSearch::AcceptorForager {
             resolved_policy,
             selector,
         } => {
-            config.search_policy = resolved_policy;
             let eligibility = match &selector {
                 CompiledAcceptorForagerSelector::Explicit(graph) => graph.eligibility_report(),
                 CompiledAcceptorForagerSelector::OmittedDefault => {
@@ -189,7 +175,7 @@ where
                     SelectorBinding::Owned(
                         lower_selector(solver_config, selector)
                             .map_err(|error| lowering_error(phase_index, error))?
-                            .with_policy(config.search_policy, false),
+                            .with_policy(resolved_policy, false),
                     ),
                     None,
                 ),
@@ -205,14 +191,18 @@ where
                     (
                         SelectorBinding::Omitted {
                             first: *first_omitted.get_or_insert(phase_index) == phase_index,
-                            policy: config.search_policy,
+                            policy: resolved_policy,
                         },
                         Some(plan),
                     )
                 }
             };
-            let mut declaration =
-                local_search_config_plan(&config, mandatory.local_search_components, omitted_plan);
+            let mut declaration = local_search_config_plan(
+                config,
+                resolved_policy,
+                mandatory.local_search_components,
+                omitted_plan,
+            );
             if !eligibility.is_empty() {
                 super::phase_plan::insert_attribute(
                     &mut declaration,
@@ -222,15 +212,12 @@ where
             }
             Ok((
                 RuntimeLocalSearch::AcceptorForager {
-                    phase_termination: config.termination,
                     selector,
                     components: mandatory.local_search_components,
-                    acceptor: config.acceptor,
-                    forager: config.forager,
                     score_tie_break: config.score_tie_break,
-                    random_seed: solver_config.resolved_random_seed(),
+                    random_seed: solver_config.root().resolved_random_seed(),
                 },
-                policy_plan(declaration, solver_config, requested, config.search_policy),
+                policy_plan(declaration, solver_config, requested, resolved_policy),
             ))
         }
         CompiledLocalSearch::VariableNeighborhoodDescent { neighborhoods } => {
@@ -241,11 +228,14 @@ where
                         .map_err(|error| lowering_error(phase_index, error))
                 })
                 .collect::<RuntimeBuildResult<Vec<_>>>()?;
-            let declaration =
-                local_search_config_plan(&config, mandatory.local_search_components, None);
+            let declaration = local_search_config_plan(
+                config,
+                requested,
+                mandatory.local_search_components,
+                None,
+            );
             Ok((
                 RuntimeLocalSearch::VariableNeighborhoodDescent {
-                    phase_termination: config.termination,
                     neighborhoods,
                     score_tie_break: config.score_tie_break,
                 },
@@ -258,7 +248,7 @@ where
 /// Consume the frozen nodes only after every phase has recorded its eligibility.
 pub(super) fn lower_omitted_selector<S, V, DM, IDM>(
     mandatory: &mut DefaultRuntimeBindings<S, V, DM, IDM>,
-    solver_config: &SolverConfig,
+    solver_config: &impl RuntimeConfig,
     phase_index: usize,
 ) -> RuntimeBuildResult<super::RuntimeNeighborhoodState<S, V, DM, IDM>>
 where
@@ -285,14 +275,14 @@ where
 /// can skip an incompatible phase while still adapting a later one.
 fn policy_plan(
     mut plan: CandidateTracePhasePlan,
-    solver: &SolverConfig,
+    solver: &impl RuntimeConfig,
     requested: Option<solverforge_config::SearchPolicy>,
     resolved: Option<solverforge_config::SearchPolicy>,
 ) -> CandidateTracePhasePlan {
     use super::phase_plan::insert_attribute;
     use solverforge_config::SearchPolicy;
     let active = resolved == Some(SearchPolicy::Adaptive);
-    let reason = match (requested, solver.search_policy) {
+    let reason = match (requested, solver.root().search_policy) {
         (Some(_), _) => "phase_request",
         (None, Some(SearchPolicy::Adaptive)) if !active => "incompatible_selector",
         (None, Some(_)) => "solver_request",

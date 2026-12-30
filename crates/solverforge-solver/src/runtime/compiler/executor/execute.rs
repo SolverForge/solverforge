@@ -50,9 +50,18 @@ use crate::runtime::compiler::DefaultRuntimeBindings;
 /// `Default` is deliberately not accepted here: default construction is a
 /// staged graph transition and is resolved by the runtime runner only after
 /// each preceding boundary has completed.
-pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
+pub(crate) fn execute_prepared_construction<
+    S,
+    V,
+    DM,
+    IDM,
+    Extension,
+    D,
+    ProgressCb,
+    K: std::borrow::Borrow<ConstructionHeuristicConfig>,
+>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
-    construction: &PreparedConstruction<S, V, DM, IDM>,
+    construction: &PreparedConstruction<S, V, DM, IDM, K>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     providers: &crate::builder::context::ProviderStorage<S, V, DM, IDM>,
     required_only: bool,
@@ -80,7 +89,9 @@ where
     )
 }
 
-impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
+impl<S, V, DM, IDM, K: std::borrow::Borrow<ConstructionHeuristicConfig>>
+    PreparedConstruction<S, V, DM, IDM, K>
+{
     pub(super) fn borrow_work<'a>(
         &'a self,
         bindings: &'a DefaultRuntimeBindings<S, V, DM, IDM>,
@@ -90,7 +101,7 @@ impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
         BorrowedConstruction<'a, S, V, DM, IDM>,
     ) {
         use BorrowedConstruction as Work;
-        match self {
+        let (config, work) = match self {
             PreparedConstruction::ScalarOrMixed {
                 config,
                 schedule,
@@ -131,7 +142,8 @@ impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
                 config,
                 Work::List(ListConstructionKind::ClarkeWright, slots),
             ),
-        }
+        };
+        (config.borrow(), work)
     }
 }
 

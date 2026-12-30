@@ -1,6 +1,6 @@
 //! One lowered local-search phase over retained compiled selector state.
 //!
-//! The phase owns its explicit selectors and acceptor/forager policy. The
+//! The phase owns its explicit selectors and borrows configured policies. The
 //! enclosing runner retains the provider storage and reason arena and lends them
 //! to the shared LocalSearch/VND loops at each cursor boundary.
 
@@ -50,16 +50,12 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     AcceptorForager {
-        phase_termination: Option<solverforge_config::TerminationConfig>,
         selector: SelectorBinding<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         components: DefaultLocalSearchComponents,
-        acceptor: Option<AcceptorConfig>,
-        forager: Option<ForagerConfig>,
         score_tie_break: ScoreTieBreak,
         random_seed: Option<u64>,
     },
     VariableNeighborhoodDescent {
-        phase_termination: Option<solverforge_config::TerminationConfig>,
         neighborhoods: Vec<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         score_tie_break: ScoreTieBreak,
     },
@@ -76,6 +72,7 @@ where
     pub(super) fn solve<'a, D, ProgressCb>(
         &'a mut self,
         move_thread_count: &MoveThreadCount,
+        config: Option<&solverforge_config::LocalSearchConfig>,
         omitted: &'a mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -83,21 +80,20 @@ where
         D: Director<S>,
         ProgressCb: ProgressCallback<S>,
     {
+        let phase_termination = config.and_then(|c| c.termination.as_ref());
         match self {
             Self::AcceptorForager {
-                phase_termination,
                 selector,
                 components,
-                acceptor,
-                forager,
                 score_tie_break,
                 random_seed,
             } => {
+                let acceptor = config.and_then(|c| c.acceptor.as_ref());
                 let default_acceptor = acceptor.is_none();
                 let (mut acceptor, mut forager) = build_acceptor_and_forager::<S>(
                     *components,
-                    acceptor.as_ref(),
-                    forager.as_ref(),
+                    acceptor,
+                    config.and_then(|c| c.forager.as_ref()),
                     *score_tie_break,
                     *random_seed,
                 );
@@ -119,24 +115,19 @@ where
                 if default_acceptor && source.adaptive_search() {
                     acceptor.enable_adaptive_history();
                 }
-                solver_scope.with_phase_termination(
-                    phase_termination.as_ref(),
-                    None,
-                    |solver_scope| {
-                        solve_local_search_with_resources(
-                            &mut source,
-                            resources,
-                            &mut acceptor,
-                            &mut forager,
-                            None,
-                            evaluation_policy,
-                            solver_scope,
-                        );
-                    },
-                );
+                solver_scope.with_phase_termination(phase_termination, None, |solver_scope| {
+                    solve_local_search_with_resources(
+                        &mut source,
+                        resources,
+                        &mut acceptor,
+                        &mut forager,
+                        None,
+                        evaluation_policy,
+                        solver_scope,
+                    );
+                });
             }
             Self::VariableNeighborhoodDescent {
-                phase_termination,
                 neighborhoods,
                 score_tie_break,
             } => {
@@ -144,19 +135,15 @@ where
                     .iter_mut()
                     .map(RuntimeNeighborhoodState::borrowed_source)
                     .collect::<Vec<_>>();
-                solver_scope.with_phase_termination(
-                    phase_termination.as_ref(),
-                    None,
-                    |solver_scope| {
-                        solve_vnd_with_resources(
-                            &mut sources,
-                            resources,
-                            None,
-                            *score_tie_break,
-                            solver_scope,
-                        );
-                    },
-                );
+                solver_scope.with_phase_termination(phase_termination, None, |solver_scope| {
+                    solve_vnd_with_resources(
+                        &mut sources,
+                        resources,
+                        None,
+                        *score_tie_break,
+                        solver_scope,
+                    );
+                });
             }
         }
     }

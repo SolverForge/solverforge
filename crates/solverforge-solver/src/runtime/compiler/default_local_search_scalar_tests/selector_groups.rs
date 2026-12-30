@@ -12,6 +12,7 @@ fn omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
         }),
         ..LocalSearchConfig::default()
     };
+    let expected_config = format!("{local_search:?}");
     let config = SolverConfig {
         phases: vec![PhaseConfig::LocalSearch(local_search)],
         ..SolverConfig::default()
@@ -49,9 +50,10 @@ fn omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
         phase_trace_value(declaration, "forager").as_deref(),
         Some("configured:FirstAccepted")
     );
-    assert!(phase_trace_value(declaration, "config")
-        .expect("explicit configuration is retained")
-        .contains("step_count_limit: Some(17)"));
+    assert_eq!(
+        phase_trace_value(declaration, "config"),
+        Some(expected_config)
+    );
     assert_eq!(declaration.children.len(), expected_selector_count);
     assert!(declaration
         .children

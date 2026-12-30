@@ -16,9 +16,9 @@ use super::super::partitioned::RuntimeExtensionInstance;
 use super::super::PreparedRuntimePhase;
 use super::failure::panic_runtime_execution_error;
 use super::{CompiledRuntimePhaseRunner, RunnerPhase, RunnerPhaseOutcome};
-use crate::runtime::compiler::{RuntimeGraphInput, RuntimeSource};
+use crate::runtime::compiler::{RuntimeConfig, RuntimeGraphInput, RuntimeSource};
 
-impl<S, V, DM, IDM, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,

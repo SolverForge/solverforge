@@ -1,5 +1,5 @@
 use solverforge_config::{
-    ConstructionHeuristicType, MoveSelectorConfig, SearchPolicy, SelectionOrder, SolverConfig,
+    ConstructionHeuristicType, MoveSelectorConfig, SearchPolicy, SelectionOrder,
     UnionSelectionOrder, UnionWeighting,
 };
 
@@ -11,6 +11,7 @@ use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOr
 use super::defaults::DefaultRuntimeBindings;
 use super::input::RuntimeSource;
 use super::types::{CompiledListSlot, CompiledScalarSlot};
+use super::RuntimeConfig;
 
 mod policy;
 mod provider;
@@ -389,8 +390,14 @@ pub(crate) enum CompiledRuntimeExtension {
 /// Immutable per-config graph.  It deliberately contains no current solution,
 /// callback view, thread-local state, or fresh selector cursor.  Those are
 /// created only by `instantiate()` at the future atomic cutover.
-pub(crate) struct CompiledRuntimeGraph<S, V, DM, IDM, H>
-where
+pub(crate) struct CompiledRuntimeGraph<
+    S,
+    V,
+    DM,
+    IDM,
+    H,
+    C: RuntimeConfig = solverforge_config::SolverConfig,
+> where
     S: solverforge_core::domain::PlanningSolution,
 {
     /// One descriptor-resolved context together with its concrete extension
@@ -398,7 +405,7 @@ where
     /// partition's. The executor must use this exact pair rather than
     /// rebuilding model metadata or registry state per phase.
     pub(super) source: H,
-    pub(super) config: SolverConfig,
+    pub(super) config: C,
     pub(super) _model: std::marker::PhantomData<fn() -> (S, V, DM, IDM)>,
     /// Frozen declaration-order bindings for omitted runtime phases. Per-solve
     /// default expansion reads solution state through these slots but never
@@ -407,7 +414,8 @@ where
     pub(super) phases: Vec<CompiledRuntimePhase<S, V, DM, IDM>>,
 }
 
-impl<S, V, DM, IDM, H> std::fmt::Debug for CompiledRuntimeGraph<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig + std::fmt::Debug, H> std::fmt::Debug
+    for CompiledRuntimeGraph<S, V, DM, IDM, H, C>
 where
     S: solverforge_core::domain::PlanningSolution,
 {
@@ -418,7 +426,7 @@ where
     }
 }
 
-impl<S, V, DM, IDM, H> CompiledRuntimeGraph<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimeGraph<S, V, DM, IDM, H, C>
 where
     S: solverforge_core::domain::PlanningSolution,
     H: RuntimeSource<S, V, DM, IDM>,
@@ -432,11 +440,11 @@ where
     }
 }
 
-impl<S, V, DM, IDM, H> CompiledRuntimeGraph<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimeGraph<S, V, DM, IDM, H, C>
 where
     S: solverforge_core::domain::PlanningSolution,
 {
-    pub(crate) fn config(&self) -> &SolverConfig {
+    pub(crate) fn config(&self) -> &C {
         &self.config
     }
 

@@ -5,7 +5,7 @@
 //! elements, required assignment count, and route content), never schema
 //! discovery or a host-language construction implementation.
 
-use solverforge_config::{SolverConfig, VariableTargetConfig};
+use solverforge_config::{TerminationConfig, VariableTargetConfig};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::ParseableScore;
 
@@ -91,15 +91,17 @@ pub(crate) enum DefaultLocalSearchEligibility {
 }
 
 impl DefaultLocalSearchPolicy {
-    pub(crate) fn eligibility<S>(self, config: &SolverConfig) -> DefaultLocalSearchEligibility
+    pub(crate) fn eligibility<S>(
+        self,
+        termination: Option<&TerminationConfig>,
+    ) -> DefaultLocalSearchEligibility
     where
         S: PlanningSolution,
         S::Score: ParseableScore,
     {
         match self {
             Self::RequireEffectiveSolverTermination => {
-                if crate::run::parse_configured_termination::<S>(config.termination.as_ref())
-                    .has_effective_limit()
+                if crate::run::parse_configured_termination::<S>(termination).has_effective_limit()
                 {
                     DefaultLocalSearchEligibility::Eligible
                 } else {

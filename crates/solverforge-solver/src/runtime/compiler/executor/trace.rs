@@ -20,8 +20,14 @@ use super::{
     PreparedConstruction, ResolvedConstructionExecutionStep,
 };
 
-pub(super) fn prepared_construction_plan<S, V, DM, IDM>(
-    construction: &PreparedConstruction<S, V, DM, IDM>,
+pub(super) fn prepared_construction_plan<
+    S,
+    V,
+    DM,
+    IDM,
+    K: std::borrow::Borrow<ConstructionHeuristicConfig>,
+>(
+    construction: &PreparedConstruction<S, V, DM, IDM, K>,
 ) -> CandidateTracePhasePlan
 where
     S: PlanningSolution,
@@ -68,7 +74,7 @@ where
     CandidateTracePhasePlan::known(
         kind,
         [
-            ("config", construction_config_signature(config)),
+            ("config", construction_config_signature(config.borrow())),
             ("target_count", target_count.to_string()),
         ],
         Vec::new(),
@@ -100,10 +106,10 @@ pub(super) fn phase_with_outcome(
     )
 }
 
-/// Declaration-only planning used after the owned local search was consumed
-/// into its runtime phase; it plans from the same retained config fields.
+/// Trace the resolved policy without mutating the shared declaration.
 pub(super) fn local_search_config_plan(
     config: &LocalSearchConfig,
+    resolved: Option<solverforge_config::SearchPolicy>,
     components: DefaultLocalSearchComponents,
     omitted: Option<&DefaultLocalSearchPlan>,
 ) -> CandidateTracePhasePlan {
@@ -118,7 +124,7 @@ pub(super) fn local_search_config_plan(
             Vec::new(),
         );
     }
-    let mut attributes = local_search_attributes(config, components);
+    let mut attributes = local_search_attributes(config, resolved, components);
     let children = if let Some(plan) = omitted {
         attributes.extend(plan.selector_attributes());
         plan.candidate_trace_selector_children()
@@ -241,10 +247,26 @@ fn default_step_plan(step: &ResolvedConstructionExecutionStep) -> CandidateTrace
 
 fn local_search_attributes(
     config: &LocalSearchConfig,
+    resolved: Option<solverforge_config::SearchPolicy>,
     components: DefaultLocalSearchComponents,
 ) -> Vec<(&'static str, String)> {
+    let solverforge_config::LocalSearchConfig {
+        search_policy: _,
+        local_search_type,
+        acceptor,
+        forager,
+        score_tie_break,
+        move_selector,
+        neighborhoods,
+        termination,
+    } = config;
+    let signature = format!(
+        "LocalSearchConfig {{ search_policy: {resolved:?}, local_search_type: {local_search_type:?}, \
+         acceptor: {acceptor:?}, forager: {forager:?}, score_tie_break: {score_tie_break:?}, \
+         move_selector: {move_selector:?}, neighborhoods: {neighborhoods:?}, termination: {termination:?} }}"
+    );
     vec![
-        ("config", format!("{config:?}")),
+        ("config", signature),
         (
             "acceptor",
             config.acceptor.as_ref().map_or_else(

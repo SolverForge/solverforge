@@ -22,6 +22,8 @@ where
 {
     context: SearchContext<S, V, DM, IDM>,
     extensions: E,
+    #[cfg(test)]
+    pub(super) observe_partition: Option<fn(&super::partitioned::PartitionConfig<'_>)>,
 }
 
 impl<S, V, DM, IDM, E> RuntimeGraphInput<S, V, DM, IDM, E>
@@ -32,6 +34,8 @@ where
         Self {
             context,
             extensions,
+            #[cfg(test)]
+            observe_partition: None,
         }
     }
 

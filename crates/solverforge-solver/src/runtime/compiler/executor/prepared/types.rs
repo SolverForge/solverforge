@@ -48,35 +48,35 @@ impl PreparedListSlot {
 /// Clarke-Wright and K-opt remain distinct variants so a caller cannot route
 /// savings construction through insertion or infer post-construction K-opt
 /// from an initial default-state snapshot.
-pub(crate) enum PreparedConstruction<S, V, DM, IDM> {
+pub(crate) enum PreparedConstruction<S, V, DM, IDM, K> {
     ScalarOrMixed {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         schedule: ScalarConstructionSchedule,
         list_slots: Vec<PreparedListSlot>,
         slot_order: Vec<ScalarOrMixedSlotOrder>,
     },
     RoundRobin {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         slots: Vec<PreparedListSlot>,
     },
     CheapestInsertion {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         slots: Vec<PreparedListSlot>,
     },
     RegretInsertion {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         slots: Vec<PreparedListSlot>,
     },
     ClarkeWright {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         slots: Vec<PreparedListSlot>,
     },
     KOpt {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     },
     GroupedScalar {
-        config: solverforge_config::ConstructionHeuristicConfig,
+        config: K,
         group_index: usize,
     },
 }
@@ -90,7 +90,7 @@ pub(crate) struct PreparedDefaultRuntime {
 }
 
 /// Construction carries catalog coordinates during registration, then the
-/// owned declaration once the runner consumes its compiled graph.
+/// owned or borrowed declaration once the runner consumes its compiled graph.
 pub(crate) enum PreparedRuntimePhase<Construction, Extension> {
     Construction(Construction),
     /// Local search consumes its frozen declaration from the compiled
@@ -289,11 +289,11 @@ pub(super) fn register_construction<S, V, DM, IDM>(
         .collect()
 }
 
-pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM>(
+pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM, K>(
     construction: CompiledConstruction<S, V, DM, IDM>,
-    config: solverforge_config::ConstructionHeuristicConfig,
+    config: K,
     registered: Vec<PreparedListSlot>,
-) -> PreparedConstruction<S, V, DM, IDM> {
+) -> PreparedConstruction<S, V, DM, IDM, K> {
     match construction {
         CompiledConstruction::ScalarOrMixed {
             schedule,

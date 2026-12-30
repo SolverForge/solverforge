@@ -13,7 +13,7 @@ use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::RuntimeExtensionRegistry;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::runtime::compiler::RuntimeSource;
+use crate::runtime::compiler::{RuntimeConfig, RuntimeSource};
 
 use super::super::graph::{CompiledRuntimeExtension, CompiledRuntimeGraph, CompiledRuntimePhase};
 use super::super::types::RuntimeSlotId;
@@ -32,34 +32,40 @@ pub(crate) use types::{
 
 /// One immutable graph plus the concrete extension registry that will be
 /// instantiated once for each solve. It owns no solution or phase instance.
-pub(crate) struct CompiledRuntimeExecutor<S, V, DM, IDM, H>
-where
+pub(crate) struct CompiledRuntimeExecutor<
+    S,
+    V,
+    DM,
+    IDM,
+    H,
+    C: RuntimeConfig = solverforge_config::SolverConfig,
+> where
     S: PlanningSolution,
 {
-    graph: CompiledRuntimeGraph<S, V, DM, IDM, H>,
+    graph: CompiledRuntimeGraph<S, V, DM, IDM, H, C>,
 }
 
-impl<S, V, DM, IDM, H> CompiledRuntimeExecutor<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimeExecutor<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution,
 {
-    pub(crate) fn new(graph: CompiledRuntimeGraph<S, V, DM, IDM, H>) -> Self {
+    pub(crate) fn new(graph: CompiledRuntimeGraph<S, V, DM, IDM, H, C>) -> Self {
         Self { graph }
     }
 
-    pub(crate) fn graph(&self) -> &CompiledRuntimeGraph<S, V, DM, IDM, H> {
+    pub(crate) fn graph(&self) -> &CompiledRuntimeGraph<S, V, DM, IDM, H, C> {
         &self.graph
     }
 
     /// Consumes the executor and yields its immutable graph by ownership.
     /// The graph is built once per solve; consuming it lets the runner lower
     /// declarations without cloning slot vectors or provider plans.
-    pub(crate) fn into_graph(self) -> CompiledRuntimeGraph<S, V, DM, IDM, H> {
+    pub(crate) fn into_graph(self) -> CompiledRuntimeGraph<S, V, DM, IDM, H, C> {
         self.graph
     }
 }
 
-impl<S, V, DM, IDM, H> CompiledRuntimeExecutor<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimeExecutor<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -89,7 +95,7 @@ where
         }
         let list_source_indices = (0..slots.len()).map(|_| None).collect();
         Ok(PreparedRuntimeExecution {
-            adaptive_construction: self.graph.config().search_policy
+            adaptive_construction: self.graph.config().root().search_policy
                 == Some(solverforge_config::SearchPolicy::Adaptive),
             phases,
             model: std::marker::PhantomData,
@@ -132,7 +138,7 @@ where
         phase_index: usize,
         extension: &CompiledRuntimeExtension,
     ) -> Result<SourceExtension<S, V, DM, IDM, H>, RuntimeInstantiationError> {
-        match (extension, &self.graph.config().phases[phase_index]) {
+        match (extension, &self.graph.config().phases()[phase_index]) {
             (CompiledRuntimeExtension::Custom, PhaseConfig::Custom(config)) => {
                 let name = &config.name;
                 self.graph
@@ -155,7 +161,6 @@ where
                         RuntimeExtensionInstance::Partitioned(PartitionedInstance::new(
                             partitioner,
                             config,
-                            self.graph.config(),
                         ))
                     })
                     .ok_or_else(|| RuntimeInstantiationError {

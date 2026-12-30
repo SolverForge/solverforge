@@ -1,31 +1,84 @@
-//! The configuration a `partitioned_search` phase solves each partition
-//! with.
+//! The root owns the declaration tree. Scoped workers borrow one subtree.
 
+use solverforge_config::{
+    ConstructionHeuristicConfig, LocalSearchConfig, PartitionedSearchConfig, PhaseConfig,
+    SolverConfig, TerminationConfig,
+};
+use std::borrow::Borrow;
 use std::time::Duration;
 
-use solverforge_config::{PartitionedSearchConfig, SolverConfig, TerminationConfig};
+/// A runner owns either the root settings or a shared view of one subtree.
+/// Root construction moves into the prepared phase (including the consuming
+/// scalar handoff); workers must leave their siblings' declarations intact.
+pub(crate) trait RuntimeConfig: Send {
+    type Construction: Borrow<ConstructionHeuristicConfig> + Send;
+    fn root(&self) -> &SolverConfig;
+    fn phases(&self) -> &[PhaseConfig];
+    fn termination(&self) -> Option<&TerminationConfig>;
+    fn construction(&mut self, index: usize) -> Self::Construction;
+    fn local_search(&self, index: usize) -> &LocalSearchConfig {
+        let PhaseConfig::LocalSearch(config) = &self.phases()[index] else {
+            unreachable!("local search must retain its configured phase index")
+        };
+        config
+    }
+}
 
-/// The solver configuration of one partition's solve: the parent's, with
-/// `child_phases` as its phases (empty means the default phases, as at the
-/// top level) and as termination the bounds that reach the partition.
-///
-/// A partition runs under the solve's time limit and step count budget and
-/// under the partitioned phase's own time and step count limits; limits
-/// that need the parent's best score are not checked inside it. The child's
-/// termination therefore carries the earliest time and step count limits,
-/// so the default local search stays construction-only in a partition
-/// exactly when nothing bounds it there.
-pub(crate) fn partition_child_config(
-    parent: &SolverConfig,
-    partitioned: &PartitionedSearchConfig,
-) -> SolverConfig {
-    let mut child = parent.clone();
-    child.phases = partitioned.child_phases.clone();
-    child.termination = partition_bounds(
-        parent.termination.as_ref(),
-        partitioned.termination.as_ref(),
-    );
-    child
+impl RuntimeConfig for SolverConfig {
+    type Construction = ConstructionHeuristicConfig;
+    fn root(&self) -> &SolverConfig {
+        self
+    }
+    fn phases(&self) -> &[PhaseConfig] {
+        &self.phases
+    }
+    fn termination(&self) -> Option<&TerminationConfig> {
+        self.termination.as_ref()
+    }
+    fn construction(&mut self, index: usize) -> Self::Construction {
+        let PhaseConfig::ConstructionHeuristic(config) = &mut self.phases[index] else {
+            unreachable!("construction must retain its configured phase index")
+        };
+        std::mem::take(config)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PartitionConfig<'a> {
+    root: &'a SolverConfig,
+    phases: &'a [PhaseConfig],
+    termination: Option<TerminationConfig>,
+}
+
+impl<'a> RuntimeConfig for &PartitionConfig<'a> {
+    type Construction = &'a ConstructionHeuristicConfig;
+    fn root(&self) -> &SolverConfig {
+        self.root
+    }
+    fn phases(&self) -> &[PhaseConfig] {
+        self.phases
+    }
+    fn termination(&self) -> Option<&TerminationConfig> {
+        self.termination.as_ref()
+    }
+    fn construction(&mut self, index: usize) -> Self::Construction {
+        let PhaseConfig::ConstructionHeuristic(config) = &self.phases[index] else {
+            unreachable!("construction must retain its configured phase index")
+        };
+        config
+    }
+}
+
+/// Only time and step limits apply before the merged score is available.
+pub(crate) fn partition_child_config<'a>(
+    parent: &'a impl RuntimeConfig,
+    partitioned: &'a PartitionedSearchConfig,
+) -> PartitionConfig<'a> {
+    PartitionConfig {
+        root: parent.root(),
+        phases: &partitioned.child_phases,
+        termination: partition_bounds(parent.termination(), partitioned.termination.as_ref()),
+    }
 }
 
 fn partition_bounds(

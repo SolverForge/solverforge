@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use solverforge_config::{SelectionOrder, SolverConfig, UnionSelectionOrder};
+use solverforge_config::{SelectionOrder, UnionSelectionOrder};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 
@@ -19,6 +19,7 @@ use crate::runtime::compiler::graph::{
     CompiledSelectorGraph, CompiledSelectorNode, CompiledSelectorNodeId, ListLeafKind,
     ScalarLeafKind,
 };
+use crate::runtime::compiler::RuntimeConfig;
 
 use super::super::CompiledListNeighborhoodLeafAdapter;
 use super::leaf::{
@@ -97,7 +98,7 @@ where
 /// it never scans a model, rebuilds a public selector, invokes a provider
 /// callback, or clones a slot vector or provider plan.
 pub(crate) fn lower_selector<S, V, DM, IDM>(
-    solver_config: &SolverConfig,
+    solver_config: &impl RuntimeConfig,
     graph: CompiledSelectorGraph<S, V, DM, IDM>,
 ) -> Result<RuntimeNeighborhoodState<S, V, DM, IDM>, RuntimeLocalSearchLoweringError>
 where
@@ -118,7 +119,7 @@ where
 /// `DefaultRuntimeBindings` owns the vector's provenance; this helper merely
 /// consumes it in that preserved order and never recompiles a selector.
 pub(crate) fn lower_default_selector_union<S, V, DM, IDM>(
-    solver_config: &SolverConfig,
+    solver_config: &impl RuntimeConfig,
     selection_order: UnionSelectionOrder,
     family_weights: Option<Vec<u64>>,
     graphs: Vec<CompiledSelectorGraph<S, V, DM, IDM>>,
@@ -168,7 +169,7 @@ where
 }
 
 fn lower_node<S, V, DM, IDM>(
-    solver_config: &SolverConfig,
+    solver_config: &impl RuntimeConfig,
     nodes: &mut [Option<CompiledSelectorNode<S, V, DM, IDM>>],
     node: CompiledSelectorNode<S, V, DM, IDM>,
     arena: &mut RuntimeNeighborhoodComposition<S, V, DM, IDM>,
@@ -195,11 +196,11 @@ where
                         scalar_neighborhood_kind(kind),
                         &config,
                         slot,
-                        solver_config.resolved_random_seed(),
+                        solver_config.root().resolved_random_seed(),
                     )
                     .map(|leaf| {
                         RuntimeNeighborhoodLeaf::Scalar(
-                            leaf.with_automatic_plan(solver_config.phases.is_empty()),
+                            leaf.with_automatic_plan(solver_config.phases().is_empty()),
                         )
                     })
                     .map_err(|error| {
@@ -218,13 +219,14 @@ where
             candidate_metric,
             slots,
         } => {
-            let leaf = CompiledListNeighborhoodLeafAdapter::from_solver_config(solver_config)
-                .lower_compiled_list(kind, config, slots)
-                .map_err(|error| {
-                    RuntimeLocalSearchLoweringError::new(format!(
-                        "compiled list neighborhood leaf could not instantiate: {error}"
-                    ))
-                })?;
+            let leaf =
+                CompiledListNeighborhoodLeafAdapter::from_solver_config(solver_config.root())
+                    .lower_compiled_list(kind, config, slots)
+                    .map_err(|error| {
+                        RuntimeLocalSearchLoweringError::new(format!(
+                            "compiled list neighborhood leaf could not instantiate: {error}"
+                        ))
+                    })?;
             Ok(flat(
                 vec![RuntimeNeighborhoodLeaf::List(leaf)],
                 candidate_order,

@@ -5,7 +5,7 @@
 
 use std::fmt::Debug;
 
-use solverforge_config::{SolverConfig, TerminationConfig};
+use solverforge_config::PhaseConfig;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{ParseableScore, Score};
 use solverforge_scoring::Director;
@@ -16,7 +16,8 @@ use crate::phase::partitioned::config::PartitionedSearchConfig;
 use crate::phase::partitioned::execution::solve_partitioned;
 use crate::phase::Phase;
 use crate::runtime::compiler::{
-    compile::compile_subgraph, partition_child_config, RuntimeGraphInput, RuntimeSource,
+    compile::compile_subgraph, partition_child_config, RuntimeConfig, RuntimeGraphInput,
+    RuntimeSource,
 };
 use crate::runtime_build_error::RuntimeBuildError;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -25,10 +26,6 @@ use super::runner::panic_runtime_execution_error;
 use super::{CompiledRuntimeExecutor, CompiledRuntimePhaseRunner};
 
 /// One instantiated extension phase of a compiled runner.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "prepared phases remain value-owned without execution-time indirection"
-)]
 pub(crate) enum RuntimeExtensionInstance<Phase, Partitioner> {
     /// A registered custom phase.
     Custom(Phase),
@@ -57,24 +54,16 @@ pub(crate) type SourceExtension<S, V, DM, IDM, H> =
 pub(crate) struct PartitionedInstance<Partitioner> {
     partitioner: Partitioner,
     config: PartitionedSearchConfig,
-    /// The phase's termination: its time and step count limits bound all
-    /// partitions together.
-    termination: Option<TerminationConfig>,
-    /// The configuration each partition is solved with.
-    child_config: SolverConfig,
 }
 
 impl<Partitioner> PartitionedInstance<Partitioner> {
     pub(crate) fn new(
         partitioner: Partitioner,
         config: &solverforge_config::PartitionedSearchConfig,
-        parent: &SolverConfig,
     ) -> Self {
         Self {
             partitioner,
             config: PartitionedSearchConfig::from_serialized(config),
-            termination: config.termination.clone(),
-            child_config: partition_child_config(parent, config),
         }
     }
 }
@@ -95,6 +84,8 @@ impl<Partitioner: Debug> Debug for PartitionedInstance<Partitioner> {
 /// child configuration.
 pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
     instance: &PartitionedInstance<E::Partitioner>,
+    parent: &impl RuntimeConfig,
+    index: usize,
     input: &RuntimeGraphInput<S, V, DM, IDM, E>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) where
@@ -108,24 +99,31 @@ pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
+    let PhaseConfig::PartitionedSearch(phase) = &parent.phases()[index] else {
+        unreachable!("partition must retain its configured phase index")
+    };
+    let child = partition_child_config(parent, phase);
     let solve_children = |child_scope: &mut SolverScope<'_, S, D>| {
-        let graph = compile_subgraph(instance.child_config.clone(), input, &mut false)
-            .unwrap_or_else(|error| {
-                let message = error.to_string();
-                panic_runtime_execution_error(RuntimeBuildError::Compilation {
-                    path: error.path,
-                    message,
-                })
-            });
+        let graph = compile_subgraph(&child, input, &mut false).unwrap_or_else(|error| {
+            let message = error.to_string();
+            panic_runtime_execution_error(RuntimeBuildError::Compilation {
+                path: error.path,
+                message,
+            })
+        });
         let mut runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph))
             .unwrap_or_else(|error| panic_runtime_execution_error(error));
         Phase::solve(&mut runner, child_scope);
+        #[cfg(test)]
+        if let Some(observe) = input.observe_partition {
+            observe(runner.partition_for_test());
+        }
     };
     solve_partitioned(
         solver_scope,
         &instance.partitioner,
         &instance.config,
-        instance.termination.as_ref(),
+        phase.termination.as_ref(),
         |director: &D, partition| {
             director.fork_for_solution(partition).expect(
                 "partitioned search requires a director built with a constraint-set constructor",

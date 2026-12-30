@@ -10,10 +10,10 @@ use super::defaults::compile_default_runtime_bindings;
 use super::graph::{CompiledRuntimeExtension, CompiledRuntimeGraph, CompiledRuntimePhase};
 use super::input::{RuntimeGraphInput, RuntimeSource};
 use super::local_search::compile_local_search;
-use super::partitioned::partition_child_config;
 use super::score_limits::validate_best_score_limits;
 use super::selector_values::validate_selector_values;
 use super::types::{RuntimeCompileError, RuntimeCompileErrorKind, RuntimeExtensionKind};
+use super::{partition_child_config, RuntimeConfig};
 
 /// Compiles one recursive graph for typed and dynamic runtime slots.
 ///
@@ -31,6 +31,9 @@ where
     IDM: Clone,
     H: RuntimeSource<S, V, DM, IDM>,
 {
+    // Both validators walk the full tree and report root-relative paths.
+    validate_best_score_limits::<S::Score>(&config)?;
+    validate_selector_values(&config)?;
     let mut found = false;
     let graph = compile_subgraph(config, source, &mut found)?;
     if graph.config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
@@ -44,11 +47,11 @@ where
 
 // A solver-wide request needs one eligible phase across the whole tree.
 // A partition may opt out while a sibling still consumes that request.
-pub(super) fn compile_subgraph<S, V, DM, IDM, H>(
-    owned: SolverConfig,
+pub(super) fn compile_subgraph<S, V, DM, IDM, H, C: RuntimeConfig>(
+    owned: C,
     source: H,
     found: &mut bool,
-) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H>, RuntimeCompileError>
+) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H, C>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
     S::Score: ParseableScore,
@@ -58,21 +61,19 @@ where
     H: RuntimeSource<S, V, DM, IDM>,
 {
     let config = &owned;
-    validate_best_score_limits::<S::Score>(config)?;
-    validate_selector_values(config)?;
     let context = source.input().context();
     let extensions = source.input().extensions();
-    if context.seed() != config.resolved_random_seed() {
+    if context.seed() != config.root().resolved_random_seed() {
         return Err(RuntimeCompileError {
             path: "runtime_extension_context.random_seed".to_string(),
             kind: RuntimeCompileErrorKind::ContextSeedMismatch {
-                config_seed: config.resolved_random_seed(),
+                config_seed: config.root().resolved_random_seed(),
                 context_seed: context.seed(),
             },
         });
     }
-    let needs_omitted_local_search = config.phases.is_empty()
-        || config.phases.iter().any(|phase| {
+    let needs_omitted_local_search = config.phases().is_empty()
+        || config.phases().iter().any(|phase| {
             matches!(
                 phase,
                 PhaseConfig::LocalSearch(local_search)
@@ -84,9 +85,9 @@ where
         context.descriptor(),
         context.model(),
         needs_omitted_local_search,
-        config.resolved_random_seed(),
+        config.root().resolved_random_seed(),
     )?;
-    let mut phases = if config.phases.is_empty() {
+    let mut phases = if config.phases().is_empty() {
         // Defaults are explicitly retained as a graph node. They are
         // solution-state-sensitive (unassigned elements, owner feasibility),
         // so the future instantiator resolves their child sequence once per
@@ -94,7 +95,7 @@ where
         vec![CompiledRuntimePhase::DefaultRuntime]
     } else {
         config
-            .phases
+            .phases()
             .iter()
             .enumerate()
             .map(|(index, phase)| {
@@ -111,16 +112,16 @@ where
     };
     validate_partition_children(config, source.input(), found)?;
     use solverforge_config::SearchPolicy::Adaptive;
-    let phase_opt_in = config.phases.iter().any(
+    let phase_opt_in = config.phases().iter().any(
         |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
     );
-    if config.search_policy == Some(Adaptive) || phase_opt_in {
+    if config.root().search_policy == Some(Adaptive) || phase_opt_in {
         let eligible_default = default_bindings.default_eligible()
-            && (!config.phases.is_empty()
+            && (!config.phases().is_empty()
                 || matches!(
                     default_bindings
                         .local_search_policy
-                        .eligibility::<S>(config),
+                        .eligibility::<S>(config.termination()),
                     super::DefaultLocalSearchEligibility::Eligible
                 ));
         *found |= resolve_policy(config, &mut phases, eligible_default)?;
@@ -139,7 +140,7 @@ where
 /// partition's solve will, so a child phase that cannot compile fails here,
 /// with its path under the partitioned phase, instead of inside a partition.
 fn validate_partition_children<S, V, DM, IDM, E>(
-    config: &SolverConfig,
+    config: &impl RuntimeConfig,
     input: &RuntimeGraphInput<S, V, DM, IDM, E>,
     found: &mut bool,
 ) -> Result<(), RuntimeCompileError>
@@ -151,11 +152,11 @@ where
     IDM: Clone,
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
-    for (index, phase) in config.phases.iter().enumerate() {
+    for (index, phase) in config.phases().iter().enumerate() {
         let PhaseConfig::PartitionedSearch(partitioned) = phase else {
             continue;
         };
-        compile_subgraph(partition_child_config(config, partitioned), input, found).map_err(
+        compile_subgraph(&partition_child_config(config, partitioned), input, found).map_err(
             |error| RuntimeCompileError {
                 path: match error.path.strip_prefix("phases") {
                     Some(rest) => format!("phases[{index}].partitioned_search.child_phases{rest}"),
@@ -286,19 +287,19 @@ fn extension_error(path: &str, kind: RuntimeCompileErrorKind) -> RuntimeCompileE
     }
 }
 fn resolve_policy<S, V, DM, IDM>(
-    config: &SolverConfig,
+    config: &impl RuntimeConfig,
     phases: &mut [CompiledRuntimePhase<S, V, DM, IDM>],
     default: bool,
 ) -> Result<bool, RuntimeCompileError> {
     use super::graph::{CompiledAcceptorForagerSelector, CompiledLocalSearch};
     use super::local_search::local_search_shape;
     use solverforge_config::SearchPolicy::Adaptive;
-    let mut found = config.phases.is_empty() && default;
-    for (i, phase) in config.phases.iter().enumerate() {
+    let mut found = config.phases().is_empty() && default;
+    for (i, phase) in config.phases().iter().enumerate() {
         let PhaseConfig::LocalSearch(ls) = phase else {
             continue;
         };
-        if ls.search_policy.or(config.search_policy) != Some(Adaptive) {
+        if ls.search_policy.or(config.root().search_policy) != Some(Adaptive) {
             continue;
         }
         let eligible = match &phases[i] {

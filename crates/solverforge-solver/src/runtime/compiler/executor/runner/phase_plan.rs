@@ -33,7 +33,10 @@ where
         }
     }
 
-    pub(super) fn candidate_trace_plan(&self) -> CandidateTracePhasePlan {
+    pub(super) fn candidate_trace_plan(
+        &self,
+        config: &impl crate::runtime::compiler::RuntimeConfig,
+    ) -> CandidateTracePhasePlan {
         match self {
             Self::LocalSearch {
                 phase_index,
@@ -45,7 +48,7 @@ where
                 insert_attribute(
                     &mut declaration,
                     "forager_accepted_count_limit",
-                    accepted_count_limit(local_search),
+                    accepted_count_limit(local_search, config.local_search(*phase_index)),
                 );
                 phase_with_outcome(*phase_index, outcome.trace_label(), declaration)
             }
@@ -89,7 +92,10 @@ where
 
 /// The accepted-count horizon a lowered local-search phase runs with; a
 /// descent phase has no forager and reports `none`.
-fn accepted_count_limit<S, V, DM, IDM>(local_search: &RuntimeLocalSearch<S, V, DM, IDM>) -> String
+fn accepted_count_limit<S, V, DM, IDM>(
+    local_search: &RuntimeLocalSearch<S, V, DM, IDM>,
+    config: &solverforge_config::LocalSearchConfig,
+) -> String
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
@@ -98,17 +104,12 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
     match local_search {
-        RuntimeLocalSearch::AcceptorForager {
-            components,
-            acceptor,
-            forager,
-            ..
-        } => effective_accepted_count_limit(
+        RuntimeLocalSearch::AcceptorForager { components, .. } => effective_accepted_count_limit(
             matches!(
-                acceptor,
+                config.acceptor,
                 Some(solverforge_config::AcceptorConfig::TabuSearch(_))
             ),
-            forager.as_ref(),
+            config.forager.as_ref(),
             *components,
         ),
         RuntimeLocalSearch::VariableNeighborhoodDescent { .. } => "none".to_string(),

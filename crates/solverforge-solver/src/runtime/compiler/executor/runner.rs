@@ -22,7 +22,7 @@ use solverforge_scoring::Director;
 use crate::builder::CustomSearchPhase;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::phase::Phase;
-use crate::runtime::compiler::{RuntimeGraphInput, RuntimeSource};
+use crate::runtime::compiler::{RuntimeConfig, RuntimeGraphInput, RuntimeSource};
 use crate::runtime::finalize_noop_construction;
 use crate::runtime_build_error::RuntimeBuildResult;
 use crate::scope::{ProgressCallback, SolverScope};
@@ -45,14 +45,20 @@ use lowering::lower_runner_phase;
 pub(crate) use bench::ScalarConstructionHandoff;
 pub(crate) use failure::take_runtime_execution_failure;
 
-type RetainedPhase<S, V, DM, IDM, H> =
-    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM>, SourceExtension<S, V, DM, IDM, H>>;
+type RetainedPhase<S, V, DM, IDM, H, K = solverforge_config::ConstructionHeuristicConfig> =
+    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM, K>, SourceExtension<S, V, DM, IDM, H>>;
 
 /// One retained per-solve executor. A public configured entrypoint creates it
 /// after graph compilation/preparation and hands it to the ordinary solver as
 /// a single `Phase`; pause and resume happen inside that same object.
-pub(crate) struct CompiledRuntimePhaseRunner<S, V, DM, IDM, H>
-where
+pub(crate) struct CompiledRuntimePhaseRunner<
+    S,
+    V,
+    DM,
+    IDM,
+    H,
+    C: RuntimeConfig = solverforge_config::SolverConfig,
+> where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
     V: Clone + PartialEq + Send + Sync + Debug + 'static,
@@ -62,11 +68,11 @@ where
 {
     source: RunnerSource<S, V, DM, IDM, H>,
     execution: PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
-    prepared_phases: Vec<RetainedPhase<S, V, DM, IDM, H>>,
+    prepared_phases: Vec<RetainedPhase<S, V, DM, IDM, H, C::Construction>>,
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
-    move_thread_count: solverforge_config::MoveThreadCount,
+    config: C,
     provider_state: ProviderExecutionState,
     mandatory_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
     mandatory_completion_published: bool,
@@ -136,7 +142,7 @@ where
     },
 }
 
-impl<S, V, DM, IDM, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
@@ -150,7 +156,7 @@ where
     /// frozen local-search node once, and creates the one solve-owned provider
     /// resource set. It does not bind a list source or invoke a provider.
     pub(crate) fn try_new(
-        executor: CompiledRuntimeExecutor<S, V, DM, IDM, H>,
+        executor: CompiledRuntimeExecutor<S, V, DM, IDM, H, C>,
     ) -> RuntimeBuildResult<Self> {
         let mut execution = executor.instantiate().map_err(map_preparation_error)?;
         assert_eq!(
@@ -197,7 +203,7 @@ where
             prepared_phases,
             phases,
             omitted_selector,
-            move_thread_count: graph.config.move_thread_count,
+            config: graph.config,
             provider_state: ProviderExecutionState::default(),
             mandatory_bindings,
             mandatory_completion_published: false,
@@ -274,7 +280,8 @@ where
                 .unwrap_or_else(|error| panic_runtime_execution_error(error))
                 {
                     local_search.solve(
-                        &self.move_thread_count,
+                        &self.config.root().move_thread_count,
+                        Some(self.config.local_search(phase_index)),
                         &mut self.omitted_selector,
                         &mut provider_state.bind(source.providers()),
                         solver_scope,
@@ -294,7 +301,13 @@ where
                         let RunnerSource::Declaration(source) = source else {
                             unreachable!("a runner with a partitioned phase keeps its declaration");
                         };
-                        solve_partitioned_instance(instance, source.input(), solver_scope);
+                        solve_partitioned_instance(
+                            instance,
+                            &self.config,
+                            phase_index,
+                            source.input(),
+                            solver_scope,
+                        );
                     }
                 }
                 *outcome = RunnerPhaseOutcome::Executed;
@@ -342,7 +355,8 @@ where
                 let local_search_ran = if mandatory_complete && !solver_scope.should_terminate() {
                     if let Some(local_search) = local_search {
                         local_search.solve(
-                            &self.move_thread_count,
+                            &self.config.root().move_thread_count,
+                            None,
                             &mut self.omitted_selector,
                             &mut provider_state.bind(source.providers()),
                             solver_scope,
@@ -379,13 +393,13 @@ where
                 .chain(problem_change_passes),
             self.phases
                 .iter()
-                .map(RunnerPhase::candidate_trace_plan)
+                .map(|phase| phase.candidate_trace_plan(&self.config))
                 .collect(),
         )
     }
 }
 
-impl<S, V, DM, IDM, H> Debug for CompiledRuntimePhaseRunner<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H> Debug for CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
@@ -402,8 +416,8 @@ where
     }
 }
 
-impl<S, V, DM, IDM, H, D, ProgressCb> Phase<S, D, ProgressCb>
-    for CompiledRuntimePhaseRunner<S, V, DM, IDM, H>
+impl<S, V, DM, IDM, C: RuntimeConfig, H, D, ProgressCb> Phase<S, D, ProgressCb>
+    for CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,

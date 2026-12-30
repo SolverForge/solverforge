@@ -49,7 +49,7 @@ pub(crate) use graph::{
     ProviderMoveKind, ProviderSchedule,
 };
 pub(crate) use input::{RuntimeGraphInput, RuntimeSource};
-pub(crate) use partitioned::partition_child_config;
+use partitioned::{partition_child_config, RuntimeConfig};
 
 #[cfg(test)]
 pub(crate) use default_local_search::{

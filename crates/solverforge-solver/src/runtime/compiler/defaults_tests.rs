@@ -316,7 +316,7 @@ fn default_local_search_eligibility(
     graph
         .default_bindings()
         .local_search_policy
-        .eligibility::<Plan>(graph.config())
+        .eligibility::<Plan>(graph.config().termination.as_ref())
 }
 
 fn default_local_search_plan(model: Model) -> DefaultLocalSearchPlan {

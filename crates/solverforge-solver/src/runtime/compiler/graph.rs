@@ -7,7 +7,6 @@ use crate::builder::{
     CompiledAcceptor, CompiledForager, RuntimeCandidateMetricBinding, RuntimeProviderHandle,
     RuntimeScalarSlotId, ScalarGroupBinding, SearchContext,
 };
-use crate::descriptor::ResolvedVariableBinding;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
 use super::defaults::DefaultRuntimeBindings;
@@ -323,10 +322,6 @@ pub(super) fn rebase_graph<S, V, DM, IDM>(
 }
 
 #[derive(Clone, Debug)]
-#[allow(
-    clippy::large_enum_variant,
-    reason = "compiled construction stays value-owned through preparation"
-)]
 pub(crate) enum CompiledConstruction<S, V, DM, IDM> {
     ScalarOrMixed {
         config: ConstructionHeuristicConfig,
@@ -349,12 +344,8 @@ pub(crate) enum CompiledConstruction<S, V, DM, IDM> {
     },
     GroupedScalar {
         config: ConstructionHeuristicConfig,
+        /// Index in the model's full declaration order, including candidate groups.
         group_index: usize,
-        group: ScalarGroupBinding<S>,
-        /// Descriptor-resolved scalar construction bindings are frozen with
-        /// the group.  The runtime executor must not rediscover them from a
-        /// descriptor while constructing a candidate group.
-        scalar_bindings: Vec<ResolvedVariableBinding<S>>,
     },
 }
 

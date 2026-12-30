@@ -187,14 +187,19 @@ where
                 lowering::lower_omitted_selector(&mut mandatory_bindings, solver_config, index)
             })
             .transpose()?;
-        let partitioned = prepared_phases.iter().any(|phase| {
+        // Named construction indexes the resolved model directly, just as partition
+        // children borrow it. Other runners can release the declaration.
+        let needs_input = prepared_phases.iter().any(|phase| {
             matches!(
                 phase,
                 PreparedRuntimePhase::Extension(RuntimeExtensionInstance::Partitioned(_))
+                    | PreparedRuntimePhase::Construction(
+                        PreparedConstruction::GroupedScalar { .. }
+                    )
             )
         });
         Ok(Self {
-            source: RunnerSource::new(graph.source, partitioned),
+            source: RunnerSource::new(graph.source, needs_input),
             execution,
             prepared_phases,
             phases,
@@ -255,7 +260,13 @@ where
                 let construction_execution = super::execute_prepared_construction(
                     execution,
                     construction,
-                    &mandatory_bindings.list_slots,
+                    mandatory_bindings,
+                    match source {
+                        RunnerSource::Declaration(input) => {
+                            input.input().context().model().scalar_groups()
+                        }
+                        RunnerSource::Providers(_) => &[],
+                    },
                     false,
                     None,
                     solver_scope,
@@ -308,7 +319,7 @@ where
                 match extension {
                     RuntimeExtensionInstance::Custom(phase) => phase.solve(solver_scope),
                     RuntimeExtensionInstance::Partitioned(instance) => {
-                        let RunnerSource::Partitioned(source) = source else {
+                        let RunnerSource::Declaration(source) = source else {
                             unreachable!("a runner with a partitioned phase keeps its declaration");
                         };
                         solve_partitioned_instance(instance, source.input(), solver_scope);

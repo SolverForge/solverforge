@@ -9,8 +9,6 @@ use std::fmt;
 
 use solverforge_core::domain::PlanningSolution;
 
-use crate::builder::ScalarGroupBinding;
-use crate::descriptor::ResolvedVariableBinding;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
 use super::super::super::graph::{CompiledConstruction, ListConstructionKind};
@@ -50,10 +48,6 @@ impl PreparedListSlot {
 /// Clarke-Wright and K-opt remain distinct variants so a caller cannot route
 /// savings construction through insertion or infer post-construction K-opt
 /// from an initial default-state snapshot.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "prepared construction is a value-owned per-solve graph"
-)]
 pub(crate) enum PreparedConstruction<S, V, DM, IDM> {
     ScalarOrMixed {
         config: solverforge_config::ConstructionHeuristicConfig,
@@ -85,8 +79,6 @@ pub(crate) enum PreparedConstruction<S, V, DM, IDM> {
     GroupedScalar {
         config: solverforge_config::ConstructionHeuristicConfig,
         group_index: usize,
-        group: ScalarGroupBinding<S>,
-        scalar_bindings: Vec<ResolvedVariableBinding<S>>,
     },
 }
 
@@ -341,13 +333,9 @@ pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM
         CompiledConstruction::GroupedScalar {
             config,
             group_index,
-            group,
-            scalar_bindings,
         } => PreparedConstruction::GroupedScalar {
             config,
             group_index,
-            group,
-            scalar_bindings,
         },
     }
 }

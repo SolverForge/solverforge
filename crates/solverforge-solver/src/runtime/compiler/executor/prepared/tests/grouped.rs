@@ -1,0 +1,126 @@
+use super::*;
+use crate::builder::context::scalar::group::bind_scalar_groups;
+use crate::builder::{ScalarVariableSlot, ValueSource};
+use crate::planning::{scalar::target::ScalarTarget, ScalarCandidate, ScalarGroup};
+use crate::runtime::compiler::executor::execute::BorrowedConstruction;
+use solverforge_core::domain::{EntityCollectionExtractor, ValueRangeType};
+
+fn scalar_descriptor() -> SolutionDescriptor {
+    SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
+        EntityDescriptor::new("Vehicle", TypeId::of::<Vec<usize>>(), "routes")
+            .with_logical_id(EntityClassId(0))
+            .with_extractor(Box::new(EntityCollectionExtractor::new(
+                "Vehicle",
+                "routes",
+                |p: &Plan| &p.routes,
+                |p: &mut Plan| &mut p.routes,
+            )))
+            .with_variable(
+                VariableDescriptor::genuine("first")
+                    .with_logical_id(VariableId(0))
+                    .with_allows_unassigned(true)
+                    .with_value_range_type(ValueRangeType::EntityDependent)
+                    .with_usize_accessors(
+                        |row| row.downcast_ref::<Vec<usize>>().unwrap().first().copied(),
+                        |row, value| {
+                            let row = row.downcast_mut::<Vec<usize>>().unwrap();
+                            row.clear();
+                            row.extend(value);
+                        },
+                    ),
+            ),
+    )
+}
+
+fn target() -> ScalarTarget<Plan> {
+    ScalarTarget::from_descriptor_index(0, "first")
+}
+
+#[test]
+fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Vehicle",
+        entity_count,
+        "first",
+        |p, row, _| p.routes[row].first().copied(),
+        |p, row, _, value| {
+            p.routes[row].clear();
+            p.routes[row].extend(value);
+        },
+        ValueSource::EntitySlice {
+            values_for_entity: |p, _, _| &p.elements,
+        },
+        true,
+    );
+    let groups = bind_scalar_groups(
+        vec![
+            ScalarGroup::candidates("seed", vec![target()], |_, _| {
+                vec![ScalarCandidate::new("seed", vec![target().set(0, Some(1))])]
+            }),
+            ScalarGroup::assignment("fill", target()).with_required_entity(|_, _| true),
+        ],
+        &[slot],
+    );
+    let original = groups.as_ptr();
+    let model: Model =
+        RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
+    let config = SolverConfig {
+        phases: ["seed", "fill", "seed", "fill"]
+            .into_iter()
+            .map(|name| {
+                PhaseConfig::ConstructionHeuristic(ConstructionHeuristicConfig {
+                    construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+                    group_name: Some(name.into()),
+                    construction_obligation:
+                        solverforge_config::ConstructionObligation::AssignWhenCandidateExists,
+                    ..Default::default()
+                })
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let context =
+        SearchContext::new(scalar_descriptor(), model, config.resolved_random_seed()).unwrap();
+    let input = RuntimeGraphInput::new(context, NoDynamicExtensions);
+    let graph = compile_runtime_graph(&config, &input).unwrap();
+    let table = graph.default_bindings().group_scalar_bindings.as_slice();
+    assert_eq!(table.len(), 1);
+    let table = std::ptr::from_ref(table);
+    let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let (_, phases, bindings) = runner.into_prepared_parts();
+    let groups = input.context().model().scalar_groups();
+    assert_eq!(groups.as_ptr(), original);
+    assert_eq!(bindings.assignment_groups.len(), 1);
+    assert_eq!(bindings.assignment_groups[0].group_index, 1);
+    assert_eq!(phases.len(), 4);
+    for (phase, expected) in phases.iter().zip([0, 1, 0, 1]) {
+        let PreparedRuntimePhase::Construction(construction) = phase else {
+            panic!()
+        };
+        let (
+            _,
+            BorrowedConstruction::GroupedScalar {
+                group_index,
+                group,
+                scalar_bindings,
+            },
+        ) = construction.borrow_work(&bindings, groups)
+        else {
+            panic!()
+        };
+        assert_eq!(group_index, expected);
+        assert!(std::ptr::eq(group, &groups[expected]));
+        assert!(std::ptr::eq(scalar_bindings, table));
+    }
+    let graph = compile_runtime_graph(&config, input).unwrap();
+    let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let director = ScoreDirector::simple(
+        plan(vec![0, 1], vec![vec![], vec![]]),
+        scalar_descriptor(),
+        |p, _| entity_count(p),
+    );
+    let result = Solver::new(runner).with_config(config).solve(director);
+    assert_eq!(result.solution.routes, [vec![1], vec![0]]);
+}

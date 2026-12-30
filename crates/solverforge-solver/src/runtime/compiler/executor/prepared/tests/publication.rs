@@ -27,7 +27,6 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
         let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
             .expect("explicit list construction prepares")
             .into_prepared_parts();
-        let slots = &bindings.list_slots;
         let construction = match phases.remove(0) {
             PreparedRuntimePhase::Construction(construction) => construction,
             _ => panic!("configured phase should remain construction"),
@@ -39,7 +38,8 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
         assert!(execute_prepared_construction(
             &mut prepared,
             &construction,
-            slots,
+            &bindings,
+            &[],
             false,
             None,
             &mut scope
@@ -76,7 +76,6 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("required construction prepares")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
@@ -85,9 +84,16 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    let execution =
-        execute_prepared_construction(&mut prepared, &construction, slots, true, None, &mut scope)
-            .expect("required construction observes ordinary phase limits");
+    let execution = execute_prepared_construction(
+        &mut prepared,
+        &construction,
+        &bindings,
+        &[],
+        true,
+        None,
+        &mut scope,
+    )
+    .expect("required construction observes ordinary phase limits");
     assert!(!execution.ran());
     assert_eq!(scope.working_solution().routes.iter().flatten().count(), 0);
 }

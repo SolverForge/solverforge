@@ -8,21 +8,19 @@ use super::graph::{CompiledConstruction, ListConstructionKind};
 use super::slots::{
     matching_list_slots, matching_scalar_slots, reject_assignment_owned_scalars,
     require_list_capability, require_list_slots, require_scalar_capability, require_scalar_slots,
-    resolved_scalar_bindings,
 };
 use super::types::{RuntimeCapability, RuntimeCompileError, RuntimeCompileErrorKind};
 
-pub(super) fn named_scalar_group<S, V, DM, IDM>(
-    model: &RuntimeModel<S, V, DM, IDM>,
+fn named_scalar_group<'a, S, V, DM, IDM>(
+    model: &'a RuntimeModel<S, V, DM, IDM>,
     group_name: &str,
     path: &str,
-) -> Result<(usize, ScalarGroupBinding<S>), RuntimeCompileError> {
+) -> Result<(usize, &'a ScalarGroupBinding<S>), RuntimeCompileError> {
     model
         .scalar_groups()
         .iter()
         .enumerate()
         .find(|(_, group)| group.group_name == group_name)
-        .map(|(index, group)| (index, group.clone()))
         .ok_or_else(|| RuntimeCompileError {
             path: path.to_string(),
             kind: RuntimeCompileErrorKind::MissingScalarGroup {
@@ -87,8 +85,6 @@ where
         return Ok(CompiledConstruction::GroupedScalar {
             config: config.clone(),
             group_index,
-            group,
-            scalar_bindings: resolved_scalar_bindings(descriptor, model),
         });
     }
 

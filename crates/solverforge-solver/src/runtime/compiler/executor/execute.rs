@@ -38,6 +38,7 @@ use super::{
 use crate::builder::ScalarGroupBinding;
 use crate::descriptor::ResolvedVariableBinding;
 use crate::phase::construction::ScalarConstructionSchedule;
+use crate::runtime::compiler::DefaultRuntimeBindings;
 
 /// Executes one explicitly prepared construction node.
 ///
@@ -52,7 +53,8 @@ use crate::phase::construction::ScalarConstructionSchedule;
 pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     construction: &PreparedConstruction<S, V, DM, IDM>,
-    declarations: &[CompiledListSlot<S, V, DM, IDM>],
+    bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[ScalarGroupBinding<S>],
     required_only: bool,
     time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -66,62 +68,73 @@ where
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
-    use BorrowedConstruction as Work;
-    let (config, work) = match construction {
-        PreparedConstruction::ScalarOrMixed {
-            config,
-            schedule,
-            scalar_slots,
-            list_slots,
-            slot_order,
-        } => (
-            config,
-            Work::ScalarOrMixed {
-                schedule: *schedule,
-                scalar_slots,
-                list_slots,
-                slot_order,
-            },
-        ),
-        PreparedConstruction::GroupedScalar {
-            config,
-            group_index,
-            group,
-            scalar_bindings,
-        } => (
-            config,
-            Work::GroupedScalar {
-                group_index: *group_index,
-                group,
-                scalar_bindings,
-            },
-        ),
-        PreparedConstruction::KOpt { config, slots } => (config, Work::KOpt(slots)),
-        PreparedConstruction::RoundRobin { config, slots } => {
-            (config, Work::List(ListConstructionKind::RoundRobin, slots))
-        }
-        PreparedConstruction::CheapestInsertion { config, slots } => (
-            config,
-            Work::List(ListConstructionKind::CheapestInsertion, slots),
-        ),
-        PreparedConstruction::RegretInsertion { config, slots } => (
-            config,
-            Work::List(ListConstructionKind::RegretInsertion, slots),
-        ),
-        PreparedConstruction::ClarkeWright { config, slots } => (
-            config,
-            Work::List(ListConstructionKind::ClarkeWright, slots),
-        ),
-    };
+    let (config, work) = construction.borrow_work(bindings, groups);
     execute_borrowed_construction(
         execution,
         work,
-        declarations,
+        &bindings.list_slots,
         config,
         required_only,
         time_budget,
         solver_scope,
     )
+}
+
+impl<S, V, DM, IDM> PreparedConstruction<S, V, DM, IDM> {
+    pub(super) fn borrow_work<'a>(
+        &'a self,
+        bindings: &'a DefaultRuntimeBindings<S, V, DM, IDM>,
+        groups: &'a [ScalarGroupBinding<S>],
+    ) -> (
+        &'a ConstructionHeuristicConfig,
+        BorrowedConstruction<'a, S, V, DM, IDM>,
+    ) {
+        use BorrowedConstruction as Work;
+        match self {
+            PreparedConstruction::ScalarOrMixed {
+                config,
+                schedule,
+                scalar_slots,
+                list_slots,
+                slot_order,
+            } => (
+                config,
+                Work::ScalarOrMixed {
+                    schedule: *schedule,
+                    scalar_slots,
+                    list_slots,
+                    slot_order,
+                },
+            ),
+            PreparedConstruction::GroupedScalar {
+                config,
+                group_index,
+            } => (
+                config,
+                Work::GroupedScalar {
+                    group_index: *group_index,
+                    group: &groups[*group_index],
+                    scalar_bindings: &bindings.group_scalar_bindings,
+                },
+            ),
+            PreparedConstruction::KOpt { config, slots } => (config, Work::KOpt(slots)),
+            PreparedConstruction::RoundRobin { config, slots } => {
+                (config, Work::List(ListConstructionKind::RoundRobin, slots))
+            }
+            PreparedConstruction::CheapestInsertion { config, slots } => (
+                config,
+                Work::List(ListConstructionKind::CheapestInsertion, slots),
+            ),
+            PreparedConstruction::RegretInsertion { config, slots } => (
+                config,
+                Work::List(ListConstructionKind::RegretInsertion, slots),
+            ),
+            PreparedConstruction::ClarkeWright { config, slots } => (
+                config,
+                Work::List(ListConstructionKind::ClarkeWright, slots),
+            ),
+        }
+    }
 }
 
 /// One invocation borrows its model data from either a configured declaration

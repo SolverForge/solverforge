@@ -94,18 +94,18 @@ where
     }
 }
 
-/// Only partitioned phases need the whole declaration for child compilation.
+/// Partitioned phases compile child graphs and named construction borrows model groups.
 pub(crate) enum RunnerSource<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>> {
-    Partitioned(Box<H>),
+    Declaration(Box<H>),
     Providers(H::Providers),
 }
 
 impl<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>>
     RunnerSource<S, V, DM, IDM, H>
 {
-    pub(crate) fn new(source: H, partitioned: bool) -> Self {
-        if partitioned {
-            Self::Partitioned(Box::new(source))
+    pub(crate) fn new(source: H, needs_input: bool) -> Self {
+        if needs_input {
+            Self::Declaration(Box::new(source))
         } else {
             Self::Providers(source.into_providers())
         }
@@ -113,14 +113,14 @@ impl<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>>
 
     pub(crate) fn providers(&self) -> &ProviderStorage<S, V, DM, IDM> {
         match self {
-            Self::Partitioned(source) => source.input().context().model().providers(),
+            Self::Declaration(source) => source.input().context().model().providers(),
             Self::Providers(storage) => storage.borrow(),
         }
     }
 
     pub(crate) fn into_providers(self) -> H::Providers {
         match self {
-            Self::Partitioned(source) => source.into_providers(),
+            Self::Declaration(source) => source.into_providers(),
             Self::Providers(storage) => storage,
         }
     }
@@ -163,7 +163,7 @@ fn dynamic_provider_payload_survives_owned_and_child_handoffs() {
     let (context, extensions) = context.defaults().into_runtime_parts();
     let input = RuntimeGraphInput::new(context, extensions);
     let parent = RunnerSource::new(input, true);
-    let RunnerSource::Partitioned(input) = &parent else {
+    let RunnerSource::Declaration(input) = &parent else {
         panic!()
     };
     let child = RunnerSource::new(input.as_ref(), false);
@@ -173,7 +173,7 @@ fn dynamic_provider_payload_survives_owned_and_child_handoffs() {
     };
     assert!(std::ptr::eq(original, slot));
     assert_eq!(Arc::strong_count(&access), owners);
-    let RunnerSource::Partitioned(input) = parent else {
+    let RunnerSource::Declaration(input) = parent else {
         panic!()
     };
     let ordinary = RunnerSource::new(*input, false);

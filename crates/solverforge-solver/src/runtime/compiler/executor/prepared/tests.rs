@@ -38,6 +38,7 @@ use crate::solver::Solver;
 
 mod completion;
 mod defaults;
+mod grouped;
 mod publication;
 
 type Meter = DefaultCrossEntityDistanceMeter;
@@ -239,7 +240,6 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("registration must not inspect a solve source")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.bound_list_source_count(), 0);
@@ -267,22 +267,34 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    assert!(
-        execute_prepared_construction(&mut prepared, &first, slots, false, None, &mut scope)
-            .expect("first reached construction binds its source")
-            .ran()
-    );
+    assert!(execute_prepared_construction(
+        &mut prepared,
+        &first,
+        &bindings,
+        &[],
+        false,
+        None,
+        &mut scope
+    )
+    .expect("first reached construction binds its source")
+    .ran());
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 3);
     assert_eq!(prepared.bound_list_source_count(), 1);
 
     scope.mutate(|director| {
         director.working_solution_mut().routes[0].pop().unwrap();
     });
-    assert!(
-        execute_prepared_construction(&mut prepared, &second, slots, false, None, &mut scope)
-            .expect("second construction reuses its solve-owned binding")
-            .ran()
-    );
+    assert!(execute_prepared_construction(
+        &mut prepared,
+        &second,
+        &bindings,
+        &[],
+        false,
+        None,
+        &mut scope
+    )
+    .expect("second construction reuses its solve-owned binding")
+    .ran());
     // Refresh validates the two retained keys and recovers only the removed element.
     assert_eq!(SOURCE_READS.load(Ordering::SeqCst), 4);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 6);
@@ -296,11 +308,17 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     prepared.reset_list_source_bindings();
     assert_eq!(prepared.bound_list_source_count(), 0);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 6);
-    assert!(
-        execute_prepared_construction(&mut prepared, &first, slots, false, None, &mut scope)
-            .expect("the same prepared phase must rebind the changed source")
-            .ran()
-    );
+    assert!(execute_prepared_construction(
+        &mut prepared,
+        &first,
+        &bindings,
+        &[],
+        false,
+        None,
+        &mut scope
+    )
+    .expect("the same prepared phase must rebind the changed source")
+    .ran());
     assert_eq!(SOURCE_READS.load(Ordering::SeqCst), 6);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 8);
     assert_eq!(prepared.bound_list_source_count(), 1);
@@ -326,7 +344,6 @@ fn reached_construction_binds_the_current_source_once() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("preparation must not bind a source")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured list construction must prepare one construction node"),
@@ -339,7 +356,8 @@ fn reached_construction_binds_the_current_source_once() {
     assert!(execute_prepared_construction(
         &mut prepared,
         &construction,
-        slots,
+        &bindings,
+        &[],
         false,
         None,
         &mut scope
@@ -370,7 +388,6 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("CW registers structurally")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(
             construction @ PreparedConstruction::ClarkeWright { .. },
@@ -385,7 +402,8 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
     assert!(execute_prepared_construction(
         &mut prepared,
         &construction,
-        slots,
+        &bindings,
+        &[],
         false,
         None,
         &mut scope
@@ -455,7 +473,6 @@ fn phase_terminated_construction_does_not_bind_a_source() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("phase termination must not force source binding during preparation")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
@@ -467,7 +484,8 @@ fn phase_terminated_construction_does_not_bind_a_source() {
     assert!(!execute_prepared_construction(
         &mut prepared,
         &construction,
-        slots,
+        &bindings,
+        &[],
         false,
         None,
         &mut scope

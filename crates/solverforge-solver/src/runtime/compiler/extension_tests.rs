@@ -396,7 +396,7 @@ fn partitioned_termination_rejects_limits_on_the_merged_score() {
 }
 
 #[test]
-fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
+fn a_partitioned_runner_keeps_its_declaration_for_child_phases() {
     use super::executor::CompiledRuntimePhaseRunner;
     use super::input::RunnerSource;
     let runner = |phases: Vec<PhaseConfig>| {
@@ -477,7 +477,7 @@ fn a_runner_keeps_its_declaration_only_for_a_partitioned_phase() {
             .static_repairs()
             .as_ptr()
     );
-    let RunnerSource::Partitioned(input) = parent.source_for_test() else {
+    let RunnerSource::Declaration(input) = parent.source_for_test() else {
         panic!("a partitioned phase must retain its declaration");
     };
     let config = SolverConfig {

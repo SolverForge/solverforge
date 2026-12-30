@@ -263,7 +263,6 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
     let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
         .expect("source binding belongs to the reached construction boundary")
         .into_prepared_parts();
-    let slots = &bindings.list_slots;
     assert_eq!(EXTENSION_BUILD_CALLS.load(Ordering::SeqCst), 1);
     let construction = match phases.remove(1) {
         PreparedRuntimePhase::Construction(construction) => construction,
@@ -272,9 +271,16 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
     let input = plan(vec![9, 9], vec![Vec::new()]);
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
-    let error =
-        execute_prepared_construction(&mut prepared, &construction, slots, false, None, &mut scope)
-            .expect_err("the reached malformed source must fail at its own boundary");
+    let error = execute_prepared_construction(
+        &mut prepared,
+        &construction,
+        &bindings,
+        &[],
+        false,
+        None,
+        &mut scope,
+    )
+    .expect_err("the reached malformed source must fail at its own boundary");
 
     assert!(matches!(
         error.kind,

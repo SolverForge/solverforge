@@ -235,14 +235,15 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         ..SolverConfig::default()
     };
     let executor = executor(&config);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor
-        .instantiate()
-        .expect("registration must not inspect a solve source");
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("registration must not inspect a solve source")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.bound_list_source_count(), 0);
-    let (first_catalog_index, second_catalog_index) = match prepared.phases.as_slice() {
+    let (first_catalog_index, second_catalog_index) = match phases.as_slice() {
         [PreparedRuntimePhase::Construction(PreparedConstruction::CheapestInsertion {
             slots: first,
             ..
@@ -254,11 +255,11 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     };
     assert_eq!(first_catalog_index, second_catalog_index);
 
-    let first = match prepared.phases.remove(0) {
+    let first = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("first phase should be construction"),
     };
-    let second = match prepared.phases.remove(0) {
+    let second = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("second phase should be construction"),
     };
@@ -321,11 +322,12 @@ fn reached_construction_binds_the_current_source_once() {
         ..SolverConfig::default()
     };
     let executor = executor(&config);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor
-        .instantiate()
-        .expect("preparation must not bind a source");
-    let construction = match prepared.phases.remove(0) {
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("preparation must not bind a source")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
+    let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured list construction must prepare one construction node"),
     };
@@ -364,9 +366,12 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
         ..SolverConfig::default()
     };
     let executor = executor(&config);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor.instantiate().expect("CW registers structurally");
-    let construction = match prepared.phases.remove(0) {
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("CW registers structurally")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
+    let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(
             construction @ PreparedConstruction::ClarkeWright { .. },
         ) => construction,
@@ -405,17 +410,25 @@ fn kopt_registers_completion_metadata_without_binding_the_source_stream() {
         phases: vec![construction(ConstructionHeuristicType::ListKOpt)],
         ..SolverConfig::default()
     };
-    let prepared = executor(&config)
-        .instantiate()
-        .expect("K-opt reads existing routes and does not consume a source stream");
-
+    let executor = executor(&config);
+    let CompiledRuntimePhase::Construction(
+        crate::runtime::compiler::graph::CompiledConstruction::List { slots, .. },
+    ) = &executor.graph().phases()[0]
+    else {
+        panic!("expected a list declaration")
+    };
+    assert_eq!(slots.len(), 1);
+    let original_slots = slots.as_ptr();
+    let (prepared, phases, _) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("K-opt reads existing routes and does not consume a source stream")
+        .into_prepared_parts();
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.bound_list_source_count(), 0);
     assert_eq!(prepared.list_source_indices.len(), 1);
     assert!(matches!(
-        &prepared.phases[0],
+        &phases[0],
         PreparedRuntimePhase::Construction(PreparedConstruction::KOpt { slots, .. })
-            if slots.len() == 1
+            if slots.len() == 1 && slots.as_ptr() == original_slots
     ));
 }
 
@@ -438,11 +451,12 @@ fn phase_terminated_construction_does_not_bind_a_source() {
         ..SolverConfig::default()
     };
     let executor = executor(&config);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor
-        .instantiate()
-        .expect("phase termination must not force source binding during preparation");
-    let construction = match prepared.phases.remove(0) {
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("phase termination must not force source binding during preparation")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
+    let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
     };

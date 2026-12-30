@@ -13,7 +13,6 @@ use crate::builder::ScalarGroupBinding;
 use crate::descriptor::ResolvedVariableBinding;
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
-use super::super::super::defaults::DefaultRuntimeBindings;
 use super::super::super::graph::{CompiledConstruction, ListConstructionKind};
 use super::super::super::types::{CompiledListSlot, CompiledScalarSlot, RuntimeSlotId};
 use super::RuntimeInstantiationError;
@@ -89,26 +88,22 @@ pub(crate) enum PreparedConstruction<S, V, DM, IDM> {
 }
 
 /// A default-runtime declaration prepared for one solve but not yet selected.
-pub(crate) struct PreparedDefaultRuntime<S, V, DM, IDM> {
-    pub(crate) bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
+pub(crate) struct PreparedDefaultRuntime {
     /// Original graph position used when a staged child resolves a structural
     /// source-catalog entry.  It must not bind a source until that child is
     /// actually reached.
     pub(crate) phase_index: usize,
 }
 
-/// One prepared node in the eventual direct/retained runtime runner.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "prepared phases remain value-owned without execution-time indirection"
-)]
-pub(crate) enum PreparedRuntimePhase<S, V, DM, IDM, Extension> {
-    Construction(PreparedConstruction<S, V, DM, IDM>),
-    /// Local search borrows its frozen declaration from the owned compiled
+/// Construction carries catalog coordinates during registration, then the
+/// owned declaration once the runner consumes its compiled graph.
+pub(crate) enum PreparedRuntimePhase<Construction, Extension> {
+    Construction(Construction),
+    /// Local search consumes its frozen declaration from the compiled
     /// graph at lowering time; preparation retains no duplicate graph data.
     LocalSearch(PreparedLocalSearchMarker),
     Extension(Extension),
-    DefaultRuntime(PreparedDefaultRuntime<S, V, DM, IDM>),
+    DefaultRuntime(PreparedDefaultRuntime),
 }
 
 /// Structural marker that one compiled local-search phase instantiated without
@@ -116,11 +111,13 @@ pub(crate) enum PreparedRuntimePhase<S, V, DM, IDM, Extension> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PreparedLocalSearchMarker;
 
-/// One per-solve graph instantiation. It intentionally has no `PhaseSequence`:
-/// the future unified runner consumes these prepared nodes directly.
+/// The runner takes the registrations once and reuses the source cache across passes.
 pub(crate) struct PreparedRuntimeExecution<S, V, DM, IDM, Extension> {
     pub(crate) adaptive_construction: bool,
-    pub(crate) phases: Vec<PreparedRuntimePhase<S, V, DM, IDM, Extension>>,
+    /// Registration resolves only catalog coordinates. Lowering joins these
+    /// with the owned declarations in graph order.
+    pub(crate) phases: Vec<PreparedRuntimePhase<Vec<PreparedListSlot>, Extension>>,
+    pub(super) model: std::marker::PhantomData<fn() -> (S, DM, IDM)>,
     pub(super) list_source_catalog: PreparedListSourceCatalog,
     /// Per-solve binding cache. A source is bound only once, at the first
     /// reached source-backed construction node, then survives pause and resume
@@ -265,9 +262,10 @@ where
     pub(crate) fn prepare_resolved_construction(
         &self,
         phase_index: usize,
-        construction: &CompiledConstruction<S, V, DM, IDM>,
+        construction: CompiledConstruction<S, V, DM, IDM>,
     ) -> Result<PreparedConstruction<S, V, DM, IDM>, RuntimeInstantiationError> {
-        prepare_construction(phase_index, construction, &self.list_source_catalog)
+        let slots = register_construction(phase_index, &construction, &self.list_source_catalog)?;
+        Ok(prepare_construction(construction, slots))
     }
 }
 
@@ -302,40 +300,47 @@ impl PreparedListSourceCatalog {
 }
 
 /// Resolve configured and staged construction against the same source indexes.
-pub(super) fn prepare_construction<S, V, DM, IDM>(
+pub(super) fn register_construction<S, V, DM, IDM>(
     phase_index: usize,
     construction: &CompiledConstruction<S, V, DM, IDM>,
     sources: &PreparedListSourceCatalog,
-) -> Result<PreparedConstruction<S, V, DM, IDM>, RuntimeInstantiationError>
-where
-    S: Clone,
-    V: Clone,
-    DM: Clone,
-    IDM: Clone,
-{
-    let resolve_slots = |slots: &[CompiledListSlot<S, V, DM, IDM>]| {
-        slots
-            .iter()
-            .map(|slot| {
-                sources
-                    .index_for(phase_index, slot.identity())
-                    .map(|index| PreparedListSlot::new(phase_index, index))
-            })
-            .collect::<Result<Vec<_>, _>>()
+) -> Result<Vec<PreparedListSlot>, RuntimeInstantiationError> {
+    let slots = match construction {
+        CompiledConstruction::ScalarOrMixed { list_slots, .. } => list_slots,
+        CompiledConstruction::List {
+            kind: ListConstructionKind::KOpt,
+            ..
+        }
+        | CompiledConstruction::GroupedScalar { .. } => return Ok(Vec::new()),
+        CompiledConstruction::List { slots, .. } => slots,
     };
-    Ok(match construction {
+    slots
+        .iter()
+        .map(|slot| {
+            sources
+                .index_for(phase_index, slot.identity())
+                .map(|index| PreparedListSlot::new(phase_index, index))
+        })
+        .collect()
+}
+
+pub(in crate::runtime::compiler::executor) fn prepare_construction<S, V, DM, IDM>(
+    construction: CompiledConstruction<S, V, DM, IDM>,
+    registered: Vec<PreparedListSlot>,
+) -> PreparedConstruction<S, V, DM, IDM> {
+    match construction {
         CompiledConstruction::ScalarOrMixed {
             config,
             schedule,
             scalar_slots,
-            list_slots,
+            list_slots: _,
             slot_order,
         } => PreparedConstruction::ScalarOrMixed {
-            config: config.clone(),
-            schedule: *schedule,
-            scalar_slots: scalar_slots.clone(),
-            list_slots: resolve_slots(list_slots)?,
-            slot_order: slot_order.clone(),
+            config,
+            schedule,
+            scalar_slots,
+            list_slots: registered,
+            slot_order,
         },
         CompiledConstruction::List {
             kind,
@@ -343,25 +348,22 @@ where
             slots,
         } => match kind {
             ListConstructionKind::RoundRobin => PreparedConstruction::RoundRobin {
-                config: config.clone(),
-                slots: resolve_slots(slots)?,
+                config,
+                slots: registered,
             },
             ListConstructionKind::CheapestInsertion => PreparedConstruction::CheapestInsertion {
-                config: config.clone(),
-                slots: resolve_slots(slots)?,
+                config,
+                slots: registered,
             },
             ListConstructionKind::RegretInsertion => PreparedConstruction::RegretInsertion {
-                config: config.clone(),
-                slots: resolve_slots(slots)?,
+                config,
+                slots: registered,
             },
             ListConstructionKind::ClarkeWright => PreparedConstruction::ClarkeWright {
-                config: config.clone(),
-                slots: resolve_slots(slots)?,
+                config,
+                slots: registered,
             },
-            ListConstructionKind::KOpt => PreparedConstruction::KOpt {
-                config: config.clone(),
-                slots: slots.clone(),
-            },
+            ListConstructionKind::KOpt => PreparedConstruction::KOpt { config, slots },
         },
         CompiledConstruction::GroupedScalar {
             config,
@@ -369,10 +371,10 @@ where
             group,
             scalar_bindings,
         } => PreparedConstruction::GroupedScalar {
-            config: config.clone(),
-            group_index: *group_index,
-            group: group.clone(),
-            scalar_bindings: scalar_bindings.clone(),
+            config,
+            group_index,
+            group,
+            scalar_bindings,
         },
-    })
+    }
 }

@@ -23,11 +23,12 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
             ..SolverConfig::default()
         };
         let executor = executor(&config);
-        let slots = &executor.graph().default_bindings().list_slots;
-        let mut prepared = executor
-            .instantiate()
-            .expect("explicit list construction prepares");
-        let construction = match prepared.phases.remove(0) {
+
+        let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+            .expect("explicit list construction prepares")
+            .into_prepared_parts();
+        let slots = &bindings.list_slots;
+        let construction = match phases.remove(0) {
             PreparedRuntimePhase::Construction(construction) => construction,
             _ => panic!("configured phase should remain construction"),
         };
@@ -71,11 +72,12 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
         ..SolverConfig::default()
     };
     let executor = executor(&config);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor
-        .instantiate()
-        .expect("required construction prepares");
-    let construction = match prepared.phases.remove(0) {
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("required construction prepares")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
+    let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured phase should remain construction"),
     };

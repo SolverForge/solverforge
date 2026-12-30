@@ -31,7 +31,7 @@ use super::local_search::{ProviderExecutionResources, RuntimeNeighborhoodState};
 use super::partitioned::{solve_partitioned_instance, RuntimeExtensionInstance, SourceExtension};
 use super::{
     CompiledRuntimeExecutor, ConstructionExecution, DefaultRuntimeConstructionExecution,
-    PreparedRuntimeExecution, PreparedRuntimePhase,
+    PreparedConstruction, PreparedRuntimeExecution, PreparedRuntimePhase,
 };
 use crate::runtime::compiler::DefaultRuntimeBindings;
 pub(crate) use failure::panic_runtime_execution_error;
@@ -41,6 +41,9 @@ use lowering::lower_runner_phase;
 
 pub(crate) use bench::ScalarConstructionHandoff;
 pub(crate) use failure::take_runtime_execution_failure;
+
+type RetainedPhase<S, V, DM, IDM, H> =
+    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM>, SourceExtension<S, V, DM, IDM, H>>;
 
 /// One retained per-solve executor. A public configured entrypoint creates it
 /// after graph compilation/preparation and hands it to the ordinary solver as
@@ -60,7 +63,7 @@ where
     /// Boxed so the runner itself stays the size it is without one.
     source: Option<Box<H>>,
     execution: PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
-    prepared_phases: Vec<PreparedRuntimePhase<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>>,
+    prepared_phases: Vec<RetainedPhase<S, V, DM, IDM, H>>,
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
@@ -163,7 +166,7 @@ where
                 .runtime_provider_registry(),
         );
         let mut execution = executor.instantiate().map_err(map_preparation_error)?;
-        let mut graph = executor.into_graph();
+        let graph = executor.into_graph();
         assert_eq!(
             execution.phases.len(),
             graph.phases().len(),
@@ -171,24 +174,25 @@ where
         );
         let solver_config = &graph.config;
         let mut mandatory_bindings = graph.default_bindings;
-        let prepared_phases = std::mem::take(&mut execution.phases);
-        let declared_phases = std::mem::take(&mut graph.phases);
         let mut first_omitted = None;
-        let phases = prepared_phases
-            .iter()
-            .zip(declared_phases)
+        let mut prepared_phases = Vec::with_capacity(graph.phases.len());
+        let mut phases = Vec::with_capacity(graph.phases.len());
+        for (phase_index, (registration, declared)) in std::mem::take(&mut execution.phases)
+            .into_iter()
+            .zip(graph.phases)
             .enumerate()
-            .map(|(phase_index, (prepared, declared))| {
-                lower_runner_phase(
-                    phase_index,
-                    prepared,
-                    declared,
-                    solver_config,
-                    &mandatory_bindings,
-                    &mut first_omitted,
-                )
-            })
-            .collect::<RuntimeBuildResult<Vec<_>>>()?;
+        {
+            let (prepared, phase) = lower_runner_phase(
+                phase_index,
+                registration,
+                declared,
+                solver_config,
+                &mandatory_bindings,
+                &mut first_omitted,
+            )?;
+            prepared_phases.push(prepared);
+            phases.push(phase);
+        }
         let omitted_selector = first_omitted
             .map(|index| {
                 lowering::lower_omitted_selector(&mut mandatory_bindings, solver_config, index)
@@ -215,6 +219,21 @@ where
     }
 
     #[cfg(test)]
+    pub(super) fn into_prepared_parts(
+        self,
+    ) -> (
+        PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
+        Vec<RetainedPhase<S, V, DM, IDM, H>>,
+        DefaultRuntimeBindings<S, V, DM, IDM>,
+    ) {
+        (
+            self.execution,
+            self.prepared_phases,
+            self.mandatory_bindings,
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn phase_plan_for_test(&self, phase_index: usize) -> CandidateTracePhasePlan {
         self.phases[phase_index].candidate_trace_plan()
     }
@@ -228,7 +247,7 @@ where
         ProgressCb: ProgressCallback<S>,
     {
         let phase_index = self.phases[index].phase_index();
-        let (
+        let Self {
             source,
             execution,
             prepared_phases,
@@ -236,15 +255,8 @@ where
             provider_resources,
             mandatory_bindings,
             mandatory_completion_published,
-        ) = (
-            &self.source,
-            &mut self.execution,
-            &mut self.prepared_phases,
-            &mut self.phases,
-            &mut self.provider_resources,
-            &self.mandatory_bindings,
-            &mut self.mandatory_completion_published,
-        );
+            ..
+        } = self;
         let (prepared, runner_phase) = (&mut prepared_phases[index], &mut phases[index]);
         match (prepared, runner_phase) {
             (
@@ -332,9 +344,13 @@ where
                     ..
                 },
             ) => {
-                let record =
-                    super::execute_prepared_default_construction(execution, default, solver_scope)
-                        .unwrap_or_else(|error| panic_execution_error(error));
+                let record = super::execute_prepared_default_construction(
+                    execution,
+                    default,
+                    mandatory_bindings,
+                    solver_scope,
+                )
+                .unwrap_or_else(|error| panic_execution_error(error));
                 let construction_outcome = record.outcome();
                 if !record.ran_child_phase {
                     finalize_noop_construction(solver_scope);

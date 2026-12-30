@@ -19,19 +19,23 @@ use crate::runtime_build_error::{RuntimeBuildError, RuntimeBuildResult};
 use crate::stats::CandidateTracePhasePlan;
 
 use super::super::local_search::{lower_default_selector_union, lower_selector};
+use super::super::prepared::prepare_construction;
 use super::super::trace::{extension_plan, local_search_config_plan, prepared_construction_plan};
-use super::super::PreparedRuntimePhase;
+use super::super::{PreparedConstruction, PreparedListSlot, PreparedRuntimePhase};
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{RunnerPhase, RunnerPhaseOutcome};
 
 pub(super) fn lower_runner_phase<S, V, DM, IDM, Extension>(
     phase_index: usize,
-    prepared: &PreparedRuntimePhase<S, V, DM, IDM, Extension>,
+    registration: PreparedRuntimePhase<Vec<PreparedListSlot>, Extension>,
     declared: CompiledRuntimePhase<S, V, DM, IDM>,
     solver_config: &SolverConfig,
     mandatory_bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     first_omitted: &mut Option<usize>,
-) -> RuntimeBuildResult<RunnerPhase<S, V, DM, IDM>>
+) -> RuntimeBuildResult<(
+    PreparedRuntimePhase<PreparedConstruction<S, V, DM, IDM>, Extension>,
+    RunnerPhase<S, V, DM, IDM>,
+)>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + ParseableScore,
@@ -39,16 +43,23 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
-    match (prepared, declared) {
+    match (registration, declared) {
         (
-            PreparedRuntimePhase::Construction(construction),
-            CompiledRuntimePhase::Construction(_),
-        ) => Ok(RunnerPhase::Construction {
-            phase_index,
-            declaration: prepared_construction_plan(construction),
-            outcome: RunnerPhaseOutcome::Pending,
-        }),
-        (PreparedRuntimePhase::LocalSearch(_), CompiledRuntimePhase::LocalSearch(declared)) => {
+            PreparedRuntimePhase::Construction(slots),
+            CompiledRuntimePhase::Construction(declared),
+        ) => {
+            let construction = prepare_construction(declared, slots);
+            let declaration = prepared_construction_plan(&construction);
+            Ok((
+                PreparedRuntimePhase::Construction(construction),
+                RunnerPhase::Construction {
+                    phase_index,
+                    declaration,
+                    outcome: RunnerPhaseOutcome::Pending,
+                },
+            ))
+        }
+        (PreparedRuntimePhase::LocalSearch(value), CompiledRuntimePhase::LocalSearch(declared)) => {
             let (local_search, declaration) = lower_local_search(
                 declared,
                 solver_config,
@@ -56,21 +67,27 @@ where
                 phase_index,
                 first_omitted,
             )?;
-            Ok(RunnerPhase::LocalSearch {
-                phase_index,
-                declaration,
-                local_search,
-                outcome: RunnerPhaseOutcome::Pending,
-            })
+            Ok((
+                PreparedRuntimePhase::LocalSearch(value),
+                RunnerPhase::LocalSearch {
+                    phase_index,
+                    declaration,
+                    local_search,
+                    outcome: RunnerPhaseOutcome::Pending,
+                },
+            ))
         }
-        (PreparedRuntimePhase::Extension(_), CompiledRuntimePhase::Extension(extension)) => {
-            Ok(RunnerPhase::Extension {
-                phase_index,
-                declaration: extension_plan(extension_trace_kind(&extension)),
-                outcome: RunnerPhaseOutcome::Pending,
-            })
+        (PreparedRuntimePhase::Extension(value), CompiledRuntimePhase::Extension(extension)) => {
+            Ok((
+                PreparedRuntimePhase::Extension(value),
+                RunnerPhase::Extension {
+                    phase_index,
+                    declaration: extension_plan(extension_trace_kind(&extension)),
+                    outcome: RunnerPhaseOutcome::Pending,
+                },
+            ))
         }
-        (PreparedRuntimePhase::DefaultRuntime(_), CompiledRuntimePhase::DefaultRuntime) => {
+        (PreparedRuntimePhase::DefaultRuntime(value), CompiledRuntimePhase::DefaultRuntime) => {
             let (local_search, local_search_declaration) = match (
                 mandatory_bindings.local_search_plan.as_ref(),
                 mandatory_bindings
@@ -117,13 +134,16 @@ where
                     (None, None)
                 }
             };
-            Ok(RunnerPhase::DefaultRuntime {
-                phase_index,
-                local_search,
-                local_search_declaration,
-                construction_execution: None,
-                outcome: RunnerPhaseOutcome::Pending,
-            })
+            Ok((
+                PreparedRuntimePhase::DefaultRuntime(value),
+                RunnerPhase::DefaultRuntime {
+                    phase_index,
+                    local_search,
+                    local_search_declaration,
+                    construction_execution: None,
+                    outcome: RunnerPhaseOutcome::Pending,
+                },
+            ))
         }
         _ => Err(RuntimeBuildError::Preparation {
             phase_index,

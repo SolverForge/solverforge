@@ -21,7 +21,8 @@ mod types;
 
 use super::partitioned::{PartitionedInstance, RuntimeExtensionInstance, SourceExtension};
 
-use types::{prepare_construction, PreparedListSourceCatalog, PreparedLocalSearchMarker};
+pub(super) use types::prepare_construction;
+use types::{register_construction, PreparedListSourceCatalog, PreparedLocalSearchMarker};
 pub(crate) use types::{
     PreparedConstruction, PreparedDefaultRuntime, PreparedListSlot, PreparedRuntimeExecution,
     PreparedRuntimePhase,
@@ -89,6 +90,7 @@ where
             adaptive_construction: self.graph.config().search_policy
                 == Some(solverforge_config::SearchPolicy::Adaptive),
             phases,
+            model: std::marker::PhantomData,
             list_source_catalog,
             list_source_indices,
         })
@@ -100,12 +102,12 @@ where
         phase: &CompiledRuntimePhase<S, V, DM, IDM>,
         sources: &PreparedListSourceCatalog,
     ) -> Result<
-        PreparedRuntimePhase<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
+        PreparedRuntimePhase<Vec<PreparedListSlot>, SourceExtension<S, V, DM, IDM, H>>,
         RuntimeInstantiationError,
     > {
         match phase {
             CompiledRuntimePhase::Construction(construction) => {
-                Ok(PreparedRuntimePhase::Construction(prepare_construction(
+                Ok(PreparedRuntimePhase::Construction(register_construction(
                     phase_index,
                     construction,
                     sources,
@@ -118,10 +120,7 @@ where
                 self.instantiate_extension(phase_index, extension)?,
             )),
             CompiledRuntimePhase::DefaultRuntime => Ok(PreparedRuntimePhase::DefaultRuntime(
-                PreparedDefaultRuntime {
-                    bindings: self.graph.default_bindings().clone(),
-                    phase_index,
-                },
+                PreparedDefaultRuntime { phase_index },
             )),
         }
     }

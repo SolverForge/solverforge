@@ -6,10 +6,11 @@ fn fully_counted_default_rejects_duplicate_assigned_source_key() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
-    let mut prepared = executor(&SolverConfig::default())
-        .instantiate()
-        .expect("structural preparation must not validate a source");
-    let default = match prepared.phases.remove(0) {
+    let (mut prepared, mut phases, bindings) =
+        CompiledRuntimePhaseRunner::try_new(executor(&SolverConfig::default()))
+            .expect("structural preparation must not validate a source")
+            .into_prepared_parts();
+    let default = match phases.remove(0) {
         PreparedRuntimePhase::DefaultRuntime(default) => default,
         _ => panic!("omitted configuration must retain one unresolved default node"),
     };
@@ -17,8 +18,9 @@ fn fully_counted_default_rejects_duplicate_assigned_source_key() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    let error = execute_prepared_default_construction(&mut prepared, &default, &mut scope)
-        .expect_err("equal raw counts must not hide a duplicate assigned source key");
+    let error =
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+            .expect_err("equal raw counts must not hide a duplicate assigned source key");
     assert!(matches!(
         error.kind,
         RuntimeInstantiationErrorKind::SourceBinding {
@@ -39,10 +41,11 @@ fn fully_counted_default_rejects_undeclared_assigned_source_key() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
-    let mut prepared = executor(&SolverConfig::default())
-        .instantiate()
-        .expect("structural preparation must not validate a source");
-    let default = match prepared.phases.remove(0) {
+    let (mut prepared, mut phases, bindings) =
+        CompiledRuntimePhaseRunner::try_new(executor(&SolverConfig::default()))
+            .expect("structural preparation must not validate a source")
+            .into_prepared_parts();
+    let default = match phases.remove(0) {
         PreparedRuntimePhase::DefaultRuntime(default) => default,
         _ => panic!("omitted configuration must retain one unresolved default node"),
     };
@@ -50,8 +53,9 @@ fn fully_counted_default_rejects_undeclared_assigned_source_key() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    let error = execute_prepared_default_construction(&mut prepared, &default, &mut scope)
-        .expect_err("equal raw counts must not hide an undeclared assigned source key");
+    let error =
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+            .expect_err("equal raw counts must not hide an undeclared assigned source key");
     assert!(matches!(
         error.kind,
         RuntimeInstantiationErrorKind::SourceBinding {
@@ -71,10 +75,11 @@ fn valid_fully_assigned_default_binds_once_and_skips_list_work() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
-    let mut prepared = executor(&SolverConfig::default())
-        .instantiate()
-        .expect("structural preparation must not validate a source");
-    let default = match prepared.phases.remove(0) {
+    let (mut prepared, mut phases, bindings) =
+        CompiledRuntimePhaseRunner::try_new(executor(&SolverConfig::default()))
+            .expect("structural preparation must not validate a source")
+            .into_prepared_parts();
+    let default = match phases.remove(0) {
         PreparedRuntimePhase::DefaultRuntime(default) => default,
         _ => panic!("omitted configuration must retain one unresolved default node"),
     };
@@ -82,8 +87,9 @@ fn valid_fully_assigned_default_binds_once_and_skips_list_work() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    let execution = execute_prepared_default_construction(&mut prepared, &default, &mut scope)
-        .expect("a valid complete source should bind and report no list-construction work");
+    let execution =
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+            .expect("a valid complete source should bind and report no list-construction work");
     let list_stage = execution
         .stages
         .iter()
@@ -109,25 +115,25 @@ fn staged_default_prepares_clarke_wright_from_the_structural_catalog() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let executor = executor(&SolverConfig::default());
-    let prepared = executor
-        .instantiate()
-        .expect("default source registration is structural");
-    let phase_index = match prepared.phases.as_slice() {
+    let (prepared, phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("default source registration is structural")
+        .into_prepared_parts();
+    let phase_index = match phases.as_slice() {
         [PreparedRuntimePhase::DefaultRuntime(default)] => default.phase_index,
         _ => panic!("omitted configuration must remain one unresolved default node"),
     };
     let input = plan(vec![1, 2, 3], vec![Vec::new()]);
     let staged = super::super::super::super::defaults::resolve_default_preconstruction_stage(
-        executor.graph().default_bindings(),
+        &bindings,
         DefaultPreconstructionStage::ListConstruction,
         &input,
     );
-    let [step] = staged.steps.as_slice() else {
+    let Ok([step]) = <[_; 1]>::try_from(staged.steps) else {
         panic!("savings-capable default must choose exactly one CW child");
     };
 
     let resolved = prepared
-        .prepare_resolved_construction(phase_index, &step.construction)
+        .prepare_resolved_construction(phase_index, step.construction)
         .expect("staged CW resolves the structural source catalog");
     assert!(matches!(
         resolved,
@@ -144,10 +150,10 @@ fn staged_default_executes_canonical_clarke_wright_at_the_reached_boundary() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let executor = executor(&SolverConfig::default());
-    let mut prepared = executor
-        .instantiate()
-        .expect("default source registration is structural");
-    let default = match prepared.phases.remove(0) {
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("default source registration is structural")
+        .into_prepared_parts();
+    let default = match phases.remove(0) {
         PreparedRuntimePhase::DefaultRuntime(default) => default,
         _ => panic!("omitted configuration must retain one staged default node"),
     };
@@ -156,7 +162,7 @@ fn staged_default_executes_canonical_clarke_wright_at_the_reached_boundary() {
     let mut scope = SolverScope::new(director);
 
     assert!(
-        execute_prepared_default_construction(&mut prepared, &default, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
             .expect("reached default CW binds and executes")
             .ran_child_phase
     );
@@ -205,12 +211,13 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
     );
     let graph = compile_runtime_graph(&config, input).expect("extension name is declared");
     let executor = CompiledRuntimeExecutor::new(graph);
-    let slots = &executor.graph().default_bindings().list_slots;
-    let mut prepared = executor
-        .instantiate()
-        .expect("source binding belongs to the reached construction boundary");
+
+    let (mut prepared, mut phases, bindings) = CompiledRuntimePhaseRunner::try_new(executor)
+        .expect("source binding belongs to the reached construction boundary")
+        .into_prepared_parts();
+    let slots = &bindings.list_slots;
     assert_eq!(EXTENSION_BUILD_CALLS.load(Ordering::SeqCst), 1);
-    let construction = match prepared.phases.remove(1) {
+    let construction = match phases.remove(1) {
         PreparedRuntimePhase::Construction(construction) => construction,
         _ => panic!("configured construction should remain after eager extension preparation"),
     };

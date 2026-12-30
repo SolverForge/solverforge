@@ -12,7 +12,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::runtime::compiler::DefaultConstructionStepKind;
+use crate::runtime::compiler::{DefaultConstructionStepKind, DefaultRuntimeBindings};
 use crate::scope::{ProgressCallback, SolverScope};
 
 use super::execute::execute_prepared_construction;
@@ -35,7 +35,8 @@ use super::{
 /// construction stages.
 pub(crate) fn execute_prepared_default_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
-    default: &PreparedDefaultRuntime<S, V, DM, IDM>,
+    default: &PreparedDefaultRuntime,
+    bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultRuntimeConstructionExecution, RuntimeInstantiationError>
 where
@@ -54,16 +55,14 @@ where
                 let needs_completion = list_slots_needing_completion(
                     execution,
                     default,
+                    bindings,
                     record.stages.last(),
                     solver_scope.working_solution(),
                 )?;
-                super::super::defaults::resolve_default_list_completion(
-                    &default.bindings,
-                    &needs_completion,
-                )
+                super::super::defaults::resolve_default_list_completion(bindings, &needs_completion)
             } else {
                 super::super::defaults::resolve_default_preconstruction_stage(
-                    &default.bindings,
+                    bindings,
                     stage,
                     solver_scope.working_solution(),
                 )
@@ -71,19 +70,21 @@ where
         record.push(execute_resolved_default_construction_plan(
             execution,
             default,
-            &resolved,
+            bindings,
+            resolved,
             solver_scope,
         )?);
     }
 
     let resolved = super::super::defaults::resolve_default_postconstruction_kopt(
-        &default.bindings,
+        bindings,
         solver_scope.working_solution(),
     );
     record.push(execute_resolved_default_construction_plan(
         execution,
         default,
-        &resolved,
+        bindings,
+        resolved,
         solver_scope,
     )?);
     Ok(record)
@@ -95,7 +96,8 @@ where
 /// child executed has its remaining source work read.
 fn list_slots_needing_completion<S, V, DM, IDM, Extension>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
-    default: &PreparedDefaultRuntime<S, V, DM, IDM>,
+    default: &PreparedDefaultRuntime,
+    bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
     list_construction: Option<&DefaultConstructionStageExecutionRecord>,
     solution: &S,
 ) -> Result<Vec<bool>, RuntimeInstantiationError>
@@ -106,10 +108,10 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     let steps = list_construction.map_or(&[][..], |stage| stage.steps.as_slice());
-    let mut needs_completion = vec![false; default.bindings.list_slots.len()];
+    let mut needs_completion = vec![false; bindings.list_slots.len()];
     for (needs, (slot, step)) in needs_completion
         .iter_mut()
-        .zip(default.bindings.list_slots.iter().zip(steps))
+        .zip(bindings.list_slots.iter().zip(steps))
     {
         let clarke_wright_ran = step.kind
             == DefaultConstructionStepKind::ListConstruction(
@@ -163,8 +165,9 @@ where
 
 fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
-    default: &PreparedDefaultRuntime<S, V, DM, IDM>,
-    resolved: &crate::runtime::compiler::ResolvedDefaultConstructionPlan<S, V, DM, IDM>,
+    default: &PreparedDefaultRuntime,
+    bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    resolved: crate::runtime::compiler::ResolvedDefaultConstructionPlan<S, V, DM, IDM>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultConstructionStageExecutionRecord, RuntimeInstantiationError>
 where
@@ -177,9 +180,9 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let mut steps = Vec::with_capacity(resolved.steps.len());
-    for step in &resolved.steps {
+    for step in resolved.steps {
         let construction =
-            execution.prepare_resolved_construction(default.phase_index, &step.construction)?;
+            execution.prepare_resolved_construction(default.phase_index, step.construction)?;
         let time_budget = (step.kind == DefaultConstructionStepKind::AssignmentOptional
             && matches!(construction, PreparedConstruction::GroupedScalar { .. }))
         .then(|| optional_construction_budget(solver_scope))
@@ -187,7 +190,7 @@ where
         let execution = execute_prepared_construction(
             execution,
             &construction,
-            &default.bindings.list_slots,
+            &bindings.list_slots,
             step.required_only,
             time_budget,
             solver_scope,
@@ -196,8 +199,8 @@ where
             kind: step.kind,
             reason: step.reason,
             required_only: step.required_only,
-            target: step.target.clone(),
-            list_policies: step.list_policies.clone(),
+            target: step.target,
+            list_policies: step.list_policies,
             time_budget_ms: time_budget.map(|budget| budget.as_millis() as u64),
             outcome: execution.outcome,
         });

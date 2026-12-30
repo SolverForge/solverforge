@@ -9,9 +9,44 @@ use crate::list_groups::JointPlacements;
 
 const MAX_CLOSURES: usize = 64;
 
+#[cfg(test)]
+mod tests;
+
+// The winning prefix stays on the active path. Each winning link moves
+// into the reversed suffix only when its own branch unwinds.
+#[derive(Default)]
+struct Winner {
+    shared: usize,
+    suffix: RuinUndo,
+}
+
+impl Winner {
+    fn select(&mut self, len: usize) {
+        self.shared = len;
+        self.suffix.clear();
+    }
+
+    fn unwind(&mut self, entry: (usize, usize, usize)) {
+        if entry.2 < self.shared {
+            self.shared = entry.2;
+            self.suffix.push(entry);
+        }
+    }
+
+    fn prefers(&self, candidate: &RuinUndo, source: usize) -> bool {
+        // Every member of the terminal unit has the same owner.
+        let closes = candidate.last().unwrap().0 == source;
+        let incumbent_closes = self.suffix[0].0 == source;
+        (!closes && incumbent_closes)
+            || (closes == incumbent_closes
+                && candidate[self.shared..].iter().lt(self.suffix.iter().rev()))
+    }
+}
+
 struct Trail<'a, E> {
     values: &'a mut SmallVec<[Option<E>; 8]>,
     placed: RuinUndo,
+    winner: Winner,
 }
 
 impl<E> Trail<'_, E> {
@@ -47,7 +82,8 @@ impl<E> Trail<'_, E> {
             let owner = self.placed.last().unwrap().0;
             d.before_variable_changed(descriptor, owner);
             while self.placed.len() > mark && self.placed.last().is_some_and(|p| p.0 == owner) {
-                let (_, pos, index) = self.placed.pop().unwrap();
+                let entry @ (_, pos, index) = self.placed.pop().unwrap();
+                self.winner.unwind(entry);
                 self.values[index] = Some(access.list_remove(d.working_solution_mut(), owner, pos));
             }
             d.after_variable_changed(descriptor, owner);
@@ -66,6 +102,7 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
     let mut trail = Trail {
         values,
         placed: RuinUndo::new(),
+        winner: Winner::default(),
     };
     let mut search = Search {
         plan,
@@ -79,31 +116,53 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
                 .nth(plan.unit_ends.len())
                 .is_none(),
         best: None,
-        winner: RuinUndo::new(),
     };
     search.visit(access, d, control, &mut trail, 0);
     debug_assert!(trail.placed.is_empty());
-    let winner = search.winner;
-    if winner.is_empty() || !control.poll() {
-        restore_unplaced(access, plan, &trail.placed, trail.values, d);
-        return RuinUndo::new();
-    }
-    for unit in plan.units() {
-        if !control.edit() {
-            trail.rewind(access, d, 0);
-            restore_unplaced(access, plan, &trail.placed, trail.values, d);
-            return RuinUndo::new();
-        }
-        let members = &winner[unit];
-        trail.push(access, d, members[0].0, members.iter().map(|p| p.1));
-        if !control.poll() {
-            trail.rewind(access, d, 0);
-            restore_unplaced(access, plan, &trail.placed, trail.values, d);
-            return RuinUndo::new();
-        }
-    }
-    trail.placed
+    trail.replay(access, plan, d, control)
 }
+
+impl<E> Trail<'_, E> {
+    fn replay<S: PlanningSolution, A: ListRuinAccess<S, Element = E>, D: Director<S>>(
+        mut self,
+        access: &A,
+        plan: &GroupRuinPlan,
+        d: &mut D,
+        control: &mut impl Control,
+    ) -> RuinUndo {
+        debug_assert_eq!(self.winner.shared, 0);
+        self.placed = std::mem::take(&mut self.winner.suffix);
+        self.placed.reverse();
+        let mut applied = 0;
+        if !self.placed.is_empty() && control.poll() {
+            let descriptor = access.descriptor_index();
+            for unit in plan.units() {
+                if !control.edit() {
+                    break;
+                }
+                let owner = self.placed[unit.start].0;
+                applied = unit.end;
+                d.before_variable_changed(descriptor, owner);
+                for &(_, pos, index) in &self.placed[unit] {
+                    let value = self.values[index].take().expect("pending member");
+                    access.list_insert(d.working_solution_mut(), owner, pos, value);
+                }
+                d.after_variable_changed(descriptor, owner);
+                if !control.poll() {
+                    break;
+                }
+                if applied == self.placed.len() {
+                    return self.placed;
+                }
+            }
+        }
+        self.placed.truncate(applied);
+        self.rewind(access, d, 0);
+        restore_unplaced(access, plan, &self.placed, self.values, d);
+        RuinUndo::new()
+    }
+}
+
 struct Search<'a, Sc> {
     plan: &'a GroupRuinPlan,
     restrictions: &'a [OwnerRestriction],
@@ -111,7 +170,6 @@ struct Search<'a, Sc> {
     next_terminal: usize,
     no_spare: bool,
     best: Option<Sc>,
-    winner: RuinUndo,
 }
 impl<Sc: Copy + Ord> Search<'_, Sc> {
     // Intermediate links displace the next frozen unit. The last link
@@ -252,14 +310,10 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                 // Prefer the original open transfer on a tie, then the
                 // canonical insertion trail within each kind of closure.
                 if self.best.is_none_or(|old| {
-                    score > old
-                        || (score == old
-                            && (owner == source, &trail.placed)
-                                < (self.winner[mark].0 == source, &self.winner))
+                    score > old || (score == old && trail.winner.prefers(&trail.placed, source))
                 }) {
                     self.best = Some(score);
-                    self.winner.clear();
-                    self.winner.extend_from_slice(&trail.placed);
+                    trail.winner.select(trail.placed.len());
                 }
                 self.remaining -= 1;
             }

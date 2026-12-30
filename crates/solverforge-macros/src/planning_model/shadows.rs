@@ -185,22 +185,13 @@ fn generate_list_shadow_update(
             }
         }
     });
-    // A listener takes &mut Self, so preserve the original visit order even
-    // if it mutates the owner's list. Other updates only borrow that list.
-    let snapshot = config.cascading_listener.as_ref().map(|_| {
-        quote! {
-            let element_indices = #owner_list.to_vec();
-        }
-    });
-    let aggregate_list = if snapshot.is_some() {
-        quote! { element_indices }
-    } else {
-        owner_list
-    };
+    // Listeners derive shadows from the topology already used for structural
+    // fields and score row retractions. Release the list borrow before each call.
     let cascading_update = config.cascading_listener.as_ref().map(|method| {
         let method_ident = Ident::new(method, proc_macro2::Span::call_site());
         quote! {
-            for &element_idx in &element_indices {
+            for offset in 0..#owner_list.len() {
+                let element_idx = #owner_list[offset];
                 solution.#method_ident(element_idx);
             }
         }
@@ -214,7 +205,7 @@ fn generate_list_shadow_update(
         solution_path,
         &element_accessor,
         &owner_mut_accessor,
-        &aggregate_list,
+        &owner_list,
     );
     let compute_updates = generate_list_compute_updates(config, solution_path, &owner_mut_accessor);
 
@@ -223,7 +214,6 @@ fn generate_list_shadow_update(
             && entity_index < #solution_path::#owner_accessor(solution).len()
         {
             #structure_update
-            #snapshot
             #cascading_update
             #(#aggregate_updates)*
             #(#compute_updates)*

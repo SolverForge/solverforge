@@ -114,6 +114,40 @@ impl Observe for Control {
 }
 
 #[test]
+fn ruin_resumes_across_the_in_place_limit_without_redrawing() {
+    for size in [super::IN_PLACE_LIMIT, super::IN_PLACE_LIMIT + 1] {
+        let leaf = leaf(size, size, 3);
+        let mut stream = super::ScalarRuinStreamState {
+            stream: Some(Box::new(super::Stream::new(SmallRng::seed_from_u64(42)))),
+        };
+        let mut cursor = super::RuinRecreateCursor::new(
+            &leaf.view(),
+            &mut stream,
+            size,
+            MoveStreamContext::default(),
+        );
+        let mut control = Control::default();
+        for stop in 1..(size * 3) as u128 {
+            control.stop = Some(stop);
+            assert!(cursor.prepare(&mut control).is_none());
+            assert_eq!(control.cost.index_rows, stop);
+        }
+        control.stop = None;
+        cursor.prepare(&mut control).unwrap();
+        assert_eq!(control.cost.index_rows, (size * 3) as u128);
+        assert_eq!(control.cost.probes, 0);
+        let mut reference = SmallRng::seed_from_u64(42);
+        assert_eq!(
+            cursor.batches,
+            full_reset_batches(size, size, size, 3, &mut reference)
+        );
+        if size <= super::IN_PLACE_LIMIT {
+            assert_eq!(cursor.opening.as_ref().unwrap().displaced.capacity(), 0);
+        }
+    }
+}
+
+#[test]
 fn rejected_ruin_opening_charges_draws_once_without_a_policy() {
     let director = scalar_director(vec![Some(1); 5], vec![]);
     let leaf = leaf(2, 2, 7);

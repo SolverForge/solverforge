@@ -92,6 +92,24 @@ impl Draws {
     }
 }
 
+// Bound the reverse walk; larger batches use the sparse permutation so
+// generation stays linear in the number of draws.
+const IN_PLACE_LIMIT: usize = 16;
+
+fn resolve_swaps(mut swaps: &mut [usize]) {
+    // Resolve from the back so the prefix still contains raw swap targets.
+    // Before swap i, the selected position can only have been written by
+    // an earlier swap targeting it. Follow each such write to its source.
+    while let Some((entity, prefix)) = swaps.split_last_mut() {
+        for (index, &target) in prefix.iter().enumerate().rev() {
+            if target == *entity {
+                *entity = index;
+            }
+        }
+        swaps = prefix;
+    }
+}
+
 // One allocation per leaf. Only the unfinished draw ranges survive a close;
 // the sparse permutation is meaningful only on retry of the same opening.
 pub(super) struct Stream {
@@ -233,13 +251,21 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
                 if index == 0 {
                     opening.batch.reserve_exact(size);
                 }
+                if size <= IN_PLACE_LIMIT {
+                    opening.batch.push(other);
+                    return;
+                }
                 let displaced = &mut opening.displaced;
                 let at_index = displaced.get(&index).copied().unwrap_or(index);
                 opening
                     .batch
                     .push(displaced.insert(other, at_index).unwrap_or(other));
             })?;
-            opening.displaced.clear();
+            if opening.batch.len() <= IN_PLACE_LIMIT {
+                resolve_swaps(&mut opening.batch);
+            } else {
+                opening.displaced.clear();
+            }
             self.batches.push(std::mem::take(&mut opening.batch));
         }
         Some(())

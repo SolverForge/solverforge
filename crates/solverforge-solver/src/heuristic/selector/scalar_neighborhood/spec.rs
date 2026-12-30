@@ -171,8 +171,7 @@ pub(crate) enum RuntimeScalarRecipe<'a, S> {
     },
     Swap {
         slot: ScalarSlotRef<'a, S>,
-        left_entity_index: usize,
-        right_entity_index: usize,
+        entity_indices: [usize; 2],
     },
     PillarChange {
         slot: ScalarSlotRef<'a, S>,
@@ -181,8 +180,8 @@ pub(crate) enum RuntimeScalarRecipe<'a, S> {
     },
     PillarSwap {
         slot: ScalarSlotRef<'a, S>,
-        left_indices: Vec<usize>,
-        right_indices: Vec<usize>,
+        entity_indices: Vec<usize>,
+        split: usize,
     },
     RuinRecreate {
         slot: ScalarSlotRef<'a, S>,

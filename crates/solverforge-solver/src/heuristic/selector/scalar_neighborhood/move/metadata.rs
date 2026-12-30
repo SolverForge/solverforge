@@ -30,8 +30,7 @@ where
             ..
         } => change(scope, slot, director, *entity_index, *to_value),
         RuntimeScalarRecipe::Swap {
-            left_entity_index,
-            right_entity_index,
+            entity_indices: [left_entity_index, right_entity_index],
             ..
         } => swap(
             scope,
@@ -46,10 +45,13 @@ where
             ..
         } => pillar_change(scope, slot, director, entity_indices, *to_value),
         RuntimeScalarRecipe::PillarSwap {
-            left_indices,
-            right_indices,
+            entity_indices,
+            split,
             ..
-        } => pillar_swap(scope, slot, director, left_indices, right_indices),
+        } => {
+            let (left, right) = entity_indices.split_at(*split);
+            pillar_swap(scope, slot, director, left, right)
+        }
         RuntimeScalarRecipe::RuinRecreate {
             entity_indices,
             recreate_heuristic_type,

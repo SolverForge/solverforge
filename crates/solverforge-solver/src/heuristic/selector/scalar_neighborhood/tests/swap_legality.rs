@@ -73,8 +73,7 @@ fn swap_pairs(slot: RuntimeScalarSlot<Plan>, plan: Plan) -> Vec<(usize, usize)> 
     while let Some(mov) = cursor.next_owned_candidate(director.working_solution()) {
         match mov.into_recipe() {
             RuntimeScalarRecipe::Swap {
-                left_entity_index,
-                right_entity_index,
+                entity_indices: [left_entity_index, right_entity_index],
                 ..
             } => pairs.push((left_entity_index, right_entity_index)),
             _ => panic!("the swap leaf emits only swap recipes"),
@@ -300,8 +299,7 @@ fn native_ranges_preserve_seeded_order_and_charge_retried_reads() {
                         ..
                     } => (entity_index, value),
                     RuntimeScalarRecipe::Swap {
-                        left_entity_index,
-                        right_entity_index,
+                        entity_indices: [left_entity_index, right_entity_index],
                         ..
                     } => (left_entity_index, right_entity_index),
                     _ => panic!("unexpected recipe"),
@@ -311,4 +309,32 @@ fn native_ranges_preserve_seeded_order_and_charge_retried_reads() {
             assert_eq!(work.0.probes, total, "{order:?}");
         }
     }
+}
+#[test]
+fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
+    use crate::builder::context::scalar_access::ScalarSlotRef;
+    use crate::heuristic::r#move::Move;
+    use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMove;
+    assert_eq!(
+        size_of::<RuntimeScalarMove<Plan>>(),
+        size_of::<RuntimeScalarRecipe<Plan>>()
+    );
+    let RuntimeScalarSlot::Static(native) = static_slot(ValueSource::Empty, false) else {
+        unreachable!()
+    };
+    let slot = ScalarSlotRef::Static(&native);
+    let indices = vec![6, 3, 5, 2];
+    let ptr = indices.as_ptr();
+    let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
+        slot,
+        entity_indices: indices,
+        split: 1,
+    });
+    assert_eq!(mov.entity_indices(), &[6, 3, 5, 2]);
+    assert_eq!(mov.entity_indices().as_ptr(), ptr);
+    let swap = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::Swap {
+        slot,
+        entity_indices: [7, 1],
+    });
+    assert_eq!(swap.entity_indices(), &[7, 1]);
 }

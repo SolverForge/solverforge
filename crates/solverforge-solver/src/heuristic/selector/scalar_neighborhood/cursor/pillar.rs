@@ -241,20 +241,16 @@ where
             if !compatible {
                 continue;
             }
-            let left_indices = left
+            let entity_indices = left
                 .pillar
                 .iter()
-                .map(|entity| entity.entity_index)
-                .collect();
-            let right_indices = right
-                .pillar
-                .iter()
+                .chain(right.pillar.iter())
                 .map(|entity| entity.entity_index)
                 .collect();
             return Some(RuntimeScalarRecipe::PillarSwap {
                 slot: self.slot,
-                left_indices,
-                right_indices,
+                entity_indices,
+                split: left.pillar.size(),
             });
         }
         None

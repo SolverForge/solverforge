@@ -138,8 +138,7 @@ fn canonical_rows_resume_after_partial_domain_or_diagonal_scan() {
                         ..
                     } => (entity_index, value),
                     RuntimeScalarRecipe::Swap {
-                        left_entity_index,
-                        right_entity_index,
+                        entity_indices: [left_entity_index, right_entity_index],
                         ..
                     } => (left_entity_index, right_entity_index),
                     _ => panic!("unexpected scalar move"),

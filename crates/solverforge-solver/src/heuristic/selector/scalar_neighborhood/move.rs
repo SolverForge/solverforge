@@ -17,7 +17,6 @@ use super::spec::RuntimeScalarRecipe;
 /// Owned scalar move from the one typed/dynamic scalar leaf kernel.
 pub(crate) struct RuntimeScalarMove<'a, S> {
     recipe: RuntimeScalarRecipe<'a, S>,
-    entity_indices: SmallVec<[usize; 2]>,
 }
 
 impl<S> std::fmt::Debug for RuntimeScalarMove<'_, S> {
@@ -26,24 +25,14 @@ impl<S> std::fmt::Debug for RuntimeScalarMove<'_, S> {
             .debug_struct("RuntimeScalarMove")
             .field("family", &recipe_family(&self.recipe))
             .field("slot", &self.slot().id())
-            .field("entity_indices", &self.entity_indices)
+            .field("entity_indices", &recipe_entity_indices(&self.recipe))
             .finish()
     }
 }
 
 impl<'a, S> RuntimeScalarMove<'a, S> {
     pub(crate) fn from_recipe(recipe: RuntimeScalarRecipe<'a, S>) -> Self {
-        // Candidate ordering is part of the selector contract.  In
-        // particular, ruin/recreate uses the sampled permutation order for
-        // both recreation and its public move view.  Keep the recipe's order
-        // intact here; canonicalization belongs only in metadata that
-        // explicitly models an unordered relationship (for example a swap
-        // tabu key).
-        let entity_indices = recipe_entity_indices(&recipe);
-        Self {
-            recipe,
-            entity_indices,
-        }
+        Self { recipe }
     }
 
     #[cfg(test)]
@@ -89,11 +78,7 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        match &self.recipe {
-            RuntimeScalarRecipe::PillarChange { entity_indices, .. }
-            | RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } => entity_indices,
-            _ => &self.entity_indices,
-        }
+        recipe_entity_indices(&self.recipe)
     }
 
     fn variable_name(&self) -> &str {
@@ -131,8 +116,7 @@ where
                 ],
             ),
             RuntimeScalarRecipe::Swap {
-                left_entity_index,
-                right_entity_index,
+                entity_indices: [left_entity_index, right_entity_index],
                 ..
             } => CandidateTraceIdentity::logical_move(
                 slot.descriptor_index(),
@@ -155,18 +139,18 @@ where
                     .chain(std::iter::once(CandidateTraceCoordinate::from(*to_value))),
             ),
             RuntimeScalarRecipe::PillarSwap {
-                left_indices,
-                right_indices,
+                entity_indices,
+                split,
                 ..
             } => CandidateTraceIdentity::logical_move(
                 slot.descriptor_index(),
                 slot.variable_name(),
                 "scalar_pillar_swap",
-                left_indices
+                entity_indices[..*split]
                     .iter()
                     .copied()
                     .chain(std::iter::once(usize::MAX))
-                    .chain(right_indices.iter().copied())
+                    .chain(entity_indices[*split..].iter().copied())
                     .map(CandidateTraceCoordinate::from),
             ),
             RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } => {
@@ -219,21 +203,13 @@ fn recipe_family<S>(recipe: &RuntimeScalarRecipe<'_, S>) -> &'static str {
     }
 }
 
-fn recipe_entity_indices<S>(recipe: &RuntimeScalarRecipe<'_, S>) -> SmallVec<[usize; 2]> {
+// Keep sampled order. Only unordered metadata such as swap tabu keys canonicalizes it.
+fn recipe_entity_indices<'r, S>(recipe: &'r RuntimeScalarRecipe<'_, S>) -> &'r [usize] {
     match recipe {
-        RuntimeScalarRecipe::Change { entity_index, .. } => smallvec::smallvec![*entity_index],
-        RuntimeScalarRecipe::Swap {
-            left_entity_index,
-            right_entity_index,
-            ..
-        } => smallvec::smallvec![*left_entity_index, *right_entity_index],
-        RuntimeScalarRecipe::PillarChange { .. } | RuntimeScalarRecipe::RuinRecreate { .. } => {
-            SmallVec::new()
-        }
-        RuntimeScalarRecipe::PillarSwap {
-            left_indices,
-            right_indices,
-            ..
-        } => left_indices.iter().chain(right_indices).copied().collect(),
+        RuntimeScalarRecipe::Change { entity_index, .. } => std::slice::from_ref(entity_index),
+        RuntimeScalarRecipe::Swap { entity_indices, .. } => entity_indices,
+        RuntimeScalarRecipe::PillarChange { entity_indices, .. }
+        | RuntimeScalarRecipe::PillarSwap { entity_indices, .. }
+        | RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } => entity_indices,
     }
 }

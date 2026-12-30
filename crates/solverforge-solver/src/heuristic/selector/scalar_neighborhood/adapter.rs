@@ -104,8 +104,7 @@ where
     match runtime_move.into_recipe() {
         RuntimeScalarRecipe::Swap {
             slot: crate::builder::context::scalar_access::ScalarSlotRef::Dynamic(slot),
-            left_entity_index,
-            right_entity_index,
+            entity_indices: [left_entity_index, right_entity_index],
         } => DynamicScalarSwapMove::new(slot.clone(), left_entity_index, right_entity_index),
         _ => panic!("dynamic scalar swap facade must only reify swap recipes"),
     }

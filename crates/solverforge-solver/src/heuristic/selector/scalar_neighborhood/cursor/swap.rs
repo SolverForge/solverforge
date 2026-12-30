@@ -243,8 +243,7 @@ where
                 }
                 return Some(RuntimeScalarRecipe::Swap {
                     slot: self.slot,
-                    left_entity_index,
-                    right_entity_index,
+                    entity_indices: [left_entity_index, right_entity_index],
                 });
             }
             self.left_offset += 1;
@@ -327,8 +326,7 @@ where
                 self.right_offset += 1;
                 return Some(RuntimeScalarRecipe::Swap {
                     slot: self.slot,
-                    left_entity_index,
-                    right_entity_index,
+                    entity_indices: [left_entity_index, right_entity_index],
                 });
             }
             self.left_offset += 1;

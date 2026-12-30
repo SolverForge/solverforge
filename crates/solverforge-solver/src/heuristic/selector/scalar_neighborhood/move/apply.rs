@@ -27,8 +27,7 @@ where
         }
         RuntimeScalarRecipe::Swap {
             slot,
-            left_entity_index,
-            right_entity_index,
+            entity_indices: [left_entity_index, right_entity_index],
         } => {
             *left_entity_index != *right_entity_index
                 && entity_exists(slot, solution, *left_entity_index)
@@ -52,15 +51,15 @@ where
         }
         RuntimeScalarRecipe::PillarSwap {
             slot,
-            left_indices,
-            right_indices,
+            entity_indices,
+            split,
         } => {
+            let (left_indices, right_indices) = entity_indices.split_at(*split);
             let (Some(&left), Some(&right)) = (left_indices.first(), right_indices.first()) else {
                 return false;
             };
-            left_indices
+            entity_indices
                 .iter()
-                .chain(right_indices)
                 .copied()
                 .all(|entity| entity_exists(slot, solution, entity))
                 && slot.current_value(solution, left) != slot.current_value(solution, right)
@@ -111,8 +110,7 @@ where
         } => RuntimeScalarMoveUndo::Change(apply_one(slot, director, *entity_index, *to_value)),
         RuntimeScalarRecipe::Swap {
             slot,
-            left_entity_index,
-            right_entity_index,
+            entity_indices: [left_entity_index, right_entity_index],
         } => {
             let left = slot.current_value(director.working_solution(), *left_entity_index);
             let right = slot.current_value(director.working_solution(), *right_entity_index);
@@ -137,9 +135,10 @@ where
         )),
         RuntimeScalarRecipe::PillarSwap {
             slot,
-            left_indices,
-            right_indices,
+            entity_indices,
+            split,
         } => {
+            let (left_indices, right_indices) = entity_indices.split_at(*split);
             let left = left_indices
                 .first()
                 .and_then(|&entity| slot.current_value(director.working_solution(), entity));
@@ -197,8 +196,7 @@ pub(super) fn undo_move<S, D>(
         (
             RuntimeScalarRecipe::Swap {
                 slot,
-                left_entity_index,
-                right_entity_index,
+                entity_indices: [left_entity_index, right_entity_index],
             },
             RuntimeScalarMoveUndo::Swap(left, right),
         ) => {

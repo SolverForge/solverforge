@@ -254,6 +254,7 @@ where
                 let construction_execution = super::execute_prepared_construction(
                     execution,
                     construction,
+                    &mandatory_bindings.list_slots,
                     false,
                     None,
                     solver_scope,

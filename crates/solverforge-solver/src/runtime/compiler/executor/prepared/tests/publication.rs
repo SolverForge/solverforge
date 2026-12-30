@@ -22,7 +22,9 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
             phases: vec![phase],
             ..SolverConfig::default()
         };
-        let mut prepared = executor(&config)
+        let executor = executor(&config);
+        let slots = &executor.graph().default_bindings().list_slots;
+        let mut prepared = executor
             .instantiate()
             .expect("explicit list construction prepares");
         let construction = match prepared.phases.remove(0) {
@@ -36,6 +38,7 @@ fn explicit_list_construction_stops_at_a_limit_reached_inside_the_kernel() {
         assert!(execute_prepared_construction(
             &mut prepared,
             &construction,
+            slots,
             false,
             None,
             &mut scope
@@ -67,7 +70,9 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
         phases: vec![phase],
         ..SolverConfig::default()
     };
-    let mut prepared = executor(&config)
+    let executor = executor(&config);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor
         .instantiate()
         .expect("required construction prepares");
     let construction = match prepared.phases.remove(0) {
@@ -79,7 +84,7 @@ fn required_construction_stops_at_an_ordinary_phase_limit() {
     let mut scope = SolverScope::new(director);
 
     let execution =
-        execute_prepared_construction(&mut prepared, &construction, true, None, &mut scope)
+        execute_prepared_construction(&mut prepared, &construction, slots, true, None, &mut scope)
             .expect("required construction observes ordinary phase limits");
     assert!(!execution.ran());
     assert_eq!(scope.working_solution().routes.iter().flatten().count(), 0);

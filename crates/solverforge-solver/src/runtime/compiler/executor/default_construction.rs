@@ -187,6 +187,7 @@ where
         let execution = execute_prepared_construction(
             execution,
             &construction,
+            &default.bindings.list_slots,
             step.required_only,
             time_budget,
             solver_scope,

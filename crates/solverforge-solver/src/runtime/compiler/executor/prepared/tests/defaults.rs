@@ -204,7 +204,9 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
         CustomPhaseNode::new(NoTypedExtensions, "marker", build_marker),
     );
     let graph = compile_runtime_graph(&config, input).expect("extension name is declared");
-    let mut prepared = CompiledRuntimeExecutor::new(graph)
+    let executor = CompiledRuntimeExecutor::new(graph);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor
         .instantiate()
         .expect("source binding belongs to the reached construction boundary");
     assert_eq!(EXTENSION_BUILD_CALLS.load(Ordering::SeqCst), 1);
@@ -216,7 +218,7 @@ fn eager_extension_preparation_precedes_lazy_source_binding() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
     let error =
-        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
+        execute_prepared_construction(&mut prepared, &construction, slots, false, None, &mut scope)
             .expect_err("the reached malformed source must fail at its own boundary");
 
     assert!(matches!(

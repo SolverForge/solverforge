@@ -24,6 +24,7 @@ use crate::phase::construction::{
 use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 
+use super::super::types::CompiledListSlot;
 use super::list_construction::{
     execute_runtime_list_cheapest_insertion, execute_runtime_list_clarke_wright,
     execute_runtime_list_k_opt, execute_runtime_list_regret_insertion,
@@ -47,6 +48,7 @@ use super::{
 pub(crate) fn execute_prepared_construction<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     construction: &PreparedConstruction<S, V, DM, IDM>,
+    declarations: &[CompiledListSlot<S, V, DM, IDM>],
     required_only: bool,
     time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -79,15 +81,21 @@ where
                 }
                 let mut active_list_slots = Vec::with_capacity(list_slots.len());
                 for (old_index, prepared_slot) in list_slots.iter().copied().enumerate() {
-                    let unassigned = execution
-                        .current_list_source_work(prepared_slot, solver_scope.working_solution())?;
+                    let unassigned = execution.current_list_source_work(
+                        prepared_slot,
+                        &declarations[prepared_slot.catalog_index],
+                        solver_scope.working_solution(),
+                    )?;
                     if !unassigned.is_empty() {
                         active_list_slots.push((old_index, prepared_slot, unassigned));
                     }
                 }
                 let mut compact_list_indexes = vec![None; list_slots.len()];
-                let frozen_list_slots =
-                    execution.mixed_list_sources(active_list_slots, &mut compact_list_indexes);
+                let frozen_list_slots = execution.mixed_list_sources(
+                    declarations,
+                    active_list_slots,
+                    &mut compact_list_indexes,
+                );
                 let compact_slot_order = slot_order
                     .iter()
                     .filter_map(|entry| match entry {
@@ -126,6 +134,7 @@ where
                     execute_list_slots(
                         execution,
                         slots,
+                        declarations,
                         control_policy,
                         solver_scope,
                         execute_runtime_list_round_robin,
@@ -143,6 +152,7 @@ where
                     execute_list_slots(
                         execution,
                         slots,
+                        declarations,
                         control_policy,
                         solver_scope,
                         |slot, source_index, unassigned, control_policy, solver_scope| {
@@ -169,6 +179,7 @@ where
                     execute_list_slots(
                         execution,
                         slots,
+                        declarations,
                         control_policy,
                         solver_scope,
                         |slot, source_index, unassigned, control_policy, solver_scope| {
@@ -195,6 +206,7 @@ where
                     execute_list_slots(
                         execution,
                         slots,
+                        declarations,
                         control_policy,
                         solver_scope,
                         |slot, source_index, unassigned, control_policy, solver_scope| {
@@ -302,6 +314,7 @@ where
 fn execute_list_slots<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     slots: &[PreparedListSlot],
+    declarations: &[CompiledListSlot<S, V, DM, IDM>],
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     execute: impl Fn(
@@ -328,12 +341,16 @@ where
         if control_policy.should_terminate_construction(solver_scope) {
             break;
         }
-        let unassigned =
-            execution.current_list_source_work(*prepared_slot, solver_scope.working_solution())?;
+        let slot = &declarations[prepared_slot.catalog_index];
+        let unassigned = execution.current_list_source_work(
+            *prepared_slot,
+            slot,
+            solver_scope.working_solution(),
+        )?;
         if unassigned.is_empty() {
             continue;
         }
-        let (slot, source_index) = execution.bound_list_source_mut(*prepared_slot);
+        let source_index = execution.bound_list_source_mut(*prepared_slot);
         execute(
             slot,
             source_index,

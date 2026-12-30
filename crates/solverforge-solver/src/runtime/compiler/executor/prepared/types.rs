@@ -121,7 +121,7 @@ pub(crate) struct PreparedLocalSearchMarker;
 pub(crate) struct PreparedRuntimeExecution<S, V, DM, IDM, Extension> {
     pub(crate) adaptive_construction: bool,
     pub(crate) phases: Vec<PreparedRuntimePhase<S, V, DM, IDM, Extension>>,
-    pub(super) list_source_catalog: PreparedListSourceCatalog<S, V, DM, IDM>,
+    pub(super) list_source_catalog: PreparedListSourceCatalog,
     /// Per-solve binding cache. A source is bound only once, at the first
     /// reached source-backed construction node, then survives pause and resume
     /// without repeated declaration enumeration.
@@ -145,23 +145,24 @@ where
     pub(crate) fn current_list_source_work(
         &mut self,
         slot: PreparedListSlot,
+        declaration: &CompiledListSlot<S, V, DM, IDM>,
         solution: &S,
     ) -> Result<Vec<usize>, RuntimeInstantiationError> {
-        let target = self.list_source_catalog.slot(slot.catalog_index).identity();
+        let target = declaration.identity();
         if let Some(source_index) = &mut self.list_source_indices[slot.catalog_index] {
             return source_index
-                .refresh(self.list_source_catalog.slot(slot.catalog_index), solution)
+                .refresh(declaration, solution)
                 .map_err(|error| RuntimeInstantiationError {
                     phase_index: slot.phase_index,
                     kind: super::RuntimeInstantiationErrorKind::SourceRefresh { target, error },
                 });
         }
-        let binding =
-            bind_runtime_list_source(self.list_source_catalog.slot(slot.catalog_index), solution)
-                .map_err(|error| RuntimeInstantiationError {
+        let binding = bind_runtime_list_source(declaration, solution).map_err(|error| {
+            RuntimeInstantiationError {
                 phase_index: slot.phase_index,
                 kind: super::RuntimeInstantiationErrorKind::SourceBinding { target, error },
-            })?;
+            }
+        })?;
         let (source_index, unassigned) = binding.into_parts();
         self.list_source_indices[slot.catalog_index] = Some(source_index);
         Ok(unassigned)
@@ -180,16 +181,15 @@ where
         slot: &CompiledListSlot<S, V, DM, IDM>,
         solution: &S,
     ) -> Result<usize, RuntimeInstantiationError> {
-        let target = slot.identity();
-        let catalog_index =
-            self.list_source_catalog
-                .index_for(slot)
-                .ok_or(RuntimeInstantiationError {
-                    phase_index,
-                    kind: super::RuntimeInstantiationErrorKind::MissingRegisteredSource { target },
-                })?;
-        self.current_list_source_work(PreparedListSlot::new(phase_index, catalog_index), solution)
-            .map(|unassigned| unassigned.len())
+        let catalog_index = self
+            .list_source_catalog
+            .index_for(phase_index, slot.identity())?;
+        self.current_list_source_work(
+            PreparedListSlot::new(phase_index, catalog_index),
+            slot,
+            solution,
+        )
+        .map(|unassigned| unassigned.len())
     }
 
     /// The element count of a slot's source when a construction already
@@ -199,14 +199,9 @@ where
         phase_index: usize,
         slot: &CompiledListSlot<S, V, DM, IDM>,
     ) -> Result<Option<usize>, RuntimeInstantiationError> {
-        let target = slot.identity();
-        let catalog_index =
-            self.list_source_catalog
-                .index_for(slot)
-                .ok_or(RuntimeInstantiationError {
-                    phase_index,
-                    kind: super::RuntimeInstantiationErrorKind::MissingRegisteredSource { target },
-                })?;
+        let catalog_index = self
+            .list_source_catalog
+            .index_for(phase_index, slot.identity())?;
         Ok(self.list_source_indices[catalog_index]
             .as_ref()
             .map(|source_index| source_index.source_count()))
@@ -216,23 +211,20 @@ where
     pub(crate) fn bound_list_source_mut(
         &mut self,
         slot: PreparedListSlot,
-    ) -> (
-        &CompiledListSlot<S, V, DM, IDM>,
-        &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
-    ) {
-        let source = self.list_source_indices[slot.catalog_index]
+    ) -> &mut RuntimeListSourceIndex<RuntimeListElement<V>> {
+        self.list_source_indices[slot.catalog_index]
             .as_mut()
-            .expect("a reached prepared list source must be bound before execution");
-        (self.list_source_catalog.slot(slot.catalog_index), source)
+            .expect("a reached prepared list source must be bound before execution")
     }
 
     /// Split the cache in catalog order. The executor maps declaration order
     /// to the resulting compact indices independently of this borrow order.
-    pub(crate) fn mixed_list_sources(
-        &mut self,
+    pub(crate) fn mixed_list_sources<'a>(
+        &'a mut self,
+        declarations: &'a [CompiledListSlot<S, V, DM, IDM>],
         mut active: Vec<(usize, PreparedListSlot, Vec<usize>)>,
         compact: &mut [Option<usize>],
-    ) -> Vec<crate::phase::construction::FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>> {
+    ) -> Vec<crate::phase::construction::FrozenRuntimeListConstructionSlot<'a, S, V, DM, IDM>> {
         active.sort_unstable_by_key(|(_, slot, _)| slot.catalog_index);
         let mut tail = self.list_source_indices.as_mut_slice();
         let mut base = 0;
@@ -247,7 +239,7 @@ where
             compact[old_index] = Some(slots.len());
             slots.push(
                 crate::phase::construction::FrozenRuntimeListConstructionSlot {
-                    slot: self.list_source_catalog.slot(index),
+                    slot: &declarations[index],
                     source_index: source.as_mut().expect("bound mixed construction source"),
                     unassigned,
                 },
@@ -275,92 +267,62 @@ where
         phase_index: usize,
         construction: &CompiledConstruction<S, V, DM, IDM>,
     ) -> Result<PreparedConstruction<S, V, DM, IDM>, RuntimeInstantiationError> {
-        prepare_construction(construction, |slots| {
-            slots
-                .iter()
-                .map(|slot| {
-                    self.list_source_catalog
-                        .index_for(slot)
-                        .map(|catalog_index| PreparedListSlot::new(phase_index, catalog_index))
-                        .ok_or_else(|| RuntimeInstantiationError {
-                            phase_index,
-                            kind: super::RuntimeInstantiationErrorKind::MissingRegisteredSource {
-                                target: slot.identity(),
-                            },
-                        })
-                })
-                .collect()
-        })
+        prepare_construction(phase_index, construction, &self.list_source_catalog)
     }
 }
 
-/// Immutable declaration catalog paired with a mutable per-solve binding
-/// cache in [`PreparedRuntimeExecution`].  Registration never calls an
-/// element source or validates current assignments.
-pub(crate) struct PreparedListSourceCatalog<S, V, DM, IDM> {
+/// Indexes the complete default binding slice, not the subset selected by a phase.
+pub(super) struct PreparedListSourceCatalog {
     by_identity: HashMap<RuntimeSlotId, usize>,
-    slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
 }
 
-impl<S, V, DM, IDM> Default for PreparedListSourceCatalog<S, V, DM, IDM> {
-    fn default() -> Self {
+impl PreparedListSourceCatalog {
+    pub(super) fn new(identities: impl Iterator<Item = RuntimeSlotId>) -> Self {
         Self {
-            by_identity: HashMap::new(),
-            slots: Vec::new(),
+            by_identity: identities
+                .enumerate()
+                .map(|(index, id)| (id, index))
+                .collect(),
         }
+    }
+
+    fn index_for(
+        &self,
+        phase_index: usize,
+        target: RuntimeSlotId,
+    ) -> Result<usize, RuntimeInstantiationError> {
+        self.by_identity
+            .get(&target)
+            .copied()
+            .ok_or(RuntimeInstantiationError {
+                phase_index,
+                kind: super::RuntimeInstantiationErrorKind::MissingRegisteredSource { target },
+            })
     }
 }
 
-impl<S, V, DM, IDM> PreparedListSourceCatalog<S, V, DM, IDM>
-where
-    S: Clone,
-    V: Clone,
-    DM: Clone,
-    IDM: Clone,
-{
-    pub(super) fn register(&mut self, slot: &CompiledListSlot<S, V, DM, IDM>) -> usize {
-        let target = slot.identity();
-        if let Some(&catalog_index) = self.by_identity.get(&target) {
-            return catalog_index;
-        }
-        let catalog_index = self.slots.len();
-        self.slots.push(slot.clone());
-        self.by_identity.insert(target, catalog_index);
-        catalog_index
-    }
-
-    pub(super) fn index_for(&self, slot: &CompiledListSlot<S, V, DM, IDM>) -> Option<usize> {
-        self.by_identity.get(&slot.identity()).copied()
-    }
-
-    fn slot(&self, catalog_index: usize) -> &CompiledListSlot<S, V, DM, IDM> {
-        &self.slots[catalog_index]
-    }
-
-    pub(super) fn binding_slots(&self) -> usize {
-        self.slots.len()
-    }
-}
-
-/// Converts an immutable construction declaration into one prepared node.
-///
-/// This is intentionally the sole lowering for configured and staged-default
-/// construction. The caller supplies only the source-slot resolver because
-/// graph instantiation and staged execution own the same source registry at
-/// different lifecycle boundaries.
-pub(super) fn prepare_construction<S, V, DM, IDM, ResolveSlots>(
+/// Resolve configured and staged construction against the same source indexes.
+pub(super) fn prepare_construction<S, V, DM, IDM>(
+    phase_index: usize,
     construction: &CompiledConstruction<S, V, DM, IDM>,
-    mut resolve_slots: ResolveSlots,
+    sources: &PreparedListSourceCatalog,
 ) -> Result<PreparedConstruction<S, V, DM, IDM>, RuntimeInstantiationError>
 where
     S: Clone,
     V: Clone,
     DM: Clone,
     IDM: Clone,
-    ResolveSlots: FnMut(
-        &[CompiledListSlot<S, V, DM, IDM>],
-    ) -> Result<Vec<PreparedListSlot>, RuntimeInstantiationError>,
 {
+    let resolve_slots = |slots: &[CompiledListSlot<S, V, DM, IDM>]| {
+        slots
+            .iter()
+            .map(|slot| {
+                sources
+                    .index_for(phase_index, slot.identity())
+                    .map(|index| PreparedListSlot::new(phase_index, index))
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
     Ok(match construction {
         CompiledConstruction::ScalarOrMixed {
             config,

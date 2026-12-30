@@ -234,7 +234,9 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         ],
         ..SolverConfig::default()
     };
-    let mut prepared = executor(&config)
+    let executor = executor(&config);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor
         .instantiate()
         .expect("registration must not inspect a solve source");
 
@@ -265,7 +267,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     let mut scope = SolverScope::new(director);
 
     assert!(
-        execute_prepared_construction(&mut prepared, &first, false, None, &mut scope)
+        execute_prepared_construction(&mut prepared, &first, slots, false, None, &mut scope)
             .expect("first reached construction binds its source")
             .ran()
     );
@@ -276,7 +278,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
         director.working_solution_mut().routes[0].pop().unwrap();
     });
     assert!(
-        execute_prepared_construction(&mut prepared, &second, false, None, &mut scope)
+        execute_prepared_construction(&mut prepared, &second, slots, false, None, &mut scope)
             .expect("second construction reuses its solve-owned binding")
             .ran()
     );
@@ -294,7 +296,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     assert_eq!(prepared.bound_list_source_count(), 0);
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 6);
     assert!(
-        execute_prepared_construction(&mut prepared, &first, false, None, &mut scope)
+        execute_prepared_construction(&mut prepared, &first, slots, false, None, &mut scope)
             .expect("the same prepared phase must rebind the changed source")
             .ran()
     );
@@ -318,7 +320,9 @@ fn reached_construction_binds_the_current_source_once() {
         )],
         ..SolverConfig::default()
     };
-    let mut prepared = executor(&config)
+    let executor = executor(&config);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor
         .instantiate()
         .expect("preparation must not bind a source");
     let construction = match prepared.phases.remove(0) {
@@ -330,11 +334,16 @@ fn reached_construction_binds_the_current_source_once() {
     let mut scope = SolverScope::new(director);
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
-    assert!(
-        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
-            .expect("reached source should bind and execute")
-            .ran()
-    );
+    assert!(execute_prepared_construction(
+        &mut prepared,
+        &construction,
+        slots,
+        false,
+        None,
+        &mut scope
+    )
+    .expect("reached source should bind and execute")
+    .ran());
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 3);
     assert!(scope
         .working_solution()
@@ -354,9 +363,9 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
         phases: vec![construction(ConstructionHeuristicType::ListClarkeWright)],
         ..SolverConfig::default()
     };
-    let mut prepared = executor(&config)
-        .instantiate()
-        .expect("CW registers structurally");
+    let executor = executor(&config);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor.instantiate().expect("CW registers structurally");
     let construction = match prepared.phases.remove(0) {
         PreparedRuntimePhase::Construction(
             construction @ PreparedConstruction::ClarkeWright { .. },
@@ -368,11 +377,16 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
     let mut scope = SolverScope::new(director);
 
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
-    assert!(
-        execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
-            .expect("CW source binds only at its reached construction boundary")
-            .ran()
-    );
+    assert!(execute_prepared_construction(
+        &mut prepared,
+        &construction,
+        slots,
+        false,
+        None,
+        &mut scope
+    )
+    .expect("CW source binds only at its reached construction boundary")
+    .ran());
     assert_eq!(
         scope.working_solution().routes.iter().flatten().count(),
         3,
@@ -423,7 +437,9 @@ fn phase_terminated_construction_does_not_bind_a_source() {
         phases: vec![phase],
         ..SolverConfig::default()
     };
-    let mut prepared = executor(&config)
+    let executor = executor(&config);
+    let slots = &executor.graph().default_bindings().list_slots;
+    let mut prepared = executor
         .instantiate()
         .expect("phase termination must not force source binding during preparation");
     let construction = match prepared.phases.remove(0) {
@@ -434,11 +450,16 @@ fn phase_terminated_construction_does_not_bind_a_source() {
     let director = ScoreDirector::simple(input, descriptor(), |plan, _| entity_count(plan));
     let mut scope = SolverScope::new(director);
 
-    assert!(
-        !execute_prepared_construction(&mut prepared, &construction, false, None, &mut scope)
-            .expect("an expired phase boundary should skip construction")
-            .ran()
-    );
+    assert!(!execute_prepared_construction(
+        &mut prepared,
+        &construction,
+        slots,
+        false,
+        None,
+        &mut scope
+    )
+    .expect("an expired phase boundary should skip construction")
+    .ran());
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.bound_list_source_count(), 0);
 }

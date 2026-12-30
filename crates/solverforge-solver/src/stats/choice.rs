@@ -197,7 +197,7 @@ impl Ledger {
         let policy = self.policies[self.report.nodes.len() + id].get_or_insert_with(|| {
             use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
             crate::heuristic::selector::decorator::vec_union::productivity::Productivity::new(
-                &[1; FAMILY_COUNT],
+                vec![1; FAMILY_COUNT],
                 offset % FAMILY_COUNT,
                 1,
             )

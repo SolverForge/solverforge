@@ -168,7 +168,7 @@ fn custom_repair_credit_does_not_depend_on_the_soft_delta_sign() {
         for id in 0..16 {
             h.begin_step(score);
             let policy =
-                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], 0, 1));
+                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(vec![1, 1], 0, 1));
             let lane = policy.reserve().unwrap();
             h.ledger.attempt(0, lane, true, false);
             h.ledger.consume(0, Trial::Retain(id));
@@ -211,7 +211,7 @@ fn plateau_is_not_exhaustion() {
     h.ledger.protect_effects = true;
     let score = SoftScore::of(0);
     h.begin_step(score);
-    h.ledger.policies[0] = Some(Productivity::new(&[1, 1], 0, 1));
+    h.ledger.policies[0] = Some(Productivity::new(vec![1, 1], 0, 1));
     for expected in [SearchBias::Ordinary, SearchBias::Broaden] {
         assert_eq!(h.bias(), expected);
         assert_eq!(h.context, Context::Progress);
@@ -318,7 +318,7 @@ fn only_the_improving_lane_receives_credit() {
     h.ledger.protect_effects = true;
     let score = SoftScore::of(0);
     h.begin_step(score);
-    h.ledger.policies[0] = Some(Productivity::new(&[1, 1], 0, 1));
+    h.ledger.policies[0] = Some(Productivity::new(vec![1, 1], 0, 1));
     for i in 0..2 {
         h.begin_step(score);
         let lane = h.ledger.policies[0].as_mut().unwrap().reserve().unwrap();
@@ -349,7 +349,8 @@ fn a_plateau_win_reaches_the_next_acceptor_sample_without_resetting_later_drough
     // fifteen turns of the original escape window.
     for id in 0..80 {
         h.begin_step(score);
-        let policy = h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], 0, 1));
+        let policy =
+            h.ledger.policies[0].get_or_insert_with(|| Productivity::new(vec![1, 1], 0, 1));
         let lane = policy.reserve().unwrap();
         h.ledger.attempt(0, lane, true, false);
         h.ledger.consume(0, Trial::Retain(id));
@@ -396,7 +397,7 @@ fn a_disfavoured_lane_recovers_after_two_dry_windows() {
         for id in 0..129 {
             h.begin_step(score);
             let p =
-                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(&[1, 1], first, 1));
+                h.ledger.policies[0].get_or_insert_with(|| Productivity::new(vec![1, 1], first, 1));
             let lane = p.reserve().unwrap();
             if let Some(next) = expected.take() {
                 assert_eq!(h.context, Context::Progress);
@@ -455,7 +456,7 @@ fn overflow_discards_only_the_damaged_window_without_advancing_drought() {
         let score = SoftScore::of(1);
         h.begin_step(score);
         for p in &mut h.ledger.policies {
-            *p = Some(Productivity::new(&[1, 1], 0, 1));
+            *p = Some(Productivity::new(vec![1, 1], 0, 1));
         }
         *maximum(&mut h.maxima, 0, 0) = Some(score);
         *maximum(&mut h.maxima, 1, 0) = Some(score);

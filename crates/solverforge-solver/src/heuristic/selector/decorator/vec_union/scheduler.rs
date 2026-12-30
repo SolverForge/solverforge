@@ -142,7 +142,10 @@ impl UnionScheduler {
                 w.charge(node, index, start.unwrap());
                 if result.is_none() {
                     if let Some(Some(policy)) = w.policies.get_mut(node) {
+                        // The policy owns the weights and live turns for this step.
                         policy.exhausted(index);
+                        next = policy.reserve();
+                        continue;
                     }
                 }
             }
@@ -161,14 +164,14 @@ impl UnionScheduler {
         None
     }
 
-    pub(crate) fn activate(&self, node: usize, w: &mut crate::stats::choice::Ledger) {
+    pub(crate) fn activate(&mut self, node: usize, w: &mut crate::stats::choice::Ledger) {
         if w.protect_effects
             && self.selection_order == UnionSelectionOrder::StratifiedRandom
             && w.policies[node].is_none()
             && (2..=65535).contains(&self.live_cursor_count)
         {
             w.policies[node] = Some(super::productivity::Productivity::new(
-                &self.weights,
+                std::mem::take(&mut self.weights),
                 self.cursor_offset,
                 self.cursor_stride,
             ));

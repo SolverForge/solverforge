@@ -4,8 +4,8 @@ use super::super::productivity::Productivity;
 fn redirect_agrees_with_a_frozen_scheduler_and_ignores_speculation() {
     for offset in 0..2 {
         for rewarded in [None, Some(0), Some(1)] {
-            let mut observed = Productivity::new(&[1, 1], offset, 1);
-            let mut frozen = Productivity::new(&[1, 1], offset, 1);
+            let mut observed = Productivity::new(vec![1, 1], offset, 1);
+            let mut frozen = Productivity::new(vec![1, 1], offset, 1);
             for _ in 0..16 {
                 let lane = observed.reserve().unwrap();
                 assert_eq!(frozen.reserve(), Some(lane));
@@ -48,7 +48,7 @@ fn redirect_agrees_with_a_frozen_scheduler_and_ignores_speculation() {
 fn learning_survives_cursor_close() {
     for side in 0..2 {
         for seed in 0..256 {
-            let mut policy = Productivity::new(&[1, 1], seed % 2, 1);
+            let mut policy = Productivity::new(vec![1, 1], seed % 2, 1);
             for i in 0..2 {
                 for child in 0..2 {
                     policy.observe(child, 8, 24);
@@ -72,7 +72,7 @@ fn learning_survives_cursor_close() {
 
 #[test]
 fn short_steps_do_not_starve() {
-    let mut policy = Productivity::new(&[u64::MAX - 2, 0, 1, 1], 1, 3);
+    let mut policy = Productivity::new(vec![u64::MAX - 2, 0, 1, 1], 1, 3);
     let mut age = [0; 4];
     for _ in 0..10000 {
         let i = policy.reserve().unwrap();
@@ -87,7 +87,7 @@ fn short_steps_do_not_starve() {
 }
 #[test]
 fn equal_yield_favors_cheaper_child_and_reward_shift_recovers() {
-    let mut p = Productivity::new(&[1, 1], 0, 1);
+    let mut p = Productivity::new(vec![1, 1], 0, 1);
     p.observe(0, 16, 16);
     assert!(!p.finish());
     p.observe(1, 8, 96);
@@ -111,11 +111,14 @@ fn debt_remainders_follow_seeded_order_after_exhaustion() {
     // Reverse the physical layout but keep the same seeded visit order.
     // Removing and restoring lanes must not distinguish these two cursors.
     for size in 3..=11 {
-        let base: Vec<_> = (1..=size as u64).collect();
-        let reverse: Vec<_> = base.iter().copied().rev().collect();
         for offset in 0..size {
-            let mut a = Productivity::new(&base, offset, 1);
-            let mut b = Productivity::new(&reverse, size - 1 - offset, size - 1);
+            let weights = 1..=size as u64;
+            let mut a = Productivity::new(weights.collect(), offset, 1);
+            let mut b = Productivity::new(
+                (1..=size as u64).rev().collect(),
+                size - 1 - offset,
+                size - 1,
+            );
             for round in 0..64 {
                 a.restart();
                 b.restart();
@@ -142,7 +145,7 @@ fn debt_remainders_follow_seeded_order_after_exhaustion() {
 #[test]
 fn exhaustion_keeps_fractional_debt_for_surviving_lanes() {
     for scale in [1, 4, u64::MAX / 6] {
-        let mut p = Productivity::new(&[scale, 2 * scale, 3 * scale], 0, 1);
+        let mut p = Productivity::new(vec![scale, 2 * scale, 3 * scale], 0, 1);
         assert_eq!(p.reserve(), Some(2));
         p.exhausted(2);
         p.consume(2, false);
@@ -158,7 +161,7 @@ fn exhaustion_keeps_fractional_debt_for_surviving_lanes() {
 
 #[test]
 fn all_exhausted_terminates_and_discarded_suffix_does_not_age() {
-    let mut p = Productivity::new(&[2, 0, 1], 0, 1);
+    let mut p = Productivity::new(vec![2, 0, 1], 0, 1);
     let first = p.reserve().unwrap();
     p.exhausted(first);
     let second = p.reserve().unwrap();
@@ -174,7 +177,7 @@ fn all_exhausted_terminates_and_discarded_suffix_does_not_age() {
 
 #[test]
 fn wide_base_preserves_turns_through_exhaustion_and_learning() {
-    let mut p = Productivity::new(&[u64::MAX, 0, u64::MAX, u64::MAX], 0, 1);
+    let mut p = Productivity::new(vec![u64::MAX, 0, u64::MAX, u64::MAX], 0, 1);
     for _ in 0..8 {
         for lane in [0, 2, 3] {
             assert_eq!(p.reserve(), Some(lane));
@@ -203,7 +206,7 @@ fn wide_base_preserves_turns_through_exhaustion_and_learning() {
 #[test]
 fn weights_do_not_overflow() {
     let base = [u64::MAX - 10, 0, 9];
-    let mut p = Productivity::new(&base, 1, 1);
+    let mut p = Productivity::new(base.into(), 1, 1);
     p.observe(0, 8, 1 << 82);
     p.observe(2, 8, 1 << 81);
     p.reward(0, 4);
@@ -246,7 +249,7 @@ fn oracle(g: u128, w: u128, total_g: u128, total_w: u128) -> u128 {
 
 #[test]
 fn repeated_normalization_matches_exact_rates_and_recovers() {
-    let mut p = Productivity::new(&[1, 0, 1], 0, 1);
+    let mut p = Productivity::new(vec![1, 0, 1], 0, 1);
     let mut history = [0u128; 4];
     let mut shifts = 0;
     for window in [
@@ -294,7 +297,7 @@ fn exact_rate_oracle_on_small_windows() {
         for b in 0..=5 {
             for x in 8..=15 {
                 for y in 8..=15 {
-                    let mut p = Productivity::new(&[1, 1], 0, 1);
+                    let mut p = Productivity::new(vec![1, 1], 0, 1);
                     p.observe(0, 8, x);
                     p.observe(1, 8, y);
                     p.reward(0, a);
@@ -318,7 +321,7 @@ fn repair_priority_isolated_across_windows_and_decays_while_inactive() {
         (None, Some(0)),
         (Some(1), None),
     ] {
-        let mut p = Productivity::new(&[1, 1], 0, 1);
+        let mut p = Productivity::new(vec![1, 1], 0, 1);
         let mut settle = |lane, gain, level| {
             p.observe(0, 8, 24);
             p.observe(1, 8, 24);
@@ -336,7 +339,7 @@ fn repair_priority_isolated_across_windows_and_decays_while_inactive() {
 
 #[test]
 fn earlier_repair_level_excludes_lower_gains() {
-    let mut p = Productivity::new(&[1, 1], 0, 1);
+    let mut p = Productivity::new(vec![1, 1], 0, 1);
     p.observe(0, 8, 24);
     p.observe(1, 8, 24);
     p.credit(0, 4, Some(2));
@@ -357,9 +360,12 @@ fn precision_witness_drives_the_seeded_scheduler() {
             };
             let mut work = Ledger::new(vec![vec![0, 0]], 1);
             work.protect_effects = true;
-            let mut active = scheduler(vec![1, 1]);
+            let initial = vec![1, 1];
+            let original = initial.as_ptr();
+            let mut active = scheduler(initial);
             active.activate(0, &mut work);
             let policy = work.policies[0].as_mut().unwrap();
+            assert_eq!(policy.weights().as_ptr(), original);
             for (winner, gain) in [(side, 1), (side ^ 1, 4)] {
                 for lane in 0..2 {
                     policy.observe(lane, 8, 24);
@@ -393,7 +399,7 @@ fn forced_turns_bound_debt_before_a_reward_reversal() {
     use crate::stats::choice::{TurnTrace, TURN_TRACE};
     // The disabled lane must neither age nor dilute the three live shares.
     for offset in 0..4 {
-        let mut policy = Productivity::new(&[3, 0, 1, 1], offset, 3);
+        let mut policy = Productivity::new(vec![3, 0, 1, 1], offset, 3);
         let mut age = [0u64; 4];
         let mut forced = 0;
         let mut recovered = [0; 4];
@@ -456,7 +462,7 @@ fn sparse_turns_visit_only_enabled_lanes_in_original_seed_order() {
     }
     // Walk backwards starting on a disabled child. Keep original IDs even
     // when the declaration is wider than the enabled-child limit.
-    let mut policy = Productivity::new(&weights, 901, 65535);
+    let mut policy = Productivity::new(weights, 901, 65535);
     assert_eq!(policy.turn_order(), &[900, 3, 65534]);
     for _ in 0..8 {
         for lane in [900, 3, 65534] {

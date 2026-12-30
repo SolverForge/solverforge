@@ -138,7 +138,7 @@ pub(crate) struct Productivity {
 }
 
 impl Productivity {
-    pub(crate) fn new(base: &[u64], offset: usize, stride: usize) -> Self {
+    pub(crate) fn new(base: Vec<u64>, offset: usize, stride: usize) -> Self {
         let enabled = base.iter().filter(|&&w| w != 0).count();
         assert!((2..=65535).contains(&enabled));
         // Filter after seeding: renumbering children would change tie order.
@@ -159,13 +159,13 @@ impl Productivity {
             comparison: None,
             active_level: None,
             dormant: Vec::new(),
-            base: base.to_vec(),
             adjusted: Vec::new(),
             order,
             lanes: base.iter().map(|_| Lane::default()).collect(),
             attempts: 0,
-            committed: Traversal::new(base),
-            tentative: Traversal::new(base),
+            committed: Traversal::new(&base),
+            tentative: Traversal::new(&base),
+            base,
             shifts: 0,
             failures: 0,
             damaged: false,

@@ -181,7 +181,8 @@ fn each_edit_cut_restores_chain_and_elimination_without_a_score_cut() {
                 stopped: false,
                 scores: 0,
             };
-            let undo = group_ruin_trial(access, &plan, &mut d, &mut cut);
+            let undo =
+                group_ruin_trial(access, &plan, &plan.sorted_owners::<8>(), &mut d, &mut cut);
             assert_eq!(cut.left, 0);
             if left < full.record.edits {
                 assert!(cut.stopped && undo.is_empty());

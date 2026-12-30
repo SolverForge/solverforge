@@ -77,6 +77,17 @@ impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
         self.recipe
     }
 
+    pub(super) fn recipe(&self) -> &RuntimeListRecipe<'a, S, V> {
+        &self.recipe
+    }
+
+    pub(super) fn owners(&self) -> &[usize] {
+        match &self.recipe {
+            RuntimeListRecipe::Repartition { plan, .. } => &plan.owners,
+            _ => &self.entity_indices,
+        }
+    }
+
     fn access(&self) -> &RuntimeListMoveAccess<S, V> {
         recipe_access(&self.recipe)
     }
@@ -88,7 +99,7 @@ impl<S, V, DM, IDM> fmt::Debug for RuntimeListMove<'_, S, V, DM, IDM> {
             .debug_struct("RuntimeListMove")
             .field("family", &recipe_family(&self.recipe))
             .field("access", self.access())
-            .field("entity_indices", &self.entity_indices)
+            .field("entity_indices", &self.owners())
             .finish()
     }
 }
@@ -181,7 +192,13 @@ where
                 ruin_move!(*access, repartition_is_doable, plan, score_director)
             }
             RuntimeListRecipe::GroupRuin { access, plan } => {
-                ruin_move!(*access, group_ruin_is_doable, plan, score_director)
+                ruin_move!(
+                    *access,
+                    group_ruin_is_doable,
+                    plan,
+                    self.owners(),
+                    score_director
+                )
             }
         }
     }
@@ -306,6 +323,7 @@ where
                 *access,
                 group_ruin_do_move,
                 plan,
+                self.owners(),
                 score_director
             )),
         }
@@ -417,7 +435,7 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        &self.entity_indices
+        self.owners()
     }
 
     fn variable_name(&self) -> &str {
@@ -468,7 +486,7 @@ where
     fn tabu_signature<D: Director<S>>(&self, score_director: &D) -> Cow<'_, MoveTabuSignature> {
         Cow::Owned(recipe_tabu_signature(
             &self.recipe,
-            &self.entity_indices,
+            self.owners(),
             score_director,
         ))
     }

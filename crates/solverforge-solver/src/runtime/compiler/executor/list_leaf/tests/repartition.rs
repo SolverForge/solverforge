@@ -40,6 +40,49 @@ fn original() -> ListPlan {
 }
 
 #[test]
+fn group_ruin_retains_distinct_owners_for_effects_legality_and_tabu() {
+    use crate::heuristic::r#move::list_kernel::GroupRuinPlan;
+    let access = RuntimeListMoveAccess::from_slot(&static_slot());
+    let mut p = initial_plan();
+    p.routes = (0..10).map(|i| vec![i, i + 10]).collect();
+    p.elements = (0..20).collect();
+    let d = director(p);
+    for duplicate in [false, true] {
+        let plan = GroupRuinPlan {
+            removed: (0..10)
+                .rev()
+                .map(|i| (i, 0))
+                .chain([(4, usize::from(!duplicate))])
+                .collect(),
+            unit_ends: (1..=11).collect(),
+            bounds: Default::default(),
+            regional: false,
+            eliminate: false,
+            widen: false,
+            chain: false,
+            skip_empty_destinations: false,
+        };
+        assert_eq!(plan.sorted_owners::<8>().len(), 10);
+        let mov: RuntimeListMove<'_, _, _, PositionMetric, PositionMetric> =
+            RuntimeListMove::new(RuntimeListRecipe::GroupRuin {
+                access: &access,
+                plan,
+            });
+        assert_eq!(mov.is_doable(&d), !duplicate);
+        assert!(mov.entity_indices().iter().copied().eq(0..10));
+        let mut affected = Vec::new();
+        mov.for_each_affected_entity(&mut |edit| affected.push(edit.entity_index));
+        assert_eq!(affected, mov.entity_indices());
+        let sig = mov.tabu_signature(&d);
+        assert!(sig
+            .entity_tokens()
+            .iter()
+            .copied()
+            .eq((0..10).map(|i| sig.scope().entity_token(i))));
+    }
+}
+
+#[test]
 fn repartition_inverts_order_boundaries_and_tabu_on_the_result() {
     let scored = || {
         let penalty = IncrementalUniConstraint::new(
@@ -224,6 +267,7 @@ fn repartition_bounds_twelve_owners_and_sixty_four_values() {
                 order: (1..n as u8).chain([0]).collect(),
             },
         );
+        let retained = mov.entity_indices().as_ptr();
         let allowed = owners <= 12 && n == 64;
         assert_eq!(mov.is_doable(&d), allowed);
         if allowed {
@@ -244,5 +288,9 @@ fn repartition_bounds_twelve_owners_and_sixty_four_values() {
                 .copied()
                 .eq(0..n));
         }
+        let RuntimeListRecipe::Repartition { plan, .. } = mov.into_recipe() else {
+            unreachable!()
+        };
+        assert_eq!(retained, plan.owners.as_ptr());
     }
 }

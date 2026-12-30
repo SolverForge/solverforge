@@ -15,6 +15,7 @@ impl GroupRuinPlan {
 pub(crate) fn group_ruin_is_doable<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
+    owners: &[usize],
     score_director: &D,
 ) -> bool
 where
@@ -28,7 +29,6 @@ where
     let solution = score_director.working_solution();
     let descriptor_index = access.descriptor_index();
     let removed = &plan.removed;
-    let owners = plan.entities();
     if super::super::group::has_duplicate(removed)
         || removed
             .iter()

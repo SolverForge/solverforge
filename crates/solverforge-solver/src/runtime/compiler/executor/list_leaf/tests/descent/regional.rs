@@ -110,7 +110,13 @@ fn check(
     let before = d.calculate_score();
     let mut budget = RepairBudget::new(&|| false, None);
     ROWS.with(|rows| rows.set(0));
-    let steps = group_ruin_trial(&slot, &plan, &mut d, &mut budget);
+    let steps = group_ruin_trial(
+        &slot,
+        &plan,
+        &plan.sorted_owners::<8>(),
+        &mut d,
+        &mut budget,
+    );
     // One score per regret gap and remaining singleton, then the repaired
     // baseline and at most 32 descent scores.
     let n = removed.len();
@@ -140,7 +146,9 @@ fn check(
     assert_eq!(d.calculate_score(), before);
     for limit in 0..budget.record.scores {
         let mut cap = RepairBudget::new(&|| false, Some(limit));
-        assert!(group_ruin_trial(&slot, &plan, &mut d, &mut cap).is_empty());
+        assert!(
+            group_ruin_trial(&slot, &plan, &plan.sorted_owners::<8>(), &mut d, &mut cap).is_empty()
+        );
         assert!(cap.interrupted);
         assert_eq!(cap.record.scores, limit);
         assert_eq!(d.working_solution().routes, initial.routes);

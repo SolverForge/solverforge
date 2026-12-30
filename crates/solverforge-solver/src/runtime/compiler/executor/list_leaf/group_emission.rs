@@ -134,30 +134,24 @@ where
 
     /// One ruin unit per ungrouped position and per distinct group, in source
     /// order with positions ascending per list.
-    fn group_ruin_plan(
-        &self,
-        sources: impl Iterator<Item = (usize, SmallVec<[usize; 8]>)>,
-    ) -> GroupRuinPlan {
+    fn group_ruin_plan(&self, sources: impl Iterator<Item = (usize, usize)>) -> GroupRuinPlan {
         let mut removed = SmallVec::new();
         let mut unit_ends = SmallVec::new();
         let mut seen: SmallVec<[u32; 8]> = SmallVec::new();
-        for (entity, mut indices) in sources {
-            indices.sort_unstable();
-            for index in indices {
-                let group = self.group_at[entity][index];
-                if group == u32::MAX {
-                    removed.push((entity, index));
-                } else if seen.contains(&group) {
-                    continue;
-                } else {
-                    seen.push(group);
-                    let group = group as usize;
-                    removed.extend((0..self.groups.members(group).len()).filter_map(|member| {
-                        self.placement.member_position(&self.groups, group, member)
-                    }));
-                }
-                unit_ends.push(u16::try_from(removed.len()).expect("a ruin removes few elements"));
+        for (entity, index) in sources {
+            let group = self.group_at[entity][index];
+            if group == u32::MAX {
+                removed.push((entity, index));
+            } else if seen.contains(&group) {
+                continue;
+            } else {
+                seen.push(group);
+                let group = group as usize;
+                removed.extend((0..self.groups.members(group).len()).filter_map(|member| {
+                    self.placement.member_position(&self.groups, group, member)
+                }));
             }
+            unit_ends.push(u16::try_from(removed.len()).expect("a ruin removes few elements"));
         }
         GroupRuinPlan {
             removed,
@@ -196,11 +190,7 @@ where
         {
             return None;
         }
-        let mut plan = self.group_ruin_plan(
-            sources
-                .into_iter()
-                .map(|(e, p)| (e, smallvec::smallvec![p])),
-        );
+        let mut plan = self.group_ruin_plan(sources.into_iter());
         plan.chain = true;
         Some(self.group_ruin(plan))
     }
@@ -219,14 +209,20 @@ where
                 return None;
             }
         }
-        let mut plan = self.group_ruin_plan(std::iter::once((entity, (0..len).collect())));
+        let mut plan = self.group_ruin_plan((0..len).map(|p| (entity, p)));
         plan.eliminate = true;
         plan.widen = widen;
         Some(self.group_ruin(plan))
     }
 
-    fn emit_ruin(&self, _solution: &S, entity: usize, indices: SmallVec<[usize; 8]>) -> Self::Move {
-        self.group_ruin(self.group_ruin_plan(std::iter::once((entity, indices))))
+    fn emit_ruin(
+        &self,
+        _solution: &S,
+        entity: usize,
+        mut indices: SmallVec<[usize; 8]>,
+    ) -> Self::Move {
+        indices.sort_unstable();
+        self.group_ruin(self.group_ruin_plan(indices.into_iter().map(|p| (entity, p))))
     }
 }
 
@@ -241,19 +237,27 @@ where
     fn emit_ruin_sources(
         &self,
         _solution: &S,
-        sources: RuinSources,
+        mut sources: RuinSources,
         max_count: usize,
         max_routes: usize,
         eligible: impl Fn(usize, usize) -> bool,
     ) -> Option<Self::Move> {
+        sources.sort_positions();
         let plan = self.group_ruin_plan(
             sources
                 .iter()
-                .map(|(entity, indices)| (entity, SmallVec::from_slice(indices))),
+                .flat_map(|(entity, indices)| indices.iter().map(move |&pos| (entity, pos))),
         );
-        if plan.removed.len() > max_count || plan.entities().len() > max_routes {
+        if plan.removed.len() > max_count {
             return None;
         }
+        let mov = self.group_ruin(plan);
+        if mov.owners().len() > max_routes {
+            return None;
+        }
+        let RuntimeListRecipe::GroupRuin { plan, .. } = mov.recipe() else {
+            unreachable!()
+        };
         // Validate the expanded segments without reordering the recreate units.
         for &(entity, position) in &plan.removed {
             if !eligible(entity, position) {
@@ -267,6 +271,6 @@ where
                 return None;
             }
         }
-        Some(self.group_ruin(plan))
+        Some(mov)
     }
 }

@@ -65,8 +65,9 @@ pub(super) fn recipe_entity_indices<S, V>(
         }
         RuntimeListRecipe::GroupChange { coordinates, .. } => coordinates.entities(),
         RuntimeListRecipe::GroupSwap { coordinates, .. } => coordinates.entities(),
-        RuntimeListRecipe::Repartition { plan, .. } => return SmallVec::from_slice(&plan.owners),
-        RuntimeListRecipe::GroupRuin { plan, .. } => plan.entities(),
+        // The boxed repartition already owns the exact slice, even for a malformed plan.
+        RuntimeListRecipe::Repartition { .. } => return SmallVec::new(),
+        RuntimeListRecipe::GroupRuin { plan, .. } => return plan.sorted_owners(),
     };
     entities.sort_unstable();
     entities.dedup();

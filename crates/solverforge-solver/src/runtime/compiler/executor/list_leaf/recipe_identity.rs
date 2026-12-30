@@ -150,7 +150,13 @@ where
             score_director
         ),
         RuntimeListRecipe::GroupRuin { access, plan } => {
-            identity!(*access, group_ruin_tabu_signature, plan, score_director)
+            identity!(
+                *access,
+                group_ruin_tabu_signature,
+                plan,
+                entity_indices,
+                score_director
+            )
         }
     }
 }

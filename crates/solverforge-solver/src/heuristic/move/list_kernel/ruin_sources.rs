@@ -49,6 +49,15 @@ impl RuinSources {
         self.positions.len()
     }
 
+    /// Sort within each run without changing the order of the source owners.
+    pub(crate) fn sort_positions(&mut self) {
+        let mut start = 0;
+        for &(_, end) in &self.entities {
+            self.positions[start..end].sort_unstable();
+            start = end;
+        }
+    }
+
     pub(crate) fn iter(&self) -> Iter<'_> {
         Iter {
             sources: self,

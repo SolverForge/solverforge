@@ -38,12 +38,21 @@ pub(crate) struct GroupRuinPlan {
 }
 
 impl GroupRuinPlan {
-    pub(crate) fn entities(&self) -> SmallVec<[usize; 8]> {
-        let mut entities: SmallVec<[usize; 8]> =
-            self.removed.iter().map(|&(entity, _)| entity).collect();
-        entities.sort_unstable();
-        entities.dedup();
-        entities
+    pub(crate) fn sorted_owners<const N: usize>(&self) -> SmallVec<[usize; N]>
+    where
+        [usize; N]: smallvec::Array<Item = usize>,
+    {
+        let mut owners = SmallVec::<[usize; N]>::new();
+        for &(owner, _) in &self.removed {
+            if owners.spilled() || !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        owners.sort_unstable();
+        if owners.spilled() {
+            owners.dedup();
+        }
+        owners
     }
 
     fn units(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
@@ -66,6 +75,7 @@ use legality::unit_restriction;
 pub(crate) fn group_ruin_do_move<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
+    owners: &[usize],
     score_director: &mut D,
 ) -> RuinUndo
 where
@@ -73,12 +83,13 @@ where
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    group_ruin_trial(access, plan, score_director, &mut ())
+    group_ruin_trial(access, plan, owners, score_director, &mut ())
 }
 
 pub(crate) fn group_ruin_trial<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
+    owners: &[usize],
     score_director: &mut D,
     control: &mut impl super::Control,
 ) -> RuinUndo
@@ -91,11 +102,12 @@ where
         return reconstruct::<true, _, _, _>(
             access,
             plan,
+            owners,
             score_director,
             &mut regret::Allowance::new(control),
         );
     }
-    reconstruct::<false, _, _, _>(access, plan, score_director, control)
+    reconstruct::<false, _, _, _>(access, plan, owners, score_director, control)
 }
 
 // Regional, elimination and chain repairs use a local allowance. Specialize at
@@ -103,6 +115,7 @@ where
 fn reconstruct<const BOUNDED: bool, S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
+    owners: &[usize],
     score_director: &mut D,
     control: &mut impl super::Control,
 ) -> RuinUndo
@@ -148,20 +161,22 @@ where
             &restrictions,
         );
     }
-    let destinations: SmallVec<[usize; 16]> = if BOUNDED && plan.regional {
+    let eligible: SmallVec<[usize; 16]>;
+    let destinations = if BOUNDED && plan.regional {
         // Every source was occupied and movable before removal. Include it
         // even if its last stop is in the repair, but never open a new route.
-        plan.entities().into_iter().collect()
+        owners
     } else if BOUNDED {
-        (0..entity_count)
+        eligible = (0..entity_count)
             .take_while(|_| control.poll())
             .filter(|&e| {
                 plan.permits(access, score_director.working_solution(), e)
                     && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
             })
-            .collect()
+            .collect();
+        eligible.as_slice()
     } else {
-        SmallVec::new()
+        &[]
     };
     let mut placements = RuinUndo::new();
     let mut gaps = joint::PlacedGaps::default();
@@ -174,7 +189,7 @@ where
                 control,
                 &mut values,
                 &gaps,
-                &destinations,
+                destinations,
             ) else {
                 restore_unplaced(access, plan, &placements, &mut values, score_director);
                 return RuinUndo::new();
@@ -247,7 +262,7 @@ where
     if BOUNDED {
         descent::improve(
             access,
-            &destinations,
+            destinations,
             plan,
             score_director,
             control,
@@ -359,6 +374,7 @@ pub(crate) fn group_ruin_undo_move<S, A, D>(
 pub(crate) fn group_ruin_tabu_signature<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
+    owners: &[usize],
     score_director: &D,
 ) -> MoveTabuSignature
 where
@@ -367,16 +383,6 @@ where
     D: Director<S>,
 {
     let solution = score_director.working_solution();
-    let value_ids: SmallVec<[u64; 8]> = plan
-        .removed
-        .iter()
-        .map(|&(entity, position)| {
-            access.tabu_value_id(
-                solution,
-                access.list_get(solution, entity, position).as_ref(),
-            )
-        })
-        .collect();
     let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
     let mut move_id: SmallVec<[u64; 8]> = smallvec![
         encode_usize(access.descriptor_index()),
@@ -396,14 +402,25 @@ where
     if plan.eliminate {
         move_id.push(hash_str("list_eliminate"));
     }
-    move_id.extend(value_ids.iter().copied());
-    MoveTabuSignature::from_self_undoing_identity(scope, move_id)
-        .with_entity_tokens(
-            plan.entities()
-                .into_iter()
-                .map(|entity| scope.entity_token(encode_usize(entity))),
+    let values_start = move_id.len();
+    move_id.extend(plan.removed.iter().map(|&(entity, position)| {
+        access.tabu_value_id(
+            solution,
+            access.list_get(solution, entity, position).as_ref(),
         )
-        .with_destination_value_tokens(value_ids.iter().map(|&id| scope.value_token(id)))
+    }));
+    let mut signature = MoveTabuSignature::from_self_undoing_identity(scope, move_id)
+        .with_entity_tokens(
+            owners
+                .iter()
+                .map(|&owner| scope.entity_token(encode_usize(owner))),
+        );
+    signature.destination_value_tokens.extend(
+        signature.move_id[values_start..]
+            .iter()
+            .map(|&id| scope.value_token(id)),
+    );
+    signature
 }
 
 pub(crate) fn group_ruin_candidate_trace_identity<S, A>(

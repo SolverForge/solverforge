@@ -286,6 +286,7 @@ fn draws(
             assert!(
                 matches!(&identity, CandidateTraceIdentity::Operation(op) if op.operation == "list_regional_repair")
             );
+            let owners = m.entity_indices().to_vec();
             let RuntimeListRecipe::GroupRuin { plan, .. } = m.into_recipe() else {
                 panic!("expected a regional draw")
             };
@@ -297,7 +298,7 @@ fn draws(
                 .iter()
                 .copied()
                 .eq(1..=plan.removed.len() as u16));
-            let owners = plan.entities();
+            assert_eq!(owners.len(), plan.sorted_owners::<8>().len());
             assert!((3..=5).contains(&owners.len()));
             assert!(owners.iter().all(|&owner| owner < 12));
             let segments = plan.removed.chunk_by(|a, b| a.0 == b.0);

@@ -27,27 +27,31 @@ where
         budget: &mut crate::heuristic::r#move::list_kernel::RepairBudget<'_, F>,
     ) -> RuntimeListMoveUndo {
         use crate::heuristic::r#move::list_kernel::{group_ruin_trial, ruin_trial};
-        let undo =
-            match &self.recipe {
-                RuntimeListRecipe::Ruin {
-                    access,
-                    sources,
-                    skip_empty_destinations,
-                    destinations,
-                } => RuntimeListMoveUndo::Ruin(ruin_move!(
-                    *access,
-                    ruin_trial,
-                    sources,
-                    *skip_empty_destinations,
-                    destinations,
-                    director,
-                    budget
-                )),
-                RuntimeListRecipe::GroupRuin { access, plan } => RuntimeListMoveUndo::Ruin(
-                    ruin_move!(*access, group_ruin_trial, plan, director, budget),
-                ),
-                _ => self.do_move(director),
-            };
+        let undo = match &self.recipe {
+            RuntimeListRecipe::Ruin {
+                access,
+                sources,
+                skip_empty_destinations,
+                destinations,
+            } => RuntimeListMoveUndo::Ruin(ruin_move!(
+                *access,
+                ruin_trial,
+                sources,
+                *skip_empty_destinations,
+                destinations,
+                director,
+                budget
+            )),
+            RuntimeListRecipe::GroupRuin { access, plan } => RuntimeListMoveUndo::Ruin(ruin_move!(
+                *access,
+                group_ruin_trial,
+                plan,
+                self.owners(),
+                director,
+                budget
+            )),
+            _ => self.do_move(director),
+        };
         if let Some(steps) = self.placements(&undo) {
             budget.incomplete = steps.is_empty();
             budget.has_placements = !budget.incomplete;

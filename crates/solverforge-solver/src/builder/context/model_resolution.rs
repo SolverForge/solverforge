@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use solverforge_core::domain::{DynamicScalarVariableSlot, SolutionDescriptor};
+use solverforge_core::domain::SolutionDescriptor;
 
 use crate::descriptor::collect_bindings;
 
@@ -31,22 +31,31 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                 VariableSlot::Scalar(_) | VariableSlot::List(_) => {}
             }
         }
-        let dynamic_scalar_slots = self.dynamic_scalar_variables().cloned().collect::<Vec<_>>();
-        self.canonicalize_dynamic_scalar_groups(&dynamic_scalar_slots)?;
-        let provider_scalar_slots = self
-            .variables
-            .iter()
-            .filter_map(|variable| match variable {
-                VariableSlot::Scalar(slot) => Some(RuntimeScalarSlot::Static(*slot)),
-                VariableSlot::DynamicScalar(slot) => Some(RuntimeScalarSlot::Dynamic(slot.clone())),
-                VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
-            })
-            .collect::<Vec<_>>();
-        self.runtime_provider_registry.freeze(
-            &provider_scalar_slots,
-            &self.scalar_groups,
-            &self.conflict_repairs,
-        )?;
+        self.canonicalize_dynamic_scalar_groups()?;
+        if !self.runtime_provider_registry.is_empty()
+            || !self.conflict_repairs.is_empty()
+            || self
+                .scalar_groups
+                .iter()
+                .any(|group| group.assignment().is_none())
+        {
+            let provider_scalar_slots = self
+                .variables
+                .iter()
+                .filter_map(|variable| match variable {
+                    VariableSlot::Scalar(slot) => Some(RuntimeScalarSlot::Static(*slot)),
+                    VariableSlot::DynamicScalar(slot) => {
+                        Some(RuntimeScalarSlot::Dynamic(slot.clone()))
+                    }
+                    VariableSlot::List(_) | VariableSlot::DynamicList(_) => None,
+                })
+                .collect::<Vec<_>>();
+            self.runtime_provider_registry.freeze(
+                provider_scalar_slots,
+                &self.scalar_groups,
+                &self.conflict_repairs,
+            )?;
+        }
         self.bind_scalar_group_construction_slots(descriptor)?;
         Ok(self)
     }
@@ -91,10 +100,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
             }
         }
     }
-    fn canonicalize_dynamic_scalar_groups(
-        &mut self,
-        scalar_slots: &[DynamicScalarVariableSlot<S>],
-    ) -> Result<(), String> {
+    fn canonicalize_dynamic_scalar_groups(&mut self) -> Result<(), String> {
         let mut group_names = HashSet::new();
         let mut assignment_targets = HashSet::new();
         for group in &mut self.scalar_groups {
@@ -104,7 +110,22 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                     group.group_name
                 ));
             }
-            group.canonicalize_dynamic_members(scalar_slots)?;
+            // A dynamic assignment has one target. Borrow its canonical slot
+            // directly; an empty slice lets the group report a missing target.
+            let target = group
+                .assignment()
+                .and_then(|assignment| assignment.target().dynamic_identity());
+            let slot = target.and_then(|identity| {
+                self.variables.iter().find_map(|variable| match variable {
+                    VariableSlot::DynamicScalar(slot)
+                        if (slot.entity, slot.variable) == identity =>
+                    {
+                        Some(slot)
+                    }
+                    _ => None,
+                })
+            });
+            group.canonicalize_dynamic_members(slot.map_or(&[], std::slice::from_ref))?;
             if let Some(assignment) = group.assignment() {
                 let target = assignment.target();
                 if !assignment_targets.insert((target.descriptor_index, target.variable_index)) {

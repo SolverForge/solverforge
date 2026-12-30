@@ -125,7 +125,7 @@ fn repair_draws_cap_before_normalization_and_never_resample_drops() {
     let mut registry = RuntimeProviderRegistry::default();
     registry
         .freeze(
-            &[scalar],
+            vec![scalar],
             &[],
             &[ConflictRepair::new("hard_constraint", repairs)],
         )
@@ -191,7 +191,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
         std::slice::from_ref(slot),
     );
     let mut registry = RuntimeProviderRegistry::default();
-    registry.freeze(&[scalar], &[group], &[]).unwrap();
+    registry.freeze(vec![scalar], &[group], &[]).unwrap();
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -233,7 +233,7 @@ fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
     let mut registry = RuntimeProviderRegistry::default();
     registry
         .freeze(
-            &[scalar],
+            vec![scalar],
             &[],
             &[ConflictRepair::new("hard_constraint", repairs)],
         )
@@ -297,7 +297,7 @@ where
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    registry.freeze(&[scalar], &[], &[]).unwrap();
+    registry.freeze(vec![scalar], &[], &[]).unwrap();
     (registry, pulls)
 }
 

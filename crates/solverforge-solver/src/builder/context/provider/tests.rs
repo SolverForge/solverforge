@@ -100,6 +100,43 @@ fn unqualified_value_edit() -> RawProviderEdit {
 }
 
 #[test]
+fn freeze_rejects_duplicate_scalar_coordinates() {
+    let error = RuntimeProviderSlotResolver::new(vec![first_slot(), first_slot()]).unwrap_err();
+    assert_eq!(
+        error,
+        "runtime provider registry has duplicate scalar slot First.value"
+    );
+}
+
+#[test]
+fn freeze_retains_slot_storage_in_declaration_order() {
+    use crate::{ScalarGroup, ScalarGroupBinding, ScalarTarget};
+
+    let slots = vec![first_slot(), second_slot()];
+    let RuntimeScalarSlot::Static(first) = &slots[0] else {
+        unreachable!()
+    };
+    let group = ScalarGroupBinding::bind(
+        ScalarGroup::candidates(
+            "group",
+            vec![ScalarTarget::from_descriptor_index(0, "value")],
+            |_, _| Vec::new(),
+        ),
+        std::slice::from_ref(first),
+    );
+    let original = slots.as_ptr();
+    let mut registry = super::RuntimeProviderRegistry::default();
+    registry.freeze(slots, &[group], &[]).unwrap();
+    assert_eq!(registry.frozen_slot(0).descriptor_index(), 0);
+    assert_eq!(registry.frozen_slot(1).descriptor_index(), 1);
+    assert!(std::ptr::eq(original, registry.frozen_slot(0)));
+    assert!(std::ptr::eq(
+        original.wrapping_add(1),
+        registry.frozen_slot(1)
+    ));
+}
+
+#[test]
 fn unqualified_name_resolves_in_allowed_model_order_not_global_first_match() {
     let first = first_slot();
     let second = second_slot();
@@ -125,6 +162,7 @@ fn unqualified_name_resolves_in_allowed_model_order_not_global_first_match() {
         .unwrap();
 
     assert_eq!(resolved.len(), 1);
+    assert!(std::ptr::eq(resolved[0].edits[0].slot, resolver.slot(1)));
     assert_eq!(resolved[0].edits[0].descriptor_index(), 1);
     assert!(matches!(
         &resolved[0].edits[0].slot,

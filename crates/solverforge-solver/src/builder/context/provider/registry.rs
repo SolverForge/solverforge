@@ -202,7 +202,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
 
     pub(crate) fn freeze(
         &mut self,
-        scalar_slots: &[RuntimeScalarSlot<S>],
+        scalar_slots: Vec<RuntimeScalarSlot<S>>,
         scalar_groups: &[ScalarGroupBinding<S>],
         conflict_repairs: &[ConflictRepair<S>],
     ) -> Result<(), String> {
@@ -227,9 +227,10 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
                 });
         }
         if self.is_empty() {
+            self.resolver = None;
             return Ok(());
         }
-        self.resolver = Some(RuntimeProviderSlotResolver::new(scalar_slots.to_vec())?);
+        self.resolver = Some(RuntimeProviderSlotResolver::new(scalar_slots)?);
         Ok(())
     }
 

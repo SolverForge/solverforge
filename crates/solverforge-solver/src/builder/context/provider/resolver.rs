@@ -9,10 +9,11 @@ use super::{
 };
 use crate::{RepairCandidate, ScalarCandidate, ScalarEdit};
 
-#[derive(Debug)]
-struct RuntimeProviderSlot<S> {
-    id: RuntimeScalarSlotId,
-    slot: RuntimeScalarSlot<S>,
+fn entity_class<S>(slot: &RuntimeScalarSlot<S>) -> &'static str {
+    match slot {
+        RuntimeScalarSlot::Static(slot) => slot.entity_type_name,
+        RuntimeScalarSlot::Dynamic(slot) => slot.entity_type_name,
+    }
 }
 
 trait ProviderEditAccess {
@@ -40,15 +41,6 @@ impl<S> ProviderEditAccess for ScalarEdit<S> {
     }
 }
 
-impl<S> Clone for RuntimeProviderSlot<S> {
-    fn clone(&self) -> Self {
-        Self {
-            id: self.id.clone(),
-            slot: self.slot.clone(),
-        }
-    }
-}
-
 /// Canonical first-match resolver for raw callback names.
 ///
 /// Slot order is exactly `RuntimeModel.variables()` scalar order. An
@@ -56,7 +48,7 @@ impl<S> Clone for RuntimeProviderSlot<S> {
 /// than by scanning mutable host schema state.
 #[derive(Debug)]
 pub(crate) struct RuntimeProviderSlotResolver<S> {
-    slots: Vec<RuntimeProviderSlot<S>>,
+    slots: Vec<RuntimeScalarSlot<S>>,
 }
 
 impl<S> Clone for RuntimeProviderSlotResolver<S> {
@@ -70,23 +62,21 @@ impl<S> Clone for RuntimeProviderSlotResolver<S> {
 impl<S> RuntimeProviderSlotResolver<S> {
     pub(crate) fn new(slots: Vec<RuntimeScalarSlot<S>>) -> Result<Self, String> {
         let mut seen = HashSet::new();
-        let mut resolved = Vec::with_capacity(slots.len());
-        for slot in slots {
-            let id = slot.id();
-            if !seen.insert((id.descriptor_index, id.variable_index)) {
+        for slot in &slots {
+            if !seen.insert((slot.descriptor_index(), slot.variable_index())) {
                 return Err(format!(
                     "runtime provider registry has duplicate scalar slot {}.{}",
-                    id.entity_class, id.variable_name
+                    entity_class(slot),
+                    slot.variable_name()
                 ));
             }
-            resolved.push(RuntimeProviderSlot { id, slot });
         }
-        Ok(Self { slots: resolved })
+        Ok(Self { slots })
     }
 
     #[cfg(test)]
     pub(super) fn slot(&self, index: usize) -> &RuntimeScalarSlot<S> {
-        &self.slots[index].slot
+        &self.slots[index]
     }
 
     fn resolve_raw_index(
@@ -94,11 +84,11 @@ impl<S> RuntimeProviderSlotResolver<S> {
         edit: &RawProviderEdit,
         allowed_slots: &[RuntimeScalarSlotId],
     ) -> Result<usize, ProviderResolutionError> {
-        let matches = |slot: &RuntimeProviderSlot<S>| {
+        let matches = |slot: &RuntimeScalarSlot<S>| {
             edit.entity_class
                 .as_deref()
-                .is_none_or(|entity| entity == slot.id.entity_class.as_ref())
-                && edit.variable_name.as_ref() == slot.id.variable_name.as_ref()
+                .is_none_or(|entity| entity == entity_class(slot))
+                && edit.variable_name.as_ref() == slot.variable_name()
         };
         let Some(first_matching_index) = self.slots.iter().position(matches) else {
             return Err(ProviderResolutionError::UnknownSlot {
@@ -106,10 +96,10 @@ impl<S> RuntimeProviderSlotResolver<S> {
                 variable_name: Arc::clone(&edit.variable_name),
             });
         };
-        let is_allowed = |slot: &RuntimeProviderSlot<S>| {
+        let is_allowed = |slot: &RuntimeScalarSlot<S>| {
             allowed_slots.iter().any(|candidate| {
-                candidate.descriptor_index == slot.id.descriptor_index
-                    && candidate.variable_index == slot.id.variable_index
+                candidate.descriptor_index == slot.descriptor_index()
+                    && candidate.variable_index == slot.variable_index()
             })
         };
         let Some(index) = self
@@ -117,10 +107,10 @@ impl<S> RuntimeProviderSlotResolver<S> {
             .iter()
             .position(|slot| matches(slot) && is_allowed(slot))
         else {
-            let first_matching_slot = &self.slots[first_matching_index];
+            let id = self.slots[first_matching_index].id();
             return Err(ProviderResolutionError::SlotOutsideSelector {
-                entity_class: Arc::clone(&first_matching_slot.id.entity_class),
-                variable_name: Arc::clone(&first_matching_slot.id.variable_name),
+                entity_class: id.entity_class,
+                variable_name: id.variable_name,
             });
         };
         Ok(index)
@@ -131,9 +121,9 @@ impl<S> RuntimeProviderSlotResolver<S> {
         edit: &ScalarEdit<S>,
         allowed_slots: &[RuntimeScalarSlotId],
     ) -> Result<usize, ProviderResolutionError> {
-        let matches = |slot: &RuntimeProviderSlot<S>| {
-            slot.id.descriptor_index == edit.descriptor_index()
-                && slot.id.variable_name.as_ref() == edit.variable_name()
+        let matches = |slot: &RuntimeScalarSlot<S>| {
+            slot.descriptor_index() == edit.descriptor_index()
+                && slot.variable_name() == edit.variable_name()
         };
         let Some(first_matching_index) = self.slots.iter().position(matches) else {
             return Err(ProviderResolutionError::UnknownSlot {
@@ -141,10 +131,10 @@ impl<S> RuntimeProviderSlotResolver<S> {
                 variable_name: Arc::from(edit.variable_name()),
             });
         };
-        let is_allowed = |slot: &RuntimeProviderSlot<S>| {
+        let is_allowed = |slot: &RuntimeScalarSlot<S>| {
             allowed_slots.iter().any(|candidate| {
-                candidate.descriptor_index == slot.id.descriptor_index
-                    && candidate.variable_index == slot.id.variable_index
+                candidate.descriptor_index == slot.descriptor_index()
+                    && candidate.variable_index == slot.variable_index()
             })
         };
         let Some(index) = self
@@ -152,10 +142,10 @@ impl<S> RuntimeProviderSlotResolver<S> {
             .iter()
             .position(|slot| matches(slot) && is_allowed(slot))
         else {
-            let first_matching_slot = &self.slots[first_matching_index];
+            let id = self.slots[first_matching_index].id();
             return Err(ProviderResolutionError::SlotOutsideSelector {
-                entity_class: Arc::clone(&first_matching_slot.id.entity_class),
-                variable_name: Arc::clone(&first_matching_slot.id.variable_name),
+                entity_class: id.entity_class,
+                variable_name: id.variable_name,
             });
         };
         Ok(index)
@@ -289,8 +279,8 @@ impl<S> RuntimeProviderSlotResolver<S> {
                 // duplicate testing. Raw host aliases can therefore never
                 // bypass the same-target rule.
                 if !seen_targets.insert((
-                    slot.id.descriptor_index,
-                    slot.id.variable_index,
+                    slot.descriptor_index(),
+                    slot.variable_index(),
                     edit.entity_index(),
                 )) {
                     duplicate_target = true;
@@ -298,23 +288,25 @@ impl<S> RuntimeProviderSlotResolver<S> {
                 }
                 let entity_index = edit.entity_index();
                 let to_value = edit.to_value();
-                if entity_index >= slot.slot.entity_count(solution) {
+                if entity_index >= slot.entity_count(solution) {
+                    let id = slot.id();
                     return Err(ProviderResolutionError::EntityIndexOutOfBounds {
-                        entity_class: Arc::clone(&slot.id.entity_class),
-                        variable_name: Arc::clone(&slot.id.variable_name),
+                        entity_class: id.entity_class,
+                        variable_name: id.variable_name,
                         entity_index,
                     });
                 }
-                if !slot.slot.value_is_legal(solution, entity_index, to_value) {
+                if !slot.value_is_legal(solution, entity_index, to_value) {
+                    let id = slot.id();
                     return Err(ProviderResolutionError::IllegalValue {
-                        entity_class: Arc::clone(&slot.id.entity_class),
-                        variable_name: Arc::clone(&slot.id.variable_name),
+                        entity_class: id.entity_class,
+                        variable_name: id.variable_name,
                         entity_index,
                         to_value,
                     });
                 }
                 edits.push(RuntimeScalarEdit {
-                    slot: &slot.slot,
+                    slot,
                     entity_index,
                     to_value,
                 });

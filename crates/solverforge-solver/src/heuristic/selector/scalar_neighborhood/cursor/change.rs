@@ -28,19 +28,15 @@ pub(super) struct ChangeCursor<'a, S> {
     context: MoveStreamContext,
     identity: u64,
     entity_order: Vec<usize>,
-    current_row: Option<ChangeRow>,
+    entity_count: usize,
+    current_entity: Option<usize>,
+    values: Vec<usize>,
     value_guided: bool,
     value_salt: u64,
     value_candidate_limit: Option<usize>,
     row_offset: usize,
     value_offset: usize,
     unassigned_pending: bool,
-}
-
-struct ChangeRow {
-    entity_index: usize,
-    values: Vec<usize>,
-    current_assigned: bool,
 }
 
 impl<'a, S> ChangeCursor<'a, S>
@@ -69,34 +65,35 @@ where
         let value_guided =
             slot.has_capability(crate::builder::ScalarAccessCapability::SearchValueOrder);
         let entity_permutation = context.source_permutation(entity_count, entity_salt ^ identity);
-        let mut entity_order = (0..entity_count)
-            .map(|entity_offset| {
+        let entity_order = if entity_guided {
+            let mut ranked = Vec::with_capacity(entity_count);
+            for offset in 0..entity_count {
                 scan.check()?;
-                let entity_index = entity_permutation.index(entity_offset);
-                // Guided enumeration reuses the slot's search order key:
-                // entities with a lower key are tried first; equal keys keep
-                // the seeded-random order. Models without the key enumerate
-                // exactly the seeded-random permutation as before.
-                let order = if entity_guided {
-                    scan.read(|| slot.search_entity_order_key(solution, entity_index))?
-                } else {
-                    None
-                };
-                Some((order.unwrap_or(i64::MAX), entity_offset, entity_index))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        if entity_guided {
-            entity_order.sort_by_key(|(order, entity_offset, _)| (*order, *entity_offset));
-        }
+                let entity = entity_permutation.index(offset);
+                let key = scan.read(|| slot.search_entity_order_key(solution, entity))?;
+                ranked.push((key.unwrap_or(i64::MAX), offset, entity));
+            }
+            // The seeded offset breaks ties, so an unstable sort preserves the order.
+            ranked.sort_unstable_by_key(|&(key, offset, _)| (key, offset));
+            ranked.into_iter().map(|(_, _, entity)| entity).collect()
+        } else if context.is_canonical() {
+            Vec::new()
+        } else {
+            let mut order = Vec::with_capacity(entity_count);
+            for offset in 0..entity_count {
+                scan.check()?;
+                order.push(entity_permutation.index(offset));
+            }
+            order
+        };
         Some(Self {
             slot,
             context,
             identity,
-            entity_order: entity_order
-                .into_iter()
-                .map(|(_, _, entity_index)| entity_index)
-                .collect(),
-            current_row: None,
+            entity_order,
+            entity_count,
+            current_entity: None,
+            values: Vec::new(),
             value_guided,
             value_salt,
             value_candidate_limit,
@@ -112,9 +109,21 @@ where
         scan: &mut Scan<impl Observe>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         loop {
-            if self.current_row.is_none() {
-                let entity_index = *self.entity_order.get(self.row_offset)?;
-                let mut values = Vec::new();
+            let entity_index = if let Some(entity) = self.current_entity {
+                entity
+            } else {
+                if self.row_offset >= self.entity_count {
+                    return None;
+                }
+                let entity_index = self
+                    .entity_order
+                    .get(self.row_offset)
+                    .copied()
+                    .unwrap_or(self.row_offset);
+                // Cancellation can leave a partial row. Retry from the start in
+                // the same allocation and publish only after the final read.
+                let values = &mut self.values;
+                values.clear();
                 scan.domain(
                     self.slot,
                     solution,
@@ -140,37 +149,35 @@ where
                         })
                         .collect::<Option<Vec<_>>>()?;
                     value_order.sort_by_key(|(order, value_offset, _)| (*order, *value_offset));
-                    values = value_order.into_iter().map(|(_, _, value)| value).collect();
+                    values.clear();
+                    values.extend(value_order.into_iter().map(|(_, _, value)| value));
                 }
-                self.current_row = Some(ChangeRow {
-                    entity_index,
-                    values,
-                    current_assigned: scan
-                        .read(|| self.slot.current_value(solution, entity_index).is_some())?,
-                });
-            }
+                let assigned =
+                    scan.read(|| self.slot.current_value(solution, entity_index).is_some())?;
+                self.unassigned_pending = assigned && self.slot.allows_unassigned();
+                self.current_entity = Some(entity_index);
+                entity_index
+            };
             scan.check()?;
-            let row = self.current_row.as_ref()?;
-            if let Some(&value) = row.values.get(self.value_offset) {
+            if let Some(&value) = self.values.get(self.value_offset) {
                 self.value_offset += 1;
                 return Some(RuntimeScalarRecipe::Change {
                     slot: self.slot,
-                    entity_index: row.entity_index,
+                    entity_index,
                     to_value: Some(value),
                 });
             }
-            if !self.unassigned_pending && self.slot.allows_unassigned() && row.current_assigned {
-                self.unassigned_pending = true;
+            if self.unassigned_pending {
+                self.unassigned_pending = false;
                 return Some(RuntimeScalarRecipe::Change {
                     slot: self.slot,
-                    entity_index: row.entity_index,
+                    entity_index,
                     to_value: None,
                 });
             }
             self.row_offset += 1;
             self.value_offset = 0;
-            self.unassigned_pending = false;
-            self.current_row = None;
+            self.current_entity = None;
         }
     }
 }

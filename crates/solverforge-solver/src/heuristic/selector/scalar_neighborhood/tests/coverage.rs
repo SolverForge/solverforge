@@ -60,13 +60,6 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
         MoveStreamContext::default().with_selection_order(SelectionOrder::Random),
         MoveStreamContext::default().with_selection_order(SelectionOrder::Shuffled),
     ];
-    struct Counted<'a>(usize, &'a std::cell::Cell<usize>);
-    impl Clone for Counted<'_> {
-        fn clone(&self) -> Self {
-            self.1.set(self.1.get() + 1);
-            Self(self.0, self.1)
-        }
-    }
     for (index, context) in contexts.iter().enumerate() {
         for len in [2usize, 3, 8, 17, 64] {
             let canonical: Vec<usize> = (0..len)
@@ -81,18 +74,83 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
                 "in-place gather must equal the canonical rotation (order {index}, len {len})"
             );
             for salt in 0..32 {
-                let calls = std::cell::Cell::new(0);
-                let mut payloads: Vec<_> = (0..len).map(|i| Counted(i, &calls)).collect();
-                let sources: Vec<_> = (0..len)
-                    .map(|i| context.selection_index(i, len, salt))
-                    .collect();
-                context.apply_selection_order(&mut payloads, salt);
-                assert!(payloads.iter().map(|p| p.0).eq(sources.iter().copied()));
-                let unique = sources
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>();
-                assert_eq!(calls.get(), len - unique.len());
+                struct Payload(usize);
+                let payloads: Vec<_> = (0..len).map(Payload).collect();
+                let mut draws: Vec<_> = payloads.iter().collect();
+                context.apply_selection_order(&mut draws, salt);
+                for (offset, draw) in draws.into_iter().enumerate() {
+                    let src = context.selection_index(offset, len, salt);
+                    assert_eq!(draw.0, src);
+                    assert!(std::ptr::eq(draw, &payloads[src]));
+                }
             }
         }
+    }
+}
+
+#[test]
+fn canonical_rows_resume_after_partial_domain_or_diagonal_scan() {
+    use super::super::{spec::RuntimeScalarRecipe, ScalarNeighborhoodLeaf};
+    use crate::builder::RuntimeScalarSlot;
+    use crate::stats::choice::{Cost, Observe};
+
+    struct Cut(Cost, Option<u128>);
+    impl Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            self.1 == Some(self.0.probes)
+        }
+        fn meter(&mut self) -> Option<&mut Cost> {
+            Some(&mut self.0)
+        }
+    }
+
+    let director = scalar_director(vec![Some(0), Some(1), Some(2)], vec![0, 1, 2]);
+    // Interrupt the second domain after one value, then the second swap
+    // row after the first rejected orientation. Only the domain restarts.
+    for (spec, stop, total, expected) in [
+        (
+            ScalarNeighborhoodSpec::Change {
+                value_candidate_limit: None,
+            },
+            7,
+            3 * (1 + 3 + 1) + 2,
+            (0..3).flat_map(|i| (0..3).map(move |j| (i, j))).collect(),
+        ),
+        (
+            ScalarNeighborhoodSpec::Swap,
+            12,
+            3 * 3 + 3 * 4,
+            vec![(0, 1), (0, 2), (1, 2)],
+        ),
+    ] {
+        let leaf =
+            ScalarNeighborhoodLeaf::from_spec(spec, RuntimeScalarSlot::Dynamic(slot()), Some(17))
+                .unwrap();
+        let mut cursor = leaf.open_cursor(&director);
+        let mut work = Cut(Cost::default(), Some(stop));
+        let mut actual = Vec::new();
+        loop {
+            if let Some(mov) = cursor.pull_move(director.working_solution(), &mut work) {
+                actual.push(match mov.into_recipe() {
+                    RuntimeScalarRecipe::Change {
+                        entity_index,
+                        to_value: Some(value),
+                        ..
+                    } => (entity_index, value),
+                    RuntimeScalarRecipe::Swap {
+                        left_entity_index,
+                        right_entity_index,
+                        ..
+                    } => (left_entity_index, right_entity_index),
+                    _ => panic!("unexpected scalar move"),
+                });
+            } else if let Some(stop) = work.1.take() {
+                assert_eq!(work.0.probes, stop);
+            } else {
+                break;
+            }
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(work.0.probes, total);
     }
 }

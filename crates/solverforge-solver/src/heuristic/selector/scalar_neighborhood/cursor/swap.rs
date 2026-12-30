@@ -73,11 +73,12 @@ where
         let current_values = if slot.is_dynamic() || automatic {
             None
         } else {
-            Some(
-                (0..slot.entity_count(solution))
-                    .map(|entity_index| scan.read(|| slot.current_value(solution, entity_index)))
-                    .collect::<Option<Vec<_>>>()?,
-            )
+            let count = slot.entity_count(solution);
+            let mut values = Vec::with_capacity(count);
+            for entity in 0..count {
+                values.push(scan.read(|| slot.current_value(solution, entity))?);
+            }
+            Some(values)
         };
         let entity_order = Self::guided_entity_order(slot, solution, &context, scan)?;
         Some(Self {
@@ -100,12 +101,13 @@ where
         // Guided swap ordering: when the slot declares a search entity order
         // key, entities sort by ascending key with the seeded-random left
         // permutation as tie-break; the pair filters then run over this
-        // sequence. Without the key the permutation IS the order.
+        // sequence. Without a key, left offsets are already entity indices.
+        if !slot.has_capability(crate::builder::ScalarAccessCapability::SearchEntityOrder) {
+            return Some(Vec::new());
+        }
         let count = slot.entity_count(solution);
-        if !slot.has_capability(crate::builder::ScalarAccessCapability::SearchEntityOrder)
-            || count <= 1
-        {
-            return Some((0..count).collect());
+        if count <= 1 {
+            return Some(Vec::new());
         }
         let identity = slot_identity(slot);
         let permutation = context.source_permutation(count, SWAP_LEFT_SALT ^ identity);
@@ -138,7 +140,7 @@ where
     }
 
     fn ordered_left_entity(&self, offset: usize) -> usize {
-        self.entity_order[offset % self.entity_order.len()]
+        self.entity_order.get(offset).copied().unwrap_or(offset)
     }
 
     fn ordered_right_entity(&self, count: usize, offset: usize, salt: u64) -> usize {
@@ -182,6 +184,15 @@ where
         let entity_count = self.entity_count(solution);
         while self.left_offset < entity_count {
             let left_entity_index = self.ordered_left_entity(self.left_offset);
+            // Canonical pairs below the diagonal need only the orientation
+            // probe. Keep each stop point for observers; for () this loop
+            // reduces to advancing the offset to the first possible partner.
+            if self.context.is_canonical() {
+                while self.right_offset <= left_entity_index {
+                    scan.probe()?;
+                    self.right_offset += 1;
+                }
+            }
             while self.right_offset < entity_count {
                 let right_entity_index = self.ordered_right_entity(
                     entity_count,

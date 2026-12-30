@@ -113,20 +113,14 @@ where
             Self::NearbyChange(cursor) => cursor.next_owned_candidate(solution),
             Self::Swap(cursor) => cursor.next_owned_candidate(solution),
             Self::Permute(cursor) => cursor.next_owned_candidate(solution),
-            Self::Precedence(cursor) => {
-                let id = cursor.pull_with_timing(work, timing)?;
-                Some(cursor.take_candidate(id))
-            }
+            Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
             Self::NearbySwap(cursor) => cursor.next_owned_candidate(solution),
             Self::SublistChange(cursor) => cursor.next_owned_candidate(solution),
             Self::SublistSwap(cursor) => cursor.next_owned_candidate(solution),
             Self::Reverse(cursor) => cursor.next_owned_candidate(solution),
             Self::KOpt(cursor) => cursor.next_owned_candidate(solution),
             Self::NearbyKOpt(cursor) => cursor.next_owned_candidate(solution),
-            Self::Ruin(cursor) => {
-                let id = cursor.pull(solution, work)?;
-                Some(cursor.take_candidate(id))
-            }
+            Self::Ruin(cursor) => cursor.pull(solution, work),
             Self::GroupRuin(cursor) => cursor.next_owned_candidate(solution),
             Self::ContiguousRuin(cursor) => cursor.next_owned_candidate(solution),
             Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),

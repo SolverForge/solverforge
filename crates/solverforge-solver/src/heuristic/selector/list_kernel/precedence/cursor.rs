@@ -59,34 +59,26 @@ where
         }
     }
 
-    fn push_move(&mut self, block: CriticalBlock, move_index: usize) -> CandidateId {
+    fn emit_move(&self, block: CriticalBlock, move_index: usize) -> E::Move {
         let adjacent_count = block.len().saturating_sub(1);
         if move_index < adjacent_count {
             let source = block.start + move_index;
-            return self
-                .store
-                .push(self.emitter.emit_change(block.entity, source, source + 2));
+            return self.emitter.emit_change(block.entity, source, source + 2);
         }
         let change_count = block.change_move_count();
         if move_index < change_count {
             let (source, destination) = non_adjacent_change(block, move_index - adjacent_count);
-            return self
-                .store
-                .push(self.emitter.emit_change(block.entity, source, destination));
+            return self.emitter.emit_change(block.entity, source, destination);
         }
         let swap_count = block.swap_move_count();
         if move_index < change_count + swap_count {
             let (first, second) = critical_swap(block, move_index - change_count);
-            return self
-                .store
-                .push(self.emitter.emit_swap(block.entity, first, second));
+            return self.emitter.emit_swap(block.entity, first, second);
         }
         let reverse_count = block.reverse_move_count();
         if move_index < change_count + swap_count + reverse_count {
             let (start, end) = critical_reverse(block, move_index - change_count - swap_count);
-            return self
-                .store
-                .push(self.emitter.emit_reverse(block.entity, start, end));
+            return self.emitter.emit_reverse(block.entity, start, end);
         }
         let sublist_swap_count = block.adjacent_sublist_swap_move_count();
         if move_index < change_count + swap_count + reverse_count + sublist_swap_count {
@@ -94,13 +86,13 @@ where
                 block,
                 move_index - change_count - swap_count - reverse_count,
             );
-            return self.store.push(self.emitter.emit_sublist_swap(
+            return self.emitter.emit_sublist_swap(
                 block.entity,
                 first_start,
                 first_end,
                 second_start,
                 second_end,
-            ));
+            );
         }
         let ruin_count = block.ruin_move_count();
         if move_index < change_count + swap_count + reverse_count + sublist_swap_count + ruin_count
@@ -109,10 +101,9 @@ where
                 block,
                 move_index - change_count - swap_count - reverse_count - sublist_swap_count,
             );
-            return self.store.push(
-                self.emitter
-                    .emit_ruin(RuinSources::single(block.entity, indices)),
-            );
+            return self
+                .emitter
+                .emit_ruin(RuinSources::single(block.entity, indices));
         }
         let sublist_change_count = block.sublist_change_move_count();
         if move_index
@@ -135,12 +126,12 @@ where
                     - ruin_count,
             );
             let source_start = block.start + source_start;
-            return self.store.push(self.emitter.emit_sublist_change(
+            return self.emitter.emit_sublist_change(
                 block.entity,
                 source_start,
                 source_start + size,
                 destination,
-            ));
+            );
         }
         let (start_offset, size, permutation) = critical_permutation(
             block.len(),
@@ -153,16 +144,14 @@ where
                 - sublist_change_count,
         );
         let start = block.start + start_offset;
-        self.store.push(
-            self.emitter
-                .emit_permute(block.entity, start, start + size, permutation),
-        )
+        self.emitter
+            .emit_permute(block.entity, start, start + size, permutation)
     }
 
     pub(crate) fn pull(
         &mut self,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CandidateId> {
+    ) -> Option<E::Move> {
         self.pull_with_timing(work, |_| None)
     }
 
@@ -170,7 +159,7 @@ where
         &mut self,
         work: &mut impl crate::stats::choice::Observe,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
-    ) -> Option<CandidateId> {
+    ) -> Option<E::Move> {
         if matches!(self.analysis.opening, Opening::Pending(_)) {
             let guided =
                 self.context.adaptive_defaults && self.context.step_index().is_multiple_of(2);
@@ -190,7 +179,7 @@ where
                 if let Some((index, offset)) = self.analysis.priority {
                     let block = self.analysis.blocks[index];
                     if !move_introduces_route_cycle(block, offset, &mut self.analysis.route_graph) {
-                        return Some(self.push_move(block, offset));
+                        return Some(self.emit_move(block, offset));
                     }
                     continue;
                 }
@@ -212,7 +201,7 @@ where
                     {
                         continue;
                     }
-                    return Some(self.store.push(self.emitter.emit_multi_swap(swaps)));
+                    return Some(self.emitter.emit_multi_swap(swaps));
                 }
                 // Recreate builds its own trial graph. Release the exhausted
                 // support rows before the first ruin can be evaluated.
@@ -228,7 +217,7 @@ where
                     );
                     self.multi_ruin_index += 1;
                     let sources = ruins.sources(&self.analysis.blocks, move_index);
-                    return Some(self.store.push(self.emitter.emit_ruin(sources)));
+                    return Some(self.emitter.emit_ruin(sources));
                 }
                 self.analysis.opening = Opening::Blocks;
             }
@@ -264,7 +253,7 @@ where
                 {
                     continue;
                 }
-                return Some(self.push_move(block, move_index));
+                return Some(self.emit_move(block, move_index));
             }
             self.block_index += 1;
             self.move_index = 0;
@@ -277,8 +266,9 @@ where
     S: PlanningSolution,
     E: PrecedenceEmitter<S>,
 {
-    fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.pull(&mut ())
+    fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
+        let mov = self.next_owned_candidate(solution)?;
+        Some(self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -289,9 +279,8 @@ where
         self.store.take_candidate(id)
     }
 
-    fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
-        let id = self.next_candidate(solution)?;
-        Some(self.take_candidate(id))
+    fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
+        self.pull(&mut ())
     }
 
     fn next_owned_candidate_matching(
@@ -300,12 +289,10 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let id = self.next_candidate(solution)?;
-            let matches = self.candidate(id).is_some_and(predicate);
-            if matches {
-                return Some(self.take_candidate(id));
+            let mov = self.next_owned_candidate(solution)?;
+            if predicate(MoveCandidateRef::Borrowed(&mov)) {
+                return Some(mov);
             }
-            self.release_candidate(id);
         }
     }
 

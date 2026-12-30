@@ -321,7 +321,7 @@ fn interrupted_precedence_open_retries_the_entire_seeded_order() {
         };
         let first = baseline.pull_with_timing(&mut count, timing).unwrap();
         assert!(count.polls > p.tasks.len());
-        let mut expected = vec![baseline.take_candidate(first)];
+        let mut expected = vec![first];
         expected.extend(std::iter::from_fn(|| baseline.next_owned_candidate(p)));
         let expected = move_debug_order(expected);
         for at in 1..=count.polls {
@@ -329,11 +329,7 @@ fn interrupted_precedence_open_retries_the_entire_seeded_order() {
             let mut stop = Stop { polls: 0, at };
             assert!(cursor.pull_with_timing(&mut stop, timing).is_none());
             assert_eq!(stop.polls, at);
-            let actual = std::iter::from_fn(|| {
-                let id = cursor.pull_with_timing(&mut (), timing)?;
-                Some(cursor.take_candidate(id))
-            })
-            .collect();
+            let actual = std::iter::from_fn(|| cursor.pull_with_timing(&mut (), timing)).collect();
             assert_eq!(move_debug_order(actual), expected, "poll {at}");
         }
     }

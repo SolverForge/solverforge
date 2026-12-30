@@ -15,7 +15,12 @@ fn closing_a_step_hands_the_candidate_tables_to_the_next() {
 
 #[test]
 fn immediate_pulls_do_not_register_ids_or_displace_retained_candidates() {
-    let kind = ListLeafKind::Change;
+    for kind in [ListLeafKind::Change, ListLeafKind::Ruin] {
+        check_immediate_pulls(kind);
+    }
+}
+
+fn check_immediate_pulls(kind: ListLeafKind) {
     let selector = SelectorFixture::new(
         kind,
         &config(kind),

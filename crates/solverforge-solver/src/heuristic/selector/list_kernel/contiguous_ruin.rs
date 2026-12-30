@@ -225,16 +225,8 @@ where
     P: RuinDistanceProbe<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        if self.source_pool.is_empty() {
-            return None;
-        }
-        while self.remaining_moves > 0 {
-            self.remaining_moves -= 1;
-            if let Some(move_value) = self.next_move(solution) {
-                return Some(self.store.push(move_value));
-            }
-        }
-        None
+        let mov = self.next_owned_candidate(solution)?;
+        Some(self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -246,8 +238,16 @@ where
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
-        let id = self.next_candidate(solution)?;
-        Some(self.take_candidate(id))
+        if self.source_pool.is_empty() {
+            return None;
+        }
+        while self.remaining_moves > 0 {
+            self.remaining_moves -= 1;
+            if let Some(move_value) = self.next_move(solution) {
+                return Some(move_value);
+            }
+        }
+        None
     }
 
     fn next_owned_candidate_matching(
@@ -256,11 +256,9 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let id = self.next_candidate(solution)?;
-            let matches = self.candidate(id).is_some_and(predicate);
-            let move_value = self.take_candidate(id);
-            if matches {
-                return Some(move_value);
+            let mov = self.next_owned_candidate(solution)?;
+            if predicate(MoveCandidateRef::Borrowed(&mov)) {
+                return Some(mov);
             }
         }
     }

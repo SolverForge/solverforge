@@ -103,6 +103,19 @@ where
     P: KOptDistanceProbe<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
+        let mov = self.next_owned_candidate(solution)?;
+        Some(self.store.push(mov))
+    }
+
+    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
+        self.store.candidate(id)
+    }
+
+    fn take_candidate(&mut self, id: CandidateId) -> E::Move {
+        self.store.take_candidate(id)
+    }
+
+    fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
         loop {
             if let Some(cuts) = self.pending_cuts.as_ref() {
                 if self.pattern_offset < self.patterns.len() {
@@ -122,7 +135,7 @@ where
                     if pattern.reverses_short_segment(cuts) {
                         continue;
                     }
-                    return Some(self.store.push(self.emitter.emit_k_opt(cuts, pattern)));
+                    return Some(self.emitter.emit_k_opt(cuts, pattern));
                 }
                 self.pending_cuts = None;
                 self.pattern_offset = 0;
@@ -142,30 +155,15 @@ where
         }
     }
 
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
-        self.store.candidate(id)
-    }
-
-    fn take_candidate(&mut self, id: CandidateId) -> E::Move {
-        self.store.take_candidate(id)
-    }
-
-    fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
-        let id = self.next_candidate(solution)?;
-        Some(self.take_candidate(id))
-    }
-
     fn next_owned_candidate_matching(
         &mut self,
         solution: &S,
         predicate: for<'b> fn(MoveCandidateRef<'b, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let id = self.next_candidate(solution)?;
-            let matched = self.candidate(id).is_some_and(predicate);
-            let move_value = self.take_candidate(id);
-            if matched {
-                return Some(move_value);
+            let mov = self.next_owned_candidate(solution)?;
+            if predicate(MoveCandidateRef::Borrowed(&mov)) {
+                return Some(mov);
             }
         }
     }

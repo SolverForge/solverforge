@@ -236,19 +236,10 @@ where
         &mut self,
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<CandidateId> {
+    ) -> Option<E::Move> {
         if self.remaining_moves == 0 || self.source_pool.is_empty() {
             return None;
         }
-        let move_value = self.next_ruin_move(solution, work)?;
-        Some(self.store.push(move_value))
-    }
-
-    fn next_ruin_move(
-        &mut self,
-        solution: &S,
-        work: &mut impl crate::stats::choice::Observe,
-    ) -> Option<E::Move> {
         if let Some((owner, len, widen)) = self.elimination.take() {
             if let Some(candidate) = self.emitter.eliminate(owner, len, widen) {
                 return Some(candidate);
@@ -354,7 +345,8 @@ where
     E: RuinEmitter<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.pull(solution, &mut ())
+        let mov = self.next_owned_candidate(solution)?;
+        Some(self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -366,8 +358,7 @@ where
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
-        let id = self.next_candidate(solution)?;
-        Some(self.take_candidate(id))
+        self.pull(solution, &mut ())
     }
 
     fn next_owned_candidate_matching(
@@ -376,11 +367,9 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let id = self.next_candidate(solution)?;
-            let matches = self.candidate(id).is_some_and(predicate);
-            let move_value = self.take_candidate(id);
-            if matches {
-                return Some(move_value);
+            let mov = self.next_owned_candidate(solution)?;
+            if predicate(MoveCandidateRef::Borrowed(&mov)) {
+                return Some(mov);
             }
         }
     }

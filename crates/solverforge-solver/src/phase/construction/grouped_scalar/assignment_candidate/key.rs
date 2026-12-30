@@ -3,76 +3,142 @@ use std::hash::{Hash, Hasher};
 use smallvec::SmallVec;
 use solverforge_core::fast_hash::{FastHasher, FastMap};
 
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
+
 type EditKey = (usize, usize, usize, Option<usize>);
 
-#[derive(Debug)]
-pub(crate) struct AssignmentMoveKey {
-    edits: SmallVec<[EditKey; 8]>,
-    fingerprint: u64,
+fn edit_key<S>(edit: &CompoundScalarEdit<'_, S>) -> EditKey {
+    (
+        edit.descriptor_index,
+        edit.entity_index,
+        edit.variable_index,
+        edit.to_value,
+    )
 }
 
-impl AssignmentMoveKey {
-    pub(super) fn new(edits: impl IntoIterator<Item = EditKey>) -> Self {
-        let mut key = Self {
-            edits: SmallVec::new(),
-            fingerprint: 0,
+#[derive(Default)]
+pub(in super::super) struct AssignmentMoveIndex {
+    arena: Vec<EditKey>,
+    starts: FastMap<(usize, u64), SmallVec<[usize; 1]>>,
+}
+
+impl AssignmentMoveIndex {
+    pub(in super::super) fn clear(&mut self) {
+        self.starts.clear();
+        self.arena.clear();
+    }
+
+    pub(in super::super) fn retain_unique<S>(
+        &mut self,
+        candidate: &mut CompoundScalarMove<'_, S>,
+    ) -> bool {
+        let start = self.arena.len();
+        self.arena.reserve(candidate.edits().len());
+        let mut fingerprint = 0_u64;
+        let mut keep = |edits: &[CompoundScalarEdit<'_, S>]| {
+            // Ends increase, so even rejected prefixes feed the next endpoint.
+            let processed = self.arena.len() - start;
+            for edit in &edits[processed..] {
+                let key = edit_key(edit);
+                let mut hasher = FastHasher::default();
+                key.hash(&mut hasher);
+                fingerprint = fingerprint.wrapping_add(hasher.finish());
+                self.arena.push(key);
+            }
+            self.register(start, fingerprint)
         };
-        for edit in edits {
-            let mut hasher = FastHasher::default();
-            edit.hash(&mut hasher);
-            key.fingerprint = key.fingerprint.wrapping_add(hasher.finish());
-            key.edits.push(edit);
-        }
-        key
+        let unique = if candidate.prefix_ends().is_some() {
+            candidate.retain_prefixes(keep)
+        } else {
+            keep(candidate.edits())
+        };
+        // retain_prefixes trims the move to its last accepted end only on success.
+        self.arena.truncate(if unique {
+            start + candidate.edits().len()
+        } else {
+            start
+        });
+        unique
     }
-}
 
-impl Hash for AssignmentMoveKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.edits.len().hash(state);
-        self.fingerprint.hash(state);
-    }
-}
-
-impl PartialEq for AssignmentMoveKey {
-    fn eq(&self, other: &Self) -> bool {
-        if self.fingerprint != other.fingerprint || self.edits.len() != other.edits.len() {
-            return false;
-        }
-        if self.edits == other.edits {
-            return true;
-        }
-        // Identity is an edit multiset, not a hash alone. Preserve duplicate
-        // multiplicity even for manually constructed candidate recipes.
-        if self.edits.len() <= 8 {
-            return self.edits.iter().all(|edit| {
-                self.edits.iter().filter(|value| *value == edit).count()
-                    == other.edits.iter().filter(|value| *value == edit).count()
-            });
-        }
-        let mut counts = FastMap::default();
-        for edit in &self.edits {
-            *counts.entry(*edit).or_insert(0_usize) += 1;
-        }
-        for edit in &other.edits {
-            let Some(count) = counts.get_mut(edit) else {
-                return false;
-            };
-            if *count == 0 {
+    fn register(&mut self, start: usize, fingerprint: u64) -> bool {
+        let edits = &self.arena[start..];
+        let bucket = self.starts.entry((edits.len(), fingerprint)).or_default();
+        for &offset in bucket.iter() {
+            if same_edits(&self.arena[offset..offset + edits.len()], edits) {
                 return false;
             }
-            *count -= 1;
         }
+        bucket.push(start);
         true
     }
 }
 
-impl Eq for AssignmentMoveKey {}
+// Both slices come from the same length bucket. Compare borrowed keys so a
+// reordered hit never needs a second copy of the recipe.
+fn same_edits(left: &[EditKey], right: &[EditKey]) -> bool {
+    if left == right {
+        return true;
+    }
+    if left.len() <= 8 {
+        return left.iter().all(|edit| {
+            left.iter().filter(|value| *value == edit).count()
+                == right.iter().filter(|value| *value == edit).count()
+        });
+    }
+    let mut counts = FastMap::default();
+    for edit in left {
+        *counts.entry(edit).or_insert(0_usize) += 1;
+    }
+    for edit in right {
+        let Some(count) = counts.get_mut(edit) else {
+            return false;
+        };
+        if *count == 0 {
+            return false;
+        }
+        *count -= 1;
+    }
+    true
+}
+
+// Independent sorted oracle for the family traversal tests.
+#[cfg(test)]
+pub(in super::super) type AssignmentMoveKey = Vec<EditKey>;
+
+#[cfg(test)]
+pub(in super::super) fn normalized_move_key<S>(
+    candidate: &CompoundScalarMove<'_, S>,
+) -> AssignmentMoveKey {
+    let mut keys: Vec<_> = candidate.edits().iter().map(edit_key).collect();
+    keys.sort_unstable();
+    keys
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solverforge_core::fast_hash::FastSet;
+
+    fn edits(keys: &[EditKey]) -> Vec<CompoundScalarEdit<'static, ()>> {
+        keys.iter()
+            .map(|&(descriptor, entity, variable, value)| {
+                CompoundScalarEdit::static_edit(
+                    descriptor,
+                    entity,
+                    variable,
+                    "value",
+                    value,
+                    |_, _, _| None,
+                    |_, _, _, _| {},
+                    None,
+                )
+            })
+            .collect()
+    }
+
+    fn insert(index: &mut AssignmentMoveIndex, keys: &[EditKey]) -> bool {
+        index.retain_unique(&mut CompoundScalarMove::new("ordinary", edits(keys)))
+    }
 
     #[test]
     fn identity_matches_sorted_edit_multisets_including_long_permutations() {
@@ -95,13 +161,10 @@ mod tests {
                         reordered.reverse();
                     }
                 }
-                let key = AssignmentMoveKey::new(edits.iter().copied());
-                let other = AssignmentMoveKey::new(reordered);
-                assert_eq!(key, other);
-                assert_eq!(key.edits.spilled(), len > 8);
-                let mut seen = FastSet::default();
-                assert!(seen.insert(key));
-                assert!(!seen.insert(other));
+                let mut seen = AssignmentMoveIndex::default();
+                assert!(insert(&mut seen, &edits));
+                assert!(!insert(&mut seen, &reordered));
+                assert_eq!(seen.arena.len(), len);
             }
         }
     }
@@ -121,34 +184,80 @@ mod tests {
                     changed[seed % len].3 = None;
                 }
             }
-            let actual = AssignmentMoveKey::new(edits.iter().copied());
-            let other = AssignmentMoveKey::new(changed.iter().copied());
+            let mut seen = AssignmentMoveIndex::default();
+            assert!(insert(&mut seen, &edits));
+            let unique = insert(&mut seen, &changed);
             let mut expected = edits;
             expected.sort_unstable();
             changed.sort_unstable();
-            assert_eq!(actual == other, expected == changed, "recipe {seed}");
+            assert_eq!(unique, expected != changed, "recipe {seed}");
         }
     }
 
     #[test]
     fn hash_collisions_never_collapse_distinct_edits_or_multiplicities() {
-        for len in [2, 8, 9, 32] {
-            let edits = vec![(0, 1, 0, Some(2)); len];
+        let base = (0, 1, 0, Some(2));
+        for len in [3, 8, 9, 32] {
             for changed in [
                 (1, 1, 0, Some(2)),
                 (0, 3, 0, Some(2)),
                 (0, 1, 1, Some(2)),
                 (0, 1, 0, None),
             ] {
-                let first = AssignmentMoveKey::new(edits.iter().copied());
-                let mut second_edits = edits.clone();
-                second_edits[0] = changed;
-                let mut second = AssignmentMoveKey::new(second_edits);
-                second.fingerprint = first.fingerprint;
-                let mut seen = FastSet::default();
-                assert!(seen.insert(first));
-                assert!(seen.insert(second));
+                let mut seen = AssignmentMoveIndex::default();
+                let mut recipe = vec![base; len];
+                recipe[0] = changed;
+                seen.arena.extend(&recipe);
+                assert!(seen.register(0, 42));
+                recipe[1] = changed;
+                seen.arena.extend(&recipe);
+                assert!(seen.register(len, 42));
+                recipe.reverse();
+                seen.arena.extend(&recipe);
+                assert!(!seen.register(2 * len, 42));
+                recipe[len - 1] = base;
+                seen.arena.extend(&recipe);
+                assert!(!seen.register(3 * len, 42));
+                assert_eq!(&seen.starts[&(len, 42)][..], &[0, len]);
             }
         }
+    }
+
+    #[test]
+    fn interval_stores_one_tuple_per_edit_and_one_offset_per_end() {
+        let keys: Vec<_> = (0..1024).map(|i| (0, i, 0, Some(i))).collect();
+        let trial = || {
+            CompoundScalarMove::interval_trial("interval", edits(&keys), (1..=keys.len()).collect())
+        };
+        let mut seen = AssignmentMoveIndex::default();
+        assert!(seen.retain_unique(&mut trial()));
+        assert_eq!(seen.arena, keys);
+        assert_eq!(seen.starts.len(), keys.len());
+        assert!(seen.starts.values().all(|starts| starts.as_slice() == [0]));
+        assert!(!seen.retain_unique(&mut trial()));
+        assert_eq!(seen.arena, keys);
+        seen.clear();
+        assert!(seen.starts.is_empty() && seen.arena.is_empty());
+        assert!(seen.retain_unique(&mut trial()));
+    }
+
+    #[test]
+    fn ordinary_and_interval_share_keys_and_trim_only_rejected_tail() {
+        let keys: Vec<_> = (0..10).map(|i| (0, i, 0, None)).collect();
+        let mut seen = AssignmentMoveIndex::default();
+        for end in [2, 6, 10] {
+            assert!(insert(&mut seen, &keys[..end]));
+        }
+        let start = seen.arena.len();
+        let mut trial =
+            CompoundScalarMove::interval_trial("interval", edits(&keys), vec![2, 4, 6, 8, 10]);
+        assert!(seen.retain_unique(&mut trial));
+        assert_eq!(trial.prefix_ends().unwrap(), &[4, 8]);
+        assert_eq!(&seen.arena[start..], &keys[..8]);
+        assert!(insert(&mut seen, &keys[..9]));
+        for end in [4, 8, 9, 10] {
+            assert!(!insert(&mut seen, &keys[..end]));
+        }
+        assert_eq!(seen.arena.len(), start + 8 + 9);
     }
 }

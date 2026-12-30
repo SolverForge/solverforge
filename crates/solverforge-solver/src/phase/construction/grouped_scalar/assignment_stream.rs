@@ -1,8 +1,8 @@
 use solverforge_core::domain::PlanningSolution;
 
-use super::assignment_candidate::{
-    normalized_edit_key, normalized_move_key, AssignmentMoveKey, ScalarAssignmentMoveOptions,
-};
+#[cfg(test)]
+use super::assignment_candidate::{normalized_move_key, AssignmentMoveKey};
+use super::assignment_candidate::{AssignmentMoveIndex, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
@@ -35,7 +35,7 @@ where
     family_slots: Vec<AssignmentFamilySlot>,
     family_pos: usize,
     retry_slot: Option<usize>,
-    seen: FastSet<AssignmentMoveKey>,
+    seen: AssignmentMoveIndex,
     yielded: usize,
     interval_prefixes: bool,
     // The edit list every augmenting-path discovery of this cursor refills.
@@ -181,7 +181,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             family_pos: 0,
             retry_slot: None,
             index_cache: None,
-            seen: FastSet::default(),
+            seen: AssignmentMoveIndex::default(),
             yielded: 0,
             interval_prefixes: false,
             edit_scratch: Vec::new(),
@@ -310,11 +310,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             }
             exhausted_turns = 0;
             let interval = candidate.prefix_ends().is_some();
-            let unique = if interval {
-                candidate.retain_prefixes(|edits| self.seen.insert(normalized_edit_key(edits)))
-            } else {
-                self.seen.insert(normalized_move_key(&candidate))
-            };
+            let unique = self.seen.retain_unique(&mut candidate);
             if let Some(w) = work.ledger() {
                 w.family(family, unique, !unique, start.unwrap());
                 if interval && unique {

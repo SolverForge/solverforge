@@ -1,26 +1,9 @@
 use crate::builder::ScalarAssignmentBinding;
 
 mod key;
-pub(super) use key::AssignmentMoveKey;
-
-pub(super) fn normalized_move_key<S>(
-    candidate: &crate::heuristic::r#move::CompoundScalarMove<'_, S>,
-) -> AssignmentMoveKey {
-    normalized_edit_key(candidate.edits())
-}
-
-pub(super) fn normalized_edit_key<S>(
-    edits: &[crate::heuristic::r#move::CompoundScalarEdit<'_, S>],
-) -> AssignmentMoveKey {
-    AssignmentMoveKey::new(edits.iter().map(|edit| {
-        (
-            edit.descriptor_index,
-            edit.entity_index,
-            edit.variable_index,
-            edit.to_value,
-        )
-    }))
-}
+pub(super) use key::AssignmentMoveIndex;
+#[cfg(test)]
+pub(super) use key::{normalized_move_key, AssignmentMoveKey};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScalarAssignmentMoveOptions {

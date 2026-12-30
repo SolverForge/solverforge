@@ -1,5 +1,4 @@
 use std::fmt::{self, Debug};
-use std::marker::PhantomData;
 
 use solverforge_config::{ConstructionHeuristicType, ConstructionObligation};
 use solverforge_core::domain::PlanningSolution;
@@ -21,8 +20,8 @@ use crate::heuristic::r#move::CompoundScalarMove;
 use crate::heuristic::selector::EntityReference;
 use crate::phase::construction::{EntityPlacer, EntityPlacerCursor, Placement};
 
-pub(crate) type ScalarGroupPlacement<S> =
-    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>;
+pub(crate) type ScalarGroupPlacement<'a, S> =
+    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>;
 
 fn grouped_heuristic_requires_entity_order(heuristic: ConstructionHeuristicType) -> bool {
     matches!(
@@ -43,39 +42,27 @@ fn grouped_heuristic_requires_value_order(heuristic: ConstructionHeuristicType) 
     )
 }
 
-pub(crate) struct ScalarGroupPlacer<S> {
+pub(crate) struct ScalarGroupPlacer<'a, S> {
     group_index: usize,
-    group: ScalarGroupBinding<S>,
-    scalar_bindings: Vec<ResolvedVariableBinding<S>>,
+    group: &'a ScalarGroupBinding<S>,
+    scalar_bindings: &'a [ResolvedVariableBinding<S>],
     limits: ScalarGroupLimits,
     heuristic: ConstructionHeuristicType,
     construction_obligation: ConstructionObligation,
     required_only: bool,
     pub(super) rank_support: bool,
-    _phantom: PhantomData<fn() -> S>,
 }
 
-impl<S> Clone for ScalarGroupPlacer<S> {
-    fn clone(&self) -> Self {
-        Self {
-            group_index: self.group_index,
-            group: self.group.clone(),
-            scalar_bindings: self.scalar_bindings.clone(),
-            limits: self.limits,
-            heuristic: self.heuristic,
-            construction_obligation: self.construction_obligation,
-            required_only: self.required_only,
-            rank_support: self.rank_support,
-            _phantom: PhantomData,
-        }
+impl<'a, S> ScalarGroupPlacer<'a, S> {
+    #[cfg(test)]
+    pub(super) fn bindings(&self) -> &[ResolvedVariableBinding<S>] {
+        self.scalar_bindings
     }
-}
 
-impl<S> ScalarGroupPlacer<S> {
     pub(crate) fn new(
         group_index: usize,
-        group: ScalarGroupBinding<S>,
-        scalar_bindings: Vec<ResolvedVariableBinding<S>>,
+        group: &'a ScalarGroupBinding<S>,
+        scalar_bindings: &'a [ResolvedVariableBinding<S>],
         limits: ScalarGroupLimits,
         heuristic: ConstructionHeuristicType,
         construction_obligation: ConstructionObligation,
@@ -90,12 +77,11 @@ impl<S> ScalarGroupPlacer<S> {
             construction_obligation,
             required_only,
             rank_support: false,
-            _phantom: PhantomData,
         }
     }
 }
 
-impl<S> Debug for ScalarGroupPlacer<S> {
+impl<S> Debug for ScalarGroupPlacer<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ScalarGroupPlacer")
             .field("group_index", &self.group_index)
@@ -112,7 +98,7 @@ pub(crate) struct ScalarGroupPlacerCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    placer: &'a ScalarGroupPlacer<S>,
+    placer: &'a ScalarGroupPlacer<'a, S>,
     /// Candidate-group placements are prevalidated once in the step loop and
     /// handed out by reference until the retained seeds are exhausted; the
     /// per-placement provider rescan this replaces ran a full candidate
@@ -120,30 +106,30 @@ where
     candidate_seeds: Option<std::vec::IntoIter<CandidatePlacementSeed<S>>>,
     /// The last assignment placement's generator, carried into the next
     /// placement so its state and row order are not rebuilt per placement.
-    resumable: Option<ResumableAssignment<S>>,
+    resumable: Option<ResumableAssignment<'a, S>>,
     /// The required flags of the last generator that ran dry, moved into the
     /// next fresh one so a row stays required for the whole construction.
     retained_required: Vec<bool>,
     /// Reused to ask the phase whether a row's construction slots are
     /// completed.
-    probe: AssignmentProbe<S>,
+    probe: AssignmentProbe<'a, S>,
 }
 
-impl<S> EntityPlacerCursor<S, CompoundScalarMove<S>> for ScalarGroupPlacerCursor<'_, S>
+impl<'a, S> EntityPlacerCursor<S, CompoundScalarMove<S>> for ScalarGroupPlacerCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    type CandidateCursor = ScalarGroupCandidateCursor<S>;
+    type CandidateCursor = ScalarGroupCandidateCursor<'a, S>;
 
     fn next_placement<D, IsCompleted, ShouldStop>(
         &mut self,
         score_director: &D,
         mut is_completed: IsCompleted,
         mut should_stop: ShouldStop,
-    ) -> Option<ScalarGroupPlacement<S>>
+    ) -> Option<ScalarGroupPlacement<'a, S>>
     where
         D: Director<S>,
-        IsCompleted: FnMut(&ScalarGroupPlacement<S>) -> bool,
+        IsCompleted: FnMut(&ScalarGroupPlacement<'a, S>) -> bool,
         ShouldStop: FnMut() -> bool,
     {
         match &self.placer.group.kind {
@@ -156,7 +142,7 @@ where
                     )
                 });
                 next_candidate_placement(
-                    &self.placer.group,
+                    self.placer.group,
                     seeds,
                     &mut is_completed,
                     &mut should_stop,
@@ -196,21 +182,21 @@ where
         }
     }
 
-    fn recycle(&mut self, placement: ScalarGroupPlacement<S>) {
+    fn recycle(&mut self, placement: ScalarGroupPlacement<'a, S>) {
         self.resumable = placement.into_candidates().into_resumable();
     }
 }
 
-impl<S> EntityPlacer<S, CompoundScalarMove<S>> for ScalarGroupPlacer<S>
+impl<S> EntityPlacer<S, CompoundScalarMove<S>> for ScalarGroupPlacer<'_, S>
 where
     S: PlanningSolution + 'static,
 {
-    type Cursor<'a>
-        = ScalarGroupPlacerCursor<'a, S>
+    type Cursor<'b>
+        = ScalarGroupPlacerCursor<'b, S>
     where
-        Self: 'a;
+        Self: 'b;
 
-    fn open_cursor<'a, D: Director<S>>(&'a self, score_director: &D) -> Self::Cursor<'a> {
+    fn open_cursor<'b, D: Director<S>>(&'b self, score_director: &D) -> Self::Cursor<'b> {
         let _ = score_director;
         ScalarGroupPlacerCursor {
             placer: self,
@@ -225,7 +211,7 @@ where
     }
 }
 
-impl<S> ScalarGroupPlacer<S>
+impl<'a, S> ScalarGroupPlacer<'a, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -265,12 +251,7 @@ where
                 continue;
             }
             let Some((scalar_slots, keep_current_legal, has_unfinished_unassigned_slot)) =
-                scalar_slots_for_candidate(
-                    &self.group,
-                    &self.scalar_bindings,
-                    solution,
-                    &candidate,
-                )
+                scalar_slots_for_candidate(self.group, self.scalar_bindings, solution, &candidate)
             else {
                 continue;
             };
@@ -348,9 +329,9 @@ where
     fn assignment_placement_generator<D>(
         &self,
         score_director: &D,
-        assignment: &ScalarAssignmentBinding<S>,
+        assignment: &'a ScalarAssignmentBinding<S>,
         retained_required: Vec<bool>,
-    ) -> Option<Box<AssignmentPlacementGenerator<S>>>
+    ) -> Option<Box<AssignmentPlacementGenerator<'a, S>>>
     where
         D: Director<S>,
     {
@@ -388,7 +369,7 @@ where
 
         Some(Box::new(AssignmentPlacementGenerator {
             group_index: self.group_index,
-            assignment: assignment.clone(),
+            assignment,
             cursor,
             pending: None,
             options,

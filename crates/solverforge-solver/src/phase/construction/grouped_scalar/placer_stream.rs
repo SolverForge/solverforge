@@ -32,12 +32,12 @@ where
     pub(super) entity_order_key: Option<i64>,
 }
 
-pub(crate) struct AssignmentPlacementGenerator<S>
+pub(crate) struct AssignmentPlacementGenerator<'a, S>
 where
     S: PlanningSolution + 'static,
 {
     pub(super) group_index: usize,
-    pub(super) assignment: ScalarAssignmentBinding<S>,
+    pub(super) assignment: &'a ScalarAssignmentBinding<S>,
     pub(super) cursor: ScalarAssignmentMoveCursor<S, true>,
     pub(super) pending: Option<CompoundScalarMove<S>>,
     pub(super) options: ScalarAssignmentMoveOptions,
@@ -52,20 +52,18 @@ where
 }
 
 #[allow(clippy::large_enum_variant)]
-enum ScalarGroupCandidateSource<S>
+enum ScalarGroupCandidateSource<'a, S>
 where
     S: PlanningSolution + 'static,
 {
     Empty,
-    /// Retained-seed handout: the seed's prevalidated candidate list is copied
-    /// once per placement out of the placement cursor's retained store; the
-    /// provider rescan this replaces reran for every pull.
+    /// Each seed transfers its candidates and borrows the shared declaration.
     Candidates {
-        group: ScalarGroupBinding<S>,
+        group: &'a ScalarGroupBinding<S>,
         candidates: std::vec::IntoIter<ScalarCandidate<S>>,
     },
     Assignment {
-        generator: Box<AssignmentPlacementGenerator<S>>,
+        generator: Box<AssignmentPlacementGenerator<'a, S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: Option<(CompoundScalarMove<S>, ConstructionTarget)>,
@@ -73,19 +71,35 @@ where
     },
 }
 
-pub(crate) struct ScalarGroupCandidateCursor<S>
+pub(crate) struct ScalarGroupCandidateCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
     store: CandidateStore<S, CompoundScalarMove<S>>,
     targets: Vec<ConstructionTarget>,
-    source: ScalarGroupCandidateSource<S>,
+    source: ScalarGroupCandidateSource<'a, S>,
 }
 
-impl<S> ScalarGroupCandidateCursor<S>
+impl<'a, S> ScalarGroupCandidateCursor<'a, S>
 where
     S: PlanningSolution + 'static,
 {
+    #[cfg(test)]
+    pub(super) fn assert_borrows(&self, declaration: &ScalarGroupBinding<S>) {
+        match &self.source {
+            ScalarGroupCandidateSource::Candidates { group, .. } => {
+                assert!(std::ptr::eq(*group, declaration));
+            }
+            ScalarGroupCandidateSource::Assignment { generator, .. } => {
+                assert!(std::ptr::eq(
+                    generator.assignment,
+                    declaration.assignment().unwrap()
+                ));
+            }
+            ScalarGroupCandidateSource::Empty => panic!("expected a live placement"),
+        }
+    }
+
     pub(super) fn empty() -> Self {
         Self {
             store: CandidateStore::new(),
@@ -94,7 +108,7 @@ where
         }
     }
 
-    fn candidates(group: ScalarGroupBinding<S>, candidates: Vec<ScalarCandidate<S>>) -> Self {
+    fn candidates(group: &'a ScalarGroupBinding<S>, candidates: Vec<ScalarCandidate<S>>) -> Self {
         Self {
             store: CandidateStore::with_capacity(candidates.len()),
             targets: Vec::new(),
@@ -106,7 +120,7 @@ where
     }
 
     fn assignment(
-        mut generator: Box<AssignmentPlacementGenerator<S>>,
+        mut generator: Box<AssignmentPlacementGenerator<'a, S>>,
         active_entity: usize,
         completed_slots: FastSet<ConstructionSlotId>,
         first: (CompoundScalarMove<S>, ConstructionTarget),
@@ -131,7 +145,7 @@ where
     /* Hands an assignment placement's generator back for the next
     placement, with this cursor's buffers emptied into its pools; other
     sources keep nothing. */
-    pub(super) fn into_resumable(self) -> Option<ResumableAssignment<S>> {
+    pub(super) fn into_resumable(self) -> Option<ResumableAssignment<'a, S>> {
         let Self {
             mut store,
             mut targets,
@@ -165,7 +179,7 @@ where
     }
 }
 
-impl<S> MoveCursor<S, CompoundScalarMove<S>> for ScalarGroupCandidateCursor<S>
+impl<S> MoveCursor<S, CompoundScalarMove<S>> for ScalarGroupCandidateCursor<'_, S>
 where
     S: PlanningSolution + 'static,
 {
@@ -242,15 +256,16 @@ where
     }
 }
 
-pub(super) fn next_candidate_placement<S, IsCompleted, ShouldStop>(
-    group: &ScalarGroupBinding<S>,
+pub(super) fn next_candidate_placement<'a, S, IsCompleted, ShouldStop>(
+    group: &'a ScalarGroupBinding<S>,
     seeds: &mut std::vec::IntoIter<CandidatePlacementSeed<S>>,
     is_completed: &mut IsCompleted,
     should_stop: &mut ShouldStop,
-) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>>
+) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>>
 where
     S: PlanningSolution + 'static,
-    IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
+    IsCompleted:
+        FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
     while !should_stop() {
@@ -259,7 +274,7 @@ where
             seed.entity_ref,
             // The seeds iterator moves each seed out; its prevalidated
             // candidate list transfers by ownership, no handout copy.
-            ScalarGroupCandidateCursor::candidates(group.clone(), seed.candidates),
+            ScalarGroupCandidateCursor::candidates(group, seed.candidates),
         )
         .with_group_slot(seed.group_slot)
         .with_scalar_slots(seed.scalar_slots)
@@ -274,17 +289,18 @@ where
 /* The next placement of an assignment generator. A generator that runs
 dry hands its required flags to `retained` for the construction's next
 fresh generator. */
-pub(super) fn next_assignment_placement<S, IsCompleted, ShouldStop>(
-    mut generator: Box<AssignmentPlacementGenerator<S>>,
+pub(super) fn next_assignment_placement<'a, S, IsCompleted, ShouldStop>(
+    mut generator: Box<AssignmentPlacementGenerator<'a, S>>,
     solution: &S,
     mut is_completed: IsCompleted,
     mut should_stop: ShouldStop,
-    probe: &mut AssignmentProbe<S>,
+    probe: &mut AssignmentProbe<'a, S>,
     retained: &mut Vec<bool>,
-) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>>
+) -> Option<Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>>
 where
     S: PlanningSolution + 'static,
-    IsCompleted: FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>) -> bool,
+    IsCompleted:
+        FnMut(&Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>) -> bool,
     ShouldStop: FnMut() -> bool,
 {
     if generator.accepted < generator.options.max_moves && !should_stop() {
@@ -301,7 +317,7 @@ where
         if generator
             .cursor
             .exclude_completed_optional_entities(
-                &generator.assignment,
+                generator.assignment,
                 solution,
                 &completed_slots,
                 &mut should_stop,
@@ -343,7 +359,7 @@ where
 }
 
 fn next_assignment_candidate<S, ShouldStop>(
-    generator: &mut AssignmentPlacementGenerator<S>,
+    generator: &mut AssignmentPlacementGenerator<'_, S>,
     solution: &S,
     completed_slots: &FastSet<ConstructionSlotId>,
     should_stop: &mut ShouldStop,
@@ -364,7 +380,7 @@ where
         } else {
             generator
                 .cursor
-                .next_move_with_control(&generator.assignment, solution, should_stop)?
+                .next_move_with_control(generator.assignment, solution, should_stop)?
         };
         if mov.edits().iter().any(|edit| {
             completed_slots.contains(&ConstructionSlotId::new(

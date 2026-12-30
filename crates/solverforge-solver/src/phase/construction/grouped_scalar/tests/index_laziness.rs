@@ -133,15 +133,13 @@ fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
         .set_construction_binding_index(0);
     let placer = super::super::placer::ScalarGroupPlacer::new(
         0,
-        group.clone(),
-        vec![],
+        &group,
+        &[],
         ScalarGroupLimits::new(),
         solverforge_config::ConstructionHeuristicType::FirstFit,
         solverforge_config::ConstructionObligation::AssignWhenCandidateExists,
         true,
     );
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
     let plan = Plan {
         values: vec![None],
         score: None,
@@ -149,6 +147,25 @@ fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
     let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
     CLONES.store(0, Ordering::Relaxed);
+    use crate::phase::construction::{EntityPlacer, EntityPlacerCursor};
+    let mut construction = placer.open_cursor(&director);
+    let mut placement = construction
+        .next_placement(&director, |_| false, || false)
+        .expect("required placement");
+    placement.candidates_mut().assert_borrows(&group);
+    let id = placement
+        .candidates_mut()
+        .next_candidate(director.working_solution())
+        .expect("placement candidate");
+    assert!(placement.candidates_mut().candidate(id).is_some());
+    assert_eq!(
+        CLONES.load(Ordering::Relaxed),
+        0,
+        "construction must lend too"
+    );
+    assert_eq!(director.working_solution().values, vec![None]);
+    let selector =
+        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
     let mut cursor = selector.open_cursor(&director);
     assert_eq!(
         CLONES.load(Ordering::Relaxed),
@@ -163,22 +180,6 @@ fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
         CLONES.load(Ordering::Relaxed),
         0,
         "activation and generation must lend"
-    );
-    assert_eq!(director.working_solution().values, vec![None]);
-    use crate::phase::construction::{EntityPlacer, EntityPlacerCursor};
-    let mut construction = placer.open_cursor(&director);
-    let mut placement = construction
-        .next_placement(&director, |_| false, || false)
-        .expect("required placement");
-    let id = placement
-        .candidates_mut()
-        .next_candidate(director.working_solution())
-        .expect("placement candidate");
-    assert!(placement.candidates_mut().candidate(id).is_some());
-    assert_eq!(
-        CLONES.load(Ordering::Relaxed),
-        0,
-        "construction must lend too"
     );
     assert_eq!(director.working_solution().values, vec![None]);
 }

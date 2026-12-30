@@ -233,7 +233,7 @@ fn required_construction_rematches_rows_it_assigned() {
             ..ScalarGroupLimits::new()
         },
     );
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
@@ -250,7 +250,8 @@ fn required_construction_rematches_rows_it_assigned() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
+    let mut phase =
+        build_scalar_group_construction(Some(&config), 0, &group, &bindings, true, false);
 
     phase.solve(&mut scope);
 
@@ -290,7 +291,7 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
         }
     };
     let group = assignment_group_with_candidate_values(&descriptor, limits, global_dependent_value);
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
@@ -307,7 +308,8 @@ fn required_construction_sees_global_dependent_domains_after_commits() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
+    let mut phase =
+        build_scalar_group_construction(Some(&config), 0, &group, &bindings, true, false);
     phase.solve(&mut scope);
 
     assert_eq!(
@@ -326,7 +328,7 @@ fn required_construction_does_not_displace_a_pinned_assignment() {
         ..ScalarGroupLimits::new()
     };
     let group = assignment_group(&descriptor, limits);
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
@@ -343,7 +345,8 @@ fn required_construction_does_not_displace_a_pinned_assignment() {
         construction_obligation: ConstructionObligation::AssignWhenCandidateExists,
         ..ConstructionHeuristicConfig::default()
     };
-    let mut phase = build_scalar_group_construction(Some(&config), 0, group, bindings, true, false);
+    let mut phase =
+        build_scalar_group_construction(Some(&config), 0, &group, &bindings, true, false);
 
     phase.solve(&mut scope);
 

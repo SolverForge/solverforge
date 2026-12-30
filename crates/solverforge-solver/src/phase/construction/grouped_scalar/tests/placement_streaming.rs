@@ -54,7 +54,7 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
 
     let descriptor = descriptor();
     let group = candidate_group();
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
@@ -67,8 +67,8 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
     let placer = super::super::placer::ScalarGroupPlacer::new(
         0,
-        group,
-        bindings,
+        &group,
+        &bindings,
         ScalarGroupLimits::new(),
         ConstructionHeuristicType::FirstFit,
         ConstructionObligation::AssignWhenCandidateExists,
@@ -105,6 +105,9 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
                 .is_some(),
             "each streamed placement must expose at least one prevalidated candidate"
         );
+        assert!(!bindings.is_empty());
+        assert!(std::ptr::eq(placer.bindings(), bindings.as_slice()));
+        placement.candidates_mut().assert_borrows(&group);
         placements += 1;
     }
     assert_eq!(placements, 4);

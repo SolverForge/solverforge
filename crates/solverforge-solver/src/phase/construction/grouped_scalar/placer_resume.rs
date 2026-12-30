@@ -9,8 +9,8 @@ use crate::heuristic::selector::move_selector::CandidateStore;
 use crate::heuristic::selector::EntityReference;
 use crate::phase::construction::{ConstructionSlotId, ConstructionTarget, Placement};
 
-pub(crate) type AssignmentProbe<S> =
-    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<S>>;
+pub(crate) type AssignmentProbe<'a, S> =
+    Placement<S, CompoundScalarMove<S>, ScalarGroupCandidateCursor<'a, S>>;
 
 /* Buffers an assignment placement fills and the next placement refills:
 the candidate store and targets of its candidate cursor, the rows its
@@ -45,21 +45,21 @@ where
 
 /* A finished assignment placement handed back to the placer cursor: the
 generator, the row it placed and every row its candidates' edits named. */
-pub(crate) struct ResumableAssignment<S>
+pub(crate) struct ResumableAssignment<'a, S>
 where
     S: PlanningSolution + 'static,
 {
-    generator: Box<AssignmentPlacementGenerator<S>>,
+    generator: Box<AssignmentPlacementGenerator<'a, S>>,
     placed: usize,
     touched: Vec<usize>,
 }
 
-impl<S> ResumableAssignment<S>
+impl<'a, S> ResumableAssignment<'a, S>
 where
     S: PlanningSolution + 'static,
 {
     pub(super) fn new(
-        generator: Box<AssignmentPlacementGenerator<S>>,
+        generator: Box<AssignmentPlacementGenerator<'a, S>>,
         placed: usize,
         touched: Vec<usize>,
     ) -> Self {
@@ -72,7 +72,7 @@ where
 
     /* The generator for the next placement, carried over the committed
     move instead of rebuilt from the whole solution. */
-    pub(super) fn resume(self, solution: &S) -> Box<AssignmentPlacementGenerator<S>> {
+    pub(super) fn resume(self, solution: &S) -> Box<AssignmentPlacementGenerator<'a, S>> {
         let Self {
             mut generator,
             placed,
@@ -81,7 +81,7 @@ where
         touched.sort_unstable();
         touched.dedup();
         let changed = generator.cursor.resume_after_placement(
-            &generator.assignment,
+            generator.assignment,
             solution,
             &touched,
             placed,
@@ -103,16 +103,16 @@ where
 
 /* The construction slots of this group completed at the current revision,
 probed through the reusable `probe` placement. */
-pub(super) fn completed_assignment_slots<S, IsCompleted>(
-    generator: &mut AssignmentPlacementGenerator<S>,
+pub(super) fn completed_assignment_slots<'a, S, IsCompleted>(
+    generator: &mut AssignmentPlacementGenerator<'a, S>,
     solution: &S,
     is_completed: &mut IsCompleted,
-    probe: &mut AssignmentProbe<S>,
+    probe: &mut AssignmentProbe<'a, S>,
     should_stop: &mut impl FnMut() -> bool,
 ) -> Option<FastSet<ConstructionSlotId>>
 where
     S: PlanningSolution + 'static,
-    IsCompleted: FnMut(&AssignmentProbe<S>) -> bool,
+    IsCompleted: FnMut(&AssignmentProbe<'a, S>) -> bool,
 {
     let mut completed = std::mem::take(&mut generator.pools.completed);
     completed.clear();
@@ -142,16 +142,16 @@ where
     Some(completed)
 }
 
-fn assignment_slot_completed<S, IsCompleted>(
-    generator: &AssignmentPlacementGenerator<S>,
+fn assignment_slot_completed<'a, S, IsCompleted>(
+    generator: &AssignmentPlacementGenerator<'a, S>,
     solution: &S,
     entity_index: usize,
     is_completed: &mut IsCompleted,
-    probe: &mut AssignmentProbe<S>,
+    probe: &mut AssignmentProbe<'a, S>,
 ) -> bool
 where
     S: PlanningSolution + 'static,
-    IsCompleted: FnMut(&AssignmentProbe<S>) -> bool,
+    IsCompleted: FnMut(&AssignmentProbe<'a, S>) -> bool,
 {
     let slot_id = ConstructionSlotId::new(
         generator.assignment.target().construction_binding_index(),

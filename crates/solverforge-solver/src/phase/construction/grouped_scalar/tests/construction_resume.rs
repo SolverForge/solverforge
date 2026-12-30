@@ -50,14 +50,14 @@ fn construct_ranked(
     rank_support: bool,
 ) -> AssignmentPlan {
     let descriptor = descriptor();
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
     let director = ScoreDirector::simple(input, descriptor, |plan, _| plan.assignments.len());
     let mut scope = SolverScope::new(director);
     let mut phase =
-        build_scalar_group_construction(Some(config), 0, group, bindings, true, rank_support);
+        build_scalar_group_construction(Some(config), 0, &group, &bindings, true, rank_support);
     phase.solve(&mut scope);
     scope.working_solution().clone()
 }
@@ -277,7 +277,7 @@ fn interrupted_construction_reports_truth() {
         };
         let desc = descriptor();
         let group = assignment_group(&desc, ScalarGroupLimits::new());
-        let bindings = collect_bindings(&desc)
+        let bindings: Vec<_> = collect_bindings(&desc)
             .into_iter()
             .map(ResolvedVariableBinding::new)
             .collect();
@@ -288,8 +288,8 @@ fn interrupted_construction_reports_truth() {
         let mut phase = build_scalar_group_construction(
             Some(&first_fit()),
             0,
-            group,
-            bindings,
+            &group,
+            &bindings,
             true,
             rank_support,
         );
@@ -299,6 +299,25 @@ fn interrupted_construction_reports_truth() {
             scope.terminal_reason(),
             crate::manager::SolverTerminalReason::TerminatedByConfig
         );
+
+        let fresh = AssignmentPlan {
+            score: None,
+            assignments: vec![None, None],
+            candidates: vec![vec![1], vec![0]],
+            pinned_assignment: None,
+        };
+        let director = ScoreDirector::simple(fresh, descriptor(), |p, _| p.assignments.len());
+        let mut rebound = SolverScope::new(director);
+        let mut retry = build_scalar_group_construction(
+            Some(&first_fit()),
+            0,
+            &group,
+            &bindings,
+            true,
+            rank_support,
+        );
+        retry.solve(&mut rebound);
+        assert_eq!(rebound.working_solution().assignments, [Some(1), Some(0)]);
     }
 }
 #[test]
@@ -319,7 +338,7 @@ fn a_committed_assignment_can_make_an_untouched_row_urgent() {
             candidates: vec![vec![0], vec![1, 2], vec![1, 2, 3]],
             pinned_assignment: None,
         };
-        let bindings = collect_bindings(&desc)
+        let bindings: Vec<_> = collect_bindings(&desc)
             .into_iter()
             .map(ResolvedVariableBinding::new)
             .collect();
@@ -327,8 +346,14 @@ fn a_committed_assignment_can_make_an_untouched_row_urgent() {
         let mut scope = SolverScope::new(director);
         scope.start_solving();
         scope.inphase_step_count_limit = Some(2);
-        let mut phase =
-            build_scalar_group_construction(Some(&first_fit()), 0, group, bindings, true, adaptive);
+        let mut phase = build_scalar_group_construction(
+            Some(&first_fit()),
+            0,
+            &group,
+            &bindings,
+            true,
+            adaptive,
+        );
         phase.solve(&mut scope);
         let rows = &scope.working_solution().assignments;
         assert_eq!(rows[0], Some(0));

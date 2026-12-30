@@ -20,7 +20,7 @@ use crate::scope::{ProgressCallback, SolverScope};
 use super::placer::ScalarGroupPlacer;
 use super::scalar_group_move_strength;
 
-pub(crate) enum ScalarGroupConstruction<S>
+pub(crate) enum ScalarGroupConstruction<'a, S>
 where
     S: PlanningSolution,
 {
@@ -28,7 +28,7 @@ where
         ConstructionHeuristicPhase<
             S,
             CompoundScalarMove<S>,
-            ScalarGroupPlacer<S>,
+            ScalarGroupPlacer<'a, S>,
             FirstFitForager<S, CompoundScalarMove<S>>,
         >,
     ),
@@ -36,7 +36,7 @@ where
         ConstructionHeuristicPhase<
             S,
             CompoundScalarMove<S>,
-            ScalarGroupPlacer<S>,
+            ScalarGroupPlacer<'a, S>,
             BestFitForager<S, CompoundScalarMove<S>>,
         >,
     ),
@@ -44,7 +44,7 @@ where
         ConstructionHeuristicPhase<
             S,
             CompoundScalarMove<S>,
-            ScalarGroupPlacer<S>,
+            ScalarGroupPlacer<'a, S>,
             WeakestFitForager<S, CompoundScalarMove<S>>,
         >,
     ),
@@ -52,13 +52,13 @@ where
         ConstructionHeuristicPhase<
             S,
             CompoundScalarMove<S>,
-            ScalarGroupPlacer<S>,
+            ScalarGroupPlacer<'a, S>,
             StrongestFitForager<S, CompoundScalarMove<S>>,
         >,
     ),
 }
 
-impl<S> Debug for ScalarGroupConstruction<S>
+impl<S> Debug for ScalarGroupConstruction<'_, S>
 where
     S: PlanningSolution,
 {
@@ -76,7 +76,7 @@ where
     }
 }
 
-impl<S, D, ProgressCb> Phase<S, D, ProgressCb> for ScalarGroupConstruction<S>
+impl<S, D, ProgressCb> Phase<S, D, ProgressCb> for ScalarGroupConstruction<'_, S>
 where
     S: PlanningSolution + 'static,
     D: Director<S>,
@@ -96,14 +96,14 @@ where
     }
 }
 
-pub(crate) fn build_scalar_group_construction<S>(
+pub(crate) fn build_scalar_group_construction<'a, S>(
     config: Option<&ConstructionHeuristicConfig>,
     group_index: usize,
-    group: ScalarGroupBinding<S>,
-    scalar_bindings: Vec<ResolvedVariableBinding<S>>,
+    group: &'a ScalarGroupBinding<S>,
+    scalar_bindings: &'a [ResolvedVariableBinding<S>],
     required_only: bool,
     rank_support: bool,
-) -> ScalarGroupConstruction<S>
+) -> ScalarGroupConstruction<'a, S>
 where
     S: PlanningSolution + 'static,
     S::Score: Score,
@@ -206,10 +206,10 @@ pub(crate) fn record_scalar_assignment_remaining<S, D, ProgressCb>(
 }
 
 fn build_phase<S, Fo>(
-    placer: ScalarGroupPlacer<S>,
+    placer: ScalarGroupPlacer<'_, S>,
     construction_obligation: ConstructionObligation,
     forager: Fo,
-) -> ConstructionHeuristicPhase<S, CompoundScalarMove<S>, ScalarGroupPlacer<S>, Fo>
+) -> ConstructionHeuristicPhase<S, CompoundScalarMove<S>, ScalarGroupPlacer<'_, S>, Fo>
 where
     S: PlanningSolution + 'static,
     Fo: ConstructionForager<S, CompoundScalarMove<S>>,

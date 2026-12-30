@@ -101,7 +101,7 @@ fn completed_optional_row_does_not_end_uncapped_construction() {
 fn assert_later_optional_row_reached(group_candidate_limit: Option<usize>) {
     let descriptor = descriptor();
     let group = optional_group(&descriptor, ScalarGroupLimits::new(), candidates);
-    let bindings = collect_bindings(&descriptor)
+    let bindings: Vec<_> = collect_bindings(&descriptor)
         .into_iter()
         .map(ResolvedVariableBinding::new)
         .collect();
@@ -123,7 +123,7 @@ fn assert_later_optional_row_reached(group_candidate_limit: Option<usize>) {
         ..ConstructionHeuristicConfig::default()
     };
     let mut phase =
-        build_scalar_group_construction(Some(&config), 0, group, bindings, false, false);
+        build_scalar_group_construction(Some(&config), 0, &group, &bindings, false, false);
 
     phase.solve(&mut scope);
 
@@ -161,8 +161,8 @@ fn completion_probe_stops_on_fresh_and_recycled_placements() {
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
     let placer = super::super::placer::ScalarGroupPlacer::new(
         0,
-        group,
-        Vec::new(),
+        &group,
+        &[],
         limits,
         ConstructionHeuristicType::CheapestInsertion,
         ConstructionObligation::PreserveUnassigned,
@@ -232,8 +232,8 @@ fn completed_optional_prefix_is_not_regenerated() {
     let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
     let placer = super::super::placer::ScalarGroupPlacer::new(
         0,
-        group,
-        Vec::new(),
+        &group,
+        &[],
         limits,
         ConstructionHeuristicType::CheapestInsertion,
         ConstructionObligation::PreserveUnassigned,

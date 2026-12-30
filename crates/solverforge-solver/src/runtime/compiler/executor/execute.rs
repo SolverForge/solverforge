@@ -261,8 +261,8 @@ where
                 let mut phase = build_scalar_group_construction(
                     Some(config),
                     *group_index,
-                    group.clone(),
-                    scalar_bindings.clone(),
+                    group,
+                    scalar_bindings,
                     required_only,
                     required_only && execution.adaptive_construction,
                 );

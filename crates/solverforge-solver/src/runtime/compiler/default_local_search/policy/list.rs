@@ -123,39 +123,48 @@ fn append_rule<S, V, DM, IDM>(
             }
         }
         DefaultListPolicyRule::NearbyChange => {
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyListChange,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
-                    selection_order: Some(SelectionOrder::Random),
-                    selection_metric: None,
-                    max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                    target: VariableTargetConfig::default(),
-                }),
+                |target| {
+                    MoveSelectorConfig::NearbyListChangeMoveSelector(NearbyListChangeMoveConfig {
+                        selection_order: Some(SelectionOrder::Random),
+                        selection_metric: None,
+                        max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
+                        target,
+                    })
+                },
                 slot_ids_with(list_slots, &[ListAccessCapability::CrossPositionDistance]),
             );
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::PlainListChange,
                 DefaultSelectorCapabilityPolicy::PlainListChangeWithoutCrossPositionDistance,
-                MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig::default()),
+                |target| {
+                    MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig {
+                        target,
+                        ..ListChangeMoveConfig::default()
+                    })
+                },
                 slot_ids_where(list_slots, |slot| {
                     !slot.supports(ListAccessCapability::CrossPositionDistance)
                 }),
             );
         }
         DefaultListPolicyRule::NearbySwap => {
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyListSwap,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
-                    selection_order: Some(SelectionOrder::Random),
-                    selection_metric: None,
-                    max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                    target: VariableTargetConfig::default(),
-                }),
+                |target| {
+                    MoveSelectorConfig::NearbyListSwapMoveSelector(NearbyListSwapMoveConfig {
+                        selection_order: Some(SelectionOrder::Random),
+                        selection_metric: None,
+                        max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
+                        target,
+                    })
+                },
                 slot_ids_with(
                     list_slots,
                     &[
@@ -164,47 +173,70 @@ fn append_rule<S, V, DM, IDM>(
                     ],
                 ),
             );
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::PlainListSwap,
                 DefaultSelectorCapabilityPolicy::PlainListSwapWithoutCrossPositionDistance,
-                MoveSelectorConfig::ListSwapMoveSelector(ListSwapMoveConfig::default()),
+                |target| {
+                    MoveSelectorConfig::ListSwapMoveSelector(ListSwapMoveConfig {
+                        target,
+                        ..ListSwapMoveConfig::default()
+                    })
+                },
                 slot_ids_where(list_slots, |slot| {
                     !slot.supports(ListAccessCapability::CrossPositionDistance)
                         && slot.supports(ListAccessCapability::Set)
                 }),
             );
         }
-        DefaultListPolicyRule::SublistChange => push_list_if_any(
+        DefaultListPolicyRule::SublistChange => push_list_for_slots(
             declarations,
             DefaultLocalSearchSelectorFamily::SublistChange,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            MoveSelectorConfig::SublistChangeMoveSelector(SublistChangeMoveConfig::default()),
+            |target| {
+                MoveSelectorConfig::SublistChangeMoveSelector(SublistChangeMoveConfig {
+                    target,
+                    ..SublistChangeMoveConfig::default()
+                })
+            },
             slot_ids_with(list_slots, &[ListAccessCapability::Sublist]),
         ),
-        DefaultListPolicyRule::SublistSwap => push_list_if_any(
+        DefaultListPolicyRule::SublistSwap => push_list_for_slots(
             declarations,
             DefaultLocalSearchSelectorFamily::SublistSwap,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            MoveSelectorConfig::SublistSwapMoveSelector(SublistSwapMoveConfig::default()),
+            |target| {
+                MoveSelectorConfig::SublistSwapMoveSelector(SublistSwapMoveConfig {
+                    target,
+                    ..SublistSwapMoveConfig::default()
+                })
+            },
             slot_ids_with(list_slots, &[ListAccessCapability::Sublist]),
         ),
-        DefaultListPolicyRule::Reverse => push_list_if_any(
+        DefaultListPolicyRule::Reverse => push_list_for_slots(
             declarations,
             DefaultLocalSearchSelectorFamily::ListReverse,
             DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            MoveSelectorConfig::ListReverseMoveSelector(ListReverseMoveConfig::default()),
+            |target| {
+                MoveSelectorConfig::ListReverseMoveSelector(ListReverseMoveConfig {
+                    target,
+                    ..ListReverseMoveConfig::default()
+                })
+            },
             slot_ids_with(list_slots, &[ListAccessCapability::Reverse]),
         ),
         DefaultListPolicyRule::KOpt => {
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::NearbyKOpt,
                 DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-                MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
-                    max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
-                    ..KOptMoveSelectorConfig::default()
-                }),
+                |target| {
+                    MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
+                        max_nearby: DEFAULT_LIST_NEARBY_LIMIT,
+                        target,
+                        ..KOptMoveSelectorConfig::default()
+                    })
+                },
                 slot_ids_with(
                     list_slots,
                     &[
@@ -213,22 +245,23 @@ fn append_rule<S, V, DM, IDM>(
                     ],
                 ),
             );
-            push_list_if_any(
+            push_list_for_slots(
                 declarations,
                 DefaultLocalSearchSelectorFamily::UnboundedKOpt,
                 DefaultSelectorCapabilityPolicy::UnboundedKOptWithoutIntraPositionDistance,
-                MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig::default()),
+                |target| {
+                    MoveSelectorConfig::KOptMoveSelector(KOptMoveSelectorConfig {
+                        target,
+                        ..KOptMoveSelectorConfig::default()
+                    })
+                },
                 slot_ids_where(list_slots, |slot| {
                     slot.supports(ListAccessCapability::Reverse)
                         && !slot.supports(ListAccessCapability::IntraPositionDistance)
                 }),
             );
         }
-        DefaultListPolicyRule::Ruin
-            if list_slots
-                .iter()
-                .any(|slot| slot.supports(ListAccessCapability::ElementGroups)) =>
-        {
+        DefaultListPolicyRule::Ruin => {
             // One ruin per list, so grouped lists get bounded joint recreate.
             for slot in list_slots {
                 let grouped = slot.supports(ListAccessCapability::ElementGroups);
@@ -246,13 +279,6 @@ fn append_rule<S, V, DM, IDM>(
                 );
             }
         }
-        DefaultListPolicyRule::Ruin => push_list_if_any(
-            declarations,
-            DefaultLocalSearchSelectorFamily::ListRuin,
-            DefaultSelectorCapabilityPolicy::DeclaredCapabilities,
-            MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
-            list_slots.iter().map(|slot| slot.identity()).collect(),
-        ),
     }
 }
 
@@ -271,61 +297,36 @@ fn push_list(
     });
 }
 
-fn push_list_if_any(
+fn push_list_for_slots(
     declarations: &mut Vec<DefaultLocalSearchSelectorDeclaration>,
     family: DefaultLocalSearchSelectorFamily,
     capability_policy: DefaultSelectorCapabilityPolicy,
-    config: MoveSelectorConfig,
-    slots: Vec<RuntimeScalarSlotId>,
+    make_config: impl Fn(VariableTargetConfig) -> MoveSelectorConfig,
+    slots: impl Iterator<Item = RuntimeScalarSlotId>,
 ) {
     for slot in slots {
-        let targeted = with_target(config.clone(), target_for(&slot));
-        push_list(
-            declarations,
-            family,
-            capability_policy,
-            targeted,
-            vec![slot],
-        );
+        let config = make_config(target_for(&slot));
+        push_list(declarations, family, capability_policy, config, vec![slot]);
     }
 }
 
-fn with_target(mut config: MoveSelectorConfig, target: VariableTargetConfig) -> MoveSelectorConfig {
-    match &mut config {
-        MoveSelectorConfig::ListChangeMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::NearbyListChangeMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::ListSwapMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::ListPermuteMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::ListPrecedenceMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::NearbyListSwapMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::SublistChangeMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::SublistSwapMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::ListReverseMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::KOptMoveSelector(selector) => selector.target = target,
-        MoveSelectorConfig::ListRuinMoveSelector(selector) => selector.target = target,
-        _ => unreachable!("default list policy produced a non-list selector"),
-    }
-    config
-}
-
-fn slot_ids_with<S, V, DM, IDM>(
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
-    required: &[ListAccessCapability],
-) -> Vec<RuntimeScalarSlotId> {
-    slot_ids_where(list_slots, |slot| {
+fn slot_ids_with<'a, S, V, DM, IDM>(
+    list_slots: &'a [CompiledListSlot<S, V, DM, IDM>],
+    required: &'a [ListAccessCapability],
+) -> impl Iterator<Item = RuntimeScalarSlotId> + 'a {
+    slot_ids_where(list_slots, move |slot| {
         required.iter().all(|capability| slot.supports(*capability))
     })
 }
 
-fn slot_ids_where<S, V, DM, IDM>(
-    list_slots: &[CompiledListSlot<S, V, DM, IDM>],
-    predicate: impl Fn(&CompiledListSlot<S, V, DM, IDM>) -> bool,
-) -> Vec<RuntimeScalarSlotId> {
+fn slot_ids_where<'a, S, V, DM, IDM>(
+    list_slots: &'a [CompiledListSlot<S, V, DM, IDM>],
+    predicate: impl Fn(&CompiledListSlot<S, V, DM, IDM>) -> bool + 'a,
+) -> impl Iterator<Item = RuntimeScalarSlotId> + 'a {
     list_slots
         .iter()
-        .filter(|slot| predicate(slot))
+        .filter(move |slot| predicate(slot))
         .map(|slot| slot.identity())
-        .collect()
 }
 
 pub(super) fn supports_precedence_moves<S, V, DM, IDM>(

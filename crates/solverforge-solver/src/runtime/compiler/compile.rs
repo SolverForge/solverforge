@@ -323,11 +323,11 @@ fn resolve_policy<S, V, DM, IDM>(
         }
         if eligible {
             if let CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
-                config: resolved,
+                resolved_policy,
                 ..
             }) = &mut phases[i]
             {
-                resolved.search_policy = Some(Adaptive);
+                *resolved_policy = Some(Adaptive);
             }
             found = true;
         }

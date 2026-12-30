@@ -103,6 +103,7 @@ step_count_limit = 2
 type = "local_search"
 [phases.termination]
 step_count_limit = 2
+best_score_limit = "999999"
 [phases.move_selector]
 type = "list_swap_move_selector"
 [[phases]]
@@ -121,6 +122,17 @@ step_count_limit = 2
     )
     .unwrap();
     assert!(!graph.default_bindings().local_search_nodes.is_empty());
+    let solverforge_config::PhaseConfig::LocalSearch(explicit) = &graph.config().phases[1] else {
+        unreachable!()
+    };
+    let limit = explicit
+        .termination
+        .as_ref()
+        .unwrap()
+        .best_score_limit
+        .as_ref()
+        .unwrap()
+        .as_ptr();
     let executor = CompiledRuntimeExecutor::new(graph);
     // Isolate selector lowering from the list-source catalog's slot registration.
     reset_meter_clones();
@@ -132,6 +144,16 @@ step_count_limit = 2
         meter_clones(),
         registration,
         "selector lowering copied a meter"
+    );
+    assert_eq!(
+        runner
+            .local_limits_for_test(1)
+            .best_score_limit
+            .as_ref()
+            .unwrap()
+            .as_ptr(),
+        limit,
+        "lowering copied the phase limit"
     );
     let mut scope = SolverScope::new(director(initial_plan())).with_seed(11);
     scope.start_solving();

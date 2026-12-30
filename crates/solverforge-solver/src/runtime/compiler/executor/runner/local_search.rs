@@ -54,9 +54,6 @@ where
         forager: Option<CompiledForager>,
         score_tie_break: ScoreTieBreak,
         random_seed: Option<u64>,
-        /// Resolved against the solve's thread pool when the phase runs, so
-        /// compiling a runner never starts a pool.
-        move_thread_count: MoveThreadCount,
     },
     VariableNeighborhoodDescent {
         phase_termination: Option<solverforge_config::TerminationConfig>,
@@ -75,6 +72,7 @@ where
 {
     pub(super) fn solve<'a, D, ProgressCb>(
         &'a mut self,
+        move_thread_count: &MoveThreadCount,
         omitted: &'a mut Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
         resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -91,7 +89,6 @@ where
                 forager,
                 score_tie_break,
                 random_seed,
-                move_thread_count,
             } => {
                 let default_acceptor = acceptor.is_none();
                 let (mut acceptor, mut forager) = build_acceptor_and_forager::<S>(

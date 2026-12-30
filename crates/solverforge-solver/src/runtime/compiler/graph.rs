@@ -1,5 +1,5 @@
 use solverforge_config::{
-    ConstructionHeuristicType, LocalSearchConfig, MoveSelectorConfig, PartitionedSearchConfig,
+    ConstructionHeuristicType, MoveSelectorConfig, PartitionedSearchConfig, SearchPolicy,
     SelectionOrder, SolverConfig, UnionSelectionOrder, UnionWeighting,
 };
 
@@ -359,7 +359,7 @@ pub(crate) enum CompiledAcceptorForagerSelector<S, V, DM, IDM> {
 #[derive(Clone, Debug)]
 pub(crate) enum CompiledLocalSearch<S, V, DM, IDM> {
     AcceptorForager {
-        config: LocalSearchConfig,
+        resolved_policy: Option<SearchPolicy>,
         /// The configured acceptor, validated for this score type.
         acceptor: Option<CompiledAcceptor<S>>,
         /// The configured forager, validated.
@@ -367,7 +367,6 @@ pub(crate) enum CompiledLocalSearch<S, V, DM, IDM> {
         selector: CompiledAcceptorForagerSelector<S, V, DM, IDM>,
     },
     VariableNeighborhoodDescent {
-        config: LocalSearchConfig,
         neighborhoods: Vec<CompiledSelectorGraph<S, V, DM, IDM>>,
     },
 }

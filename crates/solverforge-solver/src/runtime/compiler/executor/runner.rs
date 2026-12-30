@@ -10,6 +10,8 @@ mod local_search;
 mod lowering;
 mod phase_plan;
 mod problem_change;
+#[cfg(test)]
+mod test_access;
 
 use std::fmt::{self, Debug};
 
@@ -64,6 +66,7 @@ where
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
+    move_thread_count: solverforge_config::MoveThreadCount,
     provider_state: ProviderExecutionState,
     mandatory_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
     mandatory_completion_published: bool,
@@ -143,11 +146,6 @@ where
     H: RuntimeSource<S, V, DM, IDM>,
     RuntimeGraphInput<S, V, DM, IDM, H::Extensions>: Sync,
 {
-    #[cfg(test)]
-    pub(crate) fn source_for_test(&self) -> &RunnerSource<S, V, DM, IDM, H> {
-        &self.source
-    }
-
     /// Instantiates extensions in frozen configuration order, lowers every
     /// frozen local-search node once, and creates the one solve-owned provider
     /// resource set. It does not bind a list source or invoke a provider.
@@ -204,32 +202,13 @@ where
             prepared_phases,
             phases,
             omitted_selector,
+            move_thread_count: graph.config.move_thread_count,
             provider_state: ProviderExecutionState::default(),
             mandatory_bindings,
             mandatory_completion_published: false,
             terminal_notified: false,
             problem_change_passes: 0,
         })
-    }
-
-    #[cfg(test)]
-    pub(super) fn into_prepared_parts(
-        self,
-    ) -> (
-        PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
-        Vec<RetainedPhase<S, V, DM, IDM, H>>,
-        DefaultRuntimeBindings<S, V, DM, IDM>,
-    ) {
-        (
-            self.execution,
-            self.prepared_phases,
-            self.mandatory_bindings,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn phase_plan_for_test(&self, phase_index: usize) -> CandidateTracePhasePlan {
-        self.phases[phase_index].candidate_trace_plan()
     }
 
     fn solve_phase<D, ProgressCb>(
@@ -303,6 +282,7 @@ where
                 .unwrap_or_else(|error| panic_runtime_execution_error(error))
                 {
                     local_search.solve(
+                        &self.move_thread_count,
                         &mut self.omitted_selector,
                         &mut provider_state.bind(source.providers()),
                         solver_scope,
@@ -367,6 +347,7 @@ where
                 let local_search_ran = if mandatory_complete && !solver_scope.should_terminate() {
                     if let Some(local_search) = local_search {
                         local_search.solve(
+                            &self.move_thread_count,
                             &mut self.omitted_selector,
                             &mut provider_state.bind(source.providers()),
                             solver_scope,

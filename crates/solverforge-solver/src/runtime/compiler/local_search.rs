@@ -60,7 +60,7 @@ where
                 .transpose()
                 .map_err(|error| invalid_value(path, "forager", error))?;
             Ok(CompiledLocalSearch::AcceptorForager {
-                config: config.clone(),
+                resolved_policy: config.search_policy,
                 acceptor,
                 forager,
                 selector,
@@ -96,10 +96,7 @@ where
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(CompiledLocalSearch::VariableNeighborhoodDescent {
-                config: config.clone(),
-                neighborhoods,
-            })
+            Ok(CompiledLocalSearch::VariableNeighborhoodDescent { neighborhoods })
         }
     }
 }

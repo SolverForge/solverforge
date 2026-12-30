@@ -124,14 +124,8 @@ where
                             forager: None,
                             score_tie_break: solverforge_config::ScoreTieBreak::Random,
                             random_seed: solver_config.resolved_random_seed(),
-                            move_thread_count: solver_config.move_thread_count.clone(),
                         }),
-                        Some(policy_plan(
-                            declaration,
-                            solver_config,
-                            phase_index,
-                            resolved,
-                        )),
+                        Some(policy_plan(declaration, solver_config, None, resolved)),
                     )
                 }
                 (None, _)
@@ -159,7 +153,7 @@ where
 
 fn lower_local_search<S, V, DM, IDM>(
     local_search: CompiledLocalSearch<S, V, DM, IDM>,
-    solver_config: &SolverConfig,
+    solver_config: &mut SolverConfig,
     mandatory: &DefaultRuntimeBindings<S, V, DM, IDM>,
     phase_index: usize,
     first_omitted: &mut Option<usize>,
@@ -171,13 +165,21 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
+    let solverforge_config::PhaseConfig::LocalSearch(config) =
+        &mut solver_config.phases[phase_index]
+    else {
+        unreachable!("local search must retain its configured phase index")
+    };
+    let mut config = std::mem::take(config);
+    let requested = config.search_policy;
     match local_search {
         CompiledLocalSearch::AcceptorForager {
-            config,
+            resolved_policy,
             acceptor,
             forager,
             selector,
         } => {
+            config.search_policy = resolved_policy;
             let eligibility = match &selector {
                 CompiledAcceptorForagerSelector::Explicit(graph) => graph.eligibility_report(),
                 CompiledAcceptorForagerSelector::OmittedDefault => {
@@ -229,20 +231,11 @@ where
                     forager,
                     score_tie_break: config.score_tie_break,
                     random_seed: solver_config.resolved_random_seed(),
-                    move_thread_count: solver_config.move_thread_count.clone(),
                 },
-                policy_plan(
-                    declaration,
-                    solver_config,
-                    phase_index,
-                    config.search_policy,
-                ),
+                policy_plan(declaration, solver_config, requested, config.search_policy),
             ))
         }
-        CompiledLocalSearch::VariableNeighborhoodDescent {
-            config,
-            neighborhoods,
-        } => {
+        CompiledLocalSearch::VariableNeighborhoodDescent { neighborhoods } => {
             let neighborhoods = neighborhoods
                 .into_iter()
                 .map(|neighborhood| {
@@ -258,12 +251,7 @@ where
                     neighborhoods,
                     score_tie_break: config.score_tie_break,
                 },
-                policy_plan(
-                    declaration,
-                    solver_config,
-                    phase_index,
-                    config.search_policy,
-                ),
+                policy_plan(declaration, solver_config, requested, config.search_policy),
             ))
         }
     }
@@ -300,15 +288,11 @@ where
 fn policy_plan(
     mut plan: CandidateTracePhasePlan,
     solver: &SolverConfig,
-    index: usize,
+    requested: Option<solverforge_config::SearchPolicy>,
     resolved: Option<solverforge_config::SearchPolicy>,
 ) -> CandidateTracePhasePlan {
     use super::phase_plan::insert_attribute;
-    use solverforge_config::{PhaseConfig, SearchPolicy};
-    let requested = match solver.phases.get(index) {
-        Some(PhaseConfig::LocalSearch(ls)) => ls.search_policy,
-        _ => None,
-    };
+    use solverforge_config::SearchPolicy;
     let active = resolved == Some(SearchPolicy::Adaptive);
     let reason = match (requested, solver.search_policy) {
         (Some(_), _) => "phase_request",

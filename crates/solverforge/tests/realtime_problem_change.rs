@@ -274,41 +274,49 @@ fn default_runtime_job_reconstructs_after_a_change() {
 }
 #[test]
 fn restart_discards_stale_choice_totals() {
+    assert!(restart_choice_totals(new_task("revision")) >= 16);
+}
+
+#[test]
+fn restart_without_legal_moves_discards_previous_commits() {
+    let change = ClosureProblemChange::<Plan, _>::new("leave one assignment", |director| {
+        let plan = director.working_solution_mut();
+        plan.tasks.truncate(1);
+        plan.resources.truncate(1);
+        plan.tasks[0].resource_idx = Some(0);
+    });
+    assert_eq!(restart_choice_totals(change), 0);
+}
+
+fn restart_choice_totals(change: impl ProblemChange<Plan> + 'static) -> u64 {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
     let (job, mut receiver) = MANAGER.solve(seeded_plan(Phases::Adaptive)).unwrap();
     let mut next = || receiver.blocking_recv().unwrap();
-    for revision in 0..=1 {
-        next_matching(&mut next, |event| match event {
-            SolverEvent::Progress { metadata }
-                if metadata.telemetry.problem_changes_applied == revision
-                    && metadata
-                        .telemetry
-                        .phases
-                        .iter()
-                        .filter(|p| p.phase_type == "Local Search")
-                        .count()
-                        == revision as usize + 1
-                    && metadata
-                        .telemetry
-                        .phases
-                        .last()
-                        .is_some_and(|p| p.phase_type == "Local Search" && p.step_count >= 16) =>
-            {
-                Some(())
-            }
-            _ => None,
-        });
-        if revision == 0 {
-            MANAGER
-                .add_problem_change(job, new_task("revision"))
-                .unwrap();
-        }
-    }
+    let mut wait_for_search = |revision: u64| {
+        next_matching(&mut next, |event| {
+            let SolverEvent::Progress { metadata } = event else {
+                return None;
+            };
+            let telemetry = &metadata.telemetry;
+            let phase = telemetry.phases.last()?;
+            (telemetry.problem_changes_applied == revision
+                && phase.phase_type == "Local Search"
+                && phase.step_count >= 16
+                && telemetry
+                    .phases
+                    .iter()
+                    .filter(|p| p.phase_type == "Local Search")
+                    .count()
+                    == revision as usize + 1)
+                .then_some(phase.moves_applied)
+        })
+    };
+    assert!(wait_for_search(0) > 0);
+    MANAGER.add_problem_change(job, change).unwrap();
+    wait_for_search(1);
     MANAGER.cancel(job).unwrap();
     let last = next_matching(&mut next, |event| match event {
-        SolverEvent::Cancelled { metadata } => {
-            Some(metadata.telemetry.phases.last().unwrap().step_count)
-        }
+        SolverEvent::Cancelled { metadata } => metadata.telemetry.phases.into_iter().last(),
         _ => None,
     });
     let trace = MANAGER
@@ -324,6 +332,11 @@ fn restart_discards_stale_choice_totals() {
         .collect();
     assert_eq!(choices.len(), 2);
     assert!(choices.iter().all(|row| row.search == 0));
-    assert!(last >= 16);
-    assert_eq!(choices.iter().map(|row| row.commits).sum::<u64>(), last);
+    assert!(last.step_count >= 16);
+    // Acceptor history advances even on steps without a winner.
+    assert_eq!(
+        choices.iter().map(|row| row.commits).sum::<u64>(),
+        last.moves_applied
+    );
+    last.moves_applied
 }

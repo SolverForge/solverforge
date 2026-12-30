@@ -191,39 +191,48 @@ pub(crate) fn repartition_tabu_signature<
 ) -> MoveTabuSignature {
     let solution = director.working_solution();
     let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
-    let mut ids = [0; 64];
     let mut inverse = [0; 64];
-    for (&owner, row) in plan.owners.iter().zip(ranges(&plan.before)) {
-        for (pos, offset) in row.enumerate() {
-            ids[offset] =
-                access.tabu_value_id(solution, access.list_get(solution, owner, pos).as_ref());
-        }
-    }
     for (dest, &source) in plan.order.iter().enumerate() {
         inverse[usize::from(source)] = dest as u8;
     }
     let identity = |before: &[u8], after: &[u8], order: &[u8]| {
-        [
-            hash_str("list_repartition"),
-            encode_usize(access.descriptor_index()),
-            hash_str(access.variable_name()),
-        ]
-        .into_iter()
-        .chain(plan.components(before, after, order).map(encode_usize))
-        .collect::<MoveIdentity>()
+        let mut id = MoveIdentity::with_capacity(4 + 3 * plan.owners.len() + 2 * order.len());
+        id.extend(
+            [
+                hash_str("list_repartition"),
+                encode_usize(access.descriptor_index()),
+                hash_str(access.variable_name()),
+            ]
+            .into_iter()
+            .chain(plan.components(before, after, order).map(encode_usize)),
+        );
+        id
     };
     let n = plan.order.len();
     let mut forward = identity(&plan.before, &plan.after, &plan.order);
-    forward.extend_from_slice(&ids[..n]);
+    let values_start = forward.len();
+    for (&owner, row) in plan.owners.iter().zip(ranges(&plan.before)) {
+        for pos in 0..row.len() {
+            forward.push(
+                access.tabu_value_id(solution, access.list_get(solution, owner, pos).as_ref()),
+            );
+        }
+    }
+    let ids = &forward[values_start..];
     let mut reverse = identity(&plan.after, &plan.before, &inverse[..n]);
     reverse.extend(plan.order.iter().map(|&i| ids[usize::from(i)]));
-    MoveTabuSignature::from_identity(scope, forward, reverse)
+    let mut signature = MoveTabuSignature::from_identity(scope, forward, reverse)
         .with_entity_tokens(
             plan.owners
                 .iter()
                 .map(|&owner| scope.entity_token(encode_usize(owner))),
-        )
-        .with_destination_value_tokens(ids[..n].iter().map(|&id| scope.value_token(id)))
+        );
+    signature.destination_value_tokens.extend(
+        signature.move_id[values_start..]
+            .iter()
+            .map(|&id| scope.value_token(id)),
+    );
+    signature
 }
 
 pub(crate) fn repartition_candidate_trace_identity<S, A: ListMoveAccess<S>>(

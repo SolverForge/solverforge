@@ -1,0 +1,118 @@
+use std::any::TypeId;
+
+use solverforge_core::domain::SolutionDescriptor;
+use solverforge_core::score::SoftScore;
+use solverforge_scoring::ScoreDirector;
+
+use super::super::cheapest::ListCheapestInsertionPhase;
+use super::*;
+use crate::list_groups::{search_joint_placement, JointBounds, JointSearch};
+use crate::phase::construction::run_construction_phase;
+use crate::scope::SolverScope;
+
+#[derive(Clone)]
+struct Route {
+    items: Vec<String>,
+    score: Option<SoftScore>,
+}
+
+impl PlanningSolution for Route {
+    type Score = SoftScore;
+
+    fn score(&self) -> Option<SoftScore> {
+        self.score
+    }
+
+    fn set_score(&mut self, score: Option<SoftScore>) {
+        self.score = score;
+    }
+}
+
+#[test]
+fn interrupted_joint_search_returns_original_payloads_in_source_order() {
+    let plan = Route {
+        items: vec!["12".into()],
+        score: None,
+    };
+    let access = ListCheapestInsertionPhase::<Route, String>::new(
+        |_| 7,
+        |_| unreachable!(),
+        |_| 1,
+        |s, _| s.items.len(),
+        |s, _, pos, item| s.items.insert(pos, item),
+        |s, _, pos| s.items.remove(pos),
+        |_, index| (index + 10).to_string(),
+        |_, item| item.parse().unwrap(),
+        0,
+    );
+    let mut source = RuntimeListSourceIndex::bind(&access, &plan).unwrap();
+    let original = std::array::from_fn::<_, 7, _>(|i| source.element(i).as_ptr());
+    let groups = ListElementGroups::from_hook(
+        7,
+        |i| Some(i + 10),
+        |key| *key,
+        |key, out| {
+            if key != 11 {
+                out.extend([14, 12, 16, 10, 15, 13]);
+            }
+        },
+    );
+    let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(12));
+    let units = construction_units(
+        &access,
+        &plan,
+        &source,
+        &[3, 1, 0, 4, 6, 5],
+        &groups,
+        &placement,
+    );
+    assert_eq!(units.len(), 2);
+    assert_eq!(units[1].members.as_slice(), &[1]);
+    let unit = &units[0];
+    assert_eq!(unit.members.as_slice(), &[4, 6, 0, 5, 3]);
+    assert!(matches!(unit.restriction, OwnerRestriction::Fixed(0)));
+
+    let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
+    let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+    let mut scope = SolverScope::new(director);
+    scope.start_solving();
+    run_construction_phase(&mut scope, 0, "Grouped", |phase| {
+        let mut members = unit.take(&mut source);
+        let storage = members.as_ptr();
+        let mut polls = 0;
+        let search = search_joint_placement(
+            &[0],
+            members.len(),
+            |_| 1,
+            JointBounds::default(),
+            |entity, positions| {
+                polls += 1;
+                if polls == 2 {
+                    return None;
+                }
+                Some(
+                    evaluate_group_trial(
+                        &access,
+                        &mut members,
+                        unit.members[0],
+                        entity,
+                        positions,
+                        CandidateTraceSource::ListCheapestInsertionTrial,
+                        0,
+                        phase,
+                    )
+                    .0,
+                )
+            },
+        );
+        assert!(matches!(search, JointSearch::Interrupted));
+        assert_eq!(polls, 2);
+        assert_eq!(phase.score_director().working_solution().items, ["12"]);
+        assert_eq!(members.as_ptr(), storage);
+        assert_eq!(members.as_slice(), ["14", "16", "10", "15", "13"]);
+        unit.put(&mut source, members);
+    });
+    for (index, ptr) in original.into_iter().enumerate() {
+        assert_eq!(source.element(index).as_ptr(), ptr);
+    }
+}

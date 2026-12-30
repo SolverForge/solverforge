@@ -25,7 +25,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// object.
 pub(crate) fn execute_runtime_list_cheapest_insertion<S, V, DM, IDM, D, ProgressCb>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
-    source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
+    source_index: &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     bounds: JointBounds,
     control_policy: StepControlPolicy,
@@ -181,7 +181,7 @@ mod tests {
         };
         let binding = crate::builder::context::bind_runtime_list_source(&slot, &plan)
             .expect("well-formed dynamic source binds before phase construction");
-        let source_index = binding.into_source_index();
+        let mut source_index = binding.into_source_index();
         let unassigned = crate::builder::context::unassigned_from_current_assignment(
             &slot,
             &source_index,
@@ -193,7 +193,7 @@ mod tests {
 
         execute_runtime_list_cheapest_insertion(
             &slot,
-            &source_index,
+            &mut source_index,
             &unassigned,
             JointBounds::default(),
             StepControlPolicy::ObserveConfigLimits,
@@ -209,7 +209,7 @@ mod tests {
         .expect("updated assignment resolves against the bound source");
         execute_runtime_list_cheapest_insertion(
             &slot,
-            &source_index,
+            &mut source_index,
             &unassigned,
             JointBounds::default(),
             StepControlPolicy::ObserveConfigLimits,

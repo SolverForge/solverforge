@@ -13,7 +13,7 @@ use std::marker::PhantomData;
 pub(crate) struct ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     element_count: fn(&S) -> usize,
     get_assigned: fn(&S) -> Vec<E>,
@@ -28,7 +28,7 @@ where
 impl<S, E> ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     pub(crate) fn new(
         element_count: fn(&S) -> usize,
@@ -55,7 +55,7 @@ where
 impl<S, E> std::fmt::Debug for ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ListConstructionPhase").finish()
@@ -65,7 +65,7 @@ where
 impl<S, E> ListSourceAccess<S> for ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     type Element = E;
 
@@ -90,7 +90,7 @@ where
 impl<S, E> RoundRobinAccess<S> for ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     type Element = E;
 
@@ -125,7 +125,7 @@ where
 impl<S, E, D, BestCb> Phase<S, D, BestCb> for ListConstructionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
@@ -136,10 +136,10 @@ where
                     "ListConstructionPhase source binding failed before phase execution: {error:?}"
                 )
             });
-        let (source_index, unassigned) = binding.into_parts();
+        let (mut source_index, unassigned) = binding.into_parts();
         run_round_robin(
             self,
-            &source_index,
+            &mut source_index,
             &unassigned,
             StepControlPolicy::ObserveConfigLimits,
             solver_scope,

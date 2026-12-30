@@ -46,13 +46,13 @@ fn compiled_round_robin_refreshes_current_assignment_before_a_second_execution()
     let plan = round_robin_plan();
     let binding = bind_runtime_list_source(&slot, &plan)
         .expect("well-formed source binds before phase construction");
-    let source_index = binding.into_source_index();
+    let mut source_index = binding.into_source_index();
     let unassigned = unassigned_from_current_assignment(&slot, &source_index, &plan)
         .expect("initial assignment resolves against the bound source");
     let mut scope = SolverScope::new(round_robin_director(plan));
     execute_runtime_list_round_robin(
         &slot,
-        &source_index,
+        &mut source_index,
         &unassigned,
         crate::scope::StepControlPolicy::ObserveConfigLimits,
         &mut scope,
@@ -64,7 +64,7 @@ fn compiled_round_robin_refreshes_current_assignment_before_a_second_execution()
             .expect("updated assignment resolves against the bound source");
     execute_runtime_list_round_robin(
         &slot,
-        &source_index,
+        &mut source_index,
         &unassigned,
         crate::scope::StepControlPolicy::ObserveConfigLimits,
         &mut scope,

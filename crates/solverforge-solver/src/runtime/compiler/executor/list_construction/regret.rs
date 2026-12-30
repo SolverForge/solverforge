@@ -17,7 +17,7 @@ use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
 /// binding and the executor's validated current source work.
 pub(crate) fn execute_runtime_list_regret_insertion<S, V, DM, IDM, D, ProgressCb>(
     slot: &RuntimeListSlot<S, V, DM, IDM>,
-    source_index: &RuntimeListSourceIndex<RuntimeListElement<V>>,
+    source_index: &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
     unassigned: &[usize],
     bounds: JointBounds,
     control_policy: StepControlPolicy,

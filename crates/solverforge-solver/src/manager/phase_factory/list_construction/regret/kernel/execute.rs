@@ -21,7 +21,7 @@ use crate::phase::construction::run_construction_phase;
 /// and trace decision and never reconstructs candidates from payload equality.
 pub(crate) fn run_regret<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, BestCb>,
@@ -49,7 +49,7 @@ pub(crate) fn run_regret<S, A, D, BestCb>(
 
 fn run_regret_in_phase<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -113,33 +113,38 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             S::Score,
             usize,
             Option<CandidateTracePullToken>,
-            A::Element,
         )> = None;
         let mut interrupted = false;
-        for (list_index, entry) in unassigned.iter().enumerate() {
+        for (list_index, &entry) in unassigned.iter().enumerate() {
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                 interrupted = true;
                 break;
             }
-            let result =
-                match evaluate_regret(access, entry, entity_count, control_policy, phase_scope) {
-                    RegretEvaluation::Complete(result) => result,
-                    RegretEvaluation::Interrupted => {
-                        interrupted = true;
-                        break;
-                    }
-                };
-            let Some((regret, entity_index, position, score, trace_token, element)) = result else {
+            let result = match evaluate_regret(
+                access,
+                entry,
+                source_index,
+                entity_count,
+                control_policy,
+                phase_scope,
+            ) {
+                RegretEvaluation::Complete(result) => result,
+                RegretEvaluation::Interrupted => {
+                    interrupted = true;
+                    break;
+                }
+            };
+            let Some((regret, entity_index, position, score, trace_token)) = result else {
                 continue;
             };
             let downstream = downstream_by_source
                 .as_ref()
-                .and_then(|values| values.get(entry.source_index))
+                .and_then(|values| values.get(entry))
                 .copied()
                 .unwrap_or(0);
             let better = match best_choice {
                 None => true,
-                Some((best_regret, _, _, _, best_score, best_downstream, _, _)) => {
+                Some((best_regret, _, _, _, best_score, best_downstream, _)) => {
                     regret_choice_is_better_with_downstream(
                         regret,
                         score,
@@ -151,7 +156,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
                 }
             };
             if better {
-                if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
+                if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
                     phase_scope.record_candidate_trace_disposition(
                         token,
                         CandidateTraceDisposition::ForagerIgnored,
@@ -165,7 +170,6 @@ fn run_regret_in_phase<S, A, D, BestCb>(
                     score,
                     downstream,
                     trace_token,
-                    element,
                 ));
             } else if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
@@ -175,7 +179,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             }
         }
         if interrupted {
-            if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
+            if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
                 phase_scope.record_candidate_trace_disposition(
                     token,
                     CandidateTraceDisposition::ForagerIgnored,
@@ -183,13 +187,12 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             }
             break;
         }
-        let Some((_, list_index, entity_index, position, score, _, trace_token, element)) =
-            best_choice
+        let Some((_, list_index, entity_index, position, score, _, trace_token)) = best_choice
         else {
             tracing::warn!("No valid insertion found for remaining elements, stopping");
             break;
         };
-        unassigned.remove(list_index);
+        let element = source_index.take(unassigned.remove(list_index));
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
         if let Some(token) = trace_token {

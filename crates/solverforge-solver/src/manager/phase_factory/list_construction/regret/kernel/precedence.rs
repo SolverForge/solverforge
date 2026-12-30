@@ -10,7 +10,7 @@ use super::{
     precedence_frontier_choice_is_better, RegretAccess, RegretEvaluation, RegretValue,
     OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET,
 };
-use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_placement::OwnerRestriction;
 use crate::phase::control::GENERATION_POLL_INTERVAL;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy, StepScope};
@@ -25,7 +25,7 @@ pub(super) fn precedence_downstream_by_source<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<'_, A::Element>],
+    entries: &[usize],
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
 where
@@ -34,11 +34,11 @@ where
 {
     let downstream = ranked_durations(access, solution, source_index, entries, &stopped)?;
     let mut by_source = vec![0usize; source_index.source_count()];
-    for (position, entry) in entries.iter().enumerate() {
+    for (position, &entry) in entries.iter().enumerate() {
         if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
-        *by_source.get_mut(entry.source_index)? = downstream[position];
+        *by_source.get_mut(entry)? = downstream[position];
     }
     Some(by_source)
 }
@@ -46,7 +46,8 @@ where
 fn fixed_owners<S, A>(
     access: &A,
     solution: &S,
-    entries: &[SourceElement<'_, A::Element>],
+    source_index: &RuntimeListSourceIndex<A::Element>,
+    entries: &[usize],
     entity_count: usize,
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
@@ -57,11 +58,11 @@ where
     entries
         .iter()
         .enumerate()
-        .map(|(index, entry)| {
+        .map(|(index, &entry)| {
             if index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
                 return None;
             }
-            match access.owner_restriction(solution, entity_count, entry.element) {
+            match access.owner_restriction(solution, entity_count, source_index.element(entry)) {
                 OwnerRestriction::Fixed(owner) if owner < entity_count => Some(owner),
                 OwnerRestriction::Unrestricted
                 | OwnerRestriction::Fixed(_)
@@ -137,8 +138,8 @@ pub(super) enum PrecedenceOutcome {
 pub(super) fn solve_precedence_frontier_regret<S, A, D, BestCb>(
     access: &A,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-    source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<'_, A::Element>],
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
+    entries: &[usize],
     slots: Vec<usize>,
     control_policy: StepControlPolicy,
 ) -> PrecedenceOutcome
@@ -153,7 +154,14 @@ where
     }
     let solution = phase_scope.score_director().working_solution();
     let stopped = || phase_scope.solver_scope().work_should_stop();
-    let Some(owners) = fixed_owners(access, solution, entries, slots.len(), stopped) else {
+    let Some(owners) = fixed_owners(
+        access,
+        solution,
+        source_index,
+        entries,
+        slots.len(),
+        stopped,
+    ) else {
         return PrecedenceOutcome::Unsupported;
     };
     let Some(graph) = build_precedence_graph(access, solution, source_index, entries, stopped)
@@ -179,7 +187,7 @@ where
         None => return PrecedenceOutcome::Handled,
         Some(false) => {
             let mut keys = Vec::with_capacity(entries.len());
-            for (index, entry) in entries.iter().enumerate() {
+            for (index, &entry) in entries.iter().enumerate() {
                 if index.is_multiple_of(GENERATION_POLL_INTERVAL)
                     && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
                 {
@@ -187,7 +195,7 @@ where
                 }
                 keys.push(access.construction_order_key(
                     phase_scope.score_director().working_solution(),
-                    entry.element,
+                    source_index.element(entry),
                 ));
             }
             return precedence_dispatch_order(
@@ -228,7 +236,6 @@ where
             usize,
             usize,
             Option<CandidateTracePullToken>,
-            A::Element,
         )> = None;
         let mut interrupted = false;
         for (ready_position, &entry_position) in ready.iter().enumerate() {
@@ -236,22 +243,28 @@ where
                 interrupted = true;
                 break;
             }
-            let entry = &entries[entry_position];
+            let entry = entries[entry_position];
             let owner = owners[entry_position];
-            let result =
-                match evaluate_owner_regret(access, entry, owner, control_policy, phase_scope) {
-                    RegretEvaluation::Complete(result) => result,
-                    RegretEvaluation::Interrupted => {
-                        interrupted = true;
-                        break;
-                    }
-                };
-            let Some((regret, position, score, trace_token, element)) = result else {
+            let result = match evaluate_owner_regret(
+                access,
+                entry,
+                source_index,
+                owner,
+                control_policy,
+                phase_scope,
+            ) {
+                RegretEvaluation::Complete(result) => result,
+                RegretEvaluation::Interrupted => {
+                    interrupted = true;
+                    break;
+                }
+            };
+            let Some((regret, position, score, trace_token)) = result else {
                 continue;
             };
             let better = match best_choice {
                 None => true,
-                Some((best_regret, best_score, best_downstream, _, _, _, _, _)) => {
+                Some((best_regret, best_score, best_downstream, _, _, _, _)) => {
                     precedence_frontier_choice_is_better(
                         downstream[entry_position],
                         regret,
@@ -263,7 +276,7 @@ where
                 }
             };
             if better {
-                if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
+                if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
                     phase_scope.record_candidate_trace_disposition(
                         token,
                         CandidateTraceDisposition::ForagerIgnored,
@@ -277,7 +290,6 @@ where
                     entry_position,
                     position,
                     trace_token,
-                    element,
                 ));
             } else if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
@@ -288,7 +300,7 @@ where
         }
 
         if interrupted {
-            if let Some((_, _, _, _, _, _, Some(token), _)) = best_choice.take() {
+            if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
                 phase_scope.record_candidate_trace_disposition(
                     token,
                     CandidateTraceDisposition::ForagerIgnored,
@@ -296,12 +308,13 @@ where
             }
             break;
         }
-        let Some((_, score, _, ready_position, entry_position, position, trace_token, element)) =
+        let Some((_, score, _, ready_position, entry_position, position, trace_token)) =
             best_choice
         else {
             break;
         };
         ready.remove(ready_position);
+        let element = source_index.take(entries[entry_position]);
         let owner = owners[entry_position];
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();

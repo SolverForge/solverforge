@@ -18,8 +18,7 @@ use super::super::super::graph::{CompiledConstruction, ListConstructionKind};
 use super::super::super::types::{CompiledListSlot, CompiledScalarSlot, RuntimeSlotId};
 use super::RuntimeInstantiationError;
 use crate::builder::context::{
-    bind_runtime_list_source, unassigned_from_current_assignment, RuntimeListElement,
-    RuntimeListSourceIndex,
+    bind_runtime_list_source, RuntimeListElement, RuntimeListSourceIndex,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
@@ -149,16 +148,13 @@ where
         solution: &S,
     ) -> Result<Vec<usize>, RuntimeInstantiationError> {
         let target = self.list_source_catalog.slot(slot.catalog_index).identity();
-        if let Some(source_index) = &self.list_source_indices[slot.catalog_index] {
-            return unassigned_from_current_assignment(
-                self.list_source_catalog.slot(slot.catalog_index),
-                source_index,
-                solution,
-            )
-            .map_err(|error| RuntimeInstantiationError {
-                phase_index: slot.phase_index,
-                kind: super::RuntimeInstantiationErrorKind::SourceRefresh { target, error },
-            });
+        if let Some(source_index) = &mut self.list_source_indices[slot.catalog_index] {
+            return source_index
+                .refresh(self.list_source_catalog.slot(slot.catalog_index), solution)
+                .map_err(|error| RuntimeInstantiationError {
+                    phase_index: slot.phase_index,
+                    kind: super::RuntimeInstantiationErrorKind::SourceRefresh { target, error },
+                });
         }
         let binding =
             bind_runtime_list_source(self.list_source_catalog.slot(slot.catalog_index), solution)
@@ -214,6 +210,20 @@ where
         Ok(self.list_source_indices[catalog_index]
             .as_ref()
             .map(|source_index| source_index.source_count()))
+    }
+
+    /// Lends unassigned payloads to a single construction kernel.
+    pub(crate) fn bound_list_source_mut(
+        &mut self,
+        slot: PreparedListSlot,
+    ) -> (
+        &CompiledListSlot<S, V, DM, IDM>,
+        &mut RuntimeListSourceIndex<RuntimeListElement<V>>,
+    ) {
+        let source = self.list_source_indices[slot.catalog_index]
+            .as_mut()
+            .expect("a reached prepared list source must be bound before execution");
+        (self.list_source_catalog.slot(slot.catalog_index), source)
     }
 
     /// Borrows an already-bound source without a map lookup or rebinding.

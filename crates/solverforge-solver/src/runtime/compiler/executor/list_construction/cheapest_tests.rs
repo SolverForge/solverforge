@@ -267,9 +267,8 @@ fn assert_rejected_before_candidate_work(
     };
 
     let result = bind_runtime_list_source(slot, &observer.plan).and_then(|binding| {
-        let source_index = binding.into_source_index();
-        let unassigned = unassigned_from_current_assignment(slot, &source_index, &observer.plan)?;
-        run_cheapest(slot, &source_index, &unassigned, &mut observer);
+        let (mut source_index, unassigned) = binding.into_parts();
+        run_cheapest(slot, &mut source_index, &unassigned, &mut observer);
         Ok(())
     });
     assert_eq!(result, Err(expected));

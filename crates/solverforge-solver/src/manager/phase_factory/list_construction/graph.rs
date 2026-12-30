@@ -3,7 +3,7 @@
 use solverforge_core::domain::PlanningSolution;
 
 use super::ScoredListConstructionAccess;
-use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::phase::control::GENERATION_POLL_INTERVAL;
 
 pub(super) struct PrecedenceGraph {
@@ -28,7 +28,7 @@ pub(super) fn build_precedence_graph<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<'_, A::Element>],
+    entries: &[usize],
     mut stopped: impl FnMut() -> bool,
 ) -> Option<PrecedenceGraph>
 where
@@ -41,14 +41,10 @@ where
         if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
-        if positions
-            .get_mut(entry.source_index)?
-            .replace(position)
-            .is_some()
-        {
+        if positions.get_mut(*entry)?.replace(position).is_some() {
             return None;
         }
-        durations.push(access.precedence_duration(solution, entry.element)?);
+        durations.push(access.precedence_duration(solution, source_index.element(*entry))?);
     }
     let mut check = scan_guard(stopped);
     let mut successors = vec![Vec::new(); entries.len()];
@@ -59,7 +55,7 @@ where
         successor_sources.clear();
         if !access.extend_precedence_successor_source_indices(
             solution,
-            entry.element,
+            source_index.element(*entry),
             source_index,
             &mut successor_sources,
         ) {
@@ -134,7 +130,7 @@ pub(super) fn ranked_durations<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    entries: &[SourceElement<'_, A::Element>],
+    entries: &[usize],
     stopped: impl Fn() -> bool,
 ) -> Option<Vec<usize>>
 where

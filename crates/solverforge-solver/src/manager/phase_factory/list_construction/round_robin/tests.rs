@@ -158,3 +158,43 @@ fn public_round_robin_streams_progress_from_the_first_candidate() {
     assert!(scope.stats().moves_accepted() > 0);
     assert!(scope.stats().moves_applied() > 0);
 }
+
+#[test]
+fn round_robin_moves_non_clone_payloads_only_for_committed_steps() {
+    use crate::builder::context::bind_runtime_list_source;
+    use crate::scope::StepControlPolicy;
+
+    struct Payload(usize);
+    let access = ListConstructionPhase::<Plan, Payload>::new(
+        |plan| plan.elements.len(),
+        |_| Vec::new(),
+        |plan| plan.routes.len(),
+        |plan, entity, value| plan.routes[entity].push(value.0),
+        |plan, source| Payload(plan.elements[source]),
+        |_, value| value.0,
+        0,
+    );
+    let plan = Plan {
+        elements: vec![7, 4, 9],
+        routes: vec![vec![], vec![]],
+        pinned_element: None,
+        score: None,
+    };
+    let (mut source, unassigned) = bind_runtime_list_source(&access, &plan)
+        .unwrap()
+        .into_parts();
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+    let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
+    let mut scope = SolverScope::new(director);
+    scope.start_solving();
+    scope.inphase_step_count_limit = Some(2);
+    run_round_robin(
+        &access,
+        &mut source,
+        &unassigned,
+        StepControlPolicy::ObserveConfigLimits,
+        &mut scope,
+    );
+    assert_eq!(scope.working_solution().routes, [vec![7], vec![4]]);
+    assert_eq!(source.element(2).0, 9);
+}

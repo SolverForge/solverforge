@@ -6,7 +6,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::{candidate_entities, RegretAccess, RegretEvaluation, RegretValue};
-use crate::builder::context::SourceElement;
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::phase::construction::record_construction_candidate;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 use crate::stats::{
@@ -16,11 +16,12 @@ use crate::stats::{
 
 pub(super) fn eval_insertion<S, A, D, BestCb>(
     access: &A,
-    element: A::Element,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
+    entry: usize,
     entity_index: usize,
     position: usize,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-) -> (S::Score, A::Element)
+) -> S::Score
 where
     S: PlanningSolution,
     A: RegretAccess<S>,
@@ -37,7 +38,7 @@ where
         phase_scope.score_director_mut().working_solution_mut(),
         entity_index,
         position,
-        element,
+        source_index.take(entry),
     );
     phase_scope
         .score_director_mut()
@@ -53,6 +54,7 @@ where
             position,
         )
         .expect("regret trial removal must return the inserted element");
+    source_index.put(entry, removed);
     phase_scope
         .score_director_mut()
         .after_variable_changed(descriptor_index, entity_index);
@@ -65,7 +67,7 @@ where
         std::time::Duration::ZERO,
         evaluation_started.elapsed(),
     );
-    (score, removed)
+    score
 }
 
 pub(super) fn apply_insertion<S, A, D>(
@@ -95,7 +97,7 @@ pub(super) fn record_insertion_trial<S, A, D, BestCb>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     source: CandidateTraceSource,
     candidate_index: usize,
-    entry: &SourceElement<'_, A::Element>,
+    entry: usize,
     entity_index: usize,
     insertion_index: usize,
 ) -> Option<CandidateTracePullToken>
@@ -116,17 +118,14 @@ where
         }),
         descriptor_index,
         "list_insertion_trial",
-        [
-            entry.source_index as u64,
-            entity_index as u64,
-            insertion_index as u64,
-        ],
+        [entry as u64, entity_index as u64, insertion_index as u64],
     )
 }
 
 pub(super) fn evaluate_regret<S, A, D, BestCb>(
     access: &A,
-    entry: &SourceElement<'_, A::Element>,
+    entry: usize,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     entity_count: usize,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -136,7 +135,6 @@ pub(super) fn evaluate_regret<S, A, D, BestCb>(
     usize,
     S::Score,
     Option<CandidateTracePullToken>,
-    A::Element,
 )>
 where
     S: PlanningSolution,
@@ -149,11 +147,8 @@ where
     let restriction = access.owner_restriction(
         phase_scope.score_director().working_solution(),
         entity_count,
-        entry.element,
+        source_index.element(entry),
     );
-    // One transfer per element per evaluation pass: the trial evaluation
-    // cycles this owned element instead of cloning it per trial.
-    let mut element = None;
     for entity_index in candidate_entities(restriction, entity_count) {
         if S::HAS_PINNED_ENTITIES
             && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
@@ -196,14 +191,14 @@ where
                 entity_index,
                 position,
             );
-            let (score, returned) = eval_insertion(
+            let score = eval_insertion(
                 access,
-                element.take().unwrap_or_else(|| entry.element.clone()),
+                source_index,
+                entry,
                 entity_index,
                 position,
                 phase_scope,
             );
-            element = Some(returned);
             if let Some(token) = trace_token {
                 phase_scope.record_candidate_trace_disposition(
                     token,
@@ -250,13 +245,13 @@ where
         position,
         best_score,
         trace_token,
-        element.expect("a scored insertion owns its trial element"),
     )))
 }
 
 pub(super) fn evaluate_owner_regret<S, A, D, BestCb>(
     access: &A,
-    entry: &SourceElement<'_, A::Element>,
+    entry: usize,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     owner_index: usize,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -265,7 +260,6 @@ pub(super) fn evaluate_owner_regret<S, A, D, BestCb>(
     usize,
     S::Score,
     Option<CandidateTracePullToken>,
-    A::Element,
 )>
 where
     S: PlanningSolution,
@@ -288,7 +282,6 @@ where
     let len = access.list_len(phase_scope.score_director().working_solution(), owner_index);
     let mut best: Option<(usize, S::Score, Option<CandidateTracePullToken>)> = None;
     let mut second_best: Option<S::Score> = None;
-    let mut element = None;
     for position in 0..=len {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             if let Some((_, _, Some(token))) = best.take() {
@@ -308,14 +301,14 @@ where
             owner_index,
             position,
         );
-        let (score, returned) = eval_insertion(
+        let score = eval_insertion(
             access,
-            element.take().unwrap_or_else(|| entry.element.clone()),
+            source_index,
+            entry,
             owner_index,
             position,
             phase_scope,
         );
-        element = Some(returned);
         if let Some(token) = trace_token {
             phase_scope
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
@@ -352,11 +345,5 @@ where
         return RegretEvaluation::Complete(None);
     };
     let regret = RegretValue::new(best_score, second_best);
-    RegretEvaluation::Complete(Some((
-        regret,
-        position,
-        best_score,
-        trace_token,
-        element.expect("a scored insertion owns its trial element"),
-    )))
+    RegretEvaluation::Complete(Some((regret, position, best_score, trace_token)))
 }

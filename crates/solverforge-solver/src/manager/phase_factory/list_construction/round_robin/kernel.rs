@@ -19,7 +19,7 @@ use crate::stats::{
 /// writes, while this kernel owns ordering, owner policy, candidate trace, and
 /// mandatory-construction control flow exactly once.
 pub(crate) trait RoundRobinAccess<S> {
-    type Element: Clone + Send + Sync + 'static;
+    type Element: Send + Sync + 'static;
 
     fn descriptor_index(&self) -> usize;
     fn entity_count(&self, solution: &S) -> usize;
@@ -37,7 +37,7 @@ pub(crate) trait RoundRobinAccess<S> {
 /// source stream.
 pub(crate) fn run_round_robin<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     solver_scope: &mut SolverScope<'_, S, D, BestCb>,
@@ -65,7 +65,7 @@ pub(crate) fn run_round_robin<S, A, D, BestCb>(
 
 fn run_round_robin_in_phase<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -100,7 +100,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
     };
 
     let mut entity_idx = 0;
-    for entry in elements {
+    for source in elements {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             break;
         }
@@ -108,7 +108,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         let solution = phase_scope.score_director().working_solution();
         let descriptor_index = access.descriptor_index();
         let (target_entity, advance_round_robin) =
-            match access.owner_restriction(solution, n_entities, entry.element) {
+            match access.owner_restriction(solution, n_entities, source_index.element(source)) {
                 OwnerRestriction::Unrestricted => {
                     let Some(owner) = (0..n_entities)
                         .map(|offset| (entity_idx + offset) % n_entities)
@@ -143,14 +143,14 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         let trace_token = phase_scope.record_candidate_operation(
             CandidateTraceSource::ListRoundRobinConstruction,
             None,
-            entry.source_index,
+            source,
             Some(CandidateTraceConstructionTarget {
                 descriptor_index,
                 entity_index: target_entity,
             }),
             descriptor_index,
             "round_robin_list_assignment",
-            [entry.source_index as u64, target_entity as u64],
+            [source as u64, target_entity as u64],
         );
         if let Some(token) = trace_token {
             phase_scope
@@ -171,7 +171,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
             access.append_element(
                 sd.working_solution_mut(),
                 target_entity,
-                entry.element.clone(),
+                source_index.take(source),
             );
             sd.after_variable_changed(descriptor_index, target_entity);
         });

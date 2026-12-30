@@ -40,9 +40,11 @@ pub(crate) use runtime_list_policy::{
     ConstructionOrderPolicy, ElementGroupPolicy, OwnershipPolicy, PrecedencePolicy,
     RouteFeasibilityPolicy, RouteReadPolicy, RouteReplacePolicy, SavingsMetricClassPolicy,
 };
+#[cfg(test)]
+pub(crate) use runtime_list_source::unassigned_from_current_assignment;
 pub(crate) use runtime_list_source::{
-    bind_runtime_list_source, unassigned_from_current_assignment, ListConstructionKernelError,
-    ListSourceAccess, RuntimeListSourceIndex, SourceElement,
+    bind_runtime_list_source, ListConstructionKernelError, ListSourceAccess,
+    RuntimeListSourceIndex, SourceElement,
 };
 pub(crate) use scalar::{
     ScalarAssignmentBinding, ScalarCandidate, ScalarCandidateProvider, ScalarGroupBinding,

@@ -414,14 +414,14 @@ fn run_runtime_round_robin(slot: Slot) -> (Vec<Vec<usize>>, CandidateTraceTeleme
     let plan = round_robin_plan();
     let binding = bind_runtime_list_source(&slot, &plan)
         .expect("well-formed parity source binds before phase execution");
-    let source_index = binding.into_source_index();
+    let mut source_index = binding.into_source_index();
     let unassigned = unassigned_from_current_assignment(&slot, &source_index, &plan)
         .expect("current assignment resolves against the bound source");
     let mut scope = SolverScope::new(round_robin_director(plan));
     scope.enable_candidate_trace(round_robin_trace_header(), 128);
     execute_runtime_list_round_robin(
         &slot,
-        &source_index,
+        &mut source_index,
         &unassigned,
         crate::scope::StepControlPolicy::ObserveConfigLimits,
         &mut scope,

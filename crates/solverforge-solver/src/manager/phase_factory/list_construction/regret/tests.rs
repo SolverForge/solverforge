@@ -15,6 +15,8 @@ use crate::scope::SolverScope;
 
 #[path = "tests/obligations.rs"]
 mod obligations;
+#[path = "tests/ownership.rs"]
+mod ownership;
 #[path = "tests/parity.rs"]
 mod parity;
 
@@ -211,11 +213,11 @@ fn single_owner(_: &Plan, _: &usize) -> Option<usize> {
     Some(0)
 }
 
-fn unit_duration(_: &Plan, _: usize) -> usize {
+fn unit_duration(_: &Plan, _: &usize) -> usize {
     1
 }
 
-fn long_chain_successor(_: &Plan, element: usize, out: &mut Vec<usize>) {
+fn long_chain_successor(_: &Plan, element: &usize, out: &mut Vec<usize>) {
     match element {
         0 => out.push(2),
         2 => out.push(3),

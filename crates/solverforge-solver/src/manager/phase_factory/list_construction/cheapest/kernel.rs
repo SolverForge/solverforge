@@ -62,7 +62,7 @@ where
 /// Runs the one canonical cheapest-insertion candidate loop.
 pub(crate) fn run_cheapest<S, A, O>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     observer: &mut O,
 ) where
@@ -97,14 +97,19 @@ pub(crate) fn run_cheapest<S, A, O>(
         elements = ranked.into_iter().map(|(entry, _)| entry).collect();
     }
 
-    'elements: for entry in elements {
+    'elements: for source in elements {
         if observer.should_interrupt_construction() {
             break;
         }
         let mut best = None;
-        let mut element_cycle = None;
-        for entity_index in legal_entities(access, observer.solution(), entry.element, entity_count)
-        {
+        let entities = legal_entities(
+            access,
+            observer.solution(),
+            source_index.element(source),
+            entity_count,
+        );
+        let mut element = source_index.take(source);
+        for entity_index in entities {
             if observer.owner_is_pinned(access.descriptor_index(), entity_index) {
                 continue;
             }
@@ -114,21 +119,19 @@ pub(crate) fn run_cheapest<S, A, O>(
                     if let Some((_, _, _, Some(previous))) = best.take() {
                         observer.discard_trial(previous);
                     }
+                    source_index.put(source, element);
                     break 'elements;
                 }
                 let trial = CheapestInsertionTrial {
                     source: CandidateTraceSource::ListCheapestInsertionTrial,
                     candidate_index: insertion_index,
-                    element_source_index: entry.source_index,
+                    element_source_index: source,
                     entity_index,
                     insertion_index,
                 };
-                let element = element_cycle
-                    .take()
-                    .unwrap_or_else(|| entry.element.clone());
                 let (score, trace_trial, returned_element) =
                     observer.evaluate_insertion(access, element, trial);
-                element_cycle = Some(returned_element);
+                element = returned_element;
                 let Some(score) = score else {
                     if let Some(trace_trial) = trace_trial {
                         observer.discard_trial(trace_trial);
@@ -154,14 +157,14 @@ pub(crate) fn run_cheapest<S, A, O>(
             }
             observer.commit_insertion(
                 access,
-                element_cycle
-                    .take()
-                    .expect("cheapest element cycle must persist for the committed element"),
+                element,
                 entity_index,
                 insertion_index,
                 score,
                 trace_trial,
             );
+        } else {
+            source_index.put(source, element);
         }
     }
     observer.finish_construction();

@@ -12,7 +12,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::ScoredListConstructionAccess;
-use crate::builder::context::{RuntimeListSourceIndex, SourceElement};
+use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_groups::{ListElementGroups, ListGroupPlacement};
 use crate::list_placement::OwnerRestriction;
 use crate::phase::construction::record_construction_candidate;
@@ -23,40 +23,52 @@ use crate::stats::{
 };
 
 /// Elements placed together by grouped construction.
-pub(crate) struct ConstructionUnit<'a, E> {
+pub(crate) struct ConstructionUnit {
     /// Unassigned members in declared order.
-    pub(crate) members: SmallVec<[&'a SourceElement<'a, E>; 4]>,
+    pub(crate) members: SmallVec<[usize; 4]>,
     pub(crate) restriction: OwnerRestriction,
 }
 
-impl<E: Clone> ConstructionUnit<'_, E> {
-    pub(crate) fn elements(&self) -> SmallVec<[E; 4]> {
+impl ConstructionUnit {
+    pub(crate) fn take<E>(&self, source_index: &mut RuntimeListSourceIndex<E>) -> SmallVec<[E; 4]> {
         self.members
             .iter()
-            .map(|member| member.element.clone())
+            .map(|&source| source_index.take(source))
             .collect()
+    }
+
+    /// Return every uncommitted member in trial order, including on interruption.
+    pub(crate) fn put<E>(
+        &self,
+        source_index: &mut RuntimeListSourceIndex<E>,
+        elements: SmallVec<[E; 4]>,
+    ) {
+        assert_eq!(self.members.len(), elements.len());
+        for (&source, element) in self.members.iter().zip(elements) {
+            source_index.put(source, element);
+        }
     }
 }
 
 /// Splits `ordered` unassigned elements into units, each unit at the place
 /// of its first member in `ordered`.
-pub(crate) fn construction_units<'a, S, A>(
+pub(crate) fn construction_units<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
-    ordered: &'a [SourceElement<'a, A::Element>],
+    ordered: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
-) -> Vec<ConstructionUnit<'a, A::Element>>
+) -> Vec<ConstructionUnit>
 where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
 {
     let entity_count = access.entity_count(solution);
     let source_count = source_index.source_count();
-    let mut entry_by_source = vec![None; source_count];
-    for (entry, element) in ordered.iter().enumerate() {
-        entry_by_source[element.source_index] = Some(entry);
+    let mut unassigned = vec![false; source_count];
+    for &source in ordered {
+        unassigned[source] = true;
     }
     let mut group_by_source = vec![None; source_count];
     for group in 0..groups.group_count() {
@@ -68,11 +80,15 @@ where
     }
     let mut emitted = vec![false; groups.group_count()];
     let mut units = Vec::new();
-    for element in ordered {
-        let Some(group) = group_by_source[element.source_index] else {
+    for &source in ordered {
+        let Some(group) = group_by_source[source] else {
             units.push(ConstructionUnit {
-                members: smallvec::smallvec![element],
-                restriction: access.owner_restriction(solution, entity_count, element.element),
+                members: smallvec::smallvec![source],
+                restriction: access.owner_restriction(
+                    solution,
+                    entity_count,
+                    source_index.element(source),
+                ),
             });
             continue;
         };
@@ -82,24 +98,18 @@ where
         let mut members = SmallVec::new();
         let mut restriction = OwnerRestriction::Unrestricted;
         for (member, &key) in groups.members(group).iter().enumerate() {
-            let entry = source_index
+            if let Some(source) = source_index
                 .source_index_for_key(key)
-                .and_then(|source| entry_by_source[source]);
-            match entry {
-                Some(entry) => {
-                    let member = &ordered[entry];
-                    restriction = restriction.and(access.owner_restriction(
-                        solution,
-                        entity_count,
-                        member.element,
-                    ));
-                    members.push(member);
-                }
-                None => {
-                    if let Some((owner, _)) = placement.member_position(groups, group, member) {
-                        restriction = restriction.and(OwnerRestriction::Fixed(owner));
-                    }
-                }
+                .filter(|&source| unassigned[source])
+            {
+                restriction = restriction.and(access.owner_restriction(
+                    solution,
+                    entity_count,
+                    source_index.element(source),
+                ));
+                members.push(source);
+            } else if let Some((owner, _)) = placement.member_position(groups, group, member) {
+                restriction = restriction.and(OwnerRestriction::Fixed(owner));
             }
         }
         units.push(ConstructionUnit {
@@ -159,6 +169,7 @@ where
     BestCb: ProgressCallback<S>,
 {
     let descriptor_index = access.descriptor_index();
+    assert_eq!(members.len(), positions.len());
     let generation_started = Instant::now();
     let token = phase_scope.record_candidate_operation(
         source,
@@ -177,7 +188,7 @@ where
     let score_state = phase_scope.score_director().snapshot_score_state();
     let director = phase_scope.score_director_mut();
     director.before_variable_changed(descriptor_index, entity);
-    for (member, &position) in std::mem::take(members).into_iter().zip(positions) {
+    for (member, &position) in members.drain(..).zip(positions) {
         access.insert_element(director.working_solution_mut(), entity, position, member);
     }
     director.after_variable_changed(descriptor_index, entity);
@@ -270,3 +281,6 @@ pub(crate) fn commit_group<S, A, D, BestCb>(
     step_scope.set_step_score(score);
     step_scope.complete();
 }
+
+#[cfg(test)]
+mod tests;

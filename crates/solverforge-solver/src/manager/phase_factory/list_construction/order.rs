@@ -13,18 +13,18 @@ pub(super) fn ordered_elements<'a, E: 'a>(
     entries: impl ExactSizeIterator<Item = SourceElement<'a, E>>,
     mut key: impl FnMut(&E) -> i64,
     mut stopped: impl FnMut() -> bool,
-) -> Option<Vec<SourceElement<'a, E>>> {
+) -> Option<Vec<usize>> {
     let mut ranked = Vec::with_capacity(entries.len());
     for (index, entry) in entries.enumerate() {
         if index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
-        ranked.push((key(entry.element), entry));
+        ranked.push((key(entry.element), entry.source_index));
     }
     if stopped() {
         return None;
     }
-    ranked.sort_unstable_by_key(|(key, entry)| (*key, entry.source_index));
+    ranked.sort_unstable();
     (!stopped()).then(|| ranked.into_iter().map(|(_, entry)| entry).collect())
 }
 
@@ -33,7 +33,7 @@ pub(super) fn order_for_phase<'a, S, D, BestCb, E: 'a>(
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     control_policy: StepControlPolicy,
     key: impl Fn(&S, &E) -> i64,
-) -> Option<Vec<SourceElement<'a, E>>>
+) -> Option<Vec<usize>>
 where
     S: PlanningSolution,
     D: Director<S>,

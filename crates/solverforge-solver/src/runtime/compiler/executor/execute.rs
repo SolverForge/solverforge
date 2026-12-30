@@ -317,7 +317,7 @@ fn execute_list_slots<S, V, DM, IDM, Extension, D, ProgressCb>(
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
     execute: impl Fn(
         &crate::builder::context::RuntimeListSlot<S, V, DM, IDM>,
-        &crate::builder::context::RuntimeListSourceIndex<
+        &mut crate::builder::context::RuntimeListSourceIndex<
             crate::builder::context::RuntimeListElement<V>,
         >,
         &[usize],
@@ -344,7 +344,7 @@ where
         if unassigned.is_empty() {
             continue;
         }
-        let (slot, source_index) = execution.bound_list_source(*prepared_slot);
+        let (slot, source_index) = execution.bound_list_source_mut(*prepared_slot);
         execute(
             slot,
             source_index,

@@ -5,7 +5,6 @@
 //! a group's members are always placed together.
 
 use super::super::super::order::order_for_phase;
-use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -24,8 +23,7 @@ use crate::phase::construction::run_construction_phase;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepControlPolicy};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken, CandidateTraceSource};
 
-struct UnitChoice<Sc, E> {
-    members: SmallVec<[E; 4]>,
+struct UnitChoice<Sc> {
     unit: usize,
     regret: RegretValue<Sc>,
     choice: JointChoice<Sc>,
@@ -36,7 +34,7 @@ struct UnitChoice<Sc, E> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
@@ -66,22 +64,28 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
             let mut units =
                 construction_units(access, solution, source_index, &ordered, groups, placement);
             if access.entity_count(solution) == 0 {
-                units.clear();
+                phase_scope.update_best_solution();
+                return;
             }
             while !units.is_empty() {
                 if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                     break;
                 }
-                let mut best: Option<UnitChoice<S::Score, A::Element>> = None;
+                let mut best: Option<UnitChoice<S::Score>> = None;
                 let mut interrupted = false;
                 for (index, unit) in units.iter().enumerate() {
-                    let Some(outcome) =
-                        unit_regret(access, unit, bounds, control_policy, phase_scope)
-                    else {
+                    let Some(outcome) = unit_regret(
+                        access,
+                        unit,
+                        source_index,
+                        bounds,
+                        control_policy,
+                        phase_scope,
+                    ) else {
                         interrupted = true;
                         break;
                     };
-                    let Some((regret, choice, token, members)) = outcome else {
+                    let Some((regret, choice, token)) = outcome else {
                         continue;
                     };
                     let better = best.as_ref().is_none_or(|best| {
@@ -95,7 +99,6 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                     let ignored = if better {
                         best.replace(UnitChoice {
                             unit: index,
-                            members,
                             regret,
                             choice,
                             token,
@@ -124,10 +127,10 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                     tracing::warn!("No valid insertion found for remaining groups, stopping");
                     break;
                 };
-                units.remove(best.unit);
+                let members = units.remove(best.unit).take(source_index);
                 commit_group(
                     access,
-                    best.members,
+                    members,
                     best.choice.entity,
                     &best.choice.positions,
                     best.choice.score,
@@ -146,7 +149,8 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
 #[allow(clippy::type_complexity)]
 fn unit_regret<S, A, D, BestCb>(
     access: &A,
-    unit: &ConstructionUnit<'_, A::Element>,
+    unit: &ConstructionUnit,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bounds: JointBounds,
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -155,7 +159,6 @@ fn unit_regret<S, A, D, BestCb>(
         RegretValue<S::Score>,
         JointChoice<S::Score>,
         Option<CandidateTracePullToken>,
-        SmallVec<[A::Element; 4]>,
     )>,
 >
 where
@@ -165,7 +168,7 @@ where
     BestCb: ProgressCallback<S>,
 {
     let (owners, lens) = unit_owners(access, unit.restriction, phase_scope);
-    let first_source = unit.members[0].source_index;
+    let first_source = unit.members[0];
     let mut members = None;
     let mut best_token = None;
     let mut trial = 0;
@@ -180,7 +183,7 @@ where
             }
             let (score, token) = evaluate_group_trial(
                 access,
-                members.get_or_insert_with(|| unit.elements()),
+                members.get_or_insert_with(|| unit.take(source_index)),
                 first_source,
                 entity,
                 positions,
@@ -193,6 +196,9 @@ where
             Some(score)
         },
     );
+    if let Some(members) = members {
+        unit.put(source_index, members);
+    }
     let token = best_token.and_then(|(_, token)| token);
     match search {
         JointSearch::Interrupted => {
@@ -210,12 +216,7 @@ where
             second,
         } => {
             let regret = RegretValue::new(choice.score, second);
-            Some(Some((
-                regret,
-                choice,
-                token,
-                members.expect("a scored group owns its trial members"),
-            )))
+            Some(Some((regret, choice, token)))
         }
     }
 }

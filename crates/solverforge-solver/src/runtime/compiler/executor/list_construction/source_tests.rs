@@ -47,7 +47,7 @@ impl KeyedPayload {
 
 impl Clone for KeyedPayload {
     fn clone(&self) -> Self {
-        // Do not count solution snapshots or reads of assigned values.
+        // A copy loses the marker, so the final route must also retain it.
         if self.frozen {
             FROZEN_CLONES.fetch_add(1, Ordering::SeqCst);
         }
@@ -61,11 +61,26 @@ impl PartialEq for KeyedPayload {
     }
 }
 
-#[derive(Clone)]
 struct KeyedPlan {
     score: Option<SoftScore>,
     elements: Vec<KeyedPayload>,
     routes: Vec<Vec<KeyedPayload>>,
+}
+
+// Keep the best-solution snapshot separate from construction payload clones.
+impl Clone for KeyedPlan {
+    fn clone(&self) -> Self {
+        let snapshot = |v: &KeyedPayload| KeyedPayload::new(v.key);
+        Self {
+            score: self.score,
+            elements: self.elements.iter().map(snapshot).collect(),
+            routes: self
+                .routes
+                .iter()
+                .map(|row| row.iter().map(snapshot).collect())
+                .collect(),
+        }
+    }
 }
 
 impl PlanningSolution for KeyedPlan {
@@ -271,7 +286,7 @@ fn assignment_refresh_uses_the_frozen_source_without_rereading_declarations() {
 }
 
 #[test]
-fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
+fn frozen_payload_moves_through_trials_and_commit() {
     use crate::list_groups::JointBounds;
     use crate::scope::{SolverScope, StepControlPolicy};
     use solverforge_core::domain::SolutionDescriptor;
@@ -307,7 +322,7 @@ fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
             elements: keys.iter().copied().map(KeyedPayload::new).collect(),
             routes: vec![vec![], vec![]],
         };
-        let (source, initial) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
+        let (mut source, initial) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
         plan.elements.clear();
         let refreshed = unassigned_from_current_assignment(&slot, &source, &plan).unwrap();
         assert_eq!(initial.len(), keys.len());
@@ -320,11 +335,15 @@ fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
         let control = StepControlPolicy::ObserveConfigLimits;
         match kernel {
             "round_robin" => super::execute_runtime_list_round_robin(
-                &slot, &source, &refreshed, control, &mut scope,
+                &slot,
+                &mut source,
+                &refreshed,
+                control,
+                &mut scope,
             ),
             "cheapest" => super::execute_runtime_list_cheapest_insertion(
                 &slot,
-                &source,
+                &mut source,
                 &refreshed,
                 JointBounds::default(),
                 control,
@@ -332,7 +351,7 @@ fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
             ),
             "regret" => super::execute_runtime_list_regret_insertion(
                 &slot,
-                &source,
+                &mut source,
                 &refreshed,
                 JointBounds::default(),
                 control,
@@ -351,8 +370,12 @@ fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
             keys,
             "{kernel}"
         );
+        assert!(
+            routes.iter().flatten().all(|value| value.frozen),
+            "{kernel}"
+        );
         // Each declared member goes through the by-value group hook once.
-        let expected = if grouped { 2 * keys.len() } else { keys.len() };
+        let expected = if grouped { keys.len() } else { 0 };
         assert_eq!(FROZEN_CLONES.load(Ordering::SeqCst), expected, "{kernel}");
         assert_eq!(
             DECLARATION_CALLS.load(Ordering::SeqCst),
@@ -361,6 +384,8 @@ fn frozen_payload_is_only_cloned_for_owned_hooks_and_the_insertion_cycle() {
         );
     }
 }
+
+mod refresh;
 
 #[derive(Clone)]
 struct MissingDynamicPlan {

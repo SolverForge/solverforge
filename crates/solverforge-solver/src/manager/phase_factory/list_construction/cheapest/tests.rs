@@ -14,6 +14,8 @@ use crate::manager::SolverTerminalReason;
 use crate::phase::Phase;
 use crate::scope::{SolverProgressKind, SolverProgressRef, SolverScope};
 
+#[path = "tests/ownership.rs"]
+mod ownership;
 #[path = "tests/parity.rs"]
 mod parity;
 
@@ -190,11 +192,11 @@ fn assigned_count_score(plan: &Plan) -> HardSoftScore {
     HardSoftScore::of_soft(plan.routes.iter().map(Vec::len).sum::<usize>() as i64)
 }
 
-fn unit_duration(_: &Plan, _: usize) -> usize {
+fn unit_duration(_: &Plan, _: &usize) -> usize {
     1
 }
 
-fn zero_precedes_one(_: &Plan, element: usize, out: &mut Vec<usize>) {
+fn zero_precedes_one(_: &Plan, &element: &usize, out: &mut Vec<usize>) {
     if element == 0 {
         out.push(1);
     }
@@ -386,10 +388,7 @@ fn ordering_borrows_non_clone_payloads_and_breaks_ties_by_source() {
     )
     .unwrap();
     assert_eq!(reads, entries.len());
-    assert_eq!(ordered.len(), entries.len());
-    for (entry, original) in ordered.into_iter().zip([1, 0, 2]) {
-        assert!(std::ptr::eq(entry.element, &entries[original]));
-    }
+    assert_eq!(ordered, [1, 0, 2]);
 }
 
 #[test]

@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 pub(crate) struct ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     element_count: fn(&S) -> usize,
     get_assigned: fn(&S) -> Vec<E>,
@@ -30,9 +30,9 @@ where
     index_to_element: fn(&S, usize) -> E,
     element_source_key: fn(&S, &E) -> usize,
     element_owner_fn: Option<fn(&S, &E) -> Option<usize>>,
-    element_order_key: Option<fn(&S, E) -> i64>,
-    precedence_duration_fn: Option<fn(&S, E) -> usize>,
-    precedence_successors_fn: Option<fn(&S, E, &mut Vec<E>)>,
+    element_order_key: Option<fn(&S, &E) -> i64>,
+    precedence_duration_fn: Option<fn(&S, &E) -> usize>,
+    precedence_successors_fn: Option<fn(&S, &E, &mut Vec<E>)>,
     descriptor_index: usize,
     _marker: PhantomData<fn() -> (S, E)>,
 }
@@ -40,7 +40,7 @@ where
 impl<S, E> std::fmt::Debug for ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ListRegretInsertionPhase").finish()
@@ -50,7 +50,7 @@ where
 impl<S, E> ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     /// Creates a regret-insertion phase over an explicitly keyed source.
     #[allow(clippy::too_many_arguments)]
@@ -91,15 +91,15 @@ where
         self
     }
 
-    pub(crate) fn with_order_key(mut self, key: fn(&S, E) -> i64) -> Self {
+    pub(crate) fn with_order_key(mut self, key: fn(&S, &E) -> i64) -> Self {
         self.element_order_key = Some(key);
         self
     }
 
     pub(crate) fn with_precedence_hooks(
         mut self,
-        duration_fn: Option<fn(&S, E) -> usize>,
-        successors_fn: Option<fn(&S, E, &mut Vec<E>)>,
+        duration_fn: Option<fn(&S, &E) -> usize>,
+        successors_fn: Option<fn(&S, &E, &mut Vec<E>)>,
     ) -> Self {
         self.precedence_duration_fn = duration_fn;
         self.precedence_successors_fn = successors_fn;
@@ -110,7 +110,7 @@ where
 impl<S, E> ListSourceAccess<S> for ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Send + Sync + 'static,
 {
     type Element = E;
 
@@ -135,7 +135,7 @@ where
 impl<S, E> RegretAccess<S> for ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Clone + Send + Sync + 'static,
 {
     type Element = E;
 
@@ -186,12 +186,12 @@ where
 
     fn construction_order_key(&self, solution: &S, element: &Self::Element) -> i64 {
         self.element_order_key
-            .map_or(0, |order_key| order_key(solution, *element))
+            .map_or(0, |order_key| order_key(solution, element))
     }
 
     fn precedence_duration(&self, solution: &S, element: &Self::Element) -> Option<usize> {
         self.precedence_duration_fn
-            .map(|duration| duration(solution, *element))
+            .map(|duration| duration(solution, element))
     }
 
     fn extend_precedence_successor_source_indices(
@@ -205,7 +205,7 @@ where
             return false;
         };
         let mut values = Vec::new();
-        successor_fn(solution, *element, &mut values);
+        successor_fn(solution, element, &mut values);
         successors.extend(values.into_iter().filter_map(|successor| {
             source_index.source_index_for_key((self.element_source_key)(solution, &successor))
         }));
@@ -216,7 +216,7 @@ where
 impl<S, E, D, BestCb> Phase<S, D, BestCb> for ListRegretInsertionPhase<S, E>
 where
     S: PlanningSolution,
-    E: Copy + Send + Sync + 'static,
+    E: Clone + Send + Sync + 'static,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
@@ -228,10 +228,10 @@ where
                             )
             },
                             );
-        let (source_index, unassigned) = binding.into_parts();
+        let (mut source_index, unassigned) = binding.into_parts();
         run_regret(
             self,
-            &source_index,
+            &mut source_index,
             &unassigned,
             StepControlPolicy::ObserveConfigLimits,
             solver_scope,

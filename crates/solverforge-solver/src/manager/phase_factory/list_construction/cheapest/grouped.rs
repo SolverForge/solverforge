@@ -24,7 +24,7 @@ use crate::stats::{CandidateTraceDisposition, CandidateTraceSource};
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
     access: &A,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+    source_index: &mut RuntimeListSourceIndex<A::Element>,
     bound_unassigned: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
@@ -64,7 +64,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                     break;
                 }
                 let (owners, lens) = unit_owners(access, unit.restriction, phase_scope);
-                let first_source = unit.members[0].source_index;
+                let first_source = unit.members[0];
                 let mut members = None;
                 let mut best_token = None;
                 let mut trial = 0;
@@ -81,7 +81,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         }
                         let (score, token) = evaluate_group_trial(
                             access,
-                            members.get_or_insert_with(|| unit.elements()),
+                            members.get_or_insert_with(|| unit.take(source_index)),
                             first_source,
                             entity,
                             positions,
@@ -95,10 +95,11 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                     },
                 );
                 let token = best_token.and_then(|(_, token)| token);
-                match search {
-                    JointSearch::Done {
-                        best: Some(choice), ..
-                    } => commit_group(
+                if let JointSearch::Done {
+                    best: Some(choice), ..
+                } = search
+                {
+                    commit_group(
                         access,
                         members.expect("a scored group owns its trial members"),
                         choice.entity,
@@ -107,17 +108,20 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         token,
                         control_policy,
                         phase_scope,
-                    ),
-                    JointSearch::Done { best: None, .. } => {}
-                    JointSearch::Interrupted => {
-                        if let Some(token) = token {
-                            phase_scope.record_candidate_trace_disposition(
-                                token,
-                                CandidateTraceDisposition::ForagerIgnored,
-                            );
-                        }
-                        break;
+                    );
+                    continue;
+                }
+                if let Some(members) = members {
+                    unit.put(source_index, members);
+                }
+                if matches!(search, JointSearch::Interrupted) {
+                    if let Some(token) = token {
+                        phase_scope.record_candidate_trace_disposition(
+                            token,
+                            CandidateTraceDisposition::ForagerIgnored,
+                        );
                     }
+                    break;
                 }
             }
             phase_scope.update_best_solution();

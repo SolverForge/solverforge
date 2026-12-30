@@ -92,15 +92,15 @@ pub(crate) enum ListConstructionKernelError {
     },
 }
 
-/// Immutable source-key resolver bound to one declared stream and one solve.
+/// Stable source keys and transferable declaration payloads for one solve.
 ///
 /// It deliberately is not held in a compiled graph: values may change between
-/// imported solutions, while the graph remains reusable. The element payloads
-/// are frozen here, so a construction phase never rereads the source stream.
+/// imported solutions, while the graph remains reusable. A vacant entry is
+/// owned by a trial or committed route; source identity survives the transfer.
 #[derive(Debug)]
 pub(crate) struct RuntimeListSourceIndex<E> {
     source_index_by_key: HashMap<usize, usize>,
-    elements: Vec<E>,
+    elements: Vec<Option<E>>,
 }
 
 /// The fully validated declared stream for one construction invocation.
@@ -148,7 +148,7 @@ impl<E> RuntimeListSourceIndex<E> {
                     duplicate_source_index: source_index,
                 });
             }
-            elements.push(element);
+            elements.push(Some(element));
         }
         Ok(Self {
             source_index_by_key,
@@ -175,7 +175,23 @@ impl<E> RuntimeListSourceIndex<E> {
     }
 
     pub(crate) fn element(&self, source_index: usize) -> &E {
-        &self.elements[source_index]
+        self.elements[source_index]
+            .as_ref()
+            .expect("source payload already transferred")
+    }
+
+    pub(crate) fn take(&mut self, source_index: usize) -> E {
+        self.elements[source_index]
+            .take()
+            .expect("source payload already transferred")
+    }
+
+    pub(crate) fn put(&mut self, source_index: usize, element: E) {
+        assert!(
+            self.elements[source_index].is_none(),
+            "source payload returned twice"
+        );
+        self.elements[source_index] = Some(element);
     }
 }
 
@@ -214,9 +230,59 @@ impl<E> RuntimeListSourceIndex<E> {
         &self,
         keys: impl IntoIterator<Item = usize>,
     ) -> Result<(Vec<usize>, Vec<usize>), ListConstructionKernelError> {
-        let mut first_assigned_occurrence = vec![usize::MAX; self.source_count() + 1];
-        for (assigned_occurrence, key) in keys.into_iter().enumerate() {
-            let Some(resolved_source_index) = self.source_index_for_key(key) else {
+        Self::resolve(
+            self.source_count(),
+            keys.into_iter().map(|key| self.source_index_for_key(key)),
+        )
+    }
+
+    /// Reuse values already supplied by the assignment reader for metadata on
+    /// committed rows. Only an external removal can leave an unassigned hole.
+    /// In that case recover only the withdrawn payload, validating its frozen
+    /// key and checking bounds before calling an infallible static reader.
+    pub(crate) fn refresh<S, A: ListSourceAccess<S, Element = E>>(
+        &mut self,
+        access: &A,
+        solution: &S,
+    ) -> Result<Vec<usize>, ListConstructionKernelError> {
+        let count = self.source_count();
+        let assigned = access.assigned_elements(solution).into_iter().map(|value| {
+            let key = access.element_source_key(solution, &value);
+            let index = self.source_index_for_key(key)?;
+            self.elements[index].get_or_insert(value);
+            Some(index)
+        });
+        let (unassigned, _) = Self::resolve(count, assigned)?;
+        let mut declaration_count = None;
+        for &source_index in &unassigned {
+            if self.elements[source_index].is_none() {
+                if source_index
+                    >= *declaration_count.get_or_insert_with(|| access.element_count(solution))
+                {
+                    return Err(ListConstructionKernelError::MissingDeclaredElement {
+                        source_index,
+                    });
+                }
+                let value = access
+                    .index_to_element(solution, source_index)
+                    .filter(|value| {
+                        self.source_index_for_key(access.element_source_key(solution, value))
+                            == Some(source_index)
+                    })
+                    .ok_or(ListConstructionKernelError::MissingDeclaredElement { source_index })?;
+                self.put(source_index, value);
+            }
+        }
+        Ok(unassigned)
+    }
+
+    fn resolve(
+        count: usize,
+        indices: impl Iterator<Item = Option<usize>>,
+    ) -> Result<(Vec<usize>, Vec<usize>), ListConstructionKernelError> {
+        let mut first_assigned_occurrence = vec![usize::MAX; count + 1];
+        for (assigned_occurrence, index) in indices.enumerate() {
+            let Some(resolved_source_index) = index else {
                 return Err(ListConstructionKernelError::AssignedElementNotDeclared {
                     assigned_occurrence,
                 });
@@ -231,10 +297,9 @@ impl<E> RuntimeListSourceIndex<E> {
             first_assigned_occurrence[resolved_source_index] = assigned_occurrence;
         }
 
-        let mut elements = Vec::with_capacity(self.source_count());
-        for (declared_source_index, &occurrence) in first_assigned_occurrence[..self.source_count()]
-            .iter()
-            .enumerate()
+        let mut elements = Vec::with_capacity(count);
+        for (declared_source_index, &occurrence) in
+            first_assigned_occurrence[..count].iter().enumerate()
         {
             if occurrence == usize::MAX {
                 elements.push(declared_source_index);

@@ -17,6 +17,7 @@ use solverforge_scoring::Director;
 mod retained;
 mod union;
 use retained::Retained;
+pub(crate) use retained::RetainedTree;
 pub(super) use retained::{Handle, Pair};
 use union::SelectorCompositionUnionCursor;
 

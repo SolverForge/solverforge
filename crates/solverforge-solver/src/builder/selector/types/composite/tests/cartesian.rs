@@ -142,3 +142,79 @@ fn nested_choice_is_not_double_counted() {
     assert_eq!(outer.work.probes, 8);
     assert_eq!(outer.work.scores, 0);
 }
+#[test]
+fn nested_cartesian_unwinds_every_prefix_and_drains_only_the_winner() {
+    use crate::heuristic::selector::move_selector::MoveCandidateRef;
+    let mut graph = Graph::new();
+    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|i| {
+        leaf(
+            &mut graph,
+            i,
+            if i == 7 {
+                vec![8, 9]
+            } else {
+                vec![i as i64 + 1]
+            },
+        )
+    });
+    let ab = product(&mut graph, a, b);
+    let abc = product(&mut graph, ab, c);
+    let de = product(&mut graph, d, e);
+    let gh = product(&mut graph, g, h);
+    let fgh = product(&mut graph, f, gh);
+    let right = product(&mut graph, de, fgh);
+    product(&mut graph, abc, right);
+    let mut director = create_nqueens_director(&[0; 8]);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
+    let mut source = state.borrowed_source();
+    let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::new(1, 2, None));
+    let id = cursor
+        .next_candidate_with_resources(&mut director, &mut ())
+        .unwrap();
+    let sibling = cursor
+        .next_candidate_with_resources(&mut director, &mut ())
+        .unwrap();
+    let MoveCandidateRef::Sequential(pair) = cursor.candidate(id).unwrap() else {
+        panic!()
+    };
+    for (side, start, len) in [(0, 0, 3), (1, 3, 5)] {
+        for prefix in 0..=len {
+            let mut applied = 0;
+            let undo = pair.apply_side(side, &mut director, |m, d| {
+                if applied == prefix {
+                    return None;
+                }
+                assert_eq!(m.entity_indices(), &[start + applied]);
+                applied += 1;
+                Some(m.do_move(d))
+            });
+            assert_eq!(applied, prefix);
+            let mut last = None;
+            pair.undo_side(side, &mut director, undo, |m, d, u| {
+                last = Some(m.entity_indices()[0]);
+                m.undo_move(d, u);
+            });
+            assert_eq!(last, (prefix == len).then_some(start + len - 1));
+            assert!(director
+                .working_solution()
+                .queens
+                .iter()
+                .all(|q| q.row == Some(0)));
+        }
+    }
+    let trace = pair.candidate_trace_identity().unwrap();
+    let signature = pair.tabu_signature(&director).into_owned();
+    let selected = cursor.take_candidate(id);
+    assert!(cursor.candidate(sibling).is_none());
+    assert!(!cursor.release_candidate(sibling));
+    drop(cursor);
+    assert_eq!(selected.candidate_trace_identity().unwrap(), trace);
+    assert_eq!(selected.tabu_signature(&director).as_ref(), &signature);
+    selected.apply_owned(&mut director);
+    for i in 0..8 {
+        assert_eq!(
+            get_queen_row(director.working_solution(), i, 0),
+            Some(i as i64 + 1)
+        );
+    }
+}

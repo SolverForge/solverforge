@@ -2,7 +2,7 @@
 //! each live pair adds one use. Only the selected root drains leaf storage.
 use super::*;
 use crate::heuristic::r#move::{
-    composite::Nested, MoveTabuSignature, SequentialCompositeMove, SequentialCompositeMoveRef,
+    composite::Nested, Move, MoveTabuSignature, SequentialCompositeMove, SequentialCompositeMoveRef,
 };
 use smallvec::SmallVec;
 #[derive(Clone, Copy)]
@@ -14,12 +14,11 @@ pub(in super::super) struct Pair {
     pub(in super::super) tabu_signature: Option<MoveTabuSignature>,
     pub(in super::super) hard: bool,
 }
-// Keep the large signature and sequence out of leaf slots. Both arenas
+// Keep the large signature and metadata out of leaf slots. Both arenas
 // recycle released slots without allocating a box per pair.
 struct Product {
     pair: Pair,
-    leaves: SmallVec<[(usize, usize); 4]>,
-    split: usize,
+    count: usize,
 }
 enum Node {
     Leaf(usize),
@@ -140,31 +139,20 @@ where
             }
         }
     }
-    fn append(&self, h: Handle, leaves: &mut SmallVec<[(usize, usize); 4]>) -> bool {
-        match self.node(h).unwrap() {
-            Node::Leaf(i) => {
-                leaves.push((*i, 0));
-                false
-            }
-            Node::Pair(i) => {
-                let child = self.retained.products[*i].as_ref().unwrap();
-                leaves.extend_from_slice(&child.leaves);
-                child.pair.hard
+    pub(in super::super) fn pair(&mut self, mut pair: Pair) -> Handle {
+        let mut count = 0;
+        for h in [pair.left, pair.right] {
+            match self.node(h).unwrap() {
+                Node::Leaf(_) => count += 1,
+                Node::Pair(i) => {
+                    let child = self.retained.products[*i].as_ref().unwrap();
+                    count += child.count;
+                    pair.hard |= child.pair.hard;
+                }
             }
         }
-    }
-    pub(in super::super) fn pair(&mut self, mut pair: Pair) -> Handle {
-        let mut leaves = SmallVec::new();
-        pair.hard |= self.append(pair.left, &mut leaves);
-        let split = leaves.len();
-        pair.hard |= self.append(pair.right, &mut leaves);
-        leaves.last_mut().unwrap().1 += 1;
         self.retained.entries[pair.left.0].as_mut().unwrap().uses += 1;
-        self.retained.product(Product {
-            pair,
-            leaves,
-            split,
-        })
+        self.retained.product(Product { pair, count })
     }
     fn node(&self, h: Handle) -> Option<&Node> {
         Some(&self.retained.entries[h.0].as_ref()?.node)
@@ -182,25 +170,34 @@ where
         }
     }
     pub(in super::super) fn view(&self, h: Handle) -> Option<MoveCandidateRef<'_, S, M>> {
-        let moves = &self.retained.moves;
-        let (pair, leaves, split) = match self.node(h)? {
-            Node::Leaf(i) => return Some(MoveCandidateRef::Borrowed(moves[*i].as_ref()?)),
-            Node::Pair(i) => {
-                let p = self.retained.products[*i].as_ref()?;
-                (&p.pair, &p.leaves, p.split)
-            }
+        let tree = RetainedTree {
+            arena: &self.retained,
+            root: h,
         };
-        self.node(pair.left)?;
-        self.node(pair.right)?;
-        let first = moves[leaves[0].0].as_ref()?;
-        let last = moves[leaves.last()?.0].as_ref()?;
-        let mut name = first.variable_name();
-        for &(i, _) in &leaves[1..] {
-            if moves[i].as_ref()?.variable_name() != name {
+        let product = match self.node(h)? {
+            Node::Leaf(i) => {
+                return Some(MoveCandidateRef::Borrowed(
+                    self.retained.moves[*i].as_ref()?,
+                ))
+            }
+            Node::Pair(i) => self.retained.products[*i].as_ref()?,
+        };
+        let pair = &product.pair;
+        let mut first = None;
+        let mut last = None;
+        let mut name = "";
+        // A selected sibling may have drained a leaf anywhere in this tree.
+        tree.visit(&mut |m| {
+            if first.is_none() {
+                first = Some(m);
+                name = m.variable_name();
+            } else if name != m.variable_name() {
                 name = "cartesian_product";
             }
-        }
-
+            last = Some(m);
+            Some(())
+        })?;
+        let (first, last) = (first?, last?);
         let view = SequentialCompositeMoveRef::from_parts(
             first,
             last,
@@ -210,10 +207,10 @@ where
             pair.tabu_signature.as_ref(),
             pair.hard,
         );
-        Some(MoveCandidateRef::Sequential(if leaves.len() == 2 {
+        Some(MoveCandidateRef::Sequential(if product.count == 2 {
             view
         } else {
-            view.with_nested(Nested::new(moves, leaves, split))
+            view.with_nested(Nested::new(tree))
         }))
     }
     pub(in super::super) fn release_handle(&mut self, h: Handle) {
@@ -349,5 +346,82 @@ where
             }
         }
         self.nodes[node_id.index()] = Some(node);
+    }
+}
+/// A cursor borrow keeps the arena stable throughout a nested trial.
+pub(crate) struct RetainedTree<'a, M> {
+    arena: &'a Retained<M>,
+    root: Handle,
+}
+impl<'a, M> RetainedTree<'a, M> {
+    fn node(&self) -> Option<&'a Node> {
+        Some(&self.arena.entries[self.root.0].as_ref()?.node)
+    }
+    fn children(&self, index: usize) -> [Self; 2] {
+        let pair = &self.arena.products[index].as_ref().unwrap().pair;
+        [pair.left, pair.right].map(|root| Self {
+            arena: self.arena,
+            root,
+        })
+    }
+    pub(crate) fn side(&self, i: usize) -> Self {
+        let Node::Pair(index) = self.node().unwrap() else {
+            unreachable!()
+        };
+        let [left, right] = self.children(*index);
+        if i == 0 {
+            left
+        } else {
+            right
+        }
+    }
+    pub(crate) fn count(&self) -> usize {
+        match self.node().unwrap() {
+            Node::Leaf(_) => 1,
+            Node::Pair(i) => self.arena.products[*i].as_ref().unwrap().count,
+        }
+    }
+    pub(crate) fn visit(&self, f: &mut impl FnMut(&'a M) -> Option<()>) -> Option<()> {
+        match self.node()? {
+            Node::Leaf(i) => f(self.arena.moves[*i].as_ref()?),
+            Node::Pair(i) => {
+                let [left, right] = self.children(*i);
+                left.visit(f)?;
+                right.visit(f)
+            }
+        }
+    }
+    pub(crate) fn reverse_prefix(&self, len: usize, f: &mut impl FnMut(&'a M)) {
+        if len == 0 {
+            return;
+        }
+        match self.node().unwrap() {
+            Node::Leaf(i) => f(self.arena.moves[*i].as_ref().unwrap()),
+            Node::Pair(i) => {
+                let [left, right] = self.children(*i);
+                let split = left.count();
+                if len > split {
+                    right.reverse_prefix(len - split, f);
+                }
+                left.reverse_prefix(len.min(split), f);
+            }
+        }
+    }
+    pub(crate) fn identity<S: PlanningSolution>(
+        &self,
+    ) -> Option<crate::stats::CandidateTraceIdentity>
+    where
+        M: Move<S>,
+    {
+        match self.node()? {
+            Node::Leaf(i) => self.arena.moves[*i].as_ref()?.candidate_trace_identity(),
+            Node::Pair(i) => {
+                let [left, right] = self.children(*i);
+                Some(crate::stats::CandidateTraceIdentity::composite(
+                    "sequential_composite",
+                    [left.identity::<S>()?, right.identity::<S>()?],
+                ))
+            }
+        }
     }
 }

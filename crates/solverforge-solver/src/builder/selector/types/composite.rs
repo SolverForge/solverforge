@@ -24,7 +24,7 @@ mod tests;
 pub(crate) use execution::{
     ResourceFamily, SelectorCompositionBorrowedCursor, SelectorCompositionState,
 };
-pub(crate) use state::SelectorCompositionCursor;
+pub(crate) use state::{RetainedTree, SelectorCompositionCursor};
 
 /// A move carrier that can own a selected Cartesian pair.
 ///

@@ -266,24 +266,11 @@ where
     }
 
     fn requires_hard_improvement(&self) -> bool {
-        self.require_hard_improvement
-            || self.nested.as_ref().is_some_and(|n| {
-                n.leaves
-                    .iter()
-                    .any(|(i, _)| self.at(*i).requires_hard_improvement())
-            })
-            || self.first.requires_hard_improvement()
-            || self.second.requires_hard_improvement()
+        self.require_hard_improvement || self.any_leaf(M::requires_hard_improvement)
     }
 
     fn requires_score_improvement(&self) -> bool {
-        if let Some(n) = &self.nested {
-            return n
-                .leaves
-                .iter()
-                .any(|(i, _)| self.at(*i).requires_score_improvement());
-        }
-        self.first.requires_score_improvement() || self.second.requires_score_improvement()
+        self.any_leaf(M::requires_score_improvement)
     }
 
     fn left_solution_unchanged(&self, undo: &Self::Undo) -> bool {
@@ -307,7 +294,7 @@ where
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {
         if let Some(n) = &self.nested {
-            return n.identity();
+            return n.tree.identity::<S>();
         }
         Some(CandidateTraceIdentity::composite(
             "sequential_composite",
@@ -320,10 +307,12 @@ where
 
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
         if let Some(n) = &self.nested {
-            for (i, _) in n.leaves {
-                let m = self.at(*i);
-                m.for_each_affected_entity(visitor);
-            }
+            n.tree
+                .visit(&mut |m| {
+                    m.for_each_affected_entity(visitor);
+                    Some(())
+                })
+                .expect("live nested candidate");
             return;
         }
         self.first.for_each_affected_entity(visitor);

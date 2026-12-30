@@ -1,43 +1,19 @@
 use super::*;
-use crate::builder::selector::types::SequentialMoveCarrier;
+use crate::builder::selector::types::{RetainedTree, SequentialMoveCarrier};
 
-// A closing count after each leaf preserves the exact binary trace shape.
 // Only the private compiled carrier can package a flat trail into its undo.
 pub(crate) struct Nested<'a, S: PlanningSolution, M: Move<S>> {
-    pub(crate) leaves: &'a [(usize, usize)],
-    pub(crate) moves: &'a [Option<M>],
-    pub(crate) split: usize,
+    pub(super) tree: RetainedTree<'a, M>,
     pack: fn(Vec<M::Undo>) -> M::Undo,
     unpack: fn(M::Undo) -> Vec<M::Undo>,
 }
 impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> Nested<'a, S, M> {
-    pub(crate) fn new(moves: &'a [Option<M>], leaves: &'a [(usize, usize)], split: usize) -> Self {
+    pub(crate) fn new(tree: RetainedTree<'a, M>) -> Self {
         Self {
-            leaves,
-            moves,
-            split,
+            tree,
             pack: M::pack_trail,
             unpack: M::unpack_trail,
         }
-    }
-}
-impl<S: PlanningSolution, M: Move<S>> Nested<'_, S, M> {
-    pub(super) fn identity(&self) -> Option<CandidateTraceIdentity> {
-        let mut stack = Vec::new();
-        for &(index, close) in self.leaves {
-            let m = self.moves[index].as_ref()?;
-            stack.push(m.candidate_trace_identity()?);
-            for _ in 0..close {
-                let b = stack.pop()?;
-                let a = stack.pop()?;
-                stack.push(CandidateTraceIdentity::composite(
-                    "sequential_composite",
-                    [a, b],
-                ));
-            }
-        }
-        debug_assert_eq!(stack.len(), 1);
-        stack.pop()
     }
 }
 impl<'a, S: PlanningSolution, M: Move<S>> SequentialCompositeMoveRef<'a, S, M> {
@@ -48,42 +24,37 @@ impl<'a, S: PlanningSolution, M: Move<S>> SequentialCompositeMoveRef<'a, S, M> {
     pub(crate) fn is_nested(&self) -> bool {
         self.nested.is_some()
     }
-    fn side(&self, i: usize) -> &[(usize, usize)] {
-        let Some(n) = &self.nested else { return &[] };
-        if i == 0 {
-            &n.leaves[..n.split]
+    pub(super) fn any_leaf(&self, test: impl Fn(&M) -> bool) -> bool {
+        if let Some(n) = &self.nested {
+            n.tree.visit(&mut |m| (!test(m)).then_some(())).is_none()
         } else {
-            &n.leaves[n.split..]
+            test(self.first) || test(self.second)
         }
     }
-    pub(super) fn at(&self, index: usize) -> &'a M {
-        self.nested.as_ref().unwrap().moves[index].as_ref().unwrap()
+    fn branch(&self, i: usize) -> Option<RetainedTree<'a, M>> {
+        let side = self.nested.as_ref()?.tree.side(i);
+        (side.count() > 1).then_some(side)
     }
     pub(crate) fn many(&self, i: usize) -> bool {
-        self.side(i).len() > 1
+        self.branch(i).is_some()
     }
     pub(crate) fn check_side<D: Director<S>>(&self, i: usize, d: &mut D) -> bool {
-        let side = self.side(i);
-        if side.len() < 2 {
+        let Some(side) = self.branch(i) else {
             return [self.first, self.second][i].is_doable_with_working_preview(d);
-        }
+        };
         let mark = d.snapshot_score_state();
-        let mut trail = Vec::with_capacity(side.len() - 1);
-        let mut ok = true;
-        for (index, &(slot, _)) in side.iter().enumerate() {
-            let m = self.at(slot);
-            if !m.is_doable_with_working_preview(d) {
-                ok = false;
-                break;
-            }
-            if index + 1 < side.len() {
-                trail.push(m.do_move(d));
-            }
-        }
-        for ((slot, _), u) in side.iter().zip(trail).rev() {
-            let m = self.at(*slot);
-            m.undo_move(d, u);
-        }
+        let last = side.count() - 1;
+        let mut trail = Vec::with_capacity(last);
+        let ok = side
+            .visit(&mut |m| {
+                m.is_doable_with_working_preview(d).then_some(())?;
+                if trail.len() < last {
+                    trail.push(m.do_move(d));
+                }
+                Some(())
+            })
+            .is_some();
+        side.reverse_prefix(trail.len(), &mut |m| m.undo_move(d, trail.pop().unwrap()));
         d.restore_score_state(mark);
         ok
     }
@@ -93,18 +64,14 @@ impl<'a, S: PlanningSolution, M: Move<S>> SequentialCompositeMoveRef<'a, S, M> {
         d: &mut D,
         mut apply: impl FnMut(&M, &mut D) -> Option<M::Undo>,
     ) -> M::Undo {
-        let side = self.side(i);
-        if side.len() < 2 {
+        let Some(side) = self.branch(i) else {
             return apply([self.first, self.second][i], d).expect("single leaf trial");
-        }
-        let mut trail = Vec::with_capacity(side.len());
-        for &(slot, _) in side {
-            let m = self.at(slot);
-            let Some(u) = apply(m, d) else {
-                break;
-            };
-            trail.push(u);
-        }
+        };
+        let mut trail = Vec::with_capacity(side.count());
+        let _ = side.visit(&mut |m| {
+            trail.push(apply(m, d)?);
+            Some(())
+        });
         (self.nested.as_ref().unwrap().pack)(trail)
     }
     pub(crate) fn undo_side<D: Director<S>>(
@@ -114,25 +81,28 @@ impl<'a, S: PlanningSolution, M: Move<S>> SequentialCompositeMoveRef<'a, S, M> {
         u: M::Undo,
         last: impl FnOnce(&M, &mut D, M::Undo),
     ) {
-        let side = self.side(i);
-        if side.len() < 2 {
+        let Some(side) = self.branch(i) else {
             return last([self.first, self.second][i], d, u);
-        }
+        };
         let mut trail = (self.nested.as_ref().unwrap().unpack)(u);
-        if trail.len() == side.len() {
-            last(self.at(side.last().unwrap().0), d, trail.pop().unwrap());
-        }
-        for ((slot, _), u) in side.iter().zip(trail).rev() {
-            let m = self.at(*slot);
-            m.undo_move(d, u);
-        }
+        let mut terminal = (trail.len() == side.count()).then_some(last);
+        side.reverse_prefix(trail.len(), &mut |m| {
+            let u = trail.pop().unwrap();
+            if let Some(last) = terminal.take() {
+                last(m, d, u);
+            } else {
+                m.undo_move(d, u);
+            }
+        });
     }
     pub(crate) fn apply_before_last<D: Director<S>>(&self, d: &mut D) {
         if let Some(n) = &self.nested {
-            for &(slot, _) in &n.leaves[..n.leaves.len() - 1] {
-                let m = self.at(slot);
+            let mut remaining = n.tree.count() - 1;
+            let _ = n.tree.visit(&mut |m| {
+                remaining = remaining.checked_sub(1)?;
                 m.do_move(d);
-            }
+                Some(())
+            });
         } else {
             self.first.do_move(d);
         }

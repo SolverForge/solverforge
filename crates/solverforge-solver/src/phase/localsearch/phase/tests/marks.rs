@@ -220,23 +220,60 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
 
 #[test]
 fn indexed_subtrees_stop_between_leaves_and_restore_the_next_trial() {
-    use crate::heuristic::r#move::composite::Nested;
-    let moves = [(0, 2), (1, 3), (0, 4), (1, 5), (0, 6), (1, 7)]
-        .map(|(i, v)| Some(Carrier::Grouped(change(i, v))));
-    let nested = Nested::new(&moves, &[(0, 0), (1, 0), (2, 2), (3, 0), (4, 1), (5, 2)], 3);
-    let pair = MoveCandidateRef::Sequential(
-        SequentialCompositeMoveRef::from_parts(
-            moves[0].as_ref().unwrap(),
-            moves[5].as_ref().unwrap(),
-            0,
-            &[0, 1, 2],
-            "nested",
-            None,
-            false,
-        )
-        .with_nested(nested),
-    );
-    check_interruptions(&pair);
+    use crate::builder::selector::types::{
+        ComposedFlat, SelectorComposition, SelectorCompositionNode, SelectorCompositionState,
+        StatefulComposedFlat,
+    };
+    use crate::heuristic::selector::move_selector::{
+        ArenaMoveCursor, MoveStreamContext, ResourceMoveCursor, UnitResourceCursor,
+    };
+    use crate::phase::localsearch::MoveCursorSource;
+    #[derive(Debug)]
+    struct Change(usize, usize);
+    impl ComposedFlat<Allocation, ()> for Change {
+        fn new_stream_state(&self) {}
+        fn size<D: Director<Allocation>>(&self, _: &D) -> usize {
+            1
+        }
+        fn validate_cursor<D: Director<Allocation>>(&self, _: &D) {}
+    }
+    impl<'a> StatefulComposedFlat<'a, Allocation, Carrier, (), ()> for Change {
+        type Cursor = UnitResourceCursor<ArenaMoveCursor<Allocation, Carrier>>;
+        fn open_cursor_with_stream_state<D: Director<Allocation>>(
+            &'a self,
+            _: &mut (),
+            _: &mut (),
+            _: &D,
+            _: MoveStreamContext,
+        ) -> Self::Cursor {
+            let mut store = ArenaMoveCursor::new();
+            store.push(Carrier::Grouped(change(self.0, self.1)));
+            UnitResourceCursor::new(store)
+        }
+    }
+    let mut graph = SelectorComposition::new();
+    let [a, b, c, d, e, f] = [(0, 2), (1, 3), (0, 4), (1, 5), (0, 6), (1, 7)]
+        .map(|(i, v)| graph.push(SelectorCompositionNode::Flat(Change(i, v))));
+    let mut join = |left, right| {
+        graph.push(SelectorCompositionNode::Cartesian {
+            left,
+            right,
+            require_hard_improvement: false,
+        })
+    };
+    let bc = join(b, c);
+    let left = join(a, bc);
+    let de = join(d, e);
+    let right = join(de, f);
+    join(left, right);
+    let mut d = director();
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
+    let mut source = state.borrowed_source();
+    let mut cursor = source.open_cursor(&mut (), &d, MoveStreamContext::default());
+    let id = cursor
+        .next_candidate_with_resources(&mut d, &mut ())
+        .unwrap();
+    check_interruptions(&cursor.candidate(id).unwrap());
 }
 
 fn check_interruptions(pair: &MoveCandidateRef<'_, Allocation, Carrier>) {

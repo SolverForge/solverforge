@@ -22,7 +22,7 @@ use crate::stats::{
     CandidateTraceSource,
 };
 
-use super::moves::{Insertion, ScalarMove};
+use super::moves::{Insertion, RuntimeScalarConstructionMove};
 use super::{FrozenRuntimeListConstructionSlot, ScalarOrMixedSlotOrder};
 
 mod cheapest;
@@ -33,7 +33,7 @@ mod owners;
 use first_fit::first_fit_iteration;
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
-    config: ConstructionHeuristicConfig,
+    config: &ConstructionHeuristicConfig,
     scalar_slots: &[RuntimeScalarSlot<S>],
     mut list_slots: Vec<FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>>,
     slot_order: Vec<ScalarOrMixedSlotOrder>,
@@ -127,7 +127,7 @@ where
     S: PlanningSolution,
 {
     Scalar {
-        move_: ScalarMove<&'a RuntimeScalarSlot<S>>,
+        move_: RuntimeScalarConstructionMove<'a, S>,
         score: S::Score,
         order: [usize; 4],
         trace: Option<CandidateTracePullToken>,

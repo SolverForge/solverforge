@@ -65,12 +65,13 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
             16,
         );
         scope.start_solving();
+        let config = ConstructionHeuristicConfig {
+            construction_heuristic_type: heuristic,
+            ..Default::default()
+        };
         let phase = FrozenScalarOrMixedConstruction::new(
             ScalarConstructionSchedule::GlobalRuntimeSlotScan,
-            ConstructionHeuristicConfig {
-                construction_heuristic_type: heuristic,
-                ..Default::default()
-            },
+            &config,
             std::slice::from_ref(&scalar),
             vec![FrozenRuntimeListConstructionSlot {
                 slot: &slot,

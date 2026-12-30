@@ -18,7 +18,8 @@ use super::CandidateVisitor;
 
 /// The placer a compiled descriptor-placement scalar construction drives.
 pub struct CompiledScalarPlacer<S> {
-    placer: RuntimeScalarConstructionPlacer<S>,
+    placer: RuntimeScalarConstructionPlacer,
+    slots: Vec<crate::builder::RuntimeScalarSlot<S>>,
 }
 
 impl<S> CompiledScalarPlacer<S>
@@ -28,7 +29,8 @@ where
 {
     pub(super) fn new(handoff: ScalarConstructionHandoff<S>) -> Self {
         Self {
-            placer: descriptor_placer(&handoff.config, handoff.scalar_slots, handoff.slot_order),
+            placer: descriptor_placer(&handoff.config, handoff.slot_order),
+            slots: handoff.scalar_slots,
         }
     }
 
@@ -38,7 +40,7 @@ where
         score_director: &D,
     ) -> CompiledScalarPlacementCursor<'_, S> {
         CompiledScalarPlacementCursor {
-            cursor: self.placer.open_cursor(score_director),
+            cursor: self.placer.bind(&self.slots).open_cursor(score_director),
         }
     }
 }
@@ -59,7 +61,7 @@ where
     cursor: RuntimeScalarConstructionCursor<'a, S>,
 }
 
-impl<S> CompiledScalarPlacementCursor<'_, S>
+impl<'a, S> CompiledScalarPlacementCursor<'a, S>
 where
     S: PlanningSolution,
     S::Score: Score,
@@ -68,7 +70,7 @@ where
     pub fn next_placement<D: Director<S>>(
         &mut self,
         score_director: &D,
-    ) -> Option<CompiledScalarPlacement<S>> {
+    ) -> Option<CompiledScalarPlacement<'a, S>> {
         self.cursor
             .next_placement(score_director, |_| false, || false)
             .map(|placement| CompiledScalarPlacement { placement })
@@ -76,7 +78,7 @@ where
 
     /// Hands a finished placement back, as a construction phase does after
     /// each step, so the next placement reuses its candidate buffers.
-    pub fn recycle(&mut self, placement: CompiledScalarPlacement<S>) {
+    pub fn recycle(&mut self, placement: CompiledScalarPlacement<'a, S>) {
         self.cursor.recycle(placement.placement);
     }
 }
@@ -89,14 +91,15 @@ impl<S: PlanningSolution> Debug for CompiledScalarPlacementCursor<'_, S> {
 }
 
 /// One placement and its candidate cursor.
-pub struct CompiledScalarPlacement<S>
+pub struct CompiledScalarPlacement<'a, S>
 where
     S: PlanningSolution,
 {
-    placement: Placement<S, RuntimeScalarConstructionMove<S>, RuntimeScalarCandidateCursor<S>>,
+    placement:
+        Placement<S, RuntimeScalarConstructionMove<'a, S>, RuntimeScalarCandidateCursor<'a, S>>,
 }
 
-impl<S> CompiledScalarPlacement<S>
+impl<S> CompiledScalarPlacement<'_, S>
 where
     S: PlanningSolution,
 {
@@ -137,7 +140,7 @@ where
     }
 }
 
-impl<S: PlanningSolution> Debug for CompiledScalarPlacement<S> {
+impl<S: PlanningSolution> Debug for CompiledScalarPlacement<'_, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CompiledScalarPlacement")
             .finish_non_exhaustive()

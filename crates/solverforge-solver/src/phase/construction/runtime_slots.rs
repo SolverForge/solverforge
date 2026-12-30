@@ -9,6 +9,8 @@
 mod global;
 mod moves;
 mod placement;
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 
@@ -59,14 +61,6 @@ pub(crate) enum ScalarOrMixedSlotOrder {
     },
 }
 
-/// One scalar carrier with its already-resolved construction-frontier
-/// coordinate. The compiler freezes this coordinate before execution.
-#[derive(Clone, Debug)]
-pub(crate) struct FrozenScalarConstructionSlot<S> {
-    pub(crate) slot: RuntimeScalarSlot<S>,
-    pub(crate) construction_slot_index: usize,
-}
-
 /// One solve-owned list source paired with its immutable slot binding.
 ///
 /// `source_index` is bound before construction begins, so no candidate path
@@ -94,7 +88,7 @@ where
 /// bindings.
 pub(crate) struct FrozenScalarOrMixedConstruction<'source, S, V, DM, IDM> {
     pub(crate) schedule: ScalarConstructionSchedule,
-    pub(crate) config: ConstructionHeuristicConfig,
+    pub(crate) config: &'source ConstructionHeuristicConfig,
     pub(crate) scalar_slots: &'source [RuntimeScalarSlot<S>],
     pub(crate) list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
     pub(crate) slot_order: Vec<ScalarOrMixedSlotOrder>,
@@ -113,7 +107,7 @@ where
     /// re-enumerating source payloads.
     pub(crate) fn new(
         schedule: ScalarConstructionSchedule,
-        config: ConstructionHeuristicConfig,
+        config: &'source ConstructionHeuristicConfig,
         scalar_slots: &'source [RuntimeScalarSlot<S>],
         list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
         slot_order: Vec<ScalarOrMixedSlotOrder>,
@@ -144,7 +138,7 @@ where
                 );
                 solve_descriptor_placement(
                     self.config,
-                    self.scalar_slots.to_vec(),
+                    self.scalar_slots,
                     self.slot_order,
                     solver_scope,
                 )

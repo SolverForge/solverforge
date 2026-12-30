@@ -12,7 +12,7 @@ use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope};
 
 use super::moves::RuntimeScalarConstructionMove;
-use super::{FrozenScalarConstructionSlot, ScalarOrMixedSlotOrder};
+use super::ScalarOrMixedSlotOrder;
 use crate::phase::construction::{
     BestFitForager, ConstructionHeuristicPhase, EntityPlacer, EntityPlacerCursor, FirstFitForager,
     Placement, StrongestFitForager, WeakestFitForager,
@@ -32,8 +32,8 @@ enum ValueOrder {
 }
 
 pub(super) fn solve_descriptor_placement<S, D, ProgressCb>(
-    config: ConstructionHeuristicConfig,
-    scalar_slots: Vec<RuntimeScalarSlot<S>>,
+    config: &ConstructionHeuristicConfig,
+    scalar_slots: &[RuntimeScalarSlot<S>],
     slot_order: Vec<ScalarOrMixedSlotOrder>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> bool
@@ -44,7 +44,8 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let heuristic = config.construction_heuristic_type;
-    let placer = descriptor_placer(&config, scalar_slots, slot_order);
+    let plan = descriptor_placer(config, slot_order);
+    let placer = plan.bind(scalar_slots);
 
     match heuristic {
         ConstructionHeuristicType::FirstFit
@@ -82,34 +83,14 @@ where
     true
 }
 
-/// The descriptor-placement placer a scalar construction phase drives,
-/// built from the phase's frozen slots in their frozen order.
-pub(crate) fn descriptor_placer<S>(
+/// Retains the frozen declaration order separately from the slot owner.
+pub(crate) fn descriptor_placer(
     config: &ConstructionHeuristicConfig,
-    scalar_slots: Vec<RuntimeScalarSlot<S>>,
     slot_order: Vec<ScalarOrMixedSlotOrder>,
-) -> RuntimeScalarConstructionPlacer<S> {
-    let slots = slot_order
-        .into_iter()
-        .map(|entry| match entry {
-            ScalarOrMixedSlotOrder::Scalar {
-                scalar_index,
-                construction_slot_index,
-            } => FrozenScalarConstructionSlot {
-                slot: scalar_slots
-                    .get(scalar_index)
-                    .expect("frozen scalar construction order must reference a scalar slot")
-                    .clone(),
-                construction_slot_index,
-            },
-            ScalarOrMixedSlotOrder::List { .. } => {
-                panic!("descriptor-placement scalar construction cannot contain list order entries")
-            }
-        })
-        .collect::<Vec<_>>();
+) -> RuntimeScalarConstructionPlacer {
     let heuristic = config.construction_heuristic_type;
     RuntimeScalarConstructionPlacer {
-        slots,
+        slot_order,
         entity_order: entity_order_for(heuristic),
         value_order: value_order_for(heuristic),
         value_candidate_limit: config.value_candidate_limit,
@@ -117,7 +98,7 @@ pub(crate) fn descriptor_placer<S>(
     }
 }
 
-fn runtime_strength<S>(move_: &RuntimeScalarConstructionMove<S>, solution: &S) -> i64
+fn runtime_strength<S>(move_: &RuntimeScalarConstructionMove<'_, S>, solution: &S) -> i64
 where
     S: PlanningSolution,
 {
@@ -157,19 +138,18 @@ fn requires_live_refresh(heuristic: ConstructionHeuristicType) -> bool {
     )
 }
 
-#[derive(Clone)]
-pub(crate) struct RuntimeScalarConstructionPlacer<S> {
-    slots: Vec<FrozenScalarConstructionSlot<S>>,
+pub(crate) struct RuntimeScalarConstructionPlacer {
+    slot_order: Vec<ScalarOrMixedSlotOrder>,
     entity_order: EntityOrder,
     value_order: ValueOrder,
     value_candidate_limit: Option<usize>,
     live_refresh: bool,
 }
 
-impl<S> std::fmt::Debug for RuntimeScalarConstructionPlacer<S> {
+impl std::fmt::Debug for RuntimeScalarConstructionPlacer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RuntimeScalarConstructionPlacer")
-            .field("slot_count", &self.slots.len())
+            .field("slot_count", &self.slot_order.len())
             .field("entity_order", &self.entity_order)
             .field("value_order", &self.value_order)
             .field("value_candidate_limit", &self.value_candidate_limit)
@@ -178,11 +158,26 @@ impl<S> std::fmt::Debug for RuntimeScalarConstructionPlacer<S> {
     }
 }
 
-impl<S> RuntimeScalarConstructionPlacer<S>
-where
-    S: PlanningSolution,
-{
-    fn ordered_entity_indices<D: Director<S>>(
+pub(crate) struct BoundScalarPlacer<'slots, S> {
+    plan: &'slots RuntimeScalarConstructionPlacer,
+    slots: &'slots [RuntimeScalarSlot<S>],
+}
+
+impl<S> std::fmt::Debug for BoundScalarPlacer<'_, S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.plan.fmt(f)
+    }
+}
+
+impl RuntimeScalarConstructionPlacer {
+    pub(crate) fn bind<'slots, S>(
+        &'slots self,
+        slots: &'slots [RuntimeScalarSlot<S>],
+    ) -> BoundScalarPlacer<'slots, S> {
+        BoundScalarPlacer { plan: self, slots }
+    }
+
+    fn ordered_entity_indices<S: PlanningSolution, D: Director<S>>(
         &self,
         slot: &RuntimeScalarSlot<S>,
         score_director: &D,
@@ -211,7 +206,7 @@ where
     /// Refills `values` with the entity's candidate values in placement
     /// order. Ascending-key order sorts stably, so equal keys keep the order
     /// the slot offered them in.
-    fn ordered_values(
+    fn ordered_values<S: PlanningSolution>(
         &self,
         slot: &RuntimeScalarSlot<S>,
         solution: &S,
@@ -229,18 +224,19 @@ where
     }
 }
 
-pub(crate) struct RuntimeScalarCandidateCursor<S>
+pub(crate) struct RuntimeScalarCandidateCursor<'slots, S>
 where
     S: PlanningSolution,
 {
-    store: CandidateStore<S, RuntimeScalarConstructionMove<S>>,
+    store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
     values: Vec<usize>,
     next_value: usize,
-    slot: RuntimeScalarSlot<S>,
+    slot: &'slots RuntimeScalarSlot<S>,
     entity_index: usize,
 }
 
-impl<S> MoveCursor<S, RuntimeScalarConstructionMove<S>> for RuntimeScalarCandidateCursor<S>
+impl<'slots, S> MoveCursor<S, RuntimeScalarConstructionMove<'slots, S>>
+    for RuntimeScalarCandidateCursor<'slots, S>
 where
     S: PlanningSolution,
 {
@@ -248,7 +244,7 @@ where
         let value = *self.values.get(self.next_value)?;
         self.next_value += 1;
         Some(self.store.push(RuntimeScalarConstructionMove::new(
-            self.slot.clone(),
+            self.slot,
             self.entity_index,
             value,
         )))
@@ -257,11 +253,11 @@ where
     fn candidate(
         &self,
         id: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, RuntimeScalarConstructionMove<S>>> {
+    ) -> Option<MoveCandidateRef<'_, S, RuntimeScalarConstructionMove<'slots, S>>> {
         self.store.candidate(id)
     }
 
-    fn take_candidate(&mut self, id: CandidateId) -> RuntimeScalarConstructionMove<S> {
+    fn take_candidate(&mut self, id: CandidateId) -> RuntimeScalarConstructionMove<'slots, S> {
         self.store.take_candidate(id)
     }
 
@@ -270,35 +266,38 @@ where
     }
 }
 
-pub(crate) struct RuntimeScalarConstructionCursor<'a, S>
+pub(crate) struct RuntimeScalarConstructionCursor<'slots, S>
 where
     S: PlanningSolution,
 {
-    placer: &'a RuntimeScalarConstructionPlacer<S>,
+    plan: &'slots RuntimeScalarConstructionPlacer,
+    slots: &'slots [RuntimeScalarSlot<S>],
     next_slot_index: usize,
-    active_slot_index: Option<usize>,
+    active_slot: Option<(&'slots RuntimeScalarSlot<S>, usize)>,
     entity_indices: std::vec::IntoIter<usize>,
     /// The candidate store and value buffer of the last recycled placement,
     /// reused by the next one so placements do not reallocate them.
-    spare_store: CandidateStore<S, RuntimeScalarConstructionMove<S>>,
+    spare_store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
     spare_values: Vec<usize>,
 }
 
-impl<S> EntityPlacer<S, RuntimeScalarConstructionMove<S>> for RuntimeScalarConstructionPlacer<S>
+impl<'slots, S> EntityPlacer<S, RuntimeScalarConstructionMove<'slots, S>>
+    for BoundScalarPlacer<'slots, S>
 where
     S: PlanningSolution,
     S::Score: Score,
 {
     type Cursor<'a>
-        = RuntimeScalarConstructionCursor<'a, S>
+        = RuntimeScalarConstructionCursor<'slots, S>
     where
         Self: 'a;
 
     fn open_cursor<'a, D: Director<S>>(&'a self, _score_director: &D) -> Self::Cursor<'a> {
         RuntimeScalarConstructionCursor {
-            placer: self,
+            plan: self.plan,
+            slots: self.slots,
             next_slot_index: 0,
-            active_slot_index: None,
+            active_slot: None,
             entity_indices: Vec::new().into_iter(),
             spare_store: CandidateStore::new(),
             spare_values: Vec::new(),
@@ -306,74 +305,78 @@ where
     }
 }
 
-impl<S> EntityPlacerCursor<S, RuntimeScalarConstructionMove<S>>
-    for RuntimeScalarConstructionCursor<'_, S>
+impl<'slots, S> EntityPlacerCursor<S, RuntimeScalarConstructionMove<'slots, S>>
+    for RuntimeScalarConstructionCursor<'slots, S>
 where
     S: PlanningSolution,
     S::Score: Score,
 {
-    type CandidateCursor = RuntimeScalarCandidateCursor<S>;
+    type CandidateCursor = RuntimeScalarCandidateCursor<'slots, S>;
 
     fn next_placement<D, IsCompleted, ShouldStop>(
         &mut self,
         score_director: &D,
         mut is_completed: IsCompleted,
         mut should_stop: ShouldStop,
-    ) -> Option<Placement<S, RuntimeScalarConstructionMove<S>, Self::CandidateCursor>>
+    ) -> Option<Placement<S, RuntimeScalarConstructionMove<'slots, S>, Self::CandidateCursor>>
     where
         D: Director<S>,
-        IsCompleted:
-            FnMut(&Placement<S, RuntimeScalarConstructionMove<S>, Self::CandidateCursor>) -> bool,
+        IsCompleted: FnMut(
+            &Placement<S, RuntimeScalarConstructionMove<'slots, S>, Self::CandidateCursor>,
+        ) -> bool,
         ShouldStop: FnMut() -> bool,
     {
-        if self.placer.live_refresh {
+        if self.plan.live_refresh {
             self.next_slot_index = 0;
-            self.active_slot_index = None;
+            self.active_slot = None;
             self.entity_indices = Vec::new().into_iter();
         }
         while !should_stop() {
             let Some(entity_index) = self.entity_indices.next() else {
                 let slot_index = self.next_slot_index;
-                let frozen = self.placer.slots.get(slot_index)?;
+                let ScalarOrMixedSlotOrder::Scalar {
+                    scalar_index,
+                    construction_slot_index,
+                } = *self.plan.slot_order.get(slot_index)?
+                else {
+                    panic!("descriptor-placement scalar construction cannot contain list order entries");
+                };
+                let slot = &self.slots[scalar_index];
                 self.next_slot_index += 1;
-                self.active_slot_index = Some(slot_index);
+                self.active_slot = Some((slot, construction_slot_index));
                 self.entity_indices = self
-                    .placer
-                    .ordered_entity_indices(&frozen.slot, score_director)
+                    .plan
+                    .ordered_entity_indices(slot, score_director)
                     .into_iter();
                 continue;
             };
-            let frozen = &self.placer.slots[self
-                .active_slot_index
-                .expect("runtime scalar construction must retain an active slot")];
+            let (slot, construction_slot_index) = self
+                .active_slot
+                .expect("runtime scalar construction must retain an active slot");
             let solution = score_director.working_solution();
-            if frozen.slot.current_value(solution, entity_index).is_some() {
+            if slot.current_value(solution, entity_index).is_some() {
                 continue;
             }
-            self.placer.ordered_values(
-                &frozen.slot,
-                solution,
-                entity_index,
-                &mut self.spare_values,
-            );
+            self.plan
+                .ordered_values(slot, solution, entity_index, &mut self.spare_values);
             if self.spare_values.is_empty() {
                 continue;
             }
             let placement = Placement::new(
-                EntityReference::new(frozen.slot.descriptor_index(), entity_index),
+                EntityReference::new(slot.descriptor_index(), entity_index),
                 RuntimeScalarCandidateCursor {
                     store: std::mem::take(&mut self.spare_store),
                     values: std::mem::take(&mut self.spare_values),
                     next_value: 0,
-                    slot: frozen.slot.clone(),
+                    slot,
                     entity_index,
                 },
             )
             .with_slot_id(crate::phase::construction::ConstructionSlotId::new(
-                frozen.construction_slot_index,
+                construction_slot_index,
                 entity_index,
             ))
-            .with_keep_current_legal(frozen.slot.allows_unassigned());
+            .with_keep_current_legal(slot.allows_unassigned());
             if !is_completed(&placement) {
                 return Some(placement);
             }
@@ -384,7 +387,7 @@ where
 
     fn recycle(
         &mut self,
-        placement: Placement<S, RuntimeScalarConstructionMove<S>, Self::CandidateCursor>,
+        placement: Placement<S, RuntimeScalarConstructionMove<'slots, S>, Self::CandidateCursor>,
     ) {
         let RuntimeScalarCandidateCursor {
             mut store, values, ..

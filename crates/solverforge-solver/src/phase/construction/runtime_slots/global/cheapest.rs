@@ -70,7 +70,7 @@ where
                         .then(|| phase_scope.calculate_score());
                     let mut best = None;
                     for (value_index, value) in values.into_iter().enumerate() {
-                        let move_ = ScalarMove::new(slot, entity_index, value);
+                        let move_ = RuntimeScalarConstructionMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
                             value_index,

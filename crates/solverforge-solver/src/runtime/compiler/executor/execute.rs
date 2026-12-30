@@ -116,7 +116,7 @@ where
                 }
                 Ok(FrozenScalarOrMixedConstruction::new(
                     *schedule,
-                    config.clone(),
+                    config,
                     scalar_slots,
                     frozen_list_slots,
                     compact_slot_order,

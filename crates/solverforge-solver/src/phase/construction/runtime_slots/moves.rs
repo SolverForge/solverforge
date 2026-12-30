@@ -1,4 +1,4 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::fmt;
 
 use smallvec::smallvec;
@@ -18,16 +18,18 @@ use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 /// The physical dispatch is limited to the carrier legality distinction: typed
 /// candidate providers are authoritative, while dynamic slots retain their
 /// backend legality check.
-pub(crate) type RuntimeScalarConstructionMove<S> = ScalarMove<RuntimeScalarSlot<S>>;
-
-pub(crate) struct ScalarMove<Slot> {
-    slot: Slot,
+pub(crate) struct RuntimeScalarConstructionMove<'slots, S> {
+    slot: &'slots RuntimeScalarSlot<S>,
     entity_index: usize,
     value: usize,
 }
 
-impl<Slot> ScalarMove<Slot> {
-    pub(super) fn new(slot: Slot, entity_index: usize, value: usize) -> Self {
+impl<'slots, S> RuntimeScalarConstructionMove<'slots, S> {
+    pub(super) fn new(
+        slot: &'slots RuntimeScalarSlot<S>,
+        entity_index: usize,
+        value: usize,
+    ) -> Self {
         Self {
             slot,
             entity_index,
@@ -35,8 +37,8 @@ impl<Slot> ScalarMove<Slot> {
         }
     }
 
-    pub(super) fn slot(&self) -> &Slot {
-        &self.slot
+    pub(super) fn slot(&self) -> &'slots RuntimeScalarSlot<S> {
+        self.slot
     }
 
     pub(crate) fn entity_index(&self) -> usize {
@@ -48,7 +50,7 @@ impl<Slot> ScalarMove<Slot> {
     }
 }
 
-impl<Slot: fmt::Debug> fmt::Debug for ScalarMove<Slot> {
+impl<S> fmt::Debug for RuntimeScalarConstructionMove<'_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeScalarConstructionMove")
             .field("slot", &self.slot)
@@ -58,15 +60,14 @@ impl<Slot: fmt::Debug> fmt::Debug for ScalarMove<Slot> {
     }
 }
 
-impl<S, Slot> Move<S> for ScalarMove<Slot>
+impl<S> Move<S> for RuntimeScalarConstructionMove<'_, S>
 where
-    Slot: Borrow<RuntimeScalarSlot<S>> + Send + Sync + fmt::Debug,
     S: PlanningSolution,
 {
     type Undo = Option<usize>;
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         let solution = score_director.working_solution();
         if self.entity_index >= slot.entity_count(solution)
             || slot.current_value(solution, self.entity_index) == Some(self.value)
@@ -82,7 +83,7 @@ where
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         let previous = slot.current_value(score_director.working_solution(), self.entity_index);
         score_director.before_variable_changed(slot.descriptor_index(), self.entity_index);
         slot.set_value(
@@ -95,7 +96,7 @@ where
     }
 
     fn undo_move<D: Director<S>>(&self, score_director: &mut D, undo: Self::Undo) {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         score_director.before_variable_changed(slot.descriptor_index(), self.entity_index);
         slot.set_value(
             score_director.working_solution_mut(),
@@ -106,7 +107,7 @@ where
     }
 
     fn descriptor_index(&self) -> usize {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         slot.descriptor_index()
     }
 
@@ -115,12 +116,12 @@ where
     }
 
     fn variable_name(&self) -> &str {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         slot.variable_name()
     }
 
     fn telemetry_label(&self) -> &'static str {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         match slot {
             RuntimeScalarSlot::Static(_) => "move",
             RuntimeScalarSlot::Dynamic(_) => "dynamic_scalar_change",
@@ -128,7 +129,7 @@ where
     }
 
     fn tabu_signature<D: Director<S>>(&self, score_director: &D) -> Cow<'_, MoveTabuSignature> {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         let current = slot.current_value(score_director.working_solution(), self.entity_index);
         let from = encode_option_debug(current.as_ref());
         let to = encode_option_debug(Some(self.value).as_ref());
@@ -159,7 +160,7 @@ where
     }
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {
-        let slot = self.slot.borrow();
+        let slot = self.slot;
         match slot {
             // Preserve the established descriptor/static trace contract: it
             // has no cross-representation identity rather than inventing one

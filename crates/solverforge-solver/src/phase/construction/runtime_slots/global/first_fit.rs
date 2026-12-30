@@ -75,7 +75,7 @@ where
                     let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
                         .then(|| phase_scope.calculate_score());
                     for (value_index, value) in values.into_iter().enumerate() {
-                        let move_ = ScalarMove::new(slot, entity_index, value);
+                        let move_ = RuntimeScalarConstructionMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
                             value_index,

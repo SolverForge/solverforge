@@ -80,19 +80,41 @@ enum Running<A, B> {
     Weighted(B),
 }
 
-pub(super) struct ModeSolve<'d, 'c, S: PlanningSolution, C> {
+pub(super) struct SolveSettings<S: PlanningSolution> {
+    termination: ConfiguredSolverTermination<S>,
+    time_limit: Option<Duration>,
+    policy: Option<CandidateTraceExecutionPolicy>,
+    session: crate::solver::SessionSettings,
+}
+
+impl<S: PlanningSolution> SolveSettings<S>
+where
+    S::Score: ParseableScore,
+{
+    pub(super) fn from_validated(config: &SolverConfig) -> Self {
+        let (termination, time_limit, policy) = build_solver_termination::<S>(config);
+        Self {
+            termination,
+            time_limit,
+            policy,
+            session: config.into(),
+        }
+    }
+}
+
+pub(super) struct ModeSolve<'d, S: PlanningSolution, C> {
     pub(super) solution: S,
     pub(super) constraints: C,
     pub(super) constraint_builder: fn(&S) -> C,
     pub(super) descriptor: &'d SolutionDescriptor,
     pub(super) entity_count_by_descriptor: fn(&S, usize) -> usize,
     pub(super) runtime: SolverRuntime<S>,
-    pub(super) config: &'c SolverConfig,
+    pub(super) settings: SolveSettings<S>,
     pub(super) qualified_candidate_trace_provenance: Option<QualifiedCandidateTraceRunProvenance>,
 }
 
 pub(super) fn solve_in_weight_modes<'d, S, C, W, Runner>(
-    solve: ModeSolve<'d, '_, S, C>,
+    solve: ModeSolve<'d, S, C>,
     runner: Runner,
 ) -> crate::solver::SolveResult<S>
 where
@@ -110,7 +132,7 @@ where
         descriptor,
         entity_count_by_descriptor,
         runtime,
-        config,
+        settings,
         qualified_candidate_trace_provenance,
     } = solve;
     let start_weighted = W::WEIGHTED && requires_weighted_mode(&solution);
@@ -123,7 +145,7 @@ where
     };
     let start = SessionStart {
         runner,
-        config,
+        settings,
         runtime,
         qualified_candidate_trace_provenance,
         control,
@@ -173,15 +195,15 @@ where
 }
 
 /// Everything the first session is configured from, besides its director.
-struct SessionStart<'c, S: PlanningSolution, Runner> {
+struct SessionStart<S: PlanningSolution, Runner> {
     runner: Runner,
-    config: &'c SolverConfig,
+    settings: SolveSettings<S>,
     runtime: SolverRuntime<S>,
     qualified_candidate_trace_provenance: Option<QualifiedCandidateTraceRunProvenance>,
     control: WeightModeControl,
 }
 
-impl<S, Runner> SessionStart<'_, S, Runner>
+impl<S, Runner> SessionStart<S, Runner>
 where
     S: PlanningSolution,
     S::Score: Score + ParseableScore,
@@ -195,7 +217,12 @@ where
         M: WeightMode,
         Runner: Phase<S, ModeDirector<'d, S, C, M>, ChannelProgressCallback<S>>,
     {
-        let (termination, time_limit, policy) = build_solver_termination::<S>(self.config);
+        let SolveSettings {
+            termination,
+            time_limit,
+            policy,
+            session,
+        } = self.settings;
         let mut solver = Solver::new(self.runner)
             .with_termination(termination)
             .with_runtime(self.runtime)
@@ -212,6 +239,6 @@ where
         }
         solver
             .with_terminate(self.runtime.cancel_flag())
-            .start_session(director, Some(self.config))
+            .start_session(director, Some(session))
     }
 }

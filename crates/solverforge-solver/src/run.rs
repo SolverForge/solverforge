@@ -341,7 +341,7 @@ where
                 descriptor: &descriptor,
                 entity_count_by_descriptor,
                 runtime,
-                config: &config,
+                settings: weight_modes::SolveSettings::from_validated(&config),
                 qualified_candidate_trace_provenance,
             },
             runner,

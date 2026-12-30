@@ -273,7 +273,7 @@ where
 
 mod session;
 
-pub(crate) use session::SolveSession;
+pub(crate) use session::{SessionSettings, SolveSession};
 
 #[cfg(test)]
 #[path = "solver_tests.rs"]

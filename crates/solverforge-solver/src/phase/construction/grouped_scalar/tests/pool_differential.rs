@@ -91,8 +91,8 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
     let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
         panic!("expected assignment binding");
     };
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, Some(8), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
     let mut director = ScoreDirector::simple(
         PoolPlan {
             values: vec![None; 7],
@@ -139,8 +139,7 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
                 0xC0A1_E5CE_AAA0_0002 ^ (step as u64 + 1),
                 None,
             );
-            let mut pooled_cursor =
-                selector.open_cursor_with_retained_state(&mut pool, &director, context);
+            let mut pooled_cursor = selector.open_group(groups, &mut pool, &director, context);
             let pooled_rows = pooled_stream(&mut pooled_cursor, director.working_solution());
             pool = pooled_cursor
                 .into_pooled_assignment()
@@ -166,7 +165,7 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
                 let empty: Option<Box<ScalarAssignmentState>> = None;
                 let mut fresh_slot = empty;
                 let mut fresh_cursor =
-                    selector.open_cursor_with_retained_state(&mut fresh_slot, &director, context);
+                    selector.open_group(groups, &mut fresh_slot, &director, context);
                 let rows = pooled_stream(&mut fresh_cursor, director.working_solution());
                 fresh_cursor
                     .into_pooled_assignment()
@@ -188,8 +187,8 @@ fn external_change_invalidates_membership() {
     let ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
         unreachable!()
     };
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, None, false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, None, false);
     let plan = |values| PoolPlan {
         values,
         score: None,
@@ -229,8 +228,7 @@ fn external_change_invalidates_membership() {
         assert_eq!(solution.values, expected);
         let context =
             MoveStreamContext::default().at_generation(scope.working_solution_generation());
-        let mut warm =
-            selector.open_cursor_with_retained_state(&mut pool, scope.score_director(), context);
+        let mut warm = selector.open_group(groups, &mut pool, scope.score_director(), context);
         work.start_step();
         work.meter.index_rows = 0;
         let mut stream = Vec::new();
@@ -252,8 +250,7 @@ fn external_change_invalidates_membership() {
             pool.as_ref().unwrap().index_snapshot(),
             ScalarAssignmentState::new(binding, solution).index_snapshot()
         );
-        let mut cold =
-            selector.open_cursor_with_retained_state(&mut None, scope.score_director(), context);
+        let mut cold = selector.open_group(groups, &mut None, scope.score_director(), context);
         assert_eq!(stream, pooled_stream(&mut cold, solution));
     }
 }
@@ -271,8 +268,8 @@ fn global_callback_sees_new_state_without_an_assignment_change() {
         })
         .with_sequence_key(|p: &PoolPlan, row, _| Some(row + usize::from(p.score.is_some()))),
     );
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, None, false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, None, false);
     let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
         unreachable!()
     };
@@ -288,16 +285,14 @@ fn global_callback_sees_new_state_without_an_assignment_change() {
     for score in [None, Some(SoftScore::default()), None] {
         director.working_solution_mut().score = score;
         let solution = director.working_solution();
-        let mut cursor =
-            selector.open_cursor_with_retained_state(&mut pool, &director, Default::default());
+        let mut cursor = selector.open_group(groups, &mut pool, &director, Default::default());
         let stream = pooled_stream(&mut cursor, solution);
         pool = cursor.into_pooled_assignment();
         let retained = pool.as_ref().unwrap();
         let rebuilt = ScalarAssignmentState::new(binding, solution);
         assert_eq!(retained.index_snapshot(), rebuilt.index_snapshot());
         assert_eq!(retained.is_required(2), rebuilt.is_required(2));
-        let mut cold =
-            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+        let mut cold = selector.open_group(groups, &mut None, &director, Default::default());
         assert_eq!(stream, pooled_stream(&mut cold, solution));
     }
 }
@@ -309,8 +304,8 @@ fn retained_index_matches_rebuild_after_each_writer() {
     let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
         unreachable!()
     };
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group.clone(), None, Some(8), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
     for size in [4, 64, 4096] {
         let mut director = ScoreDirector::simple(
             PoolPlan {
@@ -334,8 +329,7 @@ fn retained_index_matches_rebuild_after_each_writer() {
                 plan.values[1] = Some(2);
             }
             let solution = director.working_solution();
-            let mut cursor =
-                selector.open_cursor_with_retained_state(&mut pool, &director, context);
+            let mut cursor = selector.open_group(groups, &mut pool, &director, context);
             w.start_step();
             w.meter.index_rows = 0;
             cursor.pull_group(solution, &mut || false, &mut w, |_, _, _| 0, |_, _| 0);
@@ -384,8 +378,8 @@ fn retained_window_stream_matches_cold_identities_and_trial_scores() {
                 }
             });
     let group = bind_test_assignment(&descriptor(), candidates, declaration);
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(4096), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(4096), false);
     let constraint = IncrementalUniConstraint::new(
         ConstraintRef::new("", "Avoid two"),
         ImpactType::Penalty,
@@ -424,8 +418,8 @@ fn retained_window_stream_matches_cold_identities_and_trial_scores() {
         assert_eq!(baseline, score(director.working_solution()));
         let context =
             MoveStreamContext::new(generation as u64, 187, None).at_generation(generation as u64);
-        let mut warm = selector.open_cursor_with_retained_state(&mut pool, &director, context);
-        let mut cold = selector.open_cursor_with_retained_state(&mut None, &director, context);
+        let mut warm = selector.open_group(groups, &mut pool, &director, context);
+        let mut cold = selector.open_group(groups, &mut None, &director, context);
         let mut compound = false;
         loop {
             let id = warm.next_candidate(director.working_solution());

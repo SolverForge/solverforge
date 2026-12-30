@@ -25,9 +25,7 @@ where
     let assignment = model
         .scalar_groups()
         .iter()
-        .enumerate()
-        .find(|(_, group)| group.group_name == grouped.group_name && group.is_assignment())
-        .map(|(index, group)| (index, group.clone()));
+        .position(|group| group.group_name == grouped.group_name && group.is_assignment());
     if assignment.is_some() && !callback_indices.is_empty() {
         return Err(RuntimeCompileError {
             path: path.to_string(),
@@ -44,16 +42,18 @@ where
             },
         });
     }
-    if let Some((_, group)) = assignment {
+    if let Some(group_index) = assignment {
         // Assignment is the one intentional distinct algorithm. It never
         // enters a generic provider node or callback universe.
         return Ok(builder.push(CompiledSelectorNode::GroupedScalar {
-            value_candidate_limit: grouped.value_candidate_limit,
-            max_moves_per_step: grouped.max_moves_per_step,
-            require_hard_improvement: grouped.require_hard_improvement,
+            selector: crate::builder::selector::GroupedScalarSelector::new(
+                group_index,
+                grouped.value_candidate_limit,
+                grouped.max_moves_per_step,
+                grouped.require_hard_improvement,
+            ),
             candidate_order,
             candidate_metric,
-            group,
         }));
     }
     if let Some(&static_index) = static_indices.first() {

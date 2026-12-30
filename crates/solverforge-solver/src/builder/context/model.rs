@@ -42,9 +42,10 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for VariableSlot<S, V, DM
     }
 }
 
-/// The declaration buffer and the registry whose indexes address it.
+/// Frozen variable and scalar group declarations addressed by registry and phase indices.
 pub(crate) struct ProviderStorage<S, V, DM, IDM> {
     pub(in crate::builder) variables: Vec<VariableSlot<S, V, DM, IDM>>,
+    pub(crate) scalar_groups: Vec<ScalarGroupBinding<S>>,
     pub(crate) registry: RuntimeProviderRegistry<S>,
 }
 
@@ -52,7 +53,6 @@ pub(crate) struct ProviderStorage<S, V, DM, IDM> {
 /// repairs: the input the runtime compiles phases from.
 pub struct RuntimeModel<S, V, DM, IDM> {
     pub(super) providers: ProviderStorage<S, V, DM, IDM>,
-    pub(super) scalar_groups: Vec<ScalarGroupBinding<S>>,
     pub(super) conflict_repairs: Vec<ConflictRepair<S>>,
     pub(super) candidate_metrics: RuntimeCandidateMetricRegistry<S>,
     pub(super) _phantom: PhantomData<(fn() -> S, fn() -> V)>,
@@ -64,8 +64,8 @@ impl<S, V, DM: Clone, IDM: Clone> Clone for RuntimeModel<S, V, DM, IDM> {
             providers: ProviderStorage {
                 variables: self.providers.variables.clone(),
                 registry: self.providers.registry.clone(),
+                scalar_groups: self.providers.scalar_groups.clone(),
             },
-            scalar_groups: self.scalar_groups.clone(),
             conflict_repairs: self.conflict_repairs.clone(),
             candidate_metrics: self.candidate_metrics.clone(),
             _phantom: PhantomData,
@@ -81,8 +81,8 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
             providers: ProviderStorage {
                 variables,
                 registry: RuntimeProviderRegistry::default(),
+                scalar_groups: Vec::new(),
             },
-            scalar_groups: Vec::new(),
             conflict_repairs: Vec::new(),
             candidate_metrics: RuntimeCandidateMetricRegistry::default(),
             _phantom: PhantomData,
@@ -91,7 +91,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Replaces the scalar groups.
     pub fn with_scalar_groups(mut self, groups: Vec<ScalarGroupBinding<S>>) -> Self {
-        self.scalar_groups = groups;
+        self.providers.scalar_groups = groups;
         self
     }
 
@@ -128,7 +128,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// The bound scalar groups.
     pub fn scalar_groups(&self) -> &[ScalarGroupBinding<S>] {
-        &self.scalar_groups
+        &self.providers.scalar_groups
     }
 
     /// The conflict repairs.
@@ -157,7 +157,7 @@ impl<S, V, DM: fmt::Debug, IDM: fmt::Debug> fmt::Debug for RuntimeModel<S, V, DM
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeModel")
             .field("variables", &self.providers.variables)
-            .field("scalar_groups", &self.scalar_groups)
+            .field("scalar_groups", &self.providers.scalar_groups)
             .field("conflict_repairs", &self.conflict_repairs)
             .field("runtime_provider_registry", &self.providers.registry)
             .field("candidate_metrics", &self.candidate_metrics)

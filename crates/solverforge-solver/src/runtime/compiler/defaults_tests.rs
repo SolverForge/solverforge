@@ -271,6 +271,7 @@ fn resolved_preconstruction_steps(
     .expect("default graph compiles for its declared capabilities");
     let resolved = super::defaults::resolve_default_preconstruction_stage(
         graph.default_bindings(),
+        graph.context().model().scalar_groups(),
         stage,
         plan,
     );

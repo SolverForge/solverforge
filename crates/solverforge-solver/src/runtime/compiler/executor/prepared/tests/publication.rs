@@ -227,6 +227,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(publish_if_mandatory_complete(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,
@@ -237,6 +238,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(!publish_if_mandatory_complete(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,
@@ -248,6 +250,7 @@ fn mandatory_completion_gate_recloses_if_work_becomes_incomplete() {
     assert!(publish_if_mandatory_complete(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,

@@ -35,8 +35,8 @@ fn only_committed_guided_opens_read_penalties() {
         .expect("assignment binding")
         .target_mut()
         .set_construction_binding_index(0);
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
 
     let constraint = IncrementalUniConstraint::new(
         ConstraintRef::new("", "Avoid two"),
@@ -68,7 +68,7 @@ fn only_committed_guided_opens_read_penalties() {
         (committed.at_generation(1), true, &[], 0),
         (committed.at_generation(2), true, &[2], 3),
     ] {
-        let mut cursor = selector.open_cursor_with_retained_state(&mut pool, &director, context);
+        let mut cursor = selector.open_group(groups, &mut pool, &director, context);
 
         work.learn_family = adaptive;
         work.protect_effects = adaptive;
@@ -101,8 +101,7 @@ fn only_committed_guided_opens_read_penalties() {
     director.working_solution_mut().values[2] = Some(0);
     director.after_variable_changed(0, 2);
     assert_eq!(director.calculate_score(), SoftScore::of(0));
-    let mut trial =
-        selector.open_cursor_with_retained_state(&mut None, &director, committed.preview());
+    let mut trial = selector.open_group(groups, &mut None, &director, committed.preview());
     trial
         .pull_group(
             director.working_solution(),
@@ -165,7 +164,7 @@ fn only_committed_guided_opens_read_penalties() {
         },
         (),
     );
-    let mut ordinary = selector.open_cursor_with_retained_state(&mut None, &unsupported, committed);
+    let mut ordinary = selector.open_group(groups, &mut None, &unsupported, committed);
     let mut fresh = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
     fresh.protect_effects = true;
     fresh.learn_family = true;
@@ -227,13 +226,9 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         &[slot],
     )
     .remove(0);
-    let selector = crate::builder::selector::GroupedScalarSelector::new(
-        group.clone(),
-        None,
-        Some(4096),
-        false,
-    );
-    let ScalarGroupBindingKind::Assignment(binding) = group.kind else {
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(4096), false);
+    let ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {
         panic!()
     };
     let penalty = ConstraintFactory::<Schedule, SoftScore>::new()
@@ -267,13 +262,13 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     director.penalized_sequences(0, &mut members);
     assert_eq!(members.len(), 3);
     let solution = director.working_solution();
-    let mut state = ScalarAssignmentState::new(&binding, solution);
+    let mut state = ScalarAssignmentState::new(binding, solution);
     let opts = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
     let walk = |state: &mut ScalarAssignmentState| {
         let index = assigned_value_sequence_index(state, opts);
         let mut cursor = ValueRunGapSwapCursor::new(opts, &index);
         let mut all = vec![];
-        while let Some(mov) = cursor.next(&index, &binding, solution, state, &mut || false) {
+        while let Some(mov) = cursor.next(&index, binding, solution, state, &mut || false) {
             all.push(
                 mov.edits()
                     .iter()
@@ -296,7 +291,8 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
         work.learn_family = adaptive;
         work.protect_effects = adaptive;
-        let mut cursor = selector.open_cursor_with_retained_state(
+        let mut cursor = selector.open_group(
+            groups,
             &mut None,
             &director,
             MoveStreamContext::default().at_generation(generation),

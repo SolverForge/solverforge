@@ -48,6 +48,7 @@ where
             publish_if_mandatory_complete(
                 &mut self.execution,
                 &self.mandatory_bindings,
+                &self.source.providers().scalar_groups,
                 &mut self.mandatory_completion_published,
                 0,
                 solver_scope,

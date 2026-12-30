@@ -232,13 +232,13 @@ fn indexed_subtrees_stop_between_leaves_and_restore_the_next_trial() {
     struct Change(usize, usize);
     impl ComposedFlat<Allocation, ()> for Change {
         fn new_stream_state(&self) {}
-        fn size<D: Director<Allocation>>(&self, _: &D) -> usize {
-            1
-        }
         fn validate_cursor<D: Director<Allocation>>(&self, _: &D) {}
     }
     impl<'a> StatefulComposedFlat<'a, Allocation, Carrier, (), ()> for Change {
         type Cursor = UnitResourceCursor<ArenaMoveCursor<Allocation, Carrier>>;
+        fn size<D: Director<Allocation>>(&self, _: &(), _: &D) -> usize {
+            1
+        }
         fn open_cursor_with_stream_state<D: Director<Allocation>>(
             &'a self,
             _: &mut (),

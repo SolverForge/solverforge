@@ -129,7 +129,7 @@ where
 {
     Scalar(ScalarNeighborhoodLeaf<S>),
     List(RuntimeListNeighborhoodLeaf<S, V, DM, IDM>),
-    Grouped(GroupedScalarSelector<S>),
+    Grouped(GroupedScalarSelector),
     Provider(RuntimeProviderNeighborhoodLeaf),
 }
 
@@ -165,6 +165,7 @@ where
     fn open_cursor_with_stream_state<'a, D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeNeighborhoodLeafStreamState,
+        providers: &'a ProviderStorage<S, V, DM, IDM>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> RuntimeNeighborhoodLeafCursor<'a, S, V, DM, IDM> {
@@ -184,7 +185,8 @@ where
                 ))
             }
             (Self::Grouped(selector), RuntimeNeighborhoodLeafStreamState::Grouped(state)) => {
-                RuntimeNeighborhoodLeafCursor::grouped(selector.open_cursor_with_retained_state(
+                RuntimeNeighborhoodLeafCursor::grouped(selector.open_group(
+                    &providers.scalar_groups,
                     state,
                     score_director,
                     context,
@@ -197,11 +199,15 @@ where
         }
     }
 
-    fn size<D: Director<S>>(&self, score_director: &D) -> usize {
+    fn size<D: Director<S>>(
+        &self,
+        providers: &ProviderStorage<S, V, DM, IDM>,
+        score_director: &D,
+    ) -> usize {
         match self {
             Self::Scalar(leaf) => leaf.size(score_director),
             Self::List(leaf) => leaf.size(score_director),
-            Self::Grouped(selector) => selector.size(score_director),
+            Self::Grouped(selector) => selector.size(&providers.scalar_groups, score_director),
             Self::Provider(_) => 0,
         }
     }
@@ -342,13 +348,6 @@ where
         }
     }
 
-    fn size<D: Director<S>>(&self, score_director: &D) -> usize {
-        self.leaves
-            .iter()
-            .map(|leaf| leaf.size(score_director))
-            .sum()
-    }
-
     fn validate_cursor<D: Director<S>>(&self, _score_director: &D) {}
 }
 
@@ -369,10 +368,21 @@ where
 {
     type Cursor = RuntimeNeighborhoodFlatCursor<'a, S, V, DM, IDM>;
 
+    fn size<D: Director<S>>(
+        &self,
+        resources: &ProviderPhase<'a, S, V, DM, IDM>,
+        score_director: &D,
+    ) -> usize {
+        self.leaves
+            .iter()
+            .map(|leaf| leaf.size(resources.providers, score_director))
+            .sum()
+    }
+
     fn open_cursor_with_stream_state<D: Director<S>>(
         &'a self,
         stream_state: &mut RuntimeNeighborhoodFlatStreamState,
-        _resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
+        resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor {
@@ -388,8 +398,13 @@ where
             .zip(stream_state.leaves.iter_mut())
             .zip(stream_state.positions.iter_mut())
             .map(|((leaf, state), positions)| {
-                leaf.open_cursor_with_stream_state(state, score_director, candidate_context)
-                    .with_position_pool(std::mem::take(positions))
+                leaf.open_cursor_with_stream_state(
+                    state,
+                    resources.providers,
+                    score_director,
+                    candidate_context,
+                )
+                .with_position_pool(std::mem::take(positions))
             })
             .collect();
         RuntimeNeighborhoodFlatCursor::new(

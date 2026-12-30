@@ -232,21 +232,11 @@ where
             )?)
         }
         CompiledSelectorNode::GroupedScalar {
-            value_candidate_limit,
-            max_moves_per_step,
-            require_hard_improvement,
+            selector,
             candidate_order,
             candidate_metric,
-            group,
         } => Ok(flat(
-            vec![RuntimeNeighborhoodLeaf::Grouped(
-                crate::builder::selector::GroupedScalarSelector::new(
-                    group,
-                    value_candidate_limit,
-                    max_moves_per_step,
-                    require_hard_improvement,
-                ),
-            )],
+            vec![RuntimeNeighborhoodLeaf::Grouped(selector)],
             candidate_order,
             candidate_metric,
         )?),

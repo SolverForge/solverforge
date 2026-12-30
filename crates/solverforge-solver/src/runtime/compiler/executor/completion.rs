@@ -17,6 +17,7 @@ use crate::runtime::compiler::DefaultRuntimeBindings;
 pub(super) fn publish_if_mandatory_complete<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     completion_published: &mut bool,
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -34,6 +35,7 @@ where
         retain_complete_working_solution_after_cancellation(
             execution,
             bindings,
+            groups,
             phase_index,
             solver_scope,
         )?;
@@ -50,6 +52,7 @@ where
     let unresolved = unresolved_mandatory_work(
         execution,
         bindings,
+        groups,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -72,6 +75,7 @@ where
 fn retain_complete_working_solution_after_cancellation<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> RuntimeBuildResult<()>
@@ -87,6 +91,7 @@ where
     let working_unresolved = unresolved_mandatory_work(
         execution,
         bindings,
+        groups,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -98,7 +103,7 @@ where
         return Ok(());
     }
     let best_is_complete = if let Some(best_solution) = solver_scope.best_solution() {
-        unresolved_mandatory_work(execution, bindings, phase_index, best_solution)
+        unresolved_mandatory_work(execution, bindings, groups, phase_index, best_solution)
             .map_err(|error| RuntimeBuildError::Execution {
                 phase_index: error.phase_index,
                 message: error.to_string(),
@@ -116,6 +121,7 @@ where
 pub(super) fn require_mandatory_completion<S, V, DM, IDM, Extension, D, ProgressCb>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     completion_published: &mut bool,
     phase_index: usize,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -133,6 +139,7 @@ where
         retain_complete_working_solution_after_cancellation(
             execution,
             bindings,
+            groups,
             phase_index,
             solver_scope,
         )?;
@@ -149,6 +156,7 @@ where
     let unresolved = unresolved_mandatory_work(
         execution,
         bindings,
+        groups,
         phase_index,
         solver_scope.working_solution(),
     )
@@ -176,6 +184,7 @@ where
 pub(super) fn unresolved_mandatory_work<S, V, DM, IDM, Extension>(
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     phase_index: usize,
     solution: &S,
 ) -> Result<Option<String>, RuntimeInstantiationError>
@@ -195,15 +204,16 @@ where
         }
     }
 
-    for binding in &bindings.assignment_groups {
-        let Some(assignment) = binding.group.assignment() else {
+    for &index in &bindings.assignment_groups {
+        let group = &groups[index];
+        let Some(assignment) = group.assignment() else {
             continue;
         };
         let remaining = assignment.remaining_required_count(solution);
         if remaining > 0 {
             return Ok(Some(format!(
                 "assignment group {} has {remaining} unassigned required entity row(s)",
-                binding.group.group_name
+                group.group_name
             )));
         }
     }
@@ -337,9 +347,10 @@ mod tests {
         )
         .expect("scalar completion graph compiles");
         let executor = CompiledRuntimeExecutor::new(graph);
-        let bindings = executor.graph().default_bindings().clone();
+        let bindings = executor.graph().default_bindings();
+        let groups = executor.graph().context().model().scalar_groups();
         let mut execution = executor.instantiate().expect("scalar graph instantiates");
-        unresolved_mandatory_work(&mut execution, &bindings, 0, plan)
+        unresolved_mandatory_work(&mut execution, bindings, groups, 0, plan)
             .expect("scalar completion check succeeds")
     }
 

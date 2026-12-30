@@ -126,7 +126,7 @@ fn repair_draws_cap_before_normalization_and_never_resample_drops() {
     let registry = freeze(
         registry,
         scalar,
-        &[],
+        vec![],
         &[ConflictRepair::new("hard_constraint", repairs)],
     );
     let solution = CursorSolution {
@@ -190,7 +190,7 @@ fn cancelled_group_does_not_retry_until_reopened() {
         std::slice::from_ref(slot),
     );
     let registry = RuntimeProviderRegistry::default();
-    let registry = freeze(registry, scalar, &[group], &[]);
+    let registry = freeze(registry, scalar, vec![group], &[]);
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -233,7 +233,7 @@ fn drawn_invalid_repair_fails_before_exposing_a_valid_prefix() {
     let registry = freeze(
         registry,
         scalar,
-        &[],
+        vec![],
         &[ConflictRepair::new("hard_constraint", repairs)],
     );
     let solution = CursorSolution {
@@ -280,7 +280,7 @@ fn registry_for(
     scalar: RuntimeScalarSlot<CursorSolution>,
 ) -> (Providers<CursorSolution>, Arc<AtomicUsize>) {
     let (registry, pulls) = callbacks();
-    (freeze(registry, scalar, &[], &[]), pulls)
+    (freeze(registry, scalar, vec![], &[]), pulls)
 }
 fn callbacks<S: PlanningSolution + 'static>() -> (RuntimeProviderRegistry<S>, Arc<AtomicUsize>)
 where

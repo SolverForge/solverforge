@@ -9,7 +9,7 @@ use solverforge_config::{SolverConfig, VariableTargetConfig};
 use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::ParseableScore;
 
-use crate::builder::{RuntimeModel, RuntimeScalarSlot, ScalarGroupBinding, VariableSlot};
+use crate::builder::{RuntimeModel, RuntimeScalarSlot, VariableSlot};
 use crate::phase::construction::ScalarConstructionSchedule;
 
 use super::default_local_search::{
@@ -42,13 +42,6 @@ pub(crate) struct DefaultScalarBinding<S> {
     pub schedule: ScalarConstructionSchedule,
 }
 
-/// One assignment group frozen with its registered declaration order.
-#[derive(Clone, Debug)]
-pub(crate) struct DefaultAssignmentBinding<S> {
-    pub group_index: usize,
-    pub group: ScalarGroupBinding<S>,
-}
-
 /// Full schema-order default profile. It has no solution, callback cursor, or
 /// mutable state, so it can be shared safely by native and dynamic runtime
 /// instantiation without rebuilding either model shape.
@@ -60,7 +53,8 @@ pub(crate) struct DefaultRuntimeBindings<S, V, DM, IDM> {
     /// child. They are compiled once instead of being reconstructed at the
     /// execution boundary.
     pub group_scalar_bindings: Vec<crate::descriptor::ResolvedVariableBinding<S>>,
-    pub assignment_groups: Vec<DefaultAssignmentBinding<S>>,
+    /// Assignment indices in the full scalar group declaration table.
+    pub assignment_groups: Vec<usize>,
     /// Frozen acceptor/forager policy for every omitted local-search
     /// component. It is available even when an explicit local-search phase
     /// supplies its own selector.
@@ -157,10 +151,7 @@ where
     let group_scalar_bindings = resolved_scalar_bindings(descriptor, model);
     let assignment_groups = model
         .assignment_scalar_groups()
-        .map(|(group_index, group)| DefaultAssignmentBinding {
-            group_index,
-            group: group.clone(),
-        })
+        .map(|(index, _)| index)
         .collect();
     let local_search_components =
         compile_default_local_search_components(model, &list_slots, &scalar_slots, random_seed);

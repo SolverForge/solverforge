@@ -93,8 +93,6 @@ where
         Vec::new()
     }
 
-    fn size<D: Director<S>>(&self, score_director: &D) -> usize;
-
     fn validate_cursor<D: Director<S>>(&self, score_director: &D);
 }
 
@@ -108,6 +106,8 @@ where
     M: Move<S>,
 {
     type Cursor: ResourceMoveCursor<S, M, Resources> + 'm;
+
+    fn size<D: Director<S>>(&self, resources: &Resources, score_director: &D) -> usize;
 
     fn open_cursor_with_stream_state<D: Director<S>>(
         &'m self,

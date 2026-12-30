@@ -42,6 +42,7 @@ fn cancellation_retains_complete_working_solution_over_better_incomplete_best() 
     assert!(!publish_if_mandatory_complete(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,
@@ -93,6 +94,7 @@ fn pending_problem_change_defers_the_completion_gate_instead_of_failing() {
     assert!(!require_mandatory_completion(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,
@@ -103,6 +105,7 @@ fn pending_problem_change_defers_the_completion_gate_instead_of_failing() {
     assert!(require_mandatory_completion(
         &mut execution,
         &bindings,
+        &[],
         &mut completion_published,
         0,
         &mut scope,

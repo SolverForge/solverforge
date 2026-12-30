@@ -33,7 +33,7 @@ type Providers<S> = ProviderStorage<S, usize, Meter, Meter>;
 fn freeze<S: 'static>(
     registry: RuntimeProviderRegistry<S>,
     scalar: RuntimeScalarSlot<S>,
-    groups: &[ScalarGroupBinding<S>],
+    groups: Vec<ScalarGroupBinding<S>>,
     repairs: &[ConflictRepair<S>],
 ) -> Providers<S> {
     let RuntimeScalarSlot::Static(slot) = scalar else {
@@ -41,8 +41,9 @@ fn freeze<S: 'static>(
     };
     let mut model = RuntimeModel::new(vec![VariableSlot::Scalar(slot)])
         .with_runtime_provider_registry(registry)
+        .with_scalar_groups(groups)
         .into_providers();
-    model.freeze(groups, repairs).unwrap();
+    model.freeze(repairs).unwrap();
     model
 }
 
@@ -272,7 +273,7 @@ fn callback_group_is_lazy_and_explicit_zero_clamps_to_one_candidate() {
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    let registry = freeze(registry, scalar, &[], &[]);
+    let registry = freeze(registry, scalar, vec![], &[]);
     let plan = callback_group_plan(allowed_slot);
     let solution = CursorSolution {
         score: None,
@@ -316,7 +317,7 @@ fn static_group_stays_lazy_and_normalizes_typed_candidates_directly() {
     );
     let plan = static_group_plan(scalar.id());
     let registry = RuntimeProviderRegistry::default();
-    let registry = freeze(registry, scalar, &[group], &[]);
+    let registry = freeze(registry, scalar, vec![group], &[]);
     let solution = CursorSolution {
         score: None,
         values: vec![Some(0)],
@@ -357,7 +358,7 @@ fn static_repair_stays_on_the_typed_candidate_path() {
     let registry = freeze(
         registry,
         scalar,
-        &[],
+        vec![],
         &[ConflictRepair::new(
             "hard_constraint",
             static_repair_candidates,
@@ -411,7 +412,7 @@ fn provider_reason_arena_reuses_one_id_for_repeated_callback_labels() {
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    let registry = freeze(registry, scalar, &[], &[]);
+    let registry = freeze(registry, scalar, vec![], &[]);
     let plan = callback_group_plan_with_limit(allowed_slot, Some(2));
     let solution = CursorSolution {
         score: None,
@@ -456,7 +457,7 @@ fn concurrent_lazy_cursors_share_the_execution_arena_without_retaining_its_borro
         Arc::new(PanicBoundary),
     )
     .unwrap();
-    let registry = freeze(registry, scalar, &[], &[]);
+    let registry = freeze(registry, scalar, vec![], &[]);
     let plan = callback_group_plan(allowed_slot);
     let solution = CursorSolution {
         score: None,

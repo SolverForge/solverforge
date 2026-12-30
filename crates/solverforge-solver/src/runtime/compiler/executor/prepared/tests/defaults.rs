@@ -23,7 +23,7 @@ fn fully_counted_default_rejects_duplicate_assigned_source_key() {
     let mut scope = SolverScope::new(director);
 
     let error =
-        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &[], &mut scope)
             .expect_err("equal raw counts must not hide a duplicate assigned source key");
     assert!(matches!(
         error.kind,
@@ -58,7 +58,7 @@ fn fully_counted_default_rejects_undeclared_assigned_source_key() {
     let mut scope = SolverScope::new(director);
 
     let error =
-        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &[], &mut scope)
             .expect_err("equal raw counts must not hide an undeclared assigned source key");
     assert!(matches!(
         error.kind,
@@ -92,7 +92,7 @@ fn valid_fully_assigned_default_binds_once_and_skips_list_work() {
     let mut scope = SolverScope::new(director);
 
     let execution =
-        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &[], &mut scope)
             .expect("a valid complete source should bind and report no list-construction work");
     let list_stage = execution
         .stages
@@ -129,6 +129,7 @@ fn staged_default_prepares_clarke_wright_from_the_structural_catalog() {
     let input = plan(vec![1, 2, 3], vec![Vec::new()]);
     let staged = super::super::super::super::defaults::resolve_default_preconstruction_stage(
         &bindings,
+        &[],
         DefaultPreconstructionStage::ListConstruction,
         &input,
     );
@@ -141,6 +142,7 @@ fn staged_default_prepares_clarke_wright_from_the_structural_catalog() {
         step.kind,
         step.binding_index,
         &bindings,
+        &[],
         |work| {
             let BorrowedConstruction::List(ListConstructionKind::ClarkeWright, [source]) = work
             else {
@@ -161,6 +163,7 @@ fn staged_default_prepares_clarke_wright_from_the_structural_catalog() {
         step.kind,
         step.binding_index,
         &bindings,
+        &[],
         |work| {
             let BorrowedConstruction::KOpt([slot]) = work else {
                 panic!("expected one route")
@@ -191,7 +194,7 @@ fn staged_default_executes_canonical_clarke_wright_at_the_reached_boundary() {
     let mut scope = SolverScope::new(director);
 
     assert!(
-        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &[], &mut scope)
             .expect("reached default CW binds and executes")
             .ran_child_phase
     );
@@ -209,7 +212,7 @@ fn staged_default_executes_canonical_clarke_wright_at_the_reached_boundary() {
     prepared.reset_list_source_bindings();
     assert_eq!(prepared.bound_list_source_count(), 0);
     let result =
-        execute_prepared_default_construction(&mut prepared, &default, &bindings, &mut scope)
+        execute_prepared_default_construction(&mut prepared, &default, &bindings, &[], &mut scope)
             .expect("same default rebinds the changed source");
     assert!(result.ran_child_phase);
     assert_eq!(prepared.bound_list_source_count(), 1);
@@ -380,6 +383,11 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
                 ScalarTarget::from_descriptor_index(0, "first"),
             )
             .with_required_entity(|_, _| false),
+            ScalarGroup::candidates(
+                "seed",
+                vec![ScalarTarget::from_descriptor_index(0, "first")],
+                |_, _| Vec::new(),
+            ),
             ScalarGroup::assignment(
                 "second_group",
                 ScalarTarget::from_descriptor_index(0, "second"),
@@ -388,6 +396,7 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
         ],
         &slots,
     );
+    let original = std::ptr::from_ref(&groups[2]);
     let model: Model = RuntimeModel::new(slots.into_iter().map(VariableSlot::Scalar).collect())
         .with_scalar_groups(groups);
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
@@ -409,18 +418,30 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
         ),
     );
     let bindings = compile_default_runtime_bindings(&descriptor, &model, false, None).unwrap();
+    assert_eq!(bindings.assignment_groups, [0, 2]);
+    let both = resolve_default_preconstruction_stage(
+        &bindings,
+        model.scalar_groups(),
+        AssignmentOptional,
+        &plan(vec![0, 1], vec![vec![0, 1], vec![]]),
+    );
+    assert!(both.steps.iter().map(|step| step.binding_index).eq([0, 2]));
     assert!(!bindings.group_scalar_bindings.is_empty());
     let mut input = plan(vec![0, 1], vec![vec![0], vec![1]]);
-    assert!(
-        resolve_default_preconstruction_stage(&bindings, AssignmentOptional, &input)
-            .steps
-            .is_empty()
-    );
+    assert!(resolve_default_preconstruction_stage(
+        &bindings,
+        model.scalar_groups(),
+        AssignmentOptional,
+        &input
+    )
+    .steps
+    .is_empty());
     for stage in [AssignmentRequired, AssignmentOptional, ScalarFirstFit] {
         if stage == AssignmentOptional {
             input.routes[0].push(1);
         }
-        let plan = resolve_default_preconstruction_stage(&bindings, stage, &input);
+        let plan =
+            resolve_default_preconstruction_stage(&bindings, model.scalar_groups(), stage, &input);
         let [step] = plan.steps.as_slice() else {
             panic!("expected one child at {stage:?}")
         };
@@ -430,6 +451,7 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
             step.kind,
             step.binding_index,
             &bindings,
+            model.scalar_groups(),
             |work| match work {
                 BorrowedConstruction::GroupedScalar {
                     group_index,
@@ -437,8 +459,8 @@ fn filtered_scalar_stages_borrow_the_original_group_table_and_slot() {
                     scalar_bindings,
                 } => {
                     assert_ne!(stage, ScalarFirstFit);
-                    assert_eq!(group_index, 1);
-                    assert!(std::ptr::eq(group, &bindings.assignment_groups[1].group));
+                    assert_eq!(group_index, 2);
+                    assert!(std::ptr::eq(group, original));
                     assert!(std::ptr::eq(
                         scalar_bindings,
                         bindings.group_scalar_bindings.as_slice()

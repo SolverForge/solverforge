@@ -94,7 +94,7 @@ where
     }
 }
 
-/// Partitioned phases compile child graphs and named construction borrows model groups.
+/// Only partitioned phases need the full declaration to compile child graphs.
 pub(crate) enum RunnerSource<S: PlanningSolution, V, DM, IDM, H: RuntimeSource<S, V, DM, IDM>> {
     Declaration(Box<H>),
     Providers(H::Providers),

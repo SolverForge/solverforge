@@ -64,6 +64,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         &[slot],
     );
     let original = groups.as_ptr();
+    let assignment = std::ptr::from_ref(&groups[1]);
     let model: Model =
         RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
     let config = SolverConfig {
@@ -103,8 +104,7 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
     let (_, phases, bindings) = runner.into_prepared_parts();
     let groups = input.context().model().scalar_groups();
     assert_eq!(groups.as_ptr(), original);
-    assert_eq!(bindings.assignment_groups.len(), 1);
-    assert_eq!(bindings.assignment_groups[0].group_index, 1);
+    assert_eq!(bindings.assignment_groups, [1]);
     assert_eq!(phases.len(), 4);
     for ((phase, expected), name) in phases.iter().zip([0, 1, 0, 1]).zip(names) {
         let PreparedRuntimePhase::Construction(construction) = phase else {
@@ -126,13 +126,62 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
         assert!(std::ptr::eq(group, &groups[expected]));
         assert!(std::ptr::eq(scalar_bindings, table));
     }
+    use crate::runtime::compiler::{graph::CompiledSelectorNode, selector_tree::compile_selector};
+    use solverforge_config::{GroupedScalarMoveSelectorConfig, MoveSelectorConfig, SelectionOrder};
+    let selector = compile_selector(
+        &MoveSelectorConfig::GroupedScalarMoveSelector(GroupedScalarMoveSelectorConfig {
+            group_name: "fill".into(),
+            selection_order: None,
+            selection_metric: None,
+            value_candidate_limit: None,
+            max_moves_per_step: None,
+            require_hard_improvement: false,
+        }),
+        SelectionOrder::Original,
+        "fill",
+        &scalar_descriptor(),
+        input.context().model(),
+    )
+    .unwrap();
+    let (mut nodes, root) = selector.into_parts();
+    let Some(CompiledSelectorNode::GroupedScalar { selector, .. }) = nodes[root.index()].take()
+    else {
+        panic!()
+    };
     let graph = compile_runtime_graph(&config, input).unwrap();
     let runner = CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+    let crate::runtime::compiler::input::RunnerSource::Providers(storage) =
+        runner.source_for_test()
+    else {
+        panic!("named construction should release its input")
+    };
+    assert_eq!(storage.scalar_groups.as_ptr(), original);
     let director = ScoreDirector::simple(
         plan(vec![0, 1], vec![vec![], vec![]]),
         scalar_descriptor(),
         |p, _| entity_count(p),
     );
+    {
+        use crate::heuristic::selector::move_selector::MoveCursor;
+        assert_eq!(selector.size(&storage.scalar_groups, &director), 256);
+        let larger = ScoreDirector::simple(
+            plan(vec![0, 1], vec![vec![]; 100]),
+            scalar_descriptor(),
+            |p, _| entity_count(p),
+        );
+        assert_eq!(selector.size(&storage.scalar_groups, &larger), 400);
+        let mut cursor = selector.open_group(
+            &storage.scalar_groups,
+            &mut None,
+            &director,
+            Default::default(),
+        );
+        assert!(std::ptr::eq(cursor.group_for_test(), assignment));
+        let id = cursor.next_candidate(director.working_solution()).unwrap();
+        let winner = cursor.take_candidate(id);
+        assert!(!winner.edits().is_empty());
+        assert!(std::ptr::eq(cursor.group_for_test(), assignment));
+    }
     let result = Solver::new(runner).solve(director, Some(&config));
     assert_eq!(result.solution.routes, [vec![1], vec![0]]);
 }

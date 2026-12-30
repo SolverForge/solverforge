@@ -6,15 +6,12 @@ use solverforge_core::domain::SolutionDescriptor;
 
 use crate::descriptor::collect_bindings;
 
-use super::{ConflictRepair, ProviderStorage, RuntimeModel, ScalarGroupBinding, VariableSlot};
+use super::{ConflictRepair, ProviderStorage, RuntimeModel, VariableSlot};
 
 impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
-    pub(crate) fn freeze(
-        &mut self,
-        groups: &[ScalarGroupBinding<S>],
-        repairs: &[ConflictRepair<S>],
-    ) -> Result<(), String> {
-        self.registry.freeze(&self.variables, groups, repairs)
+    pub(crate) fn freeze(&mut self, repairs: &[ConflictRepair<S>]) -> Result<(), String> {
+        self.registry
+            .freeze(&self.variables, &self.scalar_groups, repairs)
     }
 }
 
@@ -45,12 +42,12 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         if !self.providers.registry.is_empty()
             || !self.conflict_repairs.is_empty()
             || self
+                .providers
                 .scalar_groups
                 .iter()
                 .any(|group| group.assignment().is_none())
         {
-            self.providers
-                .freeze(&self.scalar_groups, &self.conflict_repairs)?;
+            self.providers.freeze(&self.conflict_repairs)?;
         }
         self.bind_scalar_group_construction_slots(descriptor)?;
         Ok(self)
@@ -76,7 +73,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                 VariableSlot::Scalar(_) | VariableSlot::List(_) => {}
             }
         }
-        for group in &self.scalar_groups {
+        for group in &self.providers.scalar_groups {
             for member in &group.members {
                 if member.is_dynamic() {
                     let _ = member.dynamic_identity();
@@ -99,7 +96,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     fn canonicalize_dynamic_scalar_groups(&mut self) -> Result<(), String> {
         let mut group_names = HashSet::new();
         let mut assignment_targets = HashSet::new();
-        for group in &mut self.scalar_groups {
+        for group in &mut self.providers.scalar_groups {
             if !group_names.insert(group.group_name) {
                 return Err(format!(
                     "scalar group `{}` is registered more than once",
@@ -160,7 +157,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         );
         let mut dynamic_binding_indexes = BTreeMap::new();
 
-        for group in &mut self.scalar_groups {
+        for group in &mut self.providers.scalar_groups {
             for member in &mut group.members {
                 let binding_index = if let Some(identity) = member.dynamic_identity() {
                     *dynamic_binding_indexes.entry(identity).or_insert_with(|| {

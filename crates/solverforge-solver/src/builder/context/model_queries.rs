@@ -74,7 +74,8 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
     pub fn assignment_scalar_groups(
         &self,
     ) -> impl Iterator<Item = (usize, &ScalarGroupBinding<S>)> {
-        self.scalar_groups
+        self.providers
+            .scalar_groups
             .iter()
             .enumerate()
             .filter(|(_, group)| group.is_assignment())
@@ -109,7 +110,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Whether any scalar group is declared.
     pub fn has_scalar_groups(&self) -> bool {
-        !self.scalar_groups.is_empty()
+        !self.providers.scalar_groups.is_empty()
     }
 
     /// Whether any assignment-backed scalar group is declared.
@@ -119,7 +120,8 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
 
     /// Candidate-backed scalar groups with their index among all groups.
     pub fn candidate_scalar_groups(&self) -> impl Iterator<Item = (usize, &ScalarGroupBinding<S>)> {
-        self.scalar_groups
+        self.providers
+            .scalar_groups
             .iter()
             .enumerate()
             .filter(|(_, group)| group.is_candidate_group())

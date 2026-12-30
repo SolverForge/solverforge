@@ -39,6 +39,7 @@ pub(crate) fn execute_prepared_default_construction<S, V, DM, IDM, Extension, D,
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultRuntimeConstructionExecution, RuntimeInstantiationError>
 where
@@ -65,6 +66,7 @@ where
             } else {
                 super::super::defaults::resolve_default_preconstruction_stage(
                     bindings,
+                    groups,
                     stage,
                     solver_scope.working_solution(),
                 )
@@ -73,6 +75,7 @@ where
             execution,
             default,
             bindings,
+            groups,
             resolved,
             solver_scope,
         )?);
@@ -86,6 +89,7 @@ where
         execution,
         default,
         bindings,
+        groups,
         resolved,
         solver_scope,
     )?);
@@ -164,6 +168,7 @@ fn execute_resolved_default_construction_plan<S, V, DM, IDM, Extension, D, Progr
     execution: &mut PreparedRuntimeExecution<S, V, DM, IDM, Extension>,
     default: &PreparedDefaultRuntime,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     resolved: crate::runtime::compiler::ResolvedDefaultConstructionPlan,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> Result<DefaultConstructionStageExecutionRecord, RuntimeInstantiationError>
@@ -186,6 +191,7 @@ where
             step.kind,
             step.binding_index,
             bindings,
+            groups,
             |work| {
                 execute_borrowed_construction(
                     execution,
@@ -234,6 +240,7 @@ pub(super) fn with_default_construction<S, V, DM, IDM, R>(
     kind: DefaultConstructionStepKind,
     index: usize,
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     run: impl FnOnce(BorrowedConstruction<'_, S, V, DM, IDM>) -> R,
 ) -> R {
     let source;
@@ -254,14 +261,11 @@ pub(super) fn with_default_construction<S, V, DM, IDM, R>(
             BorrowedConstruction::KOpt(std::slice::from_ref(&bindings.list_slots[index]))
         }
         DefaultConstructionStepKind::AssignmentRequired
-        | DefaultConstructionStepKind::AssignmentOptional => {
-            let binding = &bindings.assignment_groups[index];
-            BorrowedConstruction::GroupedScalar {
-                group_index: binding.group_index,
-                group: &binding.group,
-                scalar_bindings: &bindings.group_scalar_bindings,
-            }
-        }
+        | DefaultConstructionStepKind::AssignmentOptional => BorrowedConstruction::GroupedScalar {
+            group_index: index,
+            group: &groups[index],
+            scalar_bindings: &bindings.group_scalar_bindings,
+        },
         DefaultConstructionStepKind::ScalarFirstFit => {
             let binding = &bindings.scalar_slots[index];
             order = ScalarOrMixedSlotOrder::Scalar {

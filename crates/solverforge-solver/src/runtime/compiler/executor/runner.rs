@@ -185,15 +185,10 @@ where
                 lowering::lower_omitted_selector(&mut mandatory_bindings, solver_config, index)
             })
             .transpose()?;
-        // Named construction indexes the resolved model directly, just as partition
-        // children borrow it. Other runners can release the declaration.
         let needs_input = prepared_phases.iter().any(|phase| {
             matches!(
                 phase,
                 PreparedRuntimePhase::Extension(RuntimeExtensionInstance::Partitioned(_))
-                    | PreparedRuntimePhase::Construction(
-                        PreparedConstruction::GroupedScalar { .. }
-                    )
             )
         });
         Ok(Self {
@@ -240,12 +235,7 @@ where
                     execution,
                     construction,
                     mandatory_bindings,
-                    match source {
-                        RunnerSource::Declaration(input) => {
-                            input.input().context().model().scalar_groups()
-                        }
-                        RunnerSource::Providers(_) => &[],
-                    },
+                    &source.providers().scalar_groups,
                     false,
                     None,
                     solver_scope,
@@ -258,6 +248,7 @@ where
                 publish_if_mandatory_complete(
                     execution,
                     mandatory_bindings,
+                    &source.providers().scalar_groups,
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -275,6 +266,7 @@ where
                 if require_mandatory_completion(
                     execution,
                     mandatory_bindings,
+                    &source.providers().scalar_groups,
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -309,6 +301,7 @@ where
                 publish_if_mandatory_complete(
                     execution,
                     mandatory_bindings,
+                    &source.providers().scalar_groups,
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -328,6 +321,7 @@ where
                     execution,
                     default,
                     mandatory_bindings,
+                    &source.providers().scalar_groups,
                     solver_scope,
                 )
                 .unwrap_or_else(|error| panic_execution_error(error));
@@ -339,6 +333,7 @@ where
                 let mandatory_complete = require_mandatory_completion(
                     execution,
                     mandatory_bindings,
+                    &source.providers().scalar_groups,
                     mandatory_completion_published,
                     phase_index,
                     solver_scope,
@@ -463,6 +458,7 @@ where
         require_mandatory_completion(
             &mut self.execution,
             &self.mandatory_bindings,
+            &self.source.providers().scalar_groups,
             &mut self.mandatory_completion_published,
             phase_index,
             solver_scope,

@@ -164,10 +164,9 @@ fn grouped_activation_and_pulls_lend_the_solution_without_cloning() {
         "construction must lend too"
     );
     assert_eq!(director.working_solution().values, vec![None]);
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
-    let mut cursor =
-        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
+    let mut cursor = selector.open_group(groups, &mut None, &director, Default::default());
     assert_eq!(
         CLONES.load(Ordering::Relaxed),
         0,
@@ -276,8 +275,8 @@ fn pooled_activation_does_not_build_a_discarded_assignment_state() {
         .expect("assignment binding")
         .target_mut()
         .set_construction_binding_index(0);
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
     let director = ScoreDirector::simple(
         Plan {
             values: vec![None; 8],
@@ -296,7 +295,7 @@ fn pooled_activation_does_not_build_a_discarded_assignment_state() {
         (committed.preview(), 8),
         (committed, 8),
     ] {
-        let mut cursor = selector.open_cursor_with_retained_state(&mut pool, &director, context);
+        let mut cursor = selector.open_group(groups, &mut pool, &director, context);
         let id = cursor.next_candidate(director.working_solution()).unwrap();
         assert_eq!(union_edit_rows(&cursor.take_candidate(id)), [(0, Some(1))]);
         pool = cursor.into_pooled_assignment();
@@ -442,8 +441,8 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
         .expect("assignment binding")
         .target_mut()
         .set_construction_binding_index(0);
-    let selector =
-        crate::builder::selector::GroupedScalarSelector::new(group, None, Some(8), false);
+    let groups = std::slice::from_ref(&group);
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
     // Two rows: even (required, unassigned), odd (optional, already assigned).
     let mut director = ScoreDirector::simple(
         Plan {
@@ -455,8 +454,7 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
     );
 
     let mut first = Vec::new();
-    let mut first_cursor =
-        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+    let mut first_cursor = selector.open_group(groups, &mut None, &director, Default::default());
     while let Some(id) = first_cursor.next_candidate(director.working_solution()) {
         first.push(union_edit_rows(&first_cursor.take_candidate(id)));
     }
@@ -474,8 +472,7 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
     director.working_solution_mut().values[0] = Some(1);
 
     let mut second = Vec::new();
-    let mut second_cursor =
-        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+    let mut second_cursor = selector.open_group(groups, &mut None, &director, Default::default());
     while let Some(id) = second_cursor.next_candidate(director.working_solution()) {
         second.push(union_edit_rows(&second_cursor.take_candidate(id)));
     }

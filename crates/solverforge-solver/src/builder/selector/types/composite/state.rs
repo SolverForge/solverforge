@@ -177,7 +177,7 @@ where
                 let sizes = match weighting {
                     solverforge_config::UnionWeighting::CandidateCount => children
                         .iter()
-                        .map(|&child| self.selector_size(child, director))
+                        .map(|&child| self.selector_size(child, resources, director))
                         .collect(),
                     _ => vec![0; children.len()],
                 };
@@ -255,14 +255,19 @@ where
         }
     }
 
-    fn selector_size<D: Director<S>>(&self, id: CompositionNodeId, director: &D) -> usize {
+    fn selector_size<D: Director<S>>(
+        &self,
+        id: CompositionNodeId,
+        resources: &Resources,
+        director: &D,
+    ) -> usize {
         match &self.selector.nodes[id.index()] {
-            SelectorCompositionNode::Flat(flat) => flat.size(director),
+            SelectorCompositionNode::Flat(flat) => flat.size(resources, director),
             SelectorCompositionNode::Limited {
                 selector,
                 selected_count_limit,
             } => self
-                .selector_size(*selector, director)
+                .selector_size(*selector, resources, director)
                 .min(*selected_count_limit),
             SelectorCompositionNode::Union {
                 weighting,
@@ -273,11 +278,11 @@ where
                 .iter()
                 .enumerate()
                 .filter(|&(index, _)| union_child_enabled(*weighting, weights, index))
-                .map(|(_, &child)| self.selector_size(child, director))
+                .map(|(_, &child)| self.selector_size(child, resources, director))
                 .sum(),
             SelectorCompositionNode::Cartesian { left, right, .. } => self
-                .selector_size(*left, director)
-                .saturating_mul(self.selector_size(*right, director)),
+                .selector_size(*left, resources, director)
+                .saturating_mul(self.selector_size(*right, resources, director)),
         }
     }
 

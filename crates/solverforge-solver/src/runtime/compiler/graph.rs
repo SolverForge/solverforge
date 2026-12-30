@@ -5,7 +5,7 @@ use solverforge_config::{
 
 use crate::builder::{
     CompiledAcceptor, CompiledForager, RuntimeCandidateMetricBinding, RuntimeProviderHandle,
-    RuntimeScalarSlotId, ScalarGroupBinding, SearchContext,
+    RuntimeScalarSlotId, SearchContext,
 };
 use crate::phase::construction::{ScalarConstructionSchedule, ScalarOrMixedSlotOrder};
 
@@ -128,12 +128,9 @@ pub(crate) enum CompiledSelectorNode<S, V, DM, IDM> {
         slots: Vec<CompiledListSlot<S, V, DM, IDM>>,
     },
     GroupedScalar {
-        value_candidate_limit: Option<usize>,
-        max_moves_per_step: Option<usize>,
-        require_hard_improvement: bool,
+        selector: crate::builder::selector::GroupedScalarSelector,
         candidate_order: SelectionOrder,
         candidate_metric: Option<RuntimeCandidateMetricBinding<S>>,
-        group: ScalarGroupBinding<S>,
     },
     /// Every non-assignment group/repair source uses this one provider-node
     /// shape.  The eventual cursor dispatches only the frozen handle/policy;

@@ -55,14 +55,14 @@ impl ComposedFlat<NQueensSolution, CustomState> for CustomFlat {
     fn new_stream_state(&self) -> CustomState {
         CustomState { opens: 0 }
     }
-    fn size<D: Director<NQueensSolution>>(&self, _: &D) -> usize {
-        self.values.len()
-    }
     fn validate_cursor<D: Director<NQueensSolution>>(&self, _: &D) {}
 }
 
 impl<'a> StatefulComposedFlat<'a, NQueensSolution, TestMove, CustomState, ()> for CustomFlat {
     type Cursor = UnitResourceCursor<ArenaMoveCursor<NQueensSolution, TestMove>>;
+    fn size<D: Director<NQueensSolution>>(&self, _: &(), _: &D) -> usize {
+        self.values.len()
+    }
     fn open_cursor_with_stream_state<D: Director<NQueensSolution>>(
         &'a self,
         state: &mut CustomState,
@@ -204,13 +204,13 @@ fn arena_cartesian_lends_the_left_preview_to_lazy_right_pulls() {
     }
     impl ComposedFlat<NQueensSolution, ()> for LazyFlat {
         fn new_stream_state(&self) {}
-        fn size<D: Director<NQueensSolution>>(&self, _: &D) -> usize {
-            self.values.len()
-        }
         fn validate_cursor<D: Director<NQueensSolution>>(&self, _: &D) {}
     }
     impl<'a> StatefulComposedFlat<'a, NQueensSolution, TestMove, (), ()> for LazyFlat {
         type Cursor = UnitResourceCursor<LazyCursor<'a>>;
+        fn size<D: Director<NQueensSolution>>(&self, _: &(), _: &D) -> usize {
+            self.values.len()
+        }
         fn open_cursor_with_stream_state<D: Director<NQueensSolution>>(
             &'a self,
             _: &mut (),

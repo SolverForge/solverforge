@@ -130,7 +130,7 @@ pub(crate) struct DefaultListPolicyProvenance {
 pub(crate) struct ResolvedDefaultConstructionStep {
     pub kind: DefaultConstructionStepKind,
     pub reason: DefaultConstructionReason,
-    /// Position in the full list, assignment or scalar binding slice, before filtering.
+    /// Position in the full list, scalar group or scalar binding slice, before filtering.
     pub binding_index: usize,
     pub config: ConstructionHeuristicConfig,
     /// Required-only selection changes which assignment rows are considered;
@@ -149,6 +149,7 @@ pub(crate) struct ResolvedDefaultConstructionPlan {
 
 pub(crate) fn resolve_default_preconstruction_stage<S, V, DM, IDM>(
     bindings: &DefaultRuntimeBindings<S, V, DM, IDM>,
+    groups: &[crate::builder::ScalarGroupBinding<S>],
     stage: DefaultPreconstructionStage,
     solution: &S,
 ) -> ResolvedDefaultConstructionPlan
@@ -171,26 +172,23 @@ where
         DefaultPreconstructionStage::AssignmentRequired => bindings
             .assignment_groups
             .iter()
-            .enumerate()
-            .filter(|(_, binding)| {
-                binding
-                    .group
+            .filter(|&&index| {
+                groups[index]
                     .assignment()
                     .is_some_and(|assignment| assignment.remaining_required_count(solution) > 0)
             })
-            .map(|(index, _)| assignment_step(index, true))
+            .map(|&index| assignment_step(index, true))
             .collect(),
         DefaultPreconstructionStage::AssignmentOptional => bindings
             .assignment_groups
             .iter()
-            .enumerate()
-            .filter(|(_, binding)| {
-                binding.group.assignment().is_some_and(|assignment| {
+            .filter(|&&index| {
+                groups[index].assignment().is_some_and(|assignment| {
                     assignment.remaining_required_count(solution) == 0
                         && assignment.unassigned_count(solution) > 0
                 })
             })
-            .map(|(index, _)| assignment_step(index, false))
+            .map(|&index| assignment_step(index, false))
             .collect(),
         DefaultPreconstructionStage::ScalarFirstFit => bindings
             .scalar_slots

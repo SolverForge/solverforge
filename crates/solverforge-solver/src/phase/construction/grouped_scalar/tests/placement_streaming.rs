@@ -141,7 +141,8 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
                 .collect()
         },
     };
-    let selector = GroupedScalarSelector::new(group, None, None, false);
+    let groups = std::slice::from_ref(&group);
+    let selector = GroupedScalarSelector::new(0, None, None, false);
     let plan = AssignmentPlan {
         score: None,
         assignments: vec![None; 4],
@@ -151,8 +152,7 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
     let director = ScoreDirector::simple(plan, descriptor(), |plan, _| plan.assignments.len());
     let solution = director.working_solution();
     for stop in 2..=5 {
-        let mut cursor =
-            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+        let mut cursor = selector.open_group(groups, &mut None, &director, Default::default());
         assert!(cursor
             .pull_group(
                 solution,
@@ -164,8 +164,7 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
             .is_none());
         assert!(cursor.next_candidate(solution).is_none());
     }
-    let mut fresh =
-        selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+    let mut fresh = selector.open_group(groups, &mut None, &director, Default::default());
     assert_eq!(
         std::iter::from_fn(|| fresh.next_candidate(solution)).count(),
         4
@@ -196,13 +195,12 @@ fn grouped_trial_undo_and_winner_borrow_the_dynamic_member_slot() {
             },
         },
     };
-    // Moving the group into the selector leaves the member vector in place.
     let original = std::ptr::from_ref(group.members[0].dynamic_slot());
-    let selector = GroupedScalarSelector::new(group, None, None, false);
+    let groups = std::slice::from_ref(&group);
+    let selector = GroupedScalarSelector::new(0, None, None, false);
     let mut director = scalar_director(vec![Some(0), Some(1)], vec![0, 1]);
     let winner = {
-        let mut cursor =
-            selector.open_cursor_with_retained_state(&mut None, &director, Default::default());
+        let mut cursor = selector.open_group(groups, &mut None, &director, Default::default());
         let id = cursor.next_candidate(director.working_solution()).unwrap();
         let MoveCandidateRef::Borrowed(trial) = cursor.candidate(id).unwrap() else {
             panic!("expected a grouped move");

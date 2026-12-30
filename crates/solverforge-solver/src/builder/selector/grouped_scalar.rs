@@ -1,46 +1,47 @@
+use crate::builder::ScalarGroupBinding;
 use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
 
-pub(crate) struct GroupedScalarSelector<S> {
-    group: crate::builder::context::ScalarGroupBinding<S>,
+#[derive(Clone, Debug)]
+pub(crate) struct GroupedScalarSelector {
+    group_index: usize,
     value_candidate_limit: Option<usize>,
     max_moves_per_step: Option<usize>,
     require_hard_improvement: bool,
 }
 
-impl<S> GroupedScalarSelector<S> {
+impl GroupedScalarSelector {
     pub(crate) fn new(
-        group: crate::builder::context::ScalarGroupBinding<S>,
+        group_index: usize,
         value_candidate_limit: Option<usize>,
         max_moves_per_step: Option<usize>,
         require_hard_improvement: bool,
     ) -> Self {
-        let effective_value_candidate_limit =
-            value_candidate_limit.or(group.limits.value_candidate_limit);
-        let effective_max_moves_per_step = max_moves_per_step.or(group.limits.max_moves_per_step);
         Self {
-            group,
-            value_candidate_limit: effective_value_candidate_limit,
-            max_moves_per_step: effective_max_moves_per_step,
+            group_index,
+            value_candidate_limit,
+            max_moves_per_step,
             require_hard_improvement,
         }
     }
 
     pub(crate) fn family_count(&self) -> usize {
-        match self.group.kind {
-            crate::builder::ScalarGroupBindingKind::Assignment(_) => {
-                crate::phase::construction::grouped_scalar::FAMILY_COUNT
-            }
-            _ => 0,
-        }
+        // Candidate providers lower to provider nodes, never assignment leaves.
+        crate::phase::construction::grouped_scalar::FAMILY_COUNT
     }
 
-    fn effective_max_moves_per_step(&self, solution: &S) -> usize {
-        if let Some(max_moves_per_step) = self.max_moves_per_step {
+    fn effective_max_moves_per_step<S>(
+        &self,
+        group: &ScalarGroupBinding<S>,
+        solution: &S,
+    ) -> usize {
+        if let Some(max_moves_per_step) =
+            self.max_moves_per_step.or(group.limits.max_moves_per_step)
+        {
             return max_moves_per_step;
         }
-        match &self.group.kind {
+        match &group.kind {
             crate::builder::ScalarGroupBindingKind::Assignment(assignment) => {
-                let max_rematch_size = self.group.limits.max_rematch_size.unwrap_or(4).max(2);
+                let max_rematch_size = group.limits.max_rematch_size.unwrap_or(4).max(2);
                 assignment
                     .entity_count(solution)
                     .saturating_mul(max_rematch_size)
@@ -50,25 +51,20 @@ impl<S> GroupedScalarSelector<S> {
         }
     }
 
-    fn limits(&self, max_moves_per_step: usize) -> crate::builder::context::ScalarGroupLimits {
+    fn limits<S>(
+        &self,
+        group: &ScalarGroupBinding<S>,
+        max_moves_per_step: usize,
+    ) -> crate::builder::context::ScalarGroupLimits {
         crate::builder::context::ScalarGroupLimits {
-            value_candidate_limit: self.value_candidate_limit,
+            value_candidate_limit: self
+                .value_candidate_limit
+                .or(group.limits.value_candidate_limit),
             group_candidate_limit: Some(max_moves_per_step),
             max_moves_per_step: Some(max_moves_per_step),
-            max_augmenting_depth: self.group.limits.max_augmenting_depth,
-            max_rematch_size: self.group.limits.max_rematch_size,
+            max_augmenting_depth: group.limits.max_augmenting_depth,
+            max_rematch_size: group.limits.max_rematch_size,
         }
-    }
-}
-
-impl<S> std::fmt::Debug for GroupedScalarSelector<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GroupedScalarSelector")
-            .field("group_name", &self.group.group_name)
-            .field("value_candidate_limit", &self.value_candidate_limit)
-            .field("max_moves_per_step", &self.max_moves_per_step)
-            .field("require_hard_improvement", &self.require_hard_improvement)
-            .finish()
     }
 }
 
@@ -78,7 +74,8 @@ where
 {
     store: CandidateStore<S, CompoundScalarMove<'a, S>>,
     next_index: usize,
-    selector: &'a GroupedScalarSelector<S>,
+    selector: &'a GroupedScalarSelector,
+    group: &'a ScalarGroupBinding<S>,
     activation: Option<GroupedScalarActivation>,
     assignment_cursor:
         Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
@@ -95,6 +92,11 @@ struct GroupedScalarActivation {
 }
 
 impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
+    #[cfg(test)]
+    pub(crate) fn group_for_test(&self) -> &ScalarGroupBinding<S> {
+        self.group
+    }
+
     fn activate(
         &mut self,
         solution: &S,
@@ -110,7 +112,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
             max_moves_per_step,
             context,
         } = activation;
-        let group = &self.selector.group;
+        let group = self.group;
         let require_hard_improvement = self.selector.require_hard_improvement;
 
         match &group.kind {
@@ -125,7 +127,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 };
                 let options = crate::phase::construction::grouped_scalar::ScalarAssignmentMoveOptions::for_selector(
                     group.limits,
-                    self.selector.value_candidate_limit,
+                    self.selector.value_candidate_limit.or(group.limits.value_candidate_limit),
                     max_moves_per_step,
                     entity_offset,
                 );
@@ -210,7 +212,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                     return;
                 }
                 let candidates =
-                    candidate_provider(solution, self.selector.limits(max_moves_per_step));
+                    candidate_provider(solution, self.selector.limits(group, max_moves_per_step));
                 let mut interrupted = || should_stop() || work.stopped();
                 if interrupted() {
                     return;
@@ -278,7 +280,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
         if self.activation.is_some() {
             if let Some(w) = work.ledger() {
                 if matches!(
-                    self.selector.group.kind,
+                    self.group.kind,
                     crate::builder::ScalarGroupBindingKind::Candidates { .. }
                 ) && w.defer_effect()
                 {
@@ -295,8 +297,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
             self.next_index += 1;
             return Some(id);
         }
-        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) =
-            &self.selector.group.kind
+        let crate::builder::ScalarGroupBindingKind::Assignment(assignment) = &self.group.kind
         else {
             return None;
         };
@@ -359,25 +360,39 @@ where
     }
 }
 
-impl<S: PlanningSolution + 'static> GroupedScalarSelector<S> {
-    pub(crate) fn size<D: solverforge_scoring::Director<S>>(&self, score_director: &D) -> usize {
-        self.effective_max_moves_per_step(score_director.working_solution())
+impl GroupedScalarSelector {
+    pub(crate) fn size<S: PlanningSolution + 'static, D: solverforge_scoring::Director<S>>(
+        &self,
+        groups: &[ScalarGroupBinding<S>],
+        score_director: &D,
+    ) -> usize {
+        self.effective_max_moves_per_step(
+            &groups[self.group_index],
+            score_director.working_solution(),
+        )
     }
 
     /// Compiled-open entry that owns the retained solve-state slot.
     ///
     /// The pooled assignment base moves into the cursor for the step and is
     /// handed back when the step cursor is dropped.
-    pub(crate) fn open_cursor_with_retained_state<'a, D: solverforge_scoring::Director<S>>(
+    pub(crate) fn open_group<
+        'a,
+        S: PlanningSolution + 'static,
+        D: solverforge_scoring::Director<S>,
+    >(
         &'a self,
+        groups: &'a [ScalarGroupBinding<S>],
         state: &mut Option<Box<ScalarAssignmentState>>,
         score_director: &D,
         context: MoveStreamContext,
     ) -> GroupedScalarCursor<'a, S> {
         let solution = score_director.working_solution();
-        let max_moves_per_step = self.effective_max_moves_per_step(solution);
+        let group = &groups[self.group_index];
+        let max_moves_per_step = self.effective_max_moves_per_step(group, solution);
         GroupedScalarCursor {
             selector: self,
+            group,
             store: CandidateStore::with_capacity(max_moves_per_step),
             next_index: 0,
             activation: (max_moves_per_step != 0).then_some(GroupedScalarActivation {

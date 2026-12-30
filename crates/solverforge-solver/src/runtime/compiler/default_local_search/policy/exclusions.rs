@@ -93,7 +93,7 @@ pub(super) fn scalar_exclusions<S, V, DM, IDM>(
             if !binding.slot.bind(providers).has_capability(capability) {
                 excluded.push(DefaultExcludedFamily {
                     family,
-                    slot: slot.clone(),
+                    slot,
                     reason: format!("missing={label}"),
                 });
             }

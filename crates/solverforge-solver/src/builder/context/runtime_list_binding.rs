@@ -106,8 +106,8 @@ impl<S, V, DM, IDM> CompiledListSlot<S, V, DM, IDM> {
         RuntimeScalarSlotId {
             descriptor_index: self.descriptor_index,
             variable_index: self.variable_index,
-            entity_class: self.entity_class.into(),
-            variable_name: self.variable_name.into(),
+            entity_class: self.entity_class,
+            variable_name: self.variable_name,
             dynamic_identity: self.dynamic_identity,
         }
     }
@@ -237,15 +237,15 @@ impl<S, V, DM, IDM> RuntimeListSlot<'_, S, V, DM, IDM> {
             } => RuntimeScalarSlotId {
                 descriptor_index: slot.descriptor_index,
                 variable_index: *variable_index,
-                entity_class: slot.entity_type_name.into(),
-                variable_name: slot.variable_name.into(),
+                entity_class: slot.entity_type_name,
+                variable_name: slot.variable_name,
                 dynamic_identity: None,
             },
             Self::Dynamic(slot) => RuntimeScalarSlotId {
                 descriptor_index: slot.descriptor_index(),
                 variable_index: slot.descriptor_variable_index(),
-                entity_class: slot.entity_type_name.into(),
-                variable_name: slot.variable_name.into(),
+                entity_class: slot.entity_type_name,
+                variable_name: slot.variable_name,
                 dynamic_identity: Some((slot.entity, slot.variable)),
             },
         }

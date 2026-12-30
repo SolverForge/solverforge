@@ -113,8 +113,8 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         }
         let id = self.slot(first.ok_or_else(unknown)?).id();
         Err(ProviderResolutionError::SlotOutsideSelector {
-            entity_class: id.entity_class,
-            variable_name: id.variable_name,
+            entity_class: id.entity_class.into(),
+            variable_name: id.variable_name.into(),
         })
     }
 
@@ -292,16 +292,16 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                 if entity_index >= slot.entity_count(solution) {
                     let id = slot.id();
                     return Err(ProviderResolutionError::EntityIndexOutOfBounds {
-                        entity_class: id.entity_class,
-                        variable_name: id.variable_name,
+                        entity_class: id.entity_class.into(),
+                        variable_name: id.variable_name.into(),
                         entity_index,
                     });
                 }
                 if !slot.value_is_legal(solution, entity_index, to_value) {
                     let id = slot.id();
                     return Err(ProviderResolutionError::IllegalValue {
-                        entity_class: id.entity_class,
-                        variable_name: id.variable_name,
+                        entity_class: id.entity_class.into(),
+                        variable_name: id.variable_name.into(),
                         entity_index,
                         to_value,
                     });

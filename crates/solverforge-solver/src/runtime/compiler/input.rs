@@ -174,6 +174,10 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     else {
         panic!()
     };
+    let names = [
+        (dynamic.entity_type_name, dynamic.variable_name),
+        (native.entity_type_name, native.variable_name),
+    ];
     let dynamic = std::ptr::from_ref(dynamic);
     let native = std::ptr::from_ref(native);
     let fixture = || SolverConfig {
@@ -205,6 +209,17 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     assert!(
         matches!(bindings.scalar_slots[1].slot.bind(providers),ScalarSlotRef::Static(slot) if std::ptr::eq(slot,native))
     );
+    let plan = bindings.local_search_plan.as_ref().unwrap();
+    for id in plan
+        .selectors
+        .iter()
+        .flat_map(|selector| &selector.slots)
+        .chain(plan.excluded.iter().map(|entry| &entry.slot))
+    {
+        let (entity, variable) = names[id.descriptor_index];
+        assert_eq!(id.entity_class.as_ptr(), entity.as_ptr());
+        assert_eq!(id.variable_name.as_ptr(), variable.as_ptr());
+    }
     let declarations = bindings.local_search_nodes.iter().map(|graph| {
         let CompiledSelectorNode::Scalar { slots, .. } = graph.node(CompiledSelectorNodeId::new(0))
         else {

@@ -105,10 +105,7 @@ impl ListTarget<'_> {
                 target.entity_class.as_deref(),
                 target.variable_name.as_deref(),
             ),
-            Self::Exact(id) => (
-                Some(id.entity_class.as_ref()),
-                Some(id.variable_name.as_ref()),
-            ),
+            Self::Exact(id) => (Some(id.entity_class), Some(id.variable_name)),
         };
         // See `matching_scalar_slots`: a mixed typed/dynamic list model also has
         // one declaration order, and the compiler must retain it exactly.

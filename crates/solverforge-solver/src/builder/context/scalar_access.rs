@@ -3,7 +3,6 @@
 //! Compiled leaves retain declaration indices; all scalar kernels borrow the payload.
 
 use std::fmt;
-use std::sync::Arc;
 
 use solverforge_core::domain::{DynamicScalarVariableSlot, EntityClassId, VariableId};
 
@@ -11,12 +10,12 @@ use super::{ScalarVariableSlot, ValueSource};
 
 /// Immutable scalar slot identity used by compiler errors, provider
 /// normalization, candidate ownership, and trace provenance.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RuntimeScalarSlotId {
     pub descriptor_index: usize,
     pub variable_index: usize,
-    pub entity_class: Arc<str>,
-    pub variable_name: Arc<str>,
+    pub entity_class: &'static str,
+    pub variable_name: &'static str,
     pub dynamic_identity: Option<(EntityClassId, VariableId)>,
 }
 
@@ -25,8 +24,8 @@ impl RuntimeScalarSlotId {
         Self {
             descriptor_index: slot.descriptor_index,
             variable_index: slot.variable_index,
-            entity_class: Arc::from(slot.entity_type_name),
-            variable_name: Arc::from(slot.variable_name),
+            entity_class: slot.entity_type_name,
+            variable_name: slot.variable_name,
             dynamic_identity: None,
         }
     }
@@ -35,8 +34,8 @@ impl RuntimeScalarSlotId {
         Self {
             descriptor_index: slot.descriptor_index(),
             variable_index: slot.descriptor_variable_index(),
-            entity_class: Arc::from(slot.entity_type_name),
-            variable_name: Arc::from(slot.variable_name),
+            entity_class: slot.entity_type_name,
+            variable_name: slot.variable_name,
             dynamic_identity: Some((slot.entity, slot.variable)),
         }
     }

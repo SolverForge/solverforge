@@ -43,6 +43,7 @@ mod publication;
 type Meter = DefaultCrossEntityDistanceMeter;
 type Model = RuntimeModel<Plan, usize, Meter, Meter>;
 
+static SOURCE_READS: AtomicUsize = AtomicUsize::new(0);
 static SOURCE_KEY_CALLS: AtomicUsize = AtomicUsize::new(0);
 static EXTENSION_BUILD_CALLS: AtomicUsize = AtomicUsize::new(0);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -123,6 +124,7 @@ fn sublist_insert(plan: &mut Plan, entity: usize, position: usize, values: Vec<u
 }
 
 fn index_to_element(plan: &Plan, source_index: usize) -> usize {
+    SOURCE_READS.fetch_add(1, Ordering::SeqCst);
     plan.elements[source_index]
 }
 
@@ -222,6 +224,7 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     let _guard = TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    SOURCE_READS.store(0, Ordering::SeqCst);
     SOURCE_KEY_CALLS.store(0, Ordering::SeqCst);
     let config = SolverConfig {
         phases: vec![
@@ -268,14 +271,38 @@ fn registration_is_structural_and_reuses_one_reached_source_binding() {
     assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 3);
     assert_eq!(prepared.bound_list_source_count(), 1);
 
-    scope.mutate(|director| director.working_solution_mut().routes = vec![Vec::new()]);
+    scope.mutate(|director| {
+        director.working_solution_mut().routes[0].pop().unwrap();
+    });
     assert!(
         execute_prepared_construction(&mut prepared, &second, false, None, &mut scope)
             .expect("second construction reuses its solve-owned binding")
             .ran()
     );
-    assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 3);
+    // Refresh validates the two retained keys and recovers only the removed element.
+    assert_eq!(SOURCE_READS.load(Ordering::SeqCst), 4);
+    assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 6);
     assert_eq!(prepared.bound_list_source_count(), 1);
+
+    scope.mutate(|director| {
+        let plan = director.working_solution_mut();
+        plan.elements = vec![7, 8];
+        plan.routes[0].clear();
+    });
+    prepared.reset_list_source_bindings();
+    assert_eq!(prepared.bound_list_source_count(), 0);
+    assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 6);
+    assert!(
+        execute_prepared_construction(&mut prepared, &first, false, None, &mut scope)
+            .expect("the same prepared phase must rebind the changed source")
+            .ran()
+    );
+    assert_eq!(SOURCE_READS.load(Ordering::SeqCst), 6);
+    assert_eq!(SOURCE_KEY_CALLS.load(Ordering::SeqCst), 8);
+    assert_eq!(prepared.bound_list_source_count(), 1);
+    let mut placed = assigned(scope.working_solution());
+    placed.sort_unstable();
+    assert_eq!(placed, [7, 8]);
 }
 
 #[test]

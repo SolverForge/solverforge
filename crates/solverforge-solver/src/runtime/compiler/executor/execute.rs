@@ -19,8 +19,7 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::list_groups::JointBounds;
 use crate::phase::construction::{
     build_scalar_group_construction, record_scalar_assignment_remaining,
-    scalar_group_work_remaining, FrozenRuntimeListConstructionSlot,
-    FrozenScalarOrMixedConstruction, ScalarOrMixedSlotOrder,
+    scalar_group_work_remaining, FrozenScalarOrMixedConstruction, ScalarOrMixedSlotOrder,
 };
 use crate::phase::Phase;
 use crate::scope::{ProgressCallback, SolverScope, StepControlPolicy};
@@ -83,22 +82,12 @@ where
                     let unassigned = execution
                         .current_list_source_work(prepared_slot, solver_scope.working_solution())?;
                     if !unassigned.is_empty() {
-                        active_list_slots.push((old_index, prepared_slot));
+                        active_list_slots.push((old_index, prepared_slot, unassigned));
                     }
                 }
                 let mut compact_list_indexes = vec![None; list_slots.len()];
-                let frozen_list_slots = active_list_slots
-                    .iter()
-                    .enumerate()
-                    .map(|(new_index, (old_index, prepared_slot))| {
-                        compact_list_indexes[*old_index] = Some(new_index);
-                        let (slot, source_index) = execution.bound_list_source(*prepared_slot);
-                        FrozenRuntimeListConstructionSlot {
-                            slot: slot.clone(),
-                            source_index,
-                        }
-                    })
-                    .collect::<Vec<_>>();
+                let frozen_list_slots =
+                    execution.mixed_list_sources(active_list_slots, &mut compact_list_indexes);
                 let compact_slot_order = slot_order
                     .iter()
                     .filter_map(|entry| match entry {
@@ -120,7 +109,7 @@ where
                 Ok(FrozenScalarOrMixedConstruction::new(
                     *schedule,
                     config.clone(),
-                    scalar_slots.clone(),
+                    scalar_slots,
                     frozen_list_slots,
                     compact_slot_order,
                 )

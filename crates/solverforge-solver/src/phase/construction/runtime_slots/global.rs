@@ -22,7 +22,7 @@ use crate::stats::{
     CandidateTraceSource,
 };
 
-use super::moves::{RuntimeListInsertionMove, RuntimeScalarConstructionMove};
+use super::moves::{Insertion, ScalarMove};
 use super::{FrozenRuntimeListConstructionSlot, ScalarOrMixedSlotOrder};
 
 mod cheapest;
@@ -34,8 +34,8 @@ use first_fit::first_fit_iteration;
 
 pub(super) fn solve_global_runtime_slot_scan<S, V, DM, IDM, D, ProgressCb>(
     config: ConstructionHeuristicConfig,
-    scalar_slots: Vec<RuntimeScalarSlot<S>>,
-    list_slots: Vec<FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>>,
+    scalar_slots: &[RuntimeScalarSlot<S>],
+    mut list_slots: Vec<FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>>,
     slot_order: Vec<ScalarOrMixedSlotOrder>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
 ) -> bool
@@ -77,16 +77,16 @@ where
             let progress = match config.construction_heuristic_type {
                 ConstructionHeuristicType::FirstFit => first_fit_iteration(
                     &mut list_pass,
-                    &scalar_slots,
-                    &list_slots,
+                    scalar_slots,
+                    &mut list_slots,
                     &slot_order,
                     config.value_candidate_limit,
                     config.construction_obligation,
                     phase_scope,
                 ),
                 ConstructionHeuristicType::CheapestInsertion => cheapest_iteration(
-                    &scalar_slots,
-                    &list_slots,
+                    scalar_slots,
+                    &mut list_slots,
                     &slot_order,
                     config.value_candidate_limit,
                     config.construction_obligation,
@@ -99,7 +99,7 @@ where
                 Iteration::CompletedOnly => ran_step = true,
                 Iteration::Candidate(candidate) => {
                     ran_step = true;
-                    commit(candidate, phase_scope);
+                    commit(candidate, &mut list_slots, phase_scope);
                 }
             }
         }
@@ -113,39 +113,35 @@ where
     })
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "construction iterations must not heap-allocate each candidate"
-)]
-enum Iteration<'a, S, V, DM, IDM>
+enum Iteration<'a, S>
 where
     S: PlanningSolution,
 {
     None,
     CompletedOnly,
-    Candidate(Candidate<'a, S, V, DM, IDM>),
+    Candidate(Candidate<'a, S>),
 }
 
-enum Candidate<'a, S, V, DM, IDM>
+enum Candidate<'a, S>
 where
     S: PlanningSolution,
 {
     Scalar {
-        move_: RuntimeScalarConstructionMove<S>,
-        slot_index: usize,
+        move_: ScalarMove<&'a RuntimeScalarSlot<S>>,
         score: S::Score,
         order: [usize; 4],
         trace: Option<CandidateTracePullToken>,
     },
     List {
-        move_: RuntimeListInsertionMove<'a, S, V, DM, IDM>,
+        list_index: usize,
+        move_: Insertion,
         score: S::Score,
         order: [usize; 4],
         trace: Option<CandidateTracePullToken>,
     },
 }
 
-impl<S, V, DM, IDM> Candidate<'_, S, V, DM, IDM>
+impl<S> Candidate<'_, S>
 where
     S: PlanningSolution,
 {
@@ -192,38 +188,6 @@ fn candidate_values<S>(
     values
 }
 
-fn current_list_sources<S, V, DM, IDM>(
-    list: &FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>,
-    solution: &S,
-) -> Vec<usize>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
-    DM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-    IDM: Clone
-        + Send
-        + Sync
-        + std::fmt::Debug
-        + crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>,
-{
-    let keys = list
-        .slot
-        .assigned_elements(solution)
-        .into_iter()
-        .map(|value| list.slot.element_source_key(solution, &value));
-    list.source_index.unassigned_from_keys(keys).map(|(indices, _)| indices).unwrap_or_else(
-        |error| {
-            panic!(
-                "frozen scalar-or-mixed list source assignment refresh failed before candidate enumeration: {error:?}"
-            )
-        },
-    )
-}
-
 fn evaluate<S, D, ProgressCb, M>(
     move_: &M,
     candidate_index: usize,
@@ -238,12 +202,20 @@ where
 {
     let (trace, started) = begin_candidate(move_, candidate_index, target, phase_scope)?;
     let score = evaluate_trial_move(phase_scope.score_director_mut(), move_);
+    finish_trial(phase_scope, trace, started);
+    Some((score, trace))
+}
+
+fn finish_trial<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>(
+    phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
+    trace: Option<CandidateTracePullToken>,
+    started: Instant,
+) {
     phase_scope.record_score_calculation();
     record_construction_candidate(phase_scope, std::time::Duration::ZERO, started.elapsed());
     if let Some(token) = trace {
         phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
     }
-    Some((score, trace))
 }
 
 fn begin_candidate<S, D, ProgressCb, M>(
@@ -295,9 +267,9 @@ fn ignore<S, D, ProgressCb>(
     }
 }
 
-fn replace_best<'a, S, V, DM, IDM, D, ProgressCb>(
-    slot: &mut Option<Candidate<'a, S, V, DM, IDM>>,
-    candidate: Candidate<'a, S, V, DM, IDM>,
+fn replace_best<'a, S, D, ProgressCb>(
+    slot: &mut Option<Candidate<'a, S>>,
+    candidate: Candidate<'a, S>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
 ) where
     S: PlanningSolution,
@@ -341,8 +313,9 @@ fn complete_scalar<S, D, ProgressCb>(
     step.complete();
 }
 
-fn commit<'a, S, V, DM, IDM, D, ProgressCb>(
-    candidate: Candidate<'a, S, V, DM, IDM>,
+fn commit<S, V, DM, IDM, D, ProgressCb>(
+    candidate: Candidate<'_, S>,
+    list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
 ) where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -362,12 +335,7 @@ fn commit<'a, S, V, DM, IDM, D, ProgressCb>(
     ProgressCb: ProgressCallback<S>,
 {
     match candidate {
-        Candidate::Scalar {
-            move_,
-            slot_index,
-            trace,
-            ..
-        } => {
+        Candidate::Scalar { move_, trace, .. } => {
             if let Some(token) = trace {
                 phase_scope
                     .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
@@ -384,16 +352,26 @@ fn commit<'a, S, V, DM, IDM, D, ProgressCb>(
             let score = step.calculate_score();
             step.set_step_score(score);
             step.complete();
-            let _ = slot_index;
         }
-        Candidate::List { move_, trace, .. } => {
+        Candidate::List {
+            list_index,
+            move_,
+            trace,
+            ..
+        } => {
             if let Some(token) = trace {
                 phase_scope
                     .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
             }
             let mut step = StepScope::new(phase_scope);
             step.phase_scope_mut().record_move_accepted();
-            step.apply_committed_move(&move_);
+            let list = &mut list_slots[list_index];
+            step.apply_committed_change(|director| list.insert(&move_, director));
+            let index = list
+                .unassigned
+                .binary_search(&move_.source_index)
+                .expect("selected unassigned source");
+            list.unassigned.remove(index);
             if let Some(token) = trace {
                 step.phase_scope_mut()
                     .record_candidate_trace_disposition(token, CandidateTraceDisposition::Applied);

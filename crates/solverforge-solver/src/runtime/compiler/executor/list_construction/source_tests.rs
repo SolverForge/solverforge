@@ -385,6 +385,7 @@ fn frozen_payload_moves_through_trials_and_commit() {
     }
 }
 
+mod mixed;
 mod refresh;
 
 #[derive(Clone)]

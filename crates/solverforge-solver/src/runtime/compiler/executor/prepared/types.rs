@@ -226,21 +226,34 @@ where
         (self.list_source_catalog.slot(slot.catalog_index), source)
     }
 
-    /// Borrows an already-bound source without a map lookup or rebinding.
-    pub(crate) fn bound_list_source(
-        &self,
-        slot: PreparedListSlot,
-    ) -> (
-        &CompiledListSlot<S, V, DM, IDM>,
-        &RuntimeListSourceIndex<RuntimeListElement<V>>,
-    ) {
-        let source_index = self.list_source_indices[slot.catalog_index]
-            .as_ref()
-            .expect("a reached prepared list source must be bound before execution");
-        (
-            self.list_source_catalog.slot(slot.catalog_index),
-            source_index,
-        )
+    /// Split the cache in catalog order. The executor maps declaration order
+    /// to the resulting compact indices independently of this borrow order.
+    pub(crate) fn mixed_list_sources(
+        &mut self,
+        mut active: Vec<(usize, PreparedListSlot, Vec<usize>)>,
+        compact: &mut [Option<usize>],
+    ) -> Vec<crate::phase::construction::FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>> {
+        active.sort_unstable_by_key(|(_, slot, _)| slot.catalog_index);
+        let mut tail = self.list_source_indices.as_mut_slice();
+        let mut base = 0;
+        let mut slots = Vec::with_capacity(active.len());
+        for (old_index, slot, unassigned) in active {
+            let index = slot.catalog_index;
+            let (source, rest) = tail[index - base..]
+                .split_first_mut()
+                .expect("registered list slot");
+            base = index + 1;
+            tail = rest;
+            compact[old_index] = Some(slots.len());
+            slots.push(
+                crate::phase::construction::FrozenRuntimeListConstructionSlot {
+                    slot: self.list_source_catalog.slot(index),
+                    source_index: source.as_mut().expect("bound mixed construction source"),
+                    unassigned,
+                },
+            );
+        }
+        slots
     }
 
     #[cfg(test)]

@@ -70,12 +70,12 @@ pub(crate) struct FrozenScalarConstructionSlot<S> {
 /// One solve-owned list source paired with its immutable slot binding.
 ///
 /// `source_index` is bound before construction begins, so no candidate path
-/// rereads the declared stream or rebuilds a payload-key map. Each iteration
-/// resolves current assignments against that frozen index before emitting list
-/// candidates.
+/// rereads the declared stream. Only committed insertions leave the ordered
+/// set of unassigned source coordinates during a construction phase.
 pub(crate) struct FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM> {
-    pub(crate) slot: RuntimeListSlot<S, V, DM, IDM>,
-    pub(crate) source_index: &'source RuntimeListSourceIndex<RuntimeListElement<V>>,
+    pub(crate) slot: &'source RuntimeListSlot<S, V, DM, IDM>,
+    pub(crate) unassigned: Vec<usize>,
+    pub(crate) source_index: &'source mut RuntimeListSourceIndex<RuntimeListElement<V>>,
 }
 
 impl<S, V, DM, IDM> fmt::Debug for FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>
@@ -95,7 +95,7 @@ where
 pub(crate) struct FrozenScalarOrMixedConstruction<'source, S, V, DM, IDM> {
     pub(crate) schedule: ScalarConstructionSchedule,
     pub(crate) config: ConstructionHeuristicConfig,
-    pub(crate) scalar_slots: Vec<RuntimeScalarSlot<S>>,
+    pub(crate) scalar_slots: &'source [RuntimeScalarSlot<S>],
     pub(crate) list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
     pub(crate) slot_order: Vec<ScalarOrMixedSlotOrder>,
 }
@@ -114,7 +114,7 @@ where
     pub(crate) fn new(
         schedule: ScalarConstructionSchedule,
         config: ConstructionHeuristicConfig,
-        scalar_slots: Vec<RuntimeScalarSlot<S>>,
+        scalar_slots: &'source [RuntimeScalarSlot<S>],
         list_slots: Vec<FrozenRuntimeListConstructionSlot<'source, S, V, DM, IDM>>,
         slot_order: Vec<ScalarOrMixedSlotOrder>,
     ) -> Self {
@@ -144,7 +144,7 @@ where
                 );
                 solve_descriptor_placement(
                     self.config,
-                    self.scalar_slots,
+                    self.scalar_slots.to_vec(),
                     self.slot_order,
                     solver_scope,
                 )

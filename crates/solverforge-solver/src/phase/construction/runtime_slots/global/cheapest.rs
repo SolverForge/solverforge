@@ -1,13 +1,13 @@
 use super::*;
 
 pub(super) fn cheapest_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
-    scalar_slots: &[RuntimeScalarSlot<S>],
-    list_slots: &'a [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
+    scalar_slots: &'a [RuntimeScalarSlot<S>],
+    list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
     obligation: ConstructionObligation,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
-) -> Iteration<'a, S, V, DM, IDM>
+) -> Iteration<'a, S>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy,
@@ -70,8 +70,7 @@ where
                         .then(|| phase_scope.calculate_score());
                     let mut best = None;
                     for (value_index, value) in values.into_iter().enumerate() {
-                        let move_ =
-                            RuntimeScalarConstructionMove::new(slot.clone(), entity_index, value);
+                        let move_ = ScalarMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
                             value_index,
@@ -85,7 +84,7 @@ where
                         };
                         let candidate = Candidate::Scalar {
                             move_,
-                            slot_index: construction_slot_index,
+
                             score,
                             order: [construction_slot_index, entity_index, value_index, 0],
                             trace,
@@ -115,10 +114,11 @@ where
                 list_index,
                 construction_slot_index,
             } => {
-                let list = list_slots.get(list_index).expect("frozen global list slot");
-                let sources =
-                    current_list_sources(list, phase_scope.score_director().working_solution());
-                for source_index in sources {
+                let list = list_slots
+                    .get_mut(list_index)
+                    .expect("frozen global list slot");
+                for i in 0..list.unassigned.len() {
+                    let source_index = list.unassigned[i];
                     let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
                         construction_slot_index,
@@ -152,18 +152,17 @@ where
                                 entity_index,
                             );
                             for position in 0..=len {
-                                let move_ = RuntimeListInsertionMove::new(
-                                    &list.slot,
-                                    element,
+                                let move_ = Insertion {
                                     source_index,
                                     entity_index,
                                     position,
-                                );
-                                let Some((score, trace)) = evaluate(
-                                    &move_,
+                                };
+                                let view = list.view(&move_);
+                                let Some((trace, started)) = begin_candidate(
+                                    &view,
                                     candidate_index,
                                     CandidateTraceConstructionTarget {
-                                        descriptor_index: move_.descriptor_index(),
+                                        descriptor_index: list.slot.descriptor_index(),
                                         entity_index,
                                     },
                                     phase_scope,
@@ -172,9 +171,17 @@ where
                                     continue;
                                 };
                                 candidate_index += 1;
+                                let director = phase_scope.score_director_mut();
+                                let state = director.snapshot_score_state();
+                                list.insert(&move_, director);
+                                let score = director.calculate_score();
+                                list.undo(&move_, director);
+                                director.restore_score_state(state);
+                                finish_trial(phase_scope, trace, started);
                                 replace_best(
                                     &mut best,
                                     Candidate::List {
+                                        list_index,
                                         move_,
                                         score,
                                         order: [

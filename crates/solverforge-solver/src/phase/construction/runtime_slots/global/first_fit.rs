@@ -3,18 +3,18 @@ use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 
 pub(super) struct ListPass {
     owners: owners::Owners,
-    remaining: std::vec::IntoIter<usize>,
+    remaining: std::ops::Range<usize>,
 }
 
 pub(super) fn first_fit_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
     pass: &mut Option<ListPass>,
-    scalar_slots: &[RuntimeScalarSlot<S>],
-    list_slots: &'a [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
+    scalar_slots: &'a [RuntimeScalarSlot<S>],
+    list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
     value_limit: Option<usize>,
     obligation: ConstructionObligation,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
-) -> Iteration<'a, S, V, DM, IDM>
+) -> Iteration<'a, S>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy,
@@ -75,8 +75,7 @@ where
                     let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
                         .then(|| phase_scope.calculate_score());
                     for (value_index, value) in values.into_iter().enumerate() {
-                        let move_ =
-                            RuntimeScalarConstructionMove::new(slot.clone(), entity_index, value);
+                        let move_ = ScalarMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
                             value_index,
@@ -96,7 +95,7 @@ where
                         }
                         return Iteration::Candidate(Candidate::Scalar {
                             move_,
-                            slot_index: construction_slot_index,
+
                             score,
                             order: [construction_slot_index, entity_index, value_index, 0],
                             trace,
@@ -113,31 +112,20 @@ where
                 construction_slot_index,
             } => {
                 let list = list_slots
-                    .get(list_index)
+                    .get_mut(list_index)
                     .expect("frozen global order must reference a prepared list slot");
                 let solution = phase_scope.score_director().working_solution();
                 let descriptor = list.slot.descriptor_index();
                 let count = list.slot.entity_count(solution);
                 let mut ordinary;
-                let (mut owners, sources) = if matches!(&list.slot, crate::builder::context::RuntimeListSlot::Static {slot,..} if slot.generated.is_some())
+                let (mut owners, sources) = if matches!(list.slot, crate::builder::context::RuntimeListSlot::Static {slot,..} if slot.generated.is_some())
                     && count > 1
                 {
                     if pass.as_ref().is_some_and(|p| p.owners.slot > order_index) {
                         continue;
                     }
                     if pass.as_ref().is_none_or(|p| p.owners.slot != order_index) {
-                        let keys = (0..count).flat_map(|owner| {
-                            solution
-                                .generated_list(descriptor, owner)
-                                .expect("generated list")
-                                .iter()
-                                .copied()
-                        });
-                        let (sources, scratch) = list
-                            .source_index
-                            .unassigned_from_keys(keys)
-                            .expect("validated generated lists");
-                        if sources.is_empty() {
+                        if list.unassigned.is_empty() {
                             continue;
                         }
                         *pass = Some(ListPass {
@@ -146,18 +134,19 @@ where
                                 order_index,
                                 descriptor,
                                 count,
-                                scratch,
+                                list.source_index.source_count(),
                             ),
-                            remaining: sources.into_iter(),
+                            remaining: 0..list.unassigned.len(),
                         });
                     }
                     let p = pass.as_mut().expect("bound list pass");
                     (Some(&mut p.owners), &mut p.remaining)
                 } else {
-                    ordinary = current_list_sources(list, solution).into_iter();
+                    ordinary = 0..list.unassigned.len();
                     (None, &mut ordinary)
                 };
-                for source_index in sources {
+                for i in sources {
+                    let source_index = list.unassigned[i];
                     let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
                         construction_slot_index,
@@ -200,19 +189,18 @@ where
                     let mut applied = None;
                     for (index, owner) in std::iter::once(entity_index).chain(alternate).enumerate()
                     {
-                        let move_ = RuntimeListInsertionMove::new(
-                            &list.slot,
-                            element,
+                        let move_ = Insertion {
                             source_index,
-                            owner,
-                            0,
-                        );
+                            entity_index: owner,
+                            position: 0,
+                        };
+                        let view = list.view(&move_);
                         let target = CandidateTraceConstructionTarget {
                             descriptor_index: descriptor,
                             entity_index: owner,
                         };
                         let Some((trace, started)) =
-                            begin_candidate(&move_, index, target, phase_scope)
+                            begin_candidate(&view, index, target, phase_scope)
                         else {
                             // A pinned or otherwise rejected move spent an evaluation.
                             // A rejected alternate still owes the first insertion its commit.
@@ -226,25 +214,14 @@ where
                             continue;
                         };
                         let state = phase_scope.score_director().snapshot_score_state();
-                        move_.do_move(phase_scope.score_director_mut());
+                        list.insert(&move_, phase_scope.score_director_mut());
                         let score = phase_scope.score_director_mut().calculate_score();
-                        phase_scope.record_score_calculation();
-                        record_construction_candidate(
-                            phase_scope,
-                            std::time::Duration::ZERO,
-                            started.elapsed(),
-                        );
-                        if let Some(token) = trace {
-                            phase_scope.record_candidate_trace_disposition(
-                                token,
-                                CandidateTraceDisposition::Evaluated,
-                            );
-                        }
+                        finish_trial(phase_scope, trace, started);
                         if let Some((original, original_score, original_trace)) = rejected.take() {
                             if hard_score_delta(original_score, score)
                                 != Some(HardScoreDelta::Improving)
                             {
-                                move_.undo_move(phase_scope.score_director_mut(), ());
+                                list.undo(&move_, phase_scope.score_director_mut());
                                 phase_scope.score_director_mut().restore_score_state(state);
                                 ignore(trace, phase_scope);
                                 rejected = Some((original, original_score, original_trace));
@@ -272,7 +249,7 @@ where
                             })
                             && !phase_scope.solver_scope().work_should_stop()
                         {
-                            move_.undo_move(phase_scope.score_director_mut(), ());
+                            list.undo(&move_, phase_scope.score_director_mut());
                             phase_scope.score_director_mut().restore_score_state(state);
                             rejected = Some((move_, score, trace));
                             if phase_scope
@@ -290,10 +267,13 @@ where
                     // Replay the first insertion, not its score calculation: the last
                     // allowed calculation may have been spent on the alternate.
                     if let Some((original, score, trace)) = rejected {
-                        original.do_move(phase_scope.score_director_mut());
+                        list.insert(&original, phase_scope.score_director_mut());
                         applied = Some((entity_index, score, trace));
                     }
                     if let Some((owner, score, trace)) = applied {
+                        if owners.is_none() {
+                            list.unassigned.remove(i);
+                        }
                         if let Some(o) = owners.as_mut() {
                             o.placed(
                                 phase_scope.score_director().working_solution(),

@@ -3,8 +3,8 @@ use solverforge_core::domain::PlanningSolution;
 const END: usize = usize::MAX;
 
 /// One construction pass only. Each insertion increments one length by one,
-/// so the minimum bucket can never advance by more than one. The bucket
-/// heads reuse the source validation scratch after binding.
+/// so the minimum bucket can never advance by more than one. Bucket heads
+/// cover every possible length including the full declared list.
 pub(super) struct Owners {
     pub(super) slot: usize,
     declared: bool,
@@ -22,19 +22,18 @@ impl Owners {
         slot: usize,
         descriptor: usize,
         count: usize,
-        mut heads: Vec<usize>,
+        source_count: usize,
     ) -> Self {
         let declared = solution
             .generated_first_fit_capacity(descriptor, 0)
             .is_some();
-        heads.fill(END);
         let mut owners = Self {
             slot,
             declared,
             first: None,
             active: None,
             limit: None,
-            heads,
+            heads: vec![END; source_count + 1],
             links: vec![[END; 2]; count],
             min: END,
         };

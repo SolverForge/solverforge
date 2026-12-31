@@ -377,17 +377,22 @@ where
         }
     }
 
-    pub(crate) fn pull_move(
+    pub(crate) fn pull_move<W: Observe>(
         &mut self,
         solution: &S,
-        work: &mut impl Observe,
+        work: &mut W,
     ) -> Option<RuntimeScalarMove<'a, S>> {
         if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
             cursor.prepare(work)?;
         }
-        self.state
-            .next_recipe(solution, &mut Scan::new(work))
-            .map(RuntimeScalarMove::from_recipe)
+        // Discovery wrappers around () share sizing's dispatch. A non-stopping
+        // observer can still charge probes; keep it on the metered path.
+        let recipe = if !W::CAN_STOP && work.meter().is_none() {
+            self.state.next_recipe(solution, &mut Scan::new(&mut ()))
+        } else {
+            self.state.next_recipe(solution, &mut Scan::new(work))
+        };
+        recipe.map(RuntimeScalarMove::from_recipe)
     }
 }
 

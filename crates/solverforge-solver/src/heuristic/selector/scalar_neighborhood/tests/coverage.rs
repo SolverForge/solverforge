@@ -89,6 +89,47 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
 }
 
 #[test]
+fn non_stopping_discovery_keeps_probe_charges_without_polling() {
+    use super::super::ScalarNeighborhoodLeaf;
+    use crate::builder::RuntimeScalarSlot;
+    use crate::stats::choice::{ControlOnly, Cost, Observe};
+
+    struct Meter(Cost);
+    impl Observe for Meter {
+        const CAN_STOP: bool = false;
+
+        fn stopped(&mut self) -> bool {
+            panic!("a non-stopping scan must not poll")
+        }
+        fn meter(&mut self) -> Option<&mut Cost> {
+            Some(&mut self.0)
+        }
+    }
+
+    let director = scalar_director(vec![Some(0), Some(1)], vec![0, 1]);
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::Change {
+            value_candidate_limit: None,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        Some(17),
+    )
+    .unwrap();
+    let mut cursor = leaf.view().open_cursor(&director);
+    let mut meter = Meter(Cost::default());
+    for probes in [4, 4, 8, 8] {
+        assert!(cursor
+            .pull_move(director.working_solution(), &mut ControlOnly(&mut meter))
+            .is_some());
+        assert_eq!(meter.0.probes, probes);
+    }
+    assert!(cursor
+        .pull_move(director.working_solution(), &mut meter)
+        .is_none());
+    assert_eq!(meter.0.probes, 8);
+}
+
+#[test]
 fn canonical_rows_resume_after_partial_domain_or_diagonal_scan() {
     use super::super::{spec::RuntimeScalarRecipe, ScalarNeighborhoodLeaf};
     use crate::builder::RuntimeScalarSlot;

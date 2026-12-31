@@ -85,9 +85,9 @@ pub(crate) use ruin::{
 };
 #[cfg(test)]
 pub(crate) use ruin::{ruin_count, ruin_entity_indices};
-pub(crate) use ruin_access::{ListRuinAccess, TrialAdvance};
 #[cfg(test)]
 pub(crate) use ruin_access::StaticListRuinAccess;
+pub(crate) use ruin_access::{ListRuinAccess, TrialAdvance};
 pub(crate) use ruin_sources::RuinSources;
 pub(crate) use sublist_change::{
     sublist_change_candidate_trace_identity, sublist_change_do_move, sublist_change_is_doable,

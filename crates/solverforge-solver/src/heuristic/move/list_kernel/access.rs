@@ -20,7 +20,7 @@ use crate::heuristic::r#move::metadata::{
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
 pub(crate) trait ListMoveAccess<S> {
-    type Element: Clone + PartialEq + Send + Sync + fmt::Debug + 'static;
+    type Element: PartialEq + Send + Sync + fmt::Debug + 'static;
 
     fn descriptor_index(&self) -> usize;
     fn variable_name(&self) -> &'static str;

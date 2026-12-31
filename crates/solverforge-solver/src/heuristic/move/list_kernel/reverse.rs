@@ -26,7 +26,7 @@ pub(crate) fn reverse_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListReverseAccess<S>,
+    A: ListRangeAccess<S>,
     D: Director<S>,
 {
     coordinates.end > coordinates.start + 1

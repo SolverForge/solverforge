@@ -15,7 +15,7 @@ use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use super::access::runtime_list_tabu_value_id;
 
 pub(crate) trait ListRangeAccess<S> {
-    type Element: Clone + Send + Sync + fmt::Debug + 'static;
+    type Element: Send + Sync + fmt::Debug + 'static;
 
     fn descriptor_index(&self) -> usize;
     fn variable_name(&self) -> &'static str;

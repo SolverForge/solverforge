@@ -108,7 +108,7 @@ pub(crate) fn group_change_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListChangeAccess<S>,
+    A: ListMoveAccess<S>,
     D: Director<S>,
 {
     let member_count = coordinates.sources.len();

@@ -35,7 +35,7 @@ pub(crate) fn multi_swap_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListSwapAccess<S>,
+    A: ListMoveAccess<S>,
     D: Director<S>,
 {
     if coordinates.is_empty() {

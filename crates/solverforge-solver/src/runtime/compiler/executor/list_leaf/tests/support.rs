@@ -51,6 +51,21 @@ impl Clone for ListPlan {
     }
 }
 impl PlanningSolution for ListPlan {
+    fn generated_list_owner_count(&self, descriptor: usize) -> usize {
+        assert_eq!(descriptor, 0);
+        self.routes.len()
+    }
+
+    fn generated_list(&self, descriptor: usize, owner: usize) -> Option<&[usize]> {
+        assert_eq!(descriptor, 0);
+        self.routes.get(owner).map(Vec::as_slice)
+    }
+
+    fn generated_list_mut(&mut self, descriptor: usize, owner: usize) -> Option<&mut Vec<usize>> {
+        assert_eq!(descriptor, 0);
+        self.routes.get_mut(owner)
+    }
+
     type Score = SoftScore;
 
     fn score(&self) -> Option<Self::Score> {
@@ -205,7 +220,8 @@ pub(super) fn slot_with_lengths(
     )
 }
 
-fn precedence_native_slot() -> ListVariableSlot<ListPlan, usize, PositionMetric, PositionMetric> {
+pub(super) fn precedence_native_slot(
+) -> ListVariableSlot<ListPlan, usize, PositionMetric, PositionMetric> {
     native_slot().with_precedence_hooks(Some(precedence_duration), Some(precedence_successors))
 }
 

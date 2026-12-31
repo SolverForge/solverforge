@@ -112,59 +112,36 @@ where
             RuntimeListRecipe::Change {
                 access,
                 coordinates,
-            } => element_move!(*access, change_is_doable, *coordinates, score_director),
+            } => change_is_doable(access, *coordinates, score_director),
             RuntimeListRecipe::Swap {
                 access,
                 coordinates,
-            } => element_move!(*access, swap_is_doable, *coordinates, score_director),
+            } => swap_is_doable(access, *coordinates, score_director),
             RuntimeListRecipe::Permute {
                 access,
                 coordinates,
                 permutation,
                 ..
-            } => element_move!(
-                *access,
-                permute_is_doable,
-                *coordinates,
-                permutation,
-                score_director
-            ),
+            } => permute_is_doable(access, *coordinates, permutation, score_director),
             RuntimeListRecipe::Reverse {
                 access,
                 coordinates,
-            } => element_move!(*access, reverse_is_doable, *coordinates, score_director),
+            } => reverse_is_doable(access, *coordinates, score_director),
             RuntimeListRecipe::SublistChange {
                 access,
                 coordinates,
-            } => element_move!(
-                *access,
-                sublist_change_is_doable,
-                *coordinates,
-                score_director
-            ),
+            } => sublist_change_is_doable(access, *coordinates, score_director),
             RuntimeListRecipe::SublistSwap {
                 access,
                 coordinates,
-            } => element_move!(
-                *access,
-                sublist_swap_is_doable,
-                *coordinates,
-                score_director
-            ),
+            } => sublist_swap_is_doable(access, *coordinates, score_director),
             RuntimeListRecipe::KOpt {
                 access,
                 entity,
                 cuts,
                 reconnection,
                 ..
-            } => element_move!(
-                *access,
-                k_opt_is_doable,
-                cuts,
-                reconnection,
-                *entity,
-                score_director
-            ),
+            } => k_opt_is_doable(access, cuts, reconnection, *entity, score_director),
             RuntimeListRecipe::Ruin {
                 access, sources, ..
             } => ruin_move!(*access, ruin_is_doable, sources, score_director),
@@ -172,15 +149,15 @@ where
                 access,
                 coordinates,
                 ..
-            } => element_move!(*access, multi_swap_is_doable, coordinates, score_director),
+            } => multi_swap_is_doable(access, coordinates, score_director),
             RuntimeListRecipe::GroupChange {
                 access,
                 coordinates,
-            } => element_move!(*access, group_change_is_doable, coordinates, score_director),
+            } => group_change_is_doable(access, coordinates, score_director),
             RuntimeListRecipe::GroupSwap {
                 access,
                 coordinates,
-            } => element_move!(*access, group_swap_is_doable, coordinates, score_director),
+            } => group_swap_is_doable(access, coordinates, score_director),
             RuntimeListRecipe::Repartition { access, plan } => {
                 ruin_move!(*access, repartition_is_doable, plan, score_director)
             }

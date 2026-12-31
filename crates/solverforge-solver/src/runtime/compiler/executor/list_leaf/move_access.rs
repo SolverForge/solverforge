@@ -3,6 +3,7 @@
 //! slot directly, including its resolved ownership and precedence policies.
 
 mod generated;
+mod read;
 mod ruin;
 
 use generated::GeneratedListMoveAccess;

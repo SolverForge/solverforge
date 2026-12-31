@@ -34,7 +34,7 @@ pub(crate) fn swap_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListSwapAccess<S>,
+    A: ListMoveAccess<S>,
     D: Director<S>,
 {
     let solution = score_director.working_solution();

@@ -41,7 +41,7 @@ pub(crate) fn change_is_doable<S, A, D>(
 ) -> bool
 where
     S: PlanningSolution,
-    A: ListChangeAccess<S>,
+    A: ListMoveAccess<S>,
     D: Director<S>,
 {
     let solution = score_director.working_solution();

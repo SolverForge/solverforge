@@ -179,6 +179,28 @@ fn typed_and_dynamic_moves_keep_trace_identity_while_tabu_uses_source_identity()
         let mut dynamic_director = director(initial_plan());
         let typed = first_doable(&typed_selector, &mut typed_director);
         let dynamic = first_doable(&dynamic_selector, &mut dynamic_director);
+        let slot = if kind == ListLeafKind::Precedence {
+            super::support::precedence_native_slot()
+        } else {
+            super::support::native_slot()
+        };
+        let generated_selector = selector(
+            kind,
+            super::support::Slot::from_static(slot.with_generated_list_access(), 0),
+            Some(71),
+        );
+        let mut generated_director = director(initial_plan());
+        let generated = first_doable(&generated_selector, &mut generated_director);
+        assert_eq!(
+            typed.candidate_trace_identity(),
+            generated.candidate_trace_identity(),
+            "{kind:?} generated trace"
+        );
+        assert_eq!(
+            typed.tabu_signature(&typed_director),
+            generated.tabu_signature(&generated_director),
+            "{kind:?} generated tabu"
+        );
 
         assert_eq!(
             typed.candidate_trace_identity(),

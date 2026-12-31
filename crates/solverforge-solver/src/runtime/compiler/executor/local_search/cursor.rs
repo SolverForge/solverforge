@@ -18,7 +18,8 @@ use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, ResourceMoveCursor,
+    CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor,
+    ResourceMoveCursor,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarNeighborhoodCursor;
@@ -96,7 +97,7 @@ where
     }
 
     /// Reuses a pooled candidate-ID table from the leaf's retained state.
-    pub(super) fn with_position_pool(mut self, pool: Vec<Option<usize>>) -> Self {
+    pub(super) fn with_position_pool(mut self, pool: Vec<CandidatePosition>) -> Self {
         self.store = CandidateStore::with_position_pool(pool);
         self
     }

@@ -3,14 +3,17 @@ where
     S: PlanningSolution,
     M: Move<S>,
 {
-    positions: Vec<Option<usize>>,
-    live: Vec<StoredCandidate<M>>,
+    positions: Vec<CandidatePosition>,
+    live: Vec<M>,
     _phantom: PhantomData<fn() -> S>,
 }
 
-struct StoredCandidate<M> {
-    id: CandidateId,
-    mov: M,
+/// Two independent indexes share one allocation. Every issued ID maps to a
+/// live position (or usize::MAX after removal). Only the live prefix needs
+/// the reverse mapping for swap removal. Keep both out of the move payload.
+pub(crate) struct CandidatePosition {
+    position: usize,
+    id_at_position: CandidateId,
 }
 
 impl<S, M> CandidateStore<S, M>
@@ -35,7 +38,7 @@ where
 
     /// A store whose candidate-ID table reuses `positions`' capacity, so a
     /// cursor reopened every step does not re-grow the table.
-    pub(crate) fn with_position_pool(mut positions: Vec<Option<usize>>) -> Self {
+    pub(crate) fn with_position_pool(mut positions: Vec<CandidatePosition>) -> Self {
         positions.clear();
         Self {
             positions,
@@ -45,7 +48,7 @@ where
     }
 
     /// Hands the candidate-ID table back, emptied, for the next open.
-    pub(crate) fn take_position_pool(&mut self) -> Vec<Option<usize>> {
+    pub(crate) fn take_position_pool(&mut self) -> Vec<CandidatePosition> {
         let mut positions = std::mem::take(&mut self.positions);
         positions.clear();
         positions
@@ -61,8 +64,13 @@ where
 
     pub(crate) fn push(&mut self, mov: M) -> CandidateId {
         let id = CandidateId::new(self.positions.len());
-        self.positions.push(Some(self.live.len()));
-        self.live.push(StoredCandidate { id, mov });
+        let position = self.live.len();
+        self.positions.push(CandidatePosition {
+            position,
+            id_at_position: id,
+        });
+        self.positions[position].id_at_position = id;
+        self.live.push(mov);
         id
     }
 
@@ -77,45 +85,48 @@ where
     }
 
     pub(crate) fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let position = self.positions.get(id.index()).copied().flatten()?;
-        self.live
-            .get(position)
-            .map(|stored| MoveCandidateRef::Borrowed(&stored.mov))
+        let position = self.positions.get(id.index())?.position;
+        self.live.get(position).map(MoveCandidateRef::Borrowed)
     }
 
     pub(crate) fn get_mut(&mut self, id: CandidateId) -> Option<&mut M> {
-        let position = self.positions.get(id.index()).copied().flatten()?;
-        Some(&mut self.live.get_mut(position)?.mov)
+        let position = self.positions.get(id.index())?.position;
+        self.live.get_mut(position)
+    }
+
+    fn unlink(&mut self, id: CandidateId) -> Option<usize> {
+        let entry = self.positions.get_mut(id.index())?;
+        let position = std::mem::replace(&mut entry.position, usize::MAX);
+        if position >= self.live.len() {
+            return None;
+        }
+        debug_assert_eq!(self.positions[position].id_at_position, id);
+        let last = self.live.len() - 1;
+        if position != last {
+            let moved = self.positions[last].id_at_position;
+            self.positions[position].id_at_position = moved;
+            self.positions[moved.index()].position = position;
+        }
+        Some(position)
     }
 
     pub(crate) fn take_candidate(&mut self, id: CandidateId) -> M {
         let position = self
-            .positions
-            .get_mut(id.index())
-            .and_then(Option::take)
+            .unlink(id)
             .expect("move cursor candidate id must remain valid");
-        let stored = self.live.swap_remove(position);
-        debug_assert_eq!(stored.id, id);
-        if let Some(moved) = self.live.get(position) {
-            self.positions[moved.id.index()] = Some(position);
-        }
-        stored.mov
+        self.live.swap_remove(position)
     }
 
     pub(crate) fn release_candidate(&mut self, id: CandidateId) -> bool {
-        let Some(position) = self.positions.get_mut(id.index()).and_then(Option::take) else {
+        let Some(position) = self.unlink(id) else {
             return false;
         };
-        debug_assert_eq!(self.live[position].id, id);
-        // Search releases the candidate it just evaluated, the last one
-        // stored: drop it in place instead of moving it out to drop it.
+        // Drop the just-evaluated candidate in place on the common path.
         if position + 1 == self.live.len() {
             self.live.truncate(position);
-            return true;
+        } else {
+            drop(self.live.swap_remove(position));
         }
-        drop(self.live.swap_remove(position));
-        let moved = self.live[position].id;
-        self.positions[moved.index()] = Some(position);
         true
     }
 

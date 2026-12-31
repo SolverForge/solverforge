@@ -155,6 +155,35 @@ fn candidate_store_releases_payloads_without_reusing_stable_ids() {
     assert_eq!(drops.load(Ordering::SeqCst), 3);
 }
 
+#[test]
+fn candidate_store_tracks_displaced_ids_across_repeated_holes() {
+    let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
+    let mut issued = Vec::new();
+    for i in 0..128 {
+        let payload = StoredMove(Arc::new(AtomicUsize::new(i)));
+        let id = store.push(payload);
+        assert_eq!(id.index(), i);
+        issued.push((id, true));
+        if i % 3 != 0 {
+            let (removed, live) = &mut issued[i / 2];
+            if i % 2 == 0 && *live {
+                let taken = store.take_candidate(*removed);
+                assert_eq!(taken.0.load(Ordering::Relaxed), removed.index());
+            } else {
+                assert_eq!(store.release_candidate(*removed), *live);
+            }
+            *live = false;
+        }
+        for &(key, live) in &issued {
+            assert_eq!(store.candidate(key).is_some(), live);
+            assert_eq!(
+                store.get_mut(key).map(|m| m.0.load(Ordering::Relaxed)),
+                live.then_some(key.index())
+            );
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct CountedTask {
     value: Option<CountedValue>,

@@ -13,7 +13,9 @@ use crate::builder::selector::GroupedScalarSelector;
 use crate::builder::CandidateMetricId;
 
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
-use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{
+    CandidateId, CandidatePosition, MoveStreamContext,
+};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
@@ -319,7 +321,7 @@ where
 pub(crate) struct RuntimeNeighborhoodFlatStreamState {
     pub(super) leaves: Vec<RuntimeNeighborhoodLeafStreamState>,
     pub(super) discovered: Vec<(usize, CandidateId)>,
-    pub(super) positions: Vec<Vec<Option<usize>>>,
+    pub(super) positions: Vec<Vec<CandidatePosition>>,
 }
 
 impl<S, V, DM, IDM> ComposedFlat<S, RuntimeNeighborhoodFlatStreamState>

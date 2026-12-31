@@ -17,7 +17,7 @@ use solverforge_scoring::Director;
 use crate::builder::context::list_access::ListAccess;
 use crate::heuristic::selector::decorator::VecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
+    CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::seed::scoped_seed;
@@ -152,7 +152,7 @@ pub(crate) struct RuntimeListNeighborhoodStreamState {
     ruin_rngs: Vec<SmallRng>,
     /// Each slot kernel's candidate-ID table, handed back when the step's
     /// cursor closes so the next step's kernel does not regrow it.
-    slot_positions: Vec<Vec<Option<usize>>>,
+    slot_positions: Vec<Vec<CandidatePosition>>,
     /// The slot union's discovered-candidate table, likewise.
     discovered: Vec<(usize, CandidateId)>,
 }
@@ -191,7 +191,7 @@ impl RuntimeListNeighborhoodStreamState {
         }
     }
 
-    fn slot_positions_mut(&mut self, expected_slots: usize) -> &mut [Vec<Option<usize>>] {
+    fn slot_positions_mut(&mut self, expected_slots: usize) -> &mut [Vec<CandidatePosition>] {
         assert_eq!(
             self.slot_positions.len(),
             expected_slots,
@@ -337,7 +337,7 @@ struct PendingSlot<'a, S, V, DM, IDM> {
     selector: &'a RuntimeListNeighborhoodSelector<S, V, DM, IDM>,
     context: MoveStreamContext,
     index: usize,
-    positions: Vec<Option<usize>>,
+    positions: Vec<CandidatePosition>,
 }
 
 /// Canonical union boundary for the streamed per-slot state machines.

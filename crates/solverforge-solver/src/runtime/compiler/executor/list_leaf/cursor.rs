@@ -323,7 +323,7 @@ where
                 let solution = score_director.working_solution();
                 let mut cursor = self.open_cursor(providers, score_director);
                 let mut count = 0;
-                while cursor.next_candidate(solution).is_some() {
+                while cursor.next_owned_candidate(solution).is_some() {
                     count += 1;
                 }
                 count

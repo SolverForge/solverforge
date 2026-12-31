@@ -192,7 +192,7 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
                 let solution = director.working_solution();
                 let mut cursor = self.open_cursor(director);
                 let mut count = 0;
-                while cursor.next_candidate(solution).is_some() {
+                while cursor.next_owned_candidate(solution).is_some() {
                     count += 1;
                 }
                 count

@@ -92,6 +92,11 @@ fn check_reuse(slots: usize) -> usize {
         first += 1;
     }
     assert!(first > 0, "list change emits candidates");
+    assert_eq!(
+        selector.selector.size(&selector.providers, &score_director),
+        first,
+        "streamed sizing must count the same candidates as retained discovery"
+    );
     stream_state.reclaim(&mut cursor);
     drop(cursor);
     let (slot_capacity, discovered_capacity) = stream_state.pool_capacities();

@@ -198,6 +198,80 @@ fn winner_survives_scratch_reuse_and_replay_skips_placement_search() {
     SEARCH.set(true);
 }
 #[test]
+fn native_sweep_advances_the_same_stop_once_per_gap() {
+    use crate::heuristic::r#move::list_kernel::RepairBudget;
+    use std::cell::Cell;
+    thread_local! { static GAP: Cell<usize> = const { Cell::new(0) }; }
+    let mut slot = native_slot();
+    slot.list_reverse = |plan, owner, start, end| {
+        assert_eq!((owner, start, end), (0, GAP.get(), GAP.get() + 2));
+        plan.routes[owner][start..end].reverse();
+        GAP.set(start + 1);
+    };
+    let selector = ruin_selector(1, 1, Slot::from_static(slot, 0));
+    let mut state = selector.selector.new_stream_state();
+    let mut plan = initial_plan();
+    plan.routes = vec![(0..8).collect()];
+    let mut d = director(plan);
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &d,
+        MoveStreamContext::default(),
+    );
+    let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    for limit in 0..=8 {
+        GAP.set(0);
+        let mut budget = RepairBudget::new(&|| false, Some(limit));
+        let undo = candidate.trial(&mut d, &mut budget);
+        assert_eq!(GAP.get(), limit.min(7) as usize);
+        assert_eq!(budget.record.scores, limit);
+        assert_eq!(budget.record.edits, limit + 2);
+        assert_eq!(budget.interrupted, limit < 8);
+        if limit == 8 {
+            assert_eq!(
+                candidate.placements(&undo).unwrap().as_slice(),
+                &[(0, 0, 0)]
+            );
+        }
+        candidate.undo_trial(&mut d, undo, &mut budget.record.placements);
+        assert!(d.working_solution().routes[0].iter().copied().eq(0..8));
+    }
+}
+
+#[test]
+fn interrupted_spilled_removals_restore_original_positions() {
+    use crate::heuristic::r#move::list_kernel::RepairBudget;
+    use std::cell::Cell;
+    let selector = ruin_selector(12, 12, Slot::from_static(native_slot(), 0));
+    let mut state = selector.selector.new_stream_state();
+    let mut plan = fleet();
+    plan.routes = vec![(0..24).collect()];
+    let mut d = director(plan);
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut state,
+        &selector.providers,
+        &d,
+        MoveStreamContext::default(),
+    );
+    let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    for cut in 1..=13 {
+        let polls = Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() == cut
+        };
+        let mut budget = RepairBudget::new(&stop, None);
+        let undo = candidate.trial(&mut d, &mut budget);
+        assert!(budget.interrupted);
+        assert_eq!(budget.record.edits, cut - 1);
+        assert_eq!(budget.record.scores, 0);
+        assert!(candidate.left_solution_unchanged(&undo));
+        assert!(d.working_solution().routes[0].iter().copied().eq(0..24));
+    }
+}
+
+#[test]
 fn cancel_mid_repair_is_atomic() {
     use crate::heuristic::r#move::list_kernel::RepairBudget;
     use std::cell::Cell;

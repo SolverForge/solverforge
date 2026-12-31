@@ -121,7 +121,7 @@ where
     })
 }
 
-pub(crate) fn ruin_do_move<S, A, D>(
+pub(crate) fn ruin_do_move<S, A, D, const NATIVE: bool>(
     access: &A,
     sources: &RuinSources,
     skip_empty_destinations: bool,
@@ -130,7 +130,7 @@ pub(crate) fn ruin_do_move<S, A, D>(
 ) -> RuinUndo
 where
     S: PlanningSolution,
-    A: ListRuinAccess<S>,
+    A: super::TrialAdvance<S, NATIVE>,
     D: Director<S>,
 {
     ruin_trial(
@@ -143,7 +143,7 @@ where
     )
 }
 
-pub(crate) fn ruin_trial<S, A, D>(
+pub(crate) fn ruin_trial<S, A, D, const NATIVE: bool>(
     access: &A,
     sources: &RuinSources,
     skip_empty_destinations: bool,
@@ -153,47 +153,31 @@ pub(crate) fn ruin_trial<S, A, D>(
 ) -> RuinUndo
 where
     S: PlanningSolution,
-    A: ListRuinAccess<S>,
+    A: super::TrialAdvance<S, NATIVE>,
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
-    let mut removed = SmallVec::<[(usize, usize, A::Element); 8]>::new();
+    let mut remaining = Remaining::with_capacity(sources.position_count());
     for (source, indices) in sources {
         score_director.before_variable_changed(descriptor_index, source);
-        let mut source_removed = SmallVec::<[(usize, A::Element); 8]>::new();
-        for &index in indices.iter().rev() {
+        let first = remaining.len();
+        for (offset, &index) in indices.iter().enumerate().rev() {
             if !control.edit() {
                 score_director.after_variable_changed(descriptor_index, source);
-                removed.extend(source_removed.into_iter().map(|(i, v)| (source, i, v)));
-                restore_values(access, removed, score_director);
+                restore_remaining_elements(
+                    access,
+                    &RuinUndo::new(),
+                    &mut remaining,
+                    score_director,
+                );
                 return RuinUndo::new();
             }
-            source_removed.push((
-                index,
-                access.list_remove(score_director.working_solution_mut(), source, index),
-            ));
+            let value = access.list_remove(score_director.working_solution_mut(), source, index);
+            remaining.push((first + offset, source, index, Some(value)));
         }
-        source_removed.reverse();
-        removed.extend(
-            source_removed
-                .into_iter()
-                .map(|(index, value)| (source, index, value)),
-        );
+        remaining[first..].reverse();
         score_director.after_variable_changed(descriptor_index, source);
     }
-
-    // `removed` owns every displaced element. Recreate takes one element out
-    // into an Option slot at a time, circulates that owned value through
-    // every trial insert/remove, and transfers the winning insert by
-    // ownership. No element is ever cloned; the original-order entry keeps
-    // its identity for the undo bookkeeping.
-    let mut remaining: Remaining<A::Element> = removed
-        .into_iter()
-        .enumerate()
-        .map(|(index, (source, original_position, value))| {
-            (index, source, original_position, Some(value))
-        })
-        .collect();
     recreate(
         access,
         &mut remaining,
@@ -230,6 +214,32 @@ pub(super) fn placements_restore_sources(
         })
 }
 
+/// Undo in reverse insertion order: each position is valid again as soon
+/// as later insertions are gone. No intermediate list in a run is scored.
+fn retract_placements<S, A, D>(
+    access: &A,
+    placements: &RuinUndo,
+    director: &mut D,
+    mut recover: impl FnMut(usize, A::Element),
+) where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
+    let descriptor = access.descriptor_index();
+    for run in placements.chunk_by(|a, b| a.0 == b.0).rev() {
+        let entity = run[0].0;
+        director.before_variable_changed(descriptor, entity);
+        for &(_, position, index) in run.iter().rev() {
+            recover(
+                index,
+                access.list_remove(director.working_solution_mut(), entity, position),
+            );
+        }
+        director.after_variable_changed(descriptor, entity);
+    }
+}
+
 pub(crate) fn ruin_undo_move<S, A, D>(
     access: &A,
     sources: &RuinSources,
@@ -240,30 +250,17 @@ pub(crate) fn ruin_undo_move<S, A, D>(
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    let mut current_positions = final_positions_after_ordered_insertions(placements);
     let mut values = SmallVec::<[(usize, usize, A::Element); 8]>::with_capacity(placements.len());
-    let descriptor_index = access.descriptor_index();
-    for i in (0..placements.len()).rev() {
-        let (entity, _, removed_index) = placements[i];
-        let actual_position = current_positions[i];
-        score_director.before_variable_changed(descriptor_index, entity);
-        let value = access.list_remove(
-            score_director.working_solution_mut(),
-            entity,
-            actual_position,
-        );
-        let (source, original_position) = removed_source_entry(sources, removed_index)
-            .expect("list ruin undo placement index must map to an original source entry");
-        values.push((source, original_position, value));
-        score_director.after_variable_changed(descriptor_index, entity);
-
-        for j in 0..i {
-            let (other_entity, _, _) = placements[j];
-            if other_entity == entity && current_positions[j] > actual_position {
-                current_positions[j] -= 1;
-            }
-        }
-    }
+    retract_placements(
+        access,
+        placements,
+        score_director,
+        |removed_index, value| {
+            let (source, original_position) = removed_source_entry(sources, removed_index)
+                .expect("list ruin undo placement index must map to an original source entry");
+            values.push((source, original_position, value));
+        },
+    );
     restore_values(access, values, score_director);
 }
 
@@ -324,34 +321,23 @@ pub(super) fn restore_remaining_elements<S, A, D>(
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    let mut current_positions = final_positions_after_ordered_insertions(placements);
-    let descriptor_index = access.descriptor_index();
-    for i in (0..placements.len()).rev() {
-        let (entity, _, removed_index) = placements[i];
-        let actual_position = current_positions[i];
-        score_director.before_variable_changed(descriptor_index, entity);
-        remaining[removed_index].3 = Some(access.list_remove(
-            score_director.working_solution_mut(),
-            entity,
-            actual_position,
-        ));
-        score_director.after_variable_changed(descriptor_index, entity);
-        for j in 0..i {
-            let (other_entity, _, _) = placements[j];
-            if other_entity == entity && current_positions[j] > actual_position {
-                current_positions[j] -= 1;
-            }
-        }
-    }
+    retract_placements(
+        access,
+        placements,
+        score_director,
+        |removed_index, value| {
+            remaining[removed_index].3 = Some(value);
+        },
+    );
+    // A stop can leave the last source only partially removed, in reverse
+    // position order. Restore from the existing slots, including spilled runs.
+    remaining.sort_unstable_by_key(|&(_, source, position, _)| (source, position));
     let values = remaining
-        .iter_mut()
-        .filter_map(|(_, source, original_position, element)| {
-            element
-                .take()
-                .map(|value| (*source, *original_position, value))
-        })
-        .collect::<SmallVec<[(usize, usize, A::Element); 8]>>();
-    restore_values(access, values, score_director);
+        .drain(..)
+        .filter_map(|(_, source, position, element)| {
+            element.map(|value| (source, position, value))
+        });
+    insert_originals(access, values, score_director);
 }
 
 pub(super) fn restore_values<S, A, D>(
@@ -363,7 +349,19 @@ pub(super) fn restore_values<S, A, D>(
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    values.sort_by_key(|(entity, original_position, _)| (*entity, *original_position));
+    values.sort_unstable_by_key(|(entity, original_position, _)| (*entity, *original_position));
+    insert_originals(access, values, score_director);
+}
+
+fn insert_originals<S, A, D>(
+    access: &A,
+    values: impl IntoIterator<Item = (usize, usize, A::Element)>,
+    score_director: &mut D,
+) where
+    S: PlanningSolution,
+    A: ListRuinAccess<S>,
+    D: Director<S>,
+{
     let descriptor_index = access.descriptor_index();
     let mut current_entity = None;
     for (entity, original_position, value) in values {

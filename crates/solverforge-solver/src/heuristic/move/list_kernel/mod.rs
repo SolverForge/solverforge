@@ -85,7 +85,7 @@ pub(crate) use ruin::{
 };
 #[cfg(test)]
 pub(crate) use ruin::{ruin_count, ruin_entity_indices};
-pub(crate) use ruin_access::ListRuinAccess;
+pub(crate) use ruin_access::{ListRuinAccess, TrialAdvance};
 #[cfg(test)]
 pub(crate) use ruin_access::StaticListRuinAccess;
 pub(crate) use ruin_sources::RuinSources;

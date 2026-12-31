@@ -1,6 +1,12 @@
 use super::*;
+use crate::heuristic::r#move::list_kernel::TrialAdvance;
 use crate::heuristic::r#move::list_kernel::{replay_placements, RuinUndo};
 use smallvec::SmallVec;
+
+impl<S: PlanningSolution + Clone + Send + Sync + 'static> TrialAdvance<S, false>
+    for super::super::move_access::DynamicRuinAccess<'_, S>
+{
+}
 
 impl<S, V, DM, IDM> RuntimeListMove<'_, S, V, DM, IDM>
 where

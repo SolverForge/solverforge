@@ -15,6 +15,22 @@ use crate::stats::choice::Observe;
 
 use super::ListMoveAccess;
 
+/// Native lists can slide an insertion one place with a two-element reversal.
+/// Host ruin slots only promise insertion and removal, not range mutation.
+pub(crate) trait TrialAdvance<S, const NATIVE: bool>: ListRuinAccess<S> {
+    fn advance(&self, solution: &mut S, owner: usize, position: usize) {
+        let element = self.list_remove(solution, owner, position);
+        self.list_insert(solution, owner, position + 1, element);
+    }
+}
+
+impl<S, A: ListRuinAccess<S> + super::ListReverseAccess<S>> TrialAdvance<S, true> for A {
+    fn advance(&self, solution: &mut S, owner: usize, position: usize) {
+        self.list_reverse(solution, owner, position, position + 2)
+            .expect("adjacent positions in a native insertion sweep");
+    }
+}
+
 /// Physical list operations and optional metadata consumed by ruin/recreate.
 ///
 /// The static facade keeps its function-pointer contract in
@@ -91,6 +107,12 @@ pub(crate) struct StaticListRuinAccess<S, V> {
     pub(crate) variable_name: &'static str,
     pub(crate) descriptor_index: usize,
     pub(crate) list_field: Option<ListField<S>>,
+}
+
+#[cfg(test)]
+impl<S, V> TrialAdvance<S, false> for StaticListRuinAccess<S, V> where
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static
+{
 }
 
 #[cfg(test)]

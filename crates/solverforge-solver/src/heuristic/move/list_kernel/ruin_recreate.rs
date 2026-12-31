@@ -24,6 +24,7 @@
 //! and at most R winning edits, plus at most R cached base scores. Precedence
 //! rejections spend neither counter, so poll even on those positions.
 
+mod sweep;
 #[cfg(test)]
 mod tests;
 
@@ -48,7 +49,7 @@ pub(super) type Remaining<E> = SmallVec<[(usize, usize, usize, Option<E>); 8]>;
 /// even when both endpoint scores are representable.
 type Best<Sc> = Option<(usize, usize, RegretValue<Sc>)>;
 
-pub(super) fn recreate<S, A, D>(
+pub(super) fn recreate<S, A, D, const NATIVE: bool>(
     access: &A,
     remaining: &mut Remaining<A::Element>,
     skip_empty_destinations: bool,
@@ -58,7 +59,7 @@ pub(super) fn recreate<S, A, D>(
 ) -> RuinUndo
 where
     S: PlanningSolution,
-    A: ListRuinAccess<S>,
+    A: super::TrialAdvance<S, NATIVE>,
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
@@ -357,8 +358,8 @@ where
     (element, score)
 }
 
-/// The first best insertion of `element` into `destination`: each position
-/// is inserted, scored and removed again, circulating the owned element.
+/// The first best insertion of `element` into `destination`. Precedence
+/// checks need the original neighbors; without them we can slide in place.
 ///
 /// The destination's original list is retracted once, before its first
 /// trial, and re-inserted once after its last: between two trials the
@@ -366,7 +367,7 @@ where
 /// each position costs one retraction and one insertion of the list rather
 /// than two of each.
 #[allow(clippy::too_many_arguments)]
-fn best_on_entity<S, A, D>(
+fn best_on_entity<S, A, D, const NATIVE: bool>(
     access: &A,
     score_director: &mut D,
     precedence_graph: &mut RecreateGraph<A::Element>,
@@ -378,7 +379,7 @@ fn best_on_entity<S, A, D>(
 ) -> (A::Element, Option<(usize, S::Score)>)
 where
     S: PlanningSolution,
-    A: ListRuinAccess<S>,
+    A: super::TrialAdvance<S, NATIVE>,
     D: Director<S>,
 {
     if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
@@ -386,6 +387,16 @@ where
     }
     let descriptor_index = access.descriptor_index();
     let mut best: Option<(usize, S::Score)> = None;
+    if precedence_graph.is_none() {
+        return sweep::best(
+            access,
+            score_director,
+            destination,
+            destination_len,
+            element,
+            control,
+        );
+    }
     let mut retracted = false;
     for position in 0..=destination_len {
         if !control.poll() {

@@ -47,18 +47,12 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
     retired: Vec<Vec<KeyId>>,
     /// Per-event scratch for reading one row's key contribution.
     key_scratch: Vec<K>,
-    /// Reused per-event notification buffers (left/right, removed/inserted)
-    /// plus the published result buffers, so no event allocates.
+    /// Reused child notification buffers. Membership changes go straight to
+    /// the caller's output buffers.
     left_removed: Vec<RowHandle>,
     left_inserted: Vec<RowHandle>,
     right_removed: Vec<RowHandle>,
     right_inserted: Vec<RowHandle>,
-    removed: Vec<RowHandle>,
-    inserted: Vec<RowHandle>,
-    /// Per-event scratch for membership-flip handles by polarity, so settled
-    /// keys never allocate.
-    flip_ins: Vec<RowHandle>,
-    flip_rem: Vec<RowHandle>,
     /// `(descriptor, index)` of each retraction that removed right rows and
     /// awaits the insert of the same entity. While one is open, the touched
     /// keys stay unsettled, so a right row retracted and re-inserted around a
@@ -96,10 +90,6 @@ where
             left_inserted: Vec::new(),
             right_removed: Vec::new(),
             right_inserted: Vec::new(),
-            removed: Vec::new(),
-            inserted: Vec::new(),
-            flip_ins: Vec::new(),
-            flip_rem: Vec::new(),
             open_retractions: Vec::new(),
             parked: Vec::new(),
             exists,
@@ -197,13 +187,13 @@ where
         self.right_removed = right_removed;
         self.right_inserted = right_inserted;
     }
-    /// Re-evaluate one touched key's left rows against the key's current
-    /// membership. Idempotent per key, so an event may list a key once.
-    /// Reads the bucket through a raw borrow and copies only the handles
-    /// that flip, so an unchanged key's bucket is never copied.
-    /// Applies one key's membership deltas to `self.accepted` and appends the
-    /// flipped handles to the polarity scratch (`flip_ins` / `flip_rem`).
-    fn settle_key(&mut self, key: KeyId) {
+    /// Publish only membership flips, in first-touch order.
+    fn settle_key(
+        &mut self,
+        key: KeyId,
+        removed: &mut Vec<RowHandle>,
+        inserted: &mut Vec<RowHandle>,
+    ) {
         let should = self.keys.alive(key) == self.exists;
         let bucket: &[RowHandle] = self.keys.left_bucket(key);
         for &h in bucket.iter() {
@@ -211,10 +201,10 @@ where
             if !settled {
                 if should {
                     self.accepted.insert(h, ());
-                    self.flip_ins.push(h);
+                    inserted.push(h);
                 } else {
                     self.accepted.remove(h);
-                    self.flip_rem.push(h);
+                    removed.push(h);
                 }
             }
         }
@@ -271,13 +261,12 @@ where
                 continue;
             };
             let mut slot = self.retired.pop().unwrap_or_default();
-            slot.clear();
-            self.key_scratch.clear();
-            self.right_keys.push_keys(&row, &mut self.key_scratch);
-            for k in self.key_scratch.drain(..) {
-                let id = self.keys.intern(k);
+            self.keys
+                .intern_row(&mut slot, &mut self.key_scratch, |out| {
+                    self.right_keys.push_keys(&row, out);
+                });
+            for &id in &slot {
                 self.keys.add(id, 1);
-                slot.push(id);
             }
             self.right_stored.insert(h, slot);
         }
@@ -285,18 +274,13 @@ where
         // key removed and re-added inside one window settles on its final
         // state with no set bookkeeping.
         if settle {
-            let mut touched = std::mem::take(&mut self.touched);
-            touched.clear();
-            self.keys.drain_touched(&mut touched);
-            self.flip_ins.clear();
-            self.flip_rem.clear();
-            for k in touched.drain(..) {
-                self.settle_key(k);
-                self.keys.release_if_unused(k);
+            self.keys.drain_touched(&mut self.touched);
+            for i in 0..self.touched.len() {
+                let key = self.touched[i];
+                self.settle_key(key, removed, inserted);
+                self.keys.release_if_unused(key);
             }
-            self.touched = touched;
-            removed.extend_from_slice(&self.flip_rem);
-            inserted.extend_from_slice(&self.flip_ins);
+            self.touched.clear();
         }
         for h in left_inserted.iter().copied() {
             let Some(row) = self.left.resolve(solution, h) else {
@@ -364,16 +348,12 @@ where
         self.accepted.clear();
         self.retired.clear();
         self.key_scratch.clear();
-        self.flip_ins.clear();
-        self.flip_rem.clear();
         self.open_retractions.clear();
         self.parked.clear();
         self.left_removed.clear();
         self.left_inserted.clear();
         self.right_removed.clear();
         self.right_inserted.clear();
-        self.removed.clear();
-        self.inserted.clear();
     }
     fn initialize(&mut self, solution: &S) {
         self.clear();

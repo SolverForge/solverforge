@@ -74,12 +74,10 @@ where
             return;
         };
         let mut new = self.retired.pop().unwrap_or_default();
-        new.clear();
-        self.key_scratch.clear();
-        self.right_keys.push_keys(&row, &mut self.key_scratch);
-        for k in self.key_scratch.drain(..) {
-            new.push(self.keys.intern(k));
-        }
+        self.keys
+            .intern_row(&mut new, &mut self.key_scratch, |out| {
+                self.right_keys.push_keys(&row, out);
+            });
         let prefix = old
             .iter()
             .zip(new.iter())

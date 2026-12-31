@@ -62,10 +62,32 @@ impl<K: Eq + std::hash::Hash + 'static> KeyState<K> {
     /// The id of `key`, taking ownership of it when the state holds it for
     /// the first time.
     #[inline]
-    pub(crate) fn intern(&mut self, key: K) -> KeyId {
+    pub(crate) fn intern(&mut self, mut key: K) -> KeyId {
         match self {
-            Self::Dense(_) => dense_raw(&key),
+            Self::Dense(_) => *dense_mut(&mut key),
             Self::Hashed { keys, .. } => keys.find_or_insert(key, KeyEntry::default) as KeyId,
+        }
+    }
+
+    /// Dense keys already are ids. Let the extractor write the retained row
+    /// directly; only hashed keys need temporary storage before interning.
+    #[inline]
+    pub(crate) fn intern_row(
+        &mut self,
+        ids: &mut Vec<KeyId>,
+        scratch: &mut Vec<K>,
+        extract: impl FnOnce(&mut Vec<K>),
+    ) {
+        ids.clear();
+        match self {
+            Self::Dense(_) => extract(dense_mut(ids)),
+            Self::Hashed { keys, .. } => {
+                scratch.clear();
+                extract(scratch);
+                for key in scratch.drain(..) {
+                    ids.push(keys.find_or_insert(key, KeyEntry::default) as KeyId);
+                }
+            }
         }
     }
 
@@ -290,15 +312,30 @@ impl DenseKeys {
     }
 }
 
-/// View a generic key as its `usize` representation. Only called inside the
-/// `K == usize` arm of `KeyState::new`, where the downcast is the identity and
-/// monomorphizes to a plain read.
-///
-/// # Panics
-///
-/// When `K` is not `usize`.
-fn dense_raw<K: 'static>(key: &K) -> usize {
-    *(key as &dyn Any)
-        .downcast_ref::<usize>()
+/// In the dense arm `K` and `KeyId` are identical, both as scalar keys and
+/// as vector elements. The checked cast monomorphizes to the identity.
+fn dense_mut<T: 'static>(value: &mut impl Any) -> &mut T {
+    (value as &mut dyn Any)
+        .downcast_mut::<T>()
         .expect("dense counts are usize-keyed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyState;
+
+    #[test]
+    fn dense_existence_extracts_into_the_retained_row() {
+        let mut keys = KeyState::<usize>::new();
+        let mut ids = vec![9, 8, 7, 6];
+        let storage = ids.as_ptr();
+        let mut scratch = Vec::new();
+        keys.intern_row(&mut ids, &mut scratch, |out| {
+            assert_eq!(out.as_ptr(), storage);
+            out.extend([3, 3, 1]);
+        });
+        assert_eq!(ids, [3, 3, 1]);
+        assert_eq!(ids.as_ptr(), storage);
+        assert_eq!(scratch.capacity(), 0);
+    }
 }

@@ -167,6 +167,46 @@ fn swap_legality_matches_the_materialized_value_rule_for_every_source() {
 }
 
 #[test]
+fn uniform_swap_keeps_unassigned_distinct_and_retries_the_interrupted_pair() {
+    use crate::stats::choice::{Cost, Observe};
+    use solverforge_config::SelectionOrder;
+
+    struct Cut(Cost);
+    impl Observe for Cut {
+        fn stopped(&mut self) -> bool {
+            self.0.probes == 9
+        }
+        fn meter(&mut self) -> Option<&mut Cost> {
+            Some(&mut self.0)
+        }
+    }
+
+    let director = director(Plan {
+        values: vec![None, Some(0), Some(usize::MAX), Some(1)],
+        candidates: Vec::new(),
+        score: None,
+    });
+    let solution = director.working_solution();
+    let slot = static_slot(ValueSource::CountableRange { from: 0, to: 2 }, true);
+    let leaf = ScalarNeighborhoodLeaf::from_spec(ScalarNeighborhoodSpec::Swap, slot, None).unwrap();
+    let context = MoveStreamContext::default().with_selection_order(SelectionOrder::Original);
+    let mut cursor = leaf.view().open_cursor_with_context(&director, context);
+    // Four snapshot reads, the diagonal, orientation, both values and the
+    // right value's legality. Stopping before the left check must not advance.
+    let mut cut = Cut(Cost::default());
+    assert!(cursor.pull_move(solution, &mut cut).is_none());
+    assert_eq!(cut.0.probes, 9);
+    for expected in [[0, 1], [0, 3], [1, 3]] {
+        let mov = cursor.next_owned_candidate(solution).unwrap();
+        let RuntimeScalarRecipe::Swap { entity_indices, .. } = mov.into_recipe() else {
+            panic!("expected swap");
+        };
+        assert_eq!(entity_indices, expected);
+    }
+    assert!(cursor.next_owned_candidate(solution).is_none());
+}
+
+#[test]
 fn counted_source_is_read_once_at_cursor_open() {
     COUNT_CALLS.with(|calls| calls.set(0));
     let slot = static_slot(

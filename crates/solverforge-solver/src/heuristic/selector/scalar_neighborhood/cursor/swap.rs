@@ -23,12 +23,20 @@ const ENTITY_STRIDE_MIX: u64 = 0xD1B5_4A32_D192_ED03;
 /// on first pull. Native range bounds remain frozen at open in either case.
 pub(super) struct SwapCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
-    current_values: Option<Vec<Option<usize>>>,
+    current_values: Option<Vec<SnapshotValue>>,
     legality: Option<StaticSwapLegality>,
     context: MoveStreamContext,
     entity_order: Vec<usize>,
     left_offset: usize,
     right_offset: usize,
+}
+
+/// A uniform domain gives the same answer at every destination. Store that
+/// answer alongside the assignment tag without reserving a sentinel index.
+struct SnapshotValue {
+    index: usize,
+    assigned: bool,
+    accepted: bool,
 }
 
 /// Value legality of a native slot, resolved once at cursor open.
@@ -43,6 +51,17 @@ pub(super) enum StaticSwapLegality {
 }
 
 impl StaticSwapLegality {
+    fn uniform_accepts(self, value: Option<usize>, allows_unassigned: bool) -> bool {
+        match self {
+            Self::AnyAssigned => value.is_some(),
+            Self::Range { from, to } => match value {
+                Some(v) => from <= v && v < to,
+                None => allows_unassigned,
+            },
+            Self::EntitySlice => unreachable!("entity slices require a destination"),
+        }
+    }
+
     pub(super) fn of<S>(value_source: &ValueSource<S>, solution: &S) -> Self {
         match *value_source {
             ValueSource::Empty => Self::AnyAssigned,
@@ -77,7 +96,16 @@ where
             let count = slot.entity_count(solution);
             let mut values = Vec::with_capacity(count);
             for entity in 0..count {
-                values.push(scan.read(|| slot.current_value(solution, entity))?);
+                let value = scan.read(|| slot.current_value(solution, entity))?;
+                let accepted = match legality {
+                    Some(StaticSwapLegality::EntitySlice) | None => false,
+                    Some(domain) => domain.uniform_accepts(value, slot.allows_unassigned()),
+                };
+                values.push(SnapshotValue {
+                    index: value.unwrap_or_default(),
+                    assigned: value.is_some(),
+                    accepted,
+                });
             }
             Some(values)
         };
@@ -144,16 +172,12 @@ where
         self.entity_order.get(offset).copied().unwrap_or(offset)
     }
 
-    fn accepts_range(&self, from: usize, to: usize, value: Option<usize>) -> bool {
-        match value {
-            Some(v) => from <= v && v < to,
-            None => self.slot.allows_unassigned(),
-        }
-    }
-
     fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
         match &self.current_values {
-            Some(values) => values[entity_index],
+            Some(values) => {
+                let value = &values[entity_index];
+                value.assigned.then_some(value.index)
+            }
             None => self.slot.current_value(solution, entity_index),
         }
     }
@@ -164,14 +188,12 @@ where
         entity_index: usize,
         value: Option<usize>,
     ) -> bool {
-        match (self.legality, value) {
-            (Some(StaticSwapLegality::AnyAssigned), value) => value.is_some(),
-            (Some(StaticSwapLegality::Range { from, to }), value) => {
-                self.accepts_range(from, to, value)
+        match self.legality {
+            Some(StaticSwapLegality::EntitySlice) | None => {
+                self.slot
+                    .swap_destination_is_legal(solution, entity_index, value)
             }
-            (Some(StaticSwapLegality::EntitySlice) | None, value) => self
-                .slot
-                .swap_destination_is_legal(solution, entity_index, value),
+            Some(domain) => domain.uniform_accepts(value, self.slot.allows_unassigned()),
         }
     }
 
@@ -182,11 +204,9 @@ where
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let entity_count = self.entity_count(solution);
         let canonical = self.context.is_canonical();
-        let ranged_snapshot = match (&self.current_values, self.legality) {
-            (Some(values), Some(StaticSwapLegality::Range { from, to })) => {
-                Some((values.as_slice(), from, to))
-            }
-            _ => None,
+        let uniform_snapshot = match self.legality {
+            Some(StaticSwapLegality::EntitySlice) | None => None,
+            Some(_) => self.current_values.as_deref(),
         };
         while self.left_offset < entity_count {
             let left_entity_index = self.ordered_left_entity(self.left_offset);
@@ -219,12 +239,12 @@ where
                     }
                     right
                 };
-                let legal = if let Some((values, from, to)) = ranged_snapshot {
-                    let left = scan.read(|| values[left_entity_index])?;
-                    let right = scan.read(|| values[right_entity_index])?;
-                    left != right
-                        && scan.read(|| self.accepts_range(from, to, right))?
-                        && scan.read(|| self.accepts_range(from, to, left))?
+                let legal = if let Some(values) = uniform_snapshot {
+                    let left = scan.read(|| &values[left_entity_index])?;
+                    let right = scan.read(|| &values[right_entity_index])?;
+                    (left.index != right.index || left.assigned != right.assigned)
+                        && scan.read(|| right.accepted)?
+                        && scan.read(|| left.accepted)?
                 } else {
                     let left = scan.read(|| self.current_value(solution, left_entity_index))?;
                     let right = scan.read(|| self.current_value(solution, right_entity_index))?;

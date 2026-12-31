@@ -174,26 +174,6 @@ impl<K: Eq + std::hash::Hash + 'static> KeyState<K> {
         }
     }
 
-    /// The live left rows under one key.
-    #[inline]
-    pub(crate) fn left_bucket(&self, id: KeyId) -> &[RowHandle] {
-        match self {
-            Self::Dense(state) => state.left_bucket(id),
-            Self::Hashed { keys, .. } => &keys.get(id as u32).left,
-        }
-    }
-
-    /// Releases a settled hashed key left with no rows and no count.
-    #[inline]
-    pub(crate) fn release_if_unused(&mut self, id: KeyId) {
-        if let Self::Hashed { keys, .. } = self {
-            let entry = keys.get(id as u32);
-            if entry.count == 0 && entry.left.is_empty() {
-                keys.remove(id as u32);
-            }
-        }
-    }
-
     /// Begin a fresh event: clears the touched marks only.
     pub(crate) fn begin_event(&mut self) {
         match self {
@@ -202,17 +182,25 @@ impl<K: Eq + std::hash::Hash + 'static> KeyState<K> {
         }
     }
 
-    /// Every key whose count changed during the current event, in first-touch
-    /// order. The list drains; the next event starts unmarked.
-    pub(crate) fn drain_touched(&mut self, out: &mut Vec<KeyId>) {
+    /// Lend the final membership and live rows in first-touch order. Drain
+    /// the original event buffer so no second key queue is needed.
+    pub(crate) fn settle_touched(&mut self, mut visit: impl FnMut(bool, &[RowHandle])) {
         match self {
             Self::Dense(state) => {
                 for raw in state.touched.drain(..) {
                     state.in_touched[raw] = false;
-                    out.push(raw);
+                    visit(state.counts[raw] != 0, &state.left_buckets[raw]);
                 }
             }
-            Self::Hashed { touched, .. } => out.append(touched),
+            Self::Hashed { keys, touched, .. } => {
+                for id in touched.drain(..) {
+                    let entry = keys.get(id as u32);
+                    visit(entry.count != 0, &entry.left);
+                    if entry.count == 0 && entry.left.is_empty() {
+                        keys.remove(id as u32);
+                    }
+                }
+            }
         }
     }
 
@@ -234,7 +222,9 @@ pub(crate) struct DenseKeys {
     in_touched: Vec<bool>,
     /// The event currently accumulating.
     touched: Vec<usize>,
-    left_buckets: Vec<Vec<RowHandle>>,
+    // A planning ID normally names one left row. Keep that handle beside
+    // its bucket instead of chasing a separate allocation for every ID.
+    left_buckets: Vec<smallvec::SmallVec<[RowHandle; 1]>>,
 }
 
 impl DenseKeys {
@@ -250,7 +240,8 @@ impl DenseKeys {
         if self.counts.len() <= raw {
             self.counts.resize(raw + 1, 0);
             self.in_touched.resize(raw + 1, false);
-            self.left_buckets.resize_with(raw + 1, Vec::new);
+            self.left_buckets
+                .resize_with(raw + 1, smallvec::SmallVec::new);
         }
     }
     /// add/take are per-key-per-event hot calls: in-Touched check inlined
@@ -295,10 +286,6 @@ impl DenseKeys {
         bucket.swap_remove(position);
         bucket.get(position).copied()
     }
-    #[inline]
-    pub(crate) fn left_bucket(&self, raw: usize) -> &[RowHandle] {
-        self.left_buckets.get(raw).map(Vec::as_slice).unwrap_or(&[])
-    }
     pub(crate) fn begin_event(&mut self) {
         for raw in self.touched.drain(..) {
             self.in_touched[raw] = false;
@@ -322,7 +309,41 @@ fn dense_mut<T: 'static>(value: &mut impl Any) -> &mut T {
 
 #[cfg(test)]
 mod tests {
-    use super::KeyState;
+    use super::{KeyState, RowHandle};
+
+    #[test]
+    fn existence_settles_original_buckets_once_in_touch_order() {
+        fn check<K: Eq + std::hash::Hash + 'static>(first: K, second: K) {
+            let mut keys = KeyState::new();
+            let a = keys.intern(first);
+            let b = keys.intern(second);
+            let one = RowHandle::new(1, 0);
+            let two = RowHandle::new(2, 0);
+            let three = RowHandle::new(3, 0);
+            keys.left_insert(a, one);
+            keys.left_insert(b, two);
+            if let KeyState::Dense(state) = &keys {
+                assert!(!state.left_buckets[a].spilled());
+            }
+            keys.left_insert(a, three);
+            keys.begin_event();
+            keys.add(b, 1);
+            keys.add(a, 2);
+            keys.take(b, 1);
+            let mut seen = Vec::new();
+            keys.settle_touched(|live, rows| seen.extend(rows.iter().map(|&row| (live, row))));
+            assert_eq!(seen, [(false, two), (true, one), (true, three)]);
+            assert_eq!(keys.left_remove(a, 0), Some(three));
+            keys.begin_event();
+            keys.take(a, 2);
+            seen.clear();
+            keys.settle_touched(|live, rows| seen.extend(rows.iter().map(|&row| (live, row))));
+            assert_eq!(seen, [(false, three)]);
+            keys.settle_touched(|_, _| panic!("a settled key was replayed"));
+        }
+        check(9usize, 3usize);
+        check("red", "blue");
+    }
 
     #[test]
     fn dense_existence_extracts_into_the_retained_row() {

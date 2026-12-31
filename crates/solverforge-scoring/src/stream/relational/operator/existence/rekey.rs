@@ -43,13 +43,7 @@ where
     /// between, so an edit inside a long list touches the keys it changed
     /// rather than every key of the list. Any other shape takes the whole
     /// parked contribution and leaves `right_inserted` to the full insert.
-    pub(super) fn settle_parked(
-        &mut self,
-        solution: &S,
-        descriptor: usize,
-        index: usize,
-        right_inserted: &mut Vec<RowHandle>,
-    ) {
+    pub(super) fn settle_parked(&mut self, solution: &S, descriptor: usize, index: usize) {
         let Some(position) = self
             .parked
             .iter()
@@ -58,7 +52,7 @@ where
             return;
         };
         let (_, _, mut old) = self.parked.swap_remove(position);
-        let row = match right_inserted.as_slice() {
+        let row = match self.right_inserted.as_slice() {
             [handle] => self
                 .right
                 .resolve(solution, *handle)
@@ -98,6 +92,6 @@ where
         old.clear();
         self.retired.push(old);
         self.right_stored.insert(handle, new);
-        right_inserted.clear();
+        self.right_inserted.clear();
     }
 }

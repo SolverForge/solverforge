@@ -4,8 +4,8 @@ mod right_keys;
 
 pub use right_keys::{GroupRightKeys, ParentChildKeys, RightKeySet, UnitKeys};
 
+use super::Operator;
 use super::{ExplainOperator, RowOrigin};
-use super::{Operator, PairDelta};
 use crate::api::analysis::EntityRef;
 use crate::api::constraint_set::{EditCoupling, ListField};
 use crate::stream::relational::count_state::{KeyId, KeyState};
@@ -31,9 +31,6 @@ pub struct ExistenceNode<S, L, R, K, LK, RK> {
     /// touched keys. The `usize`-keyed case stores dense arrays instead of
     /// hash tables, dispatched once at construction.
     keys: KeyState<K>,
-    /// Per-event keys whose counts changed, in first-touch order.
-    /// Emptied by the membership pass at the end of every event.
-    touched: Vec<KeyId>,
     /// Each right row's stored key contribution, as key ids, for retraction
     /// without re-deriving keys from mutated values.
     right_stored: HandleMap<Vec<KeyId>>,
@@ -80,7 +77,6 @@ where
             left_key,
             right_keys,
             keys: KeyState::new(),
-            touched: Vec::new(),
             right_stored: HandleMap::new(),
             left_keys: HandleMap::new(),
             accepted: HandleMap::new(),
@@ -105,43 +101,39 @@ where
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
-        let mut left_removed = std::mem::take(&mut self.left_removed);
-        let mut left_inserted = std::mem::take(&mut self.left_inserted);
-        left_removed.clear();
-        left_inserted.clear();
-        let mut right_removed = std::mem::take(&mut self.right_removed);
-        let mut right_inserted = std::mem::take(&mut self.right_inserted);
-        right_removed.clear();
-        right_inserted.clear();
+        self.left_removed.clear();
+        self.left_inserted.clear();
+        self.right_removed.clear();
+        self.right_inserted.clear();
         if retract {
             self.left.retract(
                 solution,
                 descriptor,
                 index,
-                &mut left_removed,
-                &mut left_inserted,
+                &mut self.left_removed,
+                &mut self.left_inserted,
             );
             self.right.retract(
                 solution,
                 descriptor,
                 index,
-                &mut right_removed,
-                &mut right_inserted,
+                &mut self.right_removed,
+                &mut self.right_inserted,
             );
         } else {
             self.left.insert(
                 solution,
                 descriptor,
                 index,
-                &mut left_removed,
-                &mut left_inserted,
+                &mut self.left_removed,
+                &mut self.left_inserted,
             );
             self.right.insert(
                 solution,
                 descriptor,
                 index,
-                &mut right_removed,
-                &mut right_inserted,
+                &mut self.right_removed,
+                &mut self.right_inserted,
             );
         }
         // The director retracts an entity before its variable changes and
@@ -152,12 +144,12 @@ where
         // nothing.
         let begins_window = self.open_retractions.is_empty();
         if retract {
-            if !right_removed.is_empty() {
+            if !self.right_removed.is_empty() {
                 self.open_retractions.push((descriptor, index));
             }
-            if let [handle] = right_removed[..] {
+            if let [handle] = self.right_removed[..] {
                 if self.park_right(descriptor, index, handle) {
-                    right_removed.clear();
+                    self.right_removed.clear();
                 }
             }
         } else if let Some(position) = self
@@ -166,72 +158,57 @@ where
             .position(|&open| open == (descriptor, index))
         {
             self.open_retractions.swap_remove(position);
-            self.settle_parked(solution, descriptor, index, &mut right_inserted);
+            self.settle_parked(solution, descriptor, index);
         }
         let settle = self.open_retractions.is_empty();
-        self.apply_changes(
-            solution,
-            PairDelta {
-                left_removed: &left_removed,
-                left_inserted: &left_inserted,
-                right_removed: &right_removed,
-                right_inserted: &right_inserted,
-            },
-            begins_window,
-            settle,
-            removed,
-            inserted,
-        );
-        self.left_removed = left_removed;
-        self.left_inserted = left_inserted;
-        self.right_removed = right_removed;
-        self.right_inserted = right_inserted;
+        // A parked right row has already been reconciled by its key delta.
+        // No child rows remain to look up or re-key in that case.
+        if self.left_removed.is_empty()
+            && self.left_inserted.is_empty()
+            && self.right_removed.is_empty()
+            && self.right_inserted.is_empty()
+        {
+            if begins_window {
+                self.keys.begin_event();
+            }
+            if settle {
+                self.settle_membership(removed, inserted);
+            }
+            return;
+        }
+        self.apply_changes(solution, begins_window, settle, removed, inserted);
     }
-    /// Publish only membership flips, in first-touch order.
-    fn settle_key(
-        &mut self,
-        key: KeyId,
-        removed: &mut Vec<RowHandle>,
-        inserted: &mut Vec<RowHandle>,
-    ) {
-        let should = self.keys.alive(key) == self.exists;
-        let bucket: &[RowHandle] = self.keys.left_bucket(key);
-        for &h in bucket.iter() {
-            let settled = self.accepted.get(h).is_some() == should;
-            if !settled {
-                if should {
-                    self.accepted.insert(h, ());
-                    inserted.push(h);
-                } else {
-                    self.accepted.remove(h);
+    fn settle_membership(&mut self, removed: &mut Vec<RowHandle>, inserted: &mut Vec<RowHandle>) {
+        let accepted = &mut self.accepted;
+        let exists = self.exists;
+        self.keys.settle_touched(|alive, bucket| {
+            for &h in bucket {
+                if alive == exists {
+                    if accepted.get(h).is_none() {
+                        accepted.insert(h, ());
+                        inserted.push(h);
+                    }
+                } else if accepted.remove(h).is_some() {
                     removed.push(h);
                 }
             }
-        }
+        });
     }
     /// Applies one event. `begins_window` starts a fresh touched-key window;
     /// `settle` runs the membership pass over every key touched since the
     /// window began. Left rows inserted while a window is open are published
     /// against the current counts; any of their keys whose count is still
     /// moving is touched, so the closing pass re-evaluates it.
-    #[allow(clippy::too_many_arguments)]
     fn apply_changes(
         &mut self,
         solution: &S,
-        delta: PairDelta<'_>,
         begins_window: bool,
         settle: bool,
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
-        let PairDelta {
-            left_removed,
-            left_inserted,
-            right_removed,
-            right_inserted,
-        } = delta;
         // Retract left rows first so the membership pass only touches live rows.
-        for h in left_removed.iter().copied() {
+        for h in self.left_removed.iter().copied() {
             if let Some((key, position)) = self.left_keys.remove(h) {
                 if let Some(moved) = self.keys.left_remove(key, position) {
                     self.left_keys
@@ -247,7 +224,7 @@ where
         if begins_window {
             self.keys.begin_event();
         }
-        for h in right_removed.iter().copied() {
+        for h in self.right_removed.iter().copied() {
             if let Some(mut keys) = self.right_stored.remove(h) {
                 for k in keys.drain(..) {
                     self.keys.take(k, 1);
@@ -256,7 +233,7 @@ where
                 self.retired.push(keys);
             }
         }
-        for h in right_inserted.iter().copied() {
+        for h in self.right_inserted.iter().copied() {
             let Some(row) = self.right.resolve(solution, h) else {
                 continue;
             };
@@ -274,15 +251,9 @@ where
         // key removed and re-added inside one window settles on its final
         // state with no set bookkeeping.
         if settle {
-            self.keys.drain_touched(&mut self.touched);
-            for i in 0..self.touched.len() {
-                let key = self.touched[i];
-                self.settle_key(key, removed, inserted);
-                self.keys.release_if_unused(key);
-            }
-            self.touched.clear();
+            self.settle_membership(removed, inserted);
         }
-        for h in left_inserted.iter().copied() {
+        for h in self.left_inserted.iter().copied() {
             let Some(row) = self.left.resolve(solution, h) else {
                 continue;
             };
@@ -342,7 +313,6 @@ where
         self.left.clear();
         self.right.clear();
         self.keys.clear();
-        self.touched.clear();
         self.right_stored.clear();
         self.left_keys.clear();
         self.accepted.clear();
@@ -359,23 +329,12 @@ where
         self.clear();
         self.left.initialize(solution);
         self.right.initialize(solution);
-        let left_inserted = self.left.handles();
-        let right_inserted = self.right.handles();
-        let mut sink_removed = Vec::new();
-        let mut sink_inserted = Vec::new();
-        self.apply_changes(
-            solution,
-            PairDelta {
-                left_removed: &[],
-                left_inserted: &left_inserted,
-                right_removed: &[],
-                right_inserted: &right_inserted,
-            },
-            true,
-            true,
-            &mut sink_removed,
-            &mut sink_inserted,
-        );
+        self.left_inserted = self.left.handles();
+        self.right_inserted = self.right.handles();
+        self.apply_changes(solution, true, true, &mut Vec::new(), &mut Vec::new());
+        // The entire relation is not representative of a single edit.
+        self.left_inserted = Vec::new();
+        self.right_inserted = Vec::new();
     }
     fn handles(&self) -> Vec<RowHandle> {
         self.left

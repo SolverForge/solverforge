@@ -41,6 +41,9 @@ pub(crate) struct WorkReport {
 }
 /// The unobserved specialization has neither storage nor runtime switches.
 pub trait Observe {
+    /// Only observers guaranteed never to stop may omit cancellation latches.
+    const CAN_STOP: bool = true;
+
     /// Check external control while scanning nested candidates.
     fn stopped(&mut self) -> bool {
         false
@@ -59,6 +62,8 @@ pub trait Observe {
 // Ranking and internal slot selection are not additional policy decisions.
 pub(crate) struct ControlOnly<'a, W>(pub(crate) &'a mut W);
 impl<W: Observe> Observe for ControlOnly<'_, W> {
+    const CAN_STOP: bool = W::CAN_STOP;
+
     fn stopped(&mut self) -> bool {
         self.0.stopped()
     }
@@ -67,7 +72,9 @@ impl<W: Observe> Observe for ControlOnly<'_, W> {
     }
 }
 
-impl Observe for () {}
+impl Observe for () {
+    const CAN_STOP: bool = false;
+}
 impl Observe for Ledger {
     fn ledger(&mut self) -> Option<&mut Ledger> {
         Some(self)

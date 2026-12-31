@@ -17,6 +17,9 @@ impl<'a, W: Observe> Scan<'a, W> {
     }
 
     pub(super) fn check(&mut self) -> Option<()> {
+        if !W::CAN_STOP {
+            return Some(());
+        }
         self.cancelled = self.cancelled || self.work.stopped();
         (!self.cancelled).then_some(())
     }

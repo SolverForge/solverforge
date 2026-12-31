@@ -310,7 +310,7 @@ where
         resources: &mut Resources,
         work: &mut Scan<'_, impl Observe>,
     ) -> Option<CandidateId> {
-        if work.cancelled {
+        if work.is_cancelled() {
             return None;
         }
         if let Some(cursor) = self.flats[node_id.index()].as_mut() {

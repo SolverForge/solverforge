@@ -11,6 +11,10 @@ pub(super) struct Scan<'a, W> {
     pub(super) cancelled: bool,
 }
 impl<W: Observe> Scan<'_, W> {
+    pub(super) fn is_cancelled(&self) -> bool {
+        W::CAN_STOP && self.cancelled
+    }
+
     fn probe(&mut self) {
         if let Some(cost) = self.meter() {
             cost.probes += 1;
@@ -35,7 +39,12 @@ impl<W: Observe> Scan<'_, W> {
 }
 
 impl<W: Observe> Observe for Scan<'_, W> {
+    const CAN_STOP: bool = W::CAN_STOP;
+
     fn stopped(&mut self) -> bool {
+        if !W::CAN_STOP {
+            return false;
+        }
         self.cancelled = self.cancelled || self.work.stopped();
         self.cancelled
     }

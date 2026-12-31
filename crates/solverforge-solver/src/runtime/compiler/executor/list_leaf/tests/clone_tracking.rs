@@ -168,7 +168,7 @@ step_count_limit = 2
     assert_eq!(meter_clones(), 0, "search copied a meter");
     assert_eq!(scope.stats().moves_applied(), 6);
     for (index, policy) in [(0, "adaptive"), (2, "static")] {
-        let plan = runner.take_phase_plan_for_test(index);
+        let plan = runner.phase_plan_for_test(index);
         assert!(plan.children[0]
             .attributes
             .iter()

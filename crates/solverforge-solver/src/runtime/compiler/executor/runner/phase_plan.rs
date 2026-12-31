@@ -11,13 +11,13 @@ use crate::stats::CandidateTracePhasePlan;
 use crate::CandidateTracePhaseAttribute;
 
 use super::super::trace::{
-    default_construction_plan, effective_accepted_count_limit, local_search_config_plan,
-    phase_with_outcome,
+    default_construction_plan, effective_accepted_count_limit, extension_plan,
+    local_search_config_plan, phase_with_outcome, prepared_construction_plan,
 };
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{
-    CompiledRuntimePhaseRunner, DefaultRuntimeBindings, Eligibility, RunnerPhase, RuntimeConfig,
-    RuntimeSource,
+    CompiledRuntimePhaseRunner, DefaultRuntimeBindings, Eligibility, PreparedConstruction,
+    PreparedRuntimePhase, RunnerPhase, RuntimeConfig, RuntimeExtensionInstance, RuntimeSource,
 };
 use solverforge_config::SearchPolicy;
 
@@ -49,9 +49,13 @@ where
         }
     }
 
-    pub(super) fn take_candidate_trace_plan(
-        &mut self,
-        config: &impl RuntimeConfig,
+    pub(super) fn candidate_trace_plan<C: RuntimeConfig, P, T>(
+        &self,
+        config: &C,
+        prepared: &PreparedRuntimePhase<
+            PreparedConstruction<S, V, DM, IDM, C::Construction>,
+            RuntimeExtensionInstance<P, T>,
+        >,
         defaults: &DefaultRuntimeBindings<S, V, DM, IDM>,
         omitted: &Eligibility,
     ) -> CandidateTracePhasePlan {
@@ -67,7 +71,7 @@ where
                     SearchTrace::Explicit {
                         resolved_policy,
                         eligibility,
-                    } => (*resolved_policy, Some(&*eligibility), None),
+                    } => (*resolved_policy, Some(eligibility), None),
                     SearchTrace::Omitted { resolved_policy } => (
                         *resolved_policy,
                         Some(omitted),
@@ -95,18 +99,30 @@ where
             }
             Self::Construction {
                 phase_index,
-                declaration,
                 outcome,
+            } => {
+                let PreparedRuntimePhase::Construction(construction) = prepared else {
+                    unreachable!("prepared construction phase must match its runner")
+                };
+                phase_with_outcome(
+                    *phase_index,
+                    outcome.trace_label(),
+                    prepared_construction_plan(construction),
+                )
             }
-            | Self::Extension {
+            Self::Extension {
                 phase_index,
-                declaration,
                 outcome,
-            } => phase_with_outcome(
-                *phase_index,
-                outcome.trace_label(),
-                declaration.take().expect("terminal phase declaration"),
-            ),
+            } => {
+                let PreparedRuntimePhase::Extension(extension) = prepared else {
+                    unreachable!("prepared extension phase must match its runner")
+                };
+                let kind = match extension {
+                    RuntimeExtensionInstance::Custom(_) => "custom",
+                    RuntimeExtensionInstance::Partitioned(_) => "partitioned_search",
+                };
+                phase_with_outcome(*phase_index, outcome.trace_label(), extension_plan(kind))
+            }
             Self::DefaultRuntime {
                 phase_index,
                 local_search,
@@ -228,7 +244,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     H: RuntimeSource<S, V, DM, IDM>,
 {
-    pub(super) fn final_phase_plan(&mut self) -> CandidateTracePhasePlan {
+    pub(super) fn final_phase_plan(&self) -> CandidateTracePhasePlan {
         let problem_change_passes = (self.problem_change_passes > 0).then(|| {
             (
                 "problem_change_passes",
@@ -240,10 +256,12 @@ where
             std::iter::once(("phase_count", self.phases.len().to_string()))
                 .chain(problem_change_passes),
             self.phases
-                .iter_mut()
-                .map(|phase| {
-                    phase.take_candidate_trace_plan(
+                .iter()
+                .zip(&self.prepared_phases)
+                .map(|(phase, prepared)| {
+                    phase.candidate_trace_plan(
                         &self.config,
+                        prepared,
                         &self.mandatory_bindings,
                         &self.omitted_eligibility,
                     )

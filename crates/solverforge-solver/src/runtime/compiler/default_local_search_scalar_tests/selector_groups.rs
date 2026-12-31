@@ -33,9 +33,9 @@ fn trace_omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
         .selectors
         .len();
     let executor = super::super::executor::CompiledRuntimeExecutor::new(graph);
-    let mut runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor)
+    let runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor)
         .expect("the explicit phase lowers against the default selector tree");
-    let phase = runner.take_phase_plan_for_test(0);
+    let phase = runner.phase_plan_for_test(0);
     let declaration = &phase.children[0];
 
     assert_eq!(
@@ -162,9 +162,8 @@ fn trace_inherited_default_policy_requires_a_reachable_choice_in_this_partition(
         plan.selection_order = solverforge_config::UnionSelectionOrder::Sequential;
         bindings.local_search_nodes.truncate(1);
         let executor = super::super::executor::CompiledRuntimeExecutor::new(graph);
-        let mut runner =
-            super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
-        let phase = runner.take_phase_plan_for_test(0);
+        let runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
+        let phase = runner.phase_plan_for_test(0);
         let search = &phase.children[0];
         assert_eq!(
             phase_trace_value(search, "selector_eligibility").as_deref(),
@@ -214,8 +213,8 @@ fn trace_explicit_selector_preserves_nested_paths_and_disabled_siblings() {
     let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
         .unwrap();
     let executor = super::super::executor::CompiledRuntimeExecutor::new(graph);
-    let mut runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
-    let phase = runner.take_phase_plan_for_test(0);
+    let runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
+    let phase = runner.phase_plan_for_test(0);
     let search = &phase.children[0];
     assert_eq!(phase_trace_value(search, "config"), Some(signature));
     assert_eq!(

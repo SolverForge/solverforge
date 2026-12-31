@@ -30,12 +30,10 @@ where
         )
     }
 
-    pub(crate) fn take_phase_plan_for_test(
-        &mut self,
-        phase_index: usize,
-    ) -> CandidateTracePhasePlan {
-        self.phases[phase_index].take_candidate_trace_plan(
+    pub(crate) fn phase_plan_for_test(&self, phase_index: usize) -> CandidateTracePhasePlan {
+        self.phases[phase_index].candidate_trace_plan(
             &self.config,
+            &self.prepared_phases[phase_index],
             &self.mandatory_bindings,
             &self.omitted_eligibility,
         )

@@ -45,8 +45,7 @@ pub(crate) use defaults::{
 pub(crate) use executor::CompiledRuntimeExecutor;
 pub(crate) use graph::{
     CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledProviderPlan,
-    CompiledRuntimeExtension, CompiledRuntimePhase, ListLeafKind, ProviderBindingPolicy,
-    ProviderMoveKind, ProviderSchedule,
+    CompiledRuntimePhase, ListLeafKind, ProviderBindingPolicy, ProviderMoveKind, ProviderSchedule,
 };
 pub(crate) use input::{RuntimeGraphInput, RuntimeSource};
 use partitioned::{partition_child_config, RuntimeConfig};
@@ -62,9 +61,9 @@ pub(crate) use default_local_search::{
 pub(crate) use executor::PreparedRuntimePhase;
 #[cfg(test)]
 pub(crate) use graph::{
-    CompiledConstruction, CompiledRuntimeGraph, ListConstructionKind, ProviderBindingPlan,
-    ProviderCandidateContract, ProviderCandidateDeduplication, ProviderPullTiming,
-    ProviderReasonStorage, ProviderTabuIdentity,
+    CompiledConstruction, CompiledRuntimeExtension, CompiledRuntimeGraph, ListConstructionKind,
+    ProviderBindingPlan, ProviderCandidateContract, ProviderCandidateDeduplication,
+    ProviderPullTiming, ProviderReasonStorage, ProviderTabuIdentity,
 };
 #[cfg(test)]
 pub(crate) use types::{

@@ -124,7 +124,6 @@ where
 {
     Construction {
         phase_index: usize,
-        declaration: Option<CandidateTracePhasePlan>,
         outcome: RunnerPhaseOutcome,
     },
     LocalSearch {
@@ -135,7 +134,6 @@ where
     },
     Extension {
         phase_index: usize,
-        declaration: Option<CandidateTracePhasePlan>,
         outcome: RunnerPhaseOutcome,
     },
     DefaultRuntime {

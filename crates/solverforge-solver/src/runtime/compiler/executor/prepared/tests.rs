@@ -392,10 +392,17 @@ fn prepared_construction_dispatches_the_canonical_clarke_wright_kernel() {
     };
     let executor = executor(&config);
 
-    let (mut prepared, mut phases, bindings, providers) =
-        CompiledRuntimePhaseRunner::try_new(executor)
-            .expect("CW registers structurally")
-            .into_prepared_parts();
+    let runner = CompiledRuntimePhaseRunner::try_new(executor).expect("CW registers structurally");
+    let trace = runner.phase_plan_for_test(0);
+    assert_eq!(
+        trace.children[0].kind,
+        "solverforge.runtime.construction.clarke_wright"
+    );
+    assert!(trace.children[0]
+        .attributes
+        .iter()
+        .any(|a| a.key == "target_count" && a.value == "1"));
+    let (mut prepared, mut phases, bindings, providers) = runner.into_prepared_parts();
     let construction = match phases.remove(0) {
         PreparedRuntimePhase::Construction(
             construction @ PreparedConstruction::ClarkeWright { .. },

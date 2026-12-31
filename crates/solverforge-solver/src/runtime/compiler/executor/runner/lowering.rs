@@ -11,14 +11,13 @@ use solverforge_core::score::{ParseableScore, Score};
 
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::runtime::compiler::{
-    CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledRuntimeExtension,
-    CompiledRuntimePhase, DefaultLocalSearchEligibility, DefaultRuntimeBindings, RuntimeConfig,
+    CompiledAcceptorForagerSelector, CompiledLocalSearch, CompiledRuntimePhase,
+    DefaultLocalSearchEligibility, DefaultRuntimeBindings, RuntimeConfig,
 };
 use crate::runtime_build_error::{RuntimeBuildError, RuntimeBuildResult};
 
 use super::super::local_search::{lower_default_selector_union, lower_selector};
 use super::super::prepared::prepare_construction;
-use super::super::trace::{extension_plan, prepared_construction_plan};
 use super::super::{PreparedConstruction, PreparedListSlot, PreparedRuntimePhase};
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{RunnerPhase, RunnerPhaseOutcome, SearchTrace};
@@ -48,12 +47,10 @@ where
         ) => {
             let construction =
                 prepare_construction(declared, solver_config.construction(phase_index), slots);
-            let declaration = prepared_construction_plan(&construction);
             Ok((
                 PreparedRuntimePhase::Construction(construction),
                 RunnerPhase::Construction {
                     phase_index,
-                    declaration: Some(declaration),
                     outcome: RunnerPhaseOutcome::Pending,
                 },
             ))
@@ -76,16 +73,13 @@ where
                 },
             ))
         }
-        (PreparedRuntimePhase::Extension(value), CompiledRuntimePhase::Extension(extension)) => {
-            Ok((
-                PreparedRuntimePhase::Extension(value),
-                RunnerPhase::Extension {
-                    phase_index,
-                    declaration: Some(extension_plan(extension_trace_kind(&extension))),
-                    outcome: RunnerPhaseOutcome::Pending,
-                },
-            ))
-        }
+        (PreparedRuntimePhase::Extension(value), CompiledRuntimePhase::Extension(_)) => Ok((
+            PreparedRuntimePhase::Extension(value),
+            RunnerPhase::Extension {
+                phase_index,
+                outcome: RunnerPhaseOutcome::Pending,
+            },
+        )),
         (PreparedRuntimePhase::DefaultRuntime(value), CompiledRuntimePhase::DefaultRuntime) => {
             let local_search = match (
                 mandatory_bindings.local_search_plan.as_ref(),
@@ -239,13 +233,6 @@ where
         std::mem::take(&mut mandatory.local_search_nodes),
     )
     .map_err(|error| lowering_error(phase_index, error))
-}
-
-fn extension_trace_kind(extension: &CompiledRuntimeExtension) -> &'static str {
-    match extension {
-        CompiledRuntimeExtension::Custom => "custom",
-        CompiledRuntimeExtension::Partitioned => "partitioned_search",
-    }
 }
 
 fn lowering_error(

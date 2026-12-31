@@ -384,12 +384,17 @@ where
         resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<CandidateId> {
-        if self.candidate_order.requires_complete_stream() {
-            if self.ordered_candidates.is_none() && work.ledger().is_some_and(|w| w.defer_effect())
+        let mut discovery = order::Discovery {
+            work,
+            ranking: self.candidate_order.requires_complete_stream(),
+        };
+        if discovery.ranking {
+            if self.ordered_candidates.is_none()
+                && discovery.work.ledger().is_some_and(|w| w.defer_effect())
             {
                 return None;
             }
-            self.prepare_order(director, resources, work)?;
+            self.prepare_order(director, resources, &mut discovery)?;
             let candidate = self
                 .ordered_candidates
                 .as_ref()
@@ -401,14 +406,15 @@ where
             self.ordered_offset += usize::from(candidate.is_some());
             candidate
         } else {
-            if let Some(w) = work.ledger() {
+            if let Some(w) = discovery.work.ledger() {
                 w.learn_family = w.protect_effects
                     && matches!(
                         self.candidate_order,
                         SelectionOrder::Random | SelectionOrder::Shuffled
                     );
             }
-            self.inner.pull_observed(director, resources, work)
+            self.inner
+                .pull_observed(director, resources, &mut discovery)
         }
     }
 

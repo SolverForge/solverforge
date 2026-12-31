@@ -1,4 +1,33 @@
 use super::*;
+use crate::stats::choice::{Cost, Ledger, Observe};
+
+// Keep one leaf dispatch specialization for streamed and ranked discovery.
+// A ranked scan pays for every probe, but only the later ranked yield is a turn.
+pub(super) struct Discovery<'w, W> {
+    pub(super) work: &'w mut W,
+    pub(super) ranking: bool,
+}
+
+impl<W: Observe> Observe for Discovery<'_, W> {
+    const CAN_STOP: bool = W::CAN_STOP;
+
+    fn stopped(&mut self) -> bool {
+        self.work.stopped()
+    }
+
+    fn meter(&mut self) -> Option<&mut Cost> {
+        self.work.meter()
+    }
+
+    fn ledger(&mut self) -> Option<&mut Ledger> {
+        if self.ranking {
+            None
+        } else {
+            self.work.ledger()
+        }
+    }
+}
+
 impl<'a, S, V, DM, IDM> RuntimeNeighborhoodFlatCursor<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -11,7 +40,7 @@ where
         &mut self,
         director: &mut D,
         resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
-        work: &mut impl crate::stats::choice::Observe,
+        work: &mut Discovery<'_, impl Observe>,
     ) -> Option<()> {
         if self.ordered_candidates.is_some() {
             return Some(());
@@ -26,11 +55,7 @@ where
             if work.stopped() {
                 return None;
             }
-            let Some(candidate_id) = self.inner.pull_observed(
-                director,
-                resources,
-                &mut crate::stats::choice::ControlOnly(work),
-            ) else {
+            let Some(candidate_id) = self.inner.pull_observed(director, resources, work) else {
                 break;
             };
             if work.stopped() {

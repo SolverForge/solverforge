@@ -128,9 +128,12 @@ impl Stream {
     }
 }
 
-struct RuinSnapshot {
-    assigned: Vec<bool>,
-    recreatable: Vec<bool>,
+// Only assigned rows need a recreation witness for batch eligibility.
+#[derive(PartialEq, Eq)]
+enum Eligibility {
+    Unassigned,
+    Assigned,
+    Recreatable,
 }
 
 pub(super) struct RuinRecreateCursor<'a, S> {
@@ -143,7 +146,7 @@ pub(super) struct RuinRecreateCursor<'a, S> {
     offset: usize,
     batches: Vec<Vec<usize>>,
     last_use: Vec<usize>,
-    snapshot: Option<RuinSnapshot>,
+    snapshot: Option<Vec<Eligibility>>,
     value_candidate_limit: Option<usize>,
     recreate_heuristic_type: RecreateHeuristicType,
 }
@@ -278,22 +281,26 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         if self.snapshot.is_none() {
             let count = self.slot.entity_count(solution);
-            let mut assigned = Vec::with_capacity(count);
-            let mut recreatable = Vec::with_capacity(count);
+            let mut rows = Vec::with_capacity(count);
             for entity in 0..count {
-                assigned.push(scan.read(|| self.slot.current_value(solution, entity).is_some())?);
+                rows.push(
+                    if scan.read(|| self.slot.current_value(solution, entity).is_some())? {
+                        Eligibility::Assigned
+                    } else {
+                        Eligibility::Unassigned
+                    },
+                );
             }
-            // Eligibility needs a witness, not the domain used later by recreation.
+            // Keep the domain pass and its work charges even for unassigned rows.
             let witness_limit = Some(self.value_candidate_limit.unwrap_or(1).min(1));
-            for entity in 0..count {
-                let mut found = false;
-                scan.domain(self.slot, solution, entity, witness_limit, |_| found = true)?;
-                recreatable.push(found);
+            for (entity, row) in rows.iter_mut().enumerate() {
+                scan.domain(self.slot, solution, entity, witness_limit, |_| {
+                    if *row == Eligibility::Assigned {
+                        *row = Eligibility::Recreatable;
+                    }
+                })?;
             }
-            self.snapshot = Some(RuinSnapshot {
-                assigned,
-                recreatable,
-            });
+            self.snapshot = Some(rows);
         }
         let snapshot = self.snapshot.as_ref()?;
         while self.offset < self.len {
@@ -303,7 +310,7 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             scan.probe()?;
             let mut has_assigned = false;
             for &entity in batch {
-                if scan.read(|| snapshot.assigned[entity])? {
+                if scan.read(|| snapshot[entity] != Eligibility::Unassigned)? {
                     has_assigned = true;
                     break;
                 }
@@ -311,8 +318,8 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             let mut required_recreatable = true;
             if !self.slot.allows_unassigned() {
                 for &entity in batch {
-                    if scan.read(|| snapshot.assigned[entity])?
-                        && !scan.read(|| snapshot.recreatable[entity])?
+                    if scan.read(|| snapshot[entity] != Eligibility::Unassigned)?
+                        && !scan.read(|| snapshot[entity] == Eligibility::Recreatable)?
                     {
                         required_recreatable = false;
                         break;

@@ -103,10 +103,11 @@ fn leaf(min: usize, max: usize, batches: usize) -> ScalarNeighborhoodLeaf<Runtim
 struct Control {
     cost: Cost,
     stop: Option<u128>,
+    stop_probe: Option<u128>,
 }
 impl Observe for Control {
     fn stopped(&mut self) -> bool {
-        self.stop == Some(self.cost.index_rows)
+        self.stop == Some(self.cost.index_rows) || self.stop_probe == Some(self.cost.probes)
     }
     fn meter(&mut self) -> Option<&mut Cost> {
         Some(&mut self.cost)
@@ -317,4 +318,42 @@ fn zero_source_limit_does_not_admit_a_witness() {
         .pull_move(director.working_solution(), &mut control)
         .is_none());
     assert_eq!(control.cost.probes, 6);
+}
+
+#[test]
+fn ruin_snapshot_retries_without_promoting_unassigned_rows_with_witnesses() {
+    const N: usize = 4096;
+    let director = scalar_director(vec![None; N], vec![1]);
+    let leaf = leaf(1, 1, N);
+    let mut state = leaf.view().new_stream_state();
+    let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &mut state else {
+        unreachable!()
+    };
+    let mut cursor =
+        super::RuinRecreateCursor::new(&leaf.view(), stream, N, MoveStreamContext::default());
+    let mut control = Control::default();
+    cursor.prepare(&mut control).unwrap();
+    let interrupted = N as u128 + 3;
+    control.stop_probe = Some(interrupted);
+    assert!(cursor
+        .next_recipe(
+            director.working_solution(),
+            &mut super::Scan::new(&mut control)
+        )
+        .is_none());
+    assert_eq!(control.cost.probes, interrupted);
+    assert!(cursor.snapshot.is_none());
+    assert_eq!(cursor.offset, 0);
+
+    control.stop_probe = None;
+    assert!(cursor
+        .next_recipe(
+            director.working_solution(),
+            &mut super::Scan::new(&mut control)
+        )
+        .is_none());
+    assert_eq!(cursor.offset, N);
+    assert_eq!(control.cost.probes, interrupted + 6 * N as u128);
+    let rows = cursor.snapshot.as_ref().unwrap();
+    assert_eq!(rows.capacity() * size_of::<super::Eligibility>(), N);
 }

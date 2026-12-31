@@ -161,6 +161,18 @@ fn format_event_renders_solve_start_and_end_summaries() {
 }
 
 #[test]
+fn solve_end_uses_reported_feasibility_for_negative_soft_levels() {
+    for score in ["[0]hard/[-4]soft", "1hard/-4soft"] {
+        let outputs = capture_events(|| {
+            tracing::info!(event = "solve_end", score, feasible = true);
+        });
+        assert!(outputs
+            .iter()
+            .any(|line| line.contains("FEASIBLE SOLUTION FOUND")));
+    }
+}
+
+#[test]
 fn format_event_renders_phase_start_score_when_present() {
     let event = EventVisitor {
         event: Some("phase_start".to_string()),

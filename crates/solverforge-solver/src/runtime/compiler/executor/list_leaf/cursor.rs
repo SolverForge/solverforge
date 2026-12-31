@@ -442,7 +442,9 @@ where
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        self.pull_with_timing(solution, &mut (), |_| None)
+        self.prepare(solution, &mut ())?;
+        self.inner
+            .pull_slot(&mut (), |slot, ()| slot.next_owned_candidate(solution))
     }
 
     fn next_owned_candidate_matching(

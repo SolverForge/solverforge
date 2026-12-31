@@ -11,32 +11,101 @@ fn union_exclusion(
     order: UnionSelectionOrder,
     weighting: UnionWeighting,
     enabled: usize,
-) -> Option<&'static str> {
+) -> Option<Reason> {
     if !(2..=65535).contains(&enabled) {
-        Some("enabled_count")
+        Some(Reason::EnabledCount)
     } else if order != UnionSelectionOrder::StratifiedRandom {
-        Some("selection_order")
+        Some(Reason::SelectionOrder)
     } else if weighting == UnionWeighting::CandidateCount {
-        Some("candidate_count")
+        Some(Reason::CandidateCount)
     } else {
         None
     }
 }
 
-/// Compilation asks only whether a choice exists. When publishing the plan,
-/// visit every reachable decision and retain declaration paths, never pulls.
+/// Frozen nodes move into executable selectors. Keep only the decisions and
+/// path changes needed to render their provenance at terminal publication.
 #[derive(Default)]
-struct Eligibility {
-    path: String,
-    report: String,
+pub(in crate::runtime::compiler) struct Eligibility(Vec<Fact>);
+
+#[derive(Clone, Copy)]
+enum Reason {
+    EnabledCount,
+    SelectionOrder,
+    CandidateCount,
+    Eligible,
+    Cartesian,
+    Provider,
+    ZeroWeight,
 }
 
-impl Eligibility {
-    fn record(&mut self, reason: &str) {
-        if !self.report.is_empty() {
-            self.report.push(';');
+impl Reason {
+    fn label(self) -> &'static str {
+        match self {
+            Self::EnabledCount => "enabled_count",
+            Self::SelectionOrder => "selection_order",
+            Self::CandidateCount => "candidate_count",
+            Self::Eligible => "eligible",
+            Self::Cartesian => "cartesian",
+            Self::Provider => "provider",
+            Self::ZeroWeight => "zero_weight",
         }
-        write!(self.report, "root{}={reason}", self.path).unwrap();
+    }
+}
+
+// One byte per traversal event. Silent leaves advance the union index without
+// retaining a numeric coordinate or producing a path in the report.
+enum Fact {
+    Selector,
+    Child,
+    Skip,
+    Parent,
+    Decision(Reason),
+}
+
+const _: () = assert!(std::mem::size_of::<Fact>() == 1);
+
+impl Eligibility {
+    fn record(&mut self, reason: Reason) {
+        self.0.push(Fact::Decision(reason));
+    }
+
+    pub(in crate::runtime::compiler) fn report(&self) -> String {
+        let mut path = String::new();
+        let mut report = String::new();
+        Self::write_branch(&mut self.0.iter(), &mut path, &mut report);
+        report
+    }
+
+    fn write_branch(
+        events: &mut std::slice::Iter<'_, Fact>,
+        path: &mut String,
+        report: &mut String,
+    ) {
+        let mut index = 0usize;
+        while let Some(fact) = events.next() {
+            match fact {
+                Fact::Parent => break,
+                Fact::Skip => index += 1,
+                Fact::Selector | Fact::Child => {
+                    let offset = path.len();
+                    if matches!(fact, Fact::Selector) {
+                        path.push_str(".selector");
+                    } else {
+                        write!(path, "[{index}]").unwrap();
+                        index += 1;
+                    }
+                    Self::write_branch(events, path, report);
+                    path.truncate(offset);
+                }
+                Fact::Decision(reason) => {
+                    if !report.is_empty() {
+                        report.push(';');
+                    }
+                    write!(report, "root{path}={}", reason.label()).unwrap();
+                }
+            }
+        }
     }
 }
 
@@ -45,23 +114,22 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
         self.visit_choices(self.root, None)
     }
 
-    pub(in crate::runtime::compiler) fn eligibility_report(&self) -> String {
+    pub(in crate::runtime::compiler) fn eligibility_facts(&self) -> Eligibility {
         let mut trace = Eligibility::default();
         self.visit_choices(self.root, Some(&mut trace));
-        trace.report
+        trace
     }
 
-    fn visit_choices(
-        &self,
-        id: CompiledSelectorNodeId,
-        mut trace: Option<&mut Eligibility>,
-    ) -> bool {
+    fn visit_choices(&self, id: CompiledSelectorNodeId, trace: Option<&mut Eligibility>) -> bool {
         let reason = match self.node(id) {
             Node::Limited { selector, .. } => {
-                if let Some(t) = &mut trace {
-                    t.path.push_str(".selector");
-                }
-                return self.visit_choices(*selector, trace);
+                let Some(t) = trace else {
+                    return self.visit_choices(*selector, None);
+                };
+                t.0.push(Fact::Selector);
+                let found = self.visit_choices(*selector, Some(t));
+                t.0.push(Fact::Parent);
+                return found;
             }
             Node::Union {
                 selection_order,
@@ -84,13 +152,13 @@ impl<S, V, DM, IDM> CompiledSelectorGraph<S, V, DM, IDM> {
                 candidate_order,
                 SelectionOrder::Random | SelectionOrder::Shuffled
             ))
-            .then_some("selection_order"),
-            Node::Cartesian { .. } => Some("cartesian"),
-            Node::Provider { .. } => Some("provider"),
+            .then_some(Reason::SelectionOrder),
+            Node::Cartesian { .. } => Some(Reason::Cartesian),
+            Node::Provider { .. } => Some(Reason::Provider),
             Node::List { .. } | Node::Scalar { .. } => return false,
         };
         if let Some(t) = trace {
-            t.record(reason.unwrap_or("eligible"));
+            t.record(reason.unwrap_or(Reason::Eligible));
         }
         reason.is_none()
     }
@@ -115,16 +183,20 @@ fn visit_union(
         return exclusion.is_none() || (0..len).any(|i| enabled(i) && visit(i, None));
     };
     let mut found = exclusion.is_none();
-    t.record(exclusion.unwrap_or("eligible"));
+    t.record(exclusion.unwrap_or(Reason::Eligible));
     for i in 0..len {
-        let offset = t.path.len();
-        write!(t.path, "[{i}]").unwrap();
+        let offset = t.0.len();
+        t.0.push(Fact::Child);
         if enabled(i) {
             found |= visit(i, Some(t));
         } else {
-            t.record("zero_weight");
+            t.record(Reason::ZeroWeight);
         }
-        t.path.truncate(offset);
+        if t.0.len() == offset + 1 {
+            t.0[offset] = Fact::Skip;
+        } else {
+            t.0.push(Fact::Parent);
+        }
     }
     found
 }
@@ -133,10 +205,10 @@ impl<S, V, DM, IDM> super::DefaultRuntimeBindings<S, V, DM, IDM> {
     pub(in crate::runtime::compiler) fn default_eligible(&self) -> bool {
         self.visit_default(None)
     }
-    pub(in crate::runtime::compiler) fn default_eligibility_report(&self) -> (bool, String) {
+    pub(in crate::runtime::compiler) fn default_eligibility_facts(&self) -> Eligibility {
         let mut trace = Eligibility::default();
-        let eligible = self.visit_default(Some(&mut trace));
-        (eligible, trace.report)
+        self.visit_default(Some(&mut trace));
+        trace
     }
     fn visit_default(&self, trace: Option<&mut Eligibility>) -> bool {
         let Some(plan) = &self.local_search_plan else {

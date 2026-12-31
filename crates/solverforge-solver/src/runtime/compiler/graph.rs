@@ -15,6 +15,7 @@ use super::types::{CompiledListSlot, CompiledScalarSlot};
 use super::RuntimeConfig;
 
 mod policy;
+pub(super) use policy::Eligibility;
 mod provider;
 pub(crate) use provider::{
     CompiledProviderPlan, ProviderBindingPlan, ProviderBindingPolicy, ProviderMoveKind,

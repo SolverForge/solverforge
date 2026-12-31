@@ -34,7 +34,11 @@ where
         &mut self,
         phase_index: usize,
     ) -> CandidateTracePhasePlan {
-        self.phases[phase_index].take_candidate_trace_plan(&self.config)
+        self.phases[phase_index].take_candidate_trace_plan(
+            &self.config,
+            &self.mandatory_bindings,
+            &self.omitted_eligibility,
+        )
     }
 
     pub(crate) fn local_limits_for_test(

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
+fn trace_omitted_selector_provenance_keeps_the_explicit_local_search_policy() {
     let local_search = LocalSearchConfig {
         local_search_type: LocalSearchType::AcceptorForager,
         acceptor: Some(AcceptorConfig::HillClimbing {}),
@@ -129,7 +129,7 @@ fn assignment_and_candidate_groups_reject_sharing_one_name() {
 }
 
 #[test]
-fn inherited_default_policy_requires_a_reachable_choice_in_this_partition() {
+fn trace_inherited_default_policy_requires_a_reachable_choice_in_this_partition() {
     let config = SolverConfig {
         search_policy: Some(solverforge_config::SearchPolicy::Adaptive),
         termination: Some(TerminationConfig {
@@ -175,4 +175,51 @@ fn inherited_default_policy_requires_a_reachable_choice_in_this_partition() {
             Some(expected)
         );
     }
+}
+
+#[test]
+fn trace_explicit_selector_preserves_nested_paths_and_disabled_siblings() {
+    use solverforge_config::{
+        LimitedNeighborhoodConfig, MoveSelectorConfig as Selector, UnionMoveSelectorConfig,
+        UnionWeighting,
+    };
+    let leaf = || Selector::ChangeMoveSelector(Default::default());
+    let nested = Selector::LimitedNeighborhood(LimitedNeighborhoodConfig {
+        selected_count_limit: 2,
+        selector: Box::new(Selector::UnionMoveSelector(UnionMoveSelectorConfig {
+            selectors: vec![leaf(), leaf()],
+            ..Default::default()
+        })),
+    });
+    let local = LocalSearchConfig {
+        move_selector: Some(Selector::UnionMoveSelector(UnionMoveSelectorConfig {
+            weighting: Some(UnionWeighting::Fixed),
+            weights: vec![1, 1, 0],
+            selectors: vec![leaf(), nested, leaf()],
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let signature = format!("{local:?}");
+    let config = SolverConfig {
+        phases: vec![PhaseConfig::LocalSearch(local)],
+        ..Default::default()
+    };
+    let context = SearchContext::new(
+        descriptor(),
+        dynamic_scalar_model(),
+        config.resolved_random_seed(),
+    )
+    .unwrap();
+    let graph = compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+        .unwrap();
+    let executor = super::super::executor::CompiledRuntimeExecutor::new(graph);
+    let mut runner = super::super::executor::CompiledRuntimePhaseRunner::try_new(executor).unwrap();
+    let phase = runner.take_phase_plan_for_test(0);
+    let search = &phase.children[0];
+    assert_eq!(phase_trace_value(search, "config"), Some(signature));
+    assert_eq!(
+        phase_trace_value(search, "selector_eligibility").as_deref(),
+        Some("root=eligible;root[1].selector=eligible;root[2]=zero_weight")
+    );
 }

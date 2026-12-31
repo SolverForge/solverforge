@@ -37,12 +37,14 @@ use super::{
     CompiledRuntimeExecutor, ConstructionExecution, DefaultRuntimeConstructionExecution,
     PreparedConstruction, PreparedRuntimeExecution, PreparedRuntimePhase,
 };
+use crate::runtime::compiler::graph::Eligibility;
 use crate::runtime::compiler::input::RunnerSource;
 use crate::runtime::compiler::DefaultRuntimeBindings;
 pub(crate) use failure::panic_runtime_execution_error;
 use failure::{map_preparation_error, panic_execution_error};
 use local_search::RuntimeLocalSearch;
 use lowering::lower_runner_phase;
+use phase_plan::SearchTrace;
 
 pub(crate) use bench::ScalarConstructionHandoff;
 pub(crate) use failure::take_runtime_execution_failure;
@@ -74,6 +76,7 @@ pub(crate) struct CompiledRuntimePhaseRunner<
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
+    omitted_eligibility: Eligibility,
     config: C,
     provider_state: ProviderExecutionState,
     mandatory_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
@@ -126,7 +129,7 @@ where
     },
     LocalSearch {
         phase_index: usize,
-        declaration: Option<CandidateTracePhasePlan>,
+        trace: SearchTrace,
         local_search: RuntimeLocalSearch<S, V, DM, IDM>,
         outcome: RunnerPhaseOutcome,
     },
@@ -138,7 +141,6 @@ where
     DefaultRuntime {
         phase_index: usize,
         local_search: Option<RuntimeLocalSearch<S, V, DM, IDM>>,
-        local_search_declaration: Option<CandidateTracePhasePlan>,
         construction_execution: Option<DefaultRuntimeConstructionExecution>,
         outcome: RunnerPhaseOutcome,
     },
@@ -188,6 +190,9 @@ where
             prepared_phases.push(prepared);
             phases.push(phase);
         }
+        let omitted_eligibility = first_omitted
+            .map(|_| mandatory_bindings.default_eligibility_facts())
+            .unwrap_or_default();
         let omitted_selector = first_omitted
             .map(|index| {
                 lowering::lower_omitted_selector(&mut mandatory_bindings, solver_config, index)
@@ -205,6 +210,7 @@ where
             prepared_phases,
             phases,
             omitted_selector,
+            omitted_eligibility,
             config: graph.config,
             provider_state: ProviderExecutionState::default(),
             mandatory_bindings,
@@ -385,24 +391,6 @@ where
             }
             _ => panic!("prepared runtime phase must retain its lowered runner variant"),
         }
-    }
-
-    fn final_phase_plan(&mut self) -> CandidateTracePhasePlan {
-        let problem_change_passes = (self.problem_change_passes > 0).then(|| {
-            (
-                "problem_change_passes",
-                self.problem_change_passes.to_string(),
-            )
-        });
-        CandidateTracePhasePlan::known(
-            "solverforge.runtime.compiled",
-            std::iter::once(("phase_count", self.phases.len().to_string()))
-                .chain(problem_change_passes),
-            self.phases
-                .iter_mut()
-                .map(|phase| phase.take_candidate_trace_plan(&self.config))
-                .collect(),
-        )
     }
 }
 

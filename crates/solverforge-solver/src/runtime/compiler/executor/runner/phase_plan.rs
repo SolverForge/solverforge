@@ -11,10 +11,26 @@ use crate::stats::CandidateTracePhasePlan;
 use crate::CandidateTracePhaseAttribute;
 
 use super::super::trace::{
-    default_construction_plan, effective_accepted_count_limit, phase_with_outcome,
+    default_construction_plan, effective_accepted_count_limit, local_search_config_plan,
+    phase_with_outcome,
 };
-use super::local_search::RuntimeLocalSearch;
-use super::RunnerPhase;
+use super::local_search::{RuntimeLocalSearch, SelectorBinding};
+use super::{
+    CompiledRuntimePhaseRunner, DefaultRuntimeBindings, Eligibility, RunnerPhase, RuntimeConfig,
+    RuntimeSource,
+};
+use solverforge_config::SearchPolicy;
+
+pub(super) enum SearchTrace {
+    Explicit {
+        resolved_policy: Option<SearchPolicy>,
+        eligibility: Eligibility,
+    },
+    Omitted {
+        resolved_policy: Option<SearchPolicy>,
+    },
+    Descent,
+}
 
 impl<S, V, DM, IDM> RunnerPhase<S, V, DM, IDM>
 where
@@ -35,20 +51,45 @@ where
 
     pub(super) fn take_candidate_trace_plan(
         &mut self,
-        config: &impl crate::runtime::compiler::RuntimeConfig,
+        config: &impl RuntimeConfig,
+        defaults: &DefaultRuntimeBindings<S, V, DM, IDM>,
+        omitted: &Eligibility,
     ) -> CandidateTracePhasePlan {
         match self {
             Self::LocalSearch {
                 phase_index,
-                declaration,
+                trace,
                 local_search,
                 outcome,
             } => {
-                let mut declaration = declaration.take().expect("terminal phase declaration");
+                let local = config.local_search(*phase_index);
+                let (resolved, eligibility, plan) = match trace {
+                    SearchTrace::Explicit {
+                        resolved_policy,
+                        eligibility,
+                    } => (*resolved_policy, Some(&*eligibility), None),
+                    SearchTrace::Omitted { resolved_policy } => (
+                        *resolved_policy,
+                        Some(omitted),
+                        defaults.local_search_plan.as_ref(),
+                    ),
+                    SearchTrace::Descent => (local.search_policy, None, None),
+                };
+                let mut declaration = local_search_config_plan(
+                    local,
+                    resolved,
+                    defaults.local_search_components,
+                    plan,
+                );
+                if let Some(facts) = eligibility {
+                    add_eligibility(&mut declaration, facts);
+                }
+                let mut declaration =
+                    policy_plan(declaration, config, local.search_policy, resolved);
                 insert_attribute(
                     &mut declaration,
                     "forager_accepted_count_limit",
-                    accepted_count_limit(local_search, config.local_search(*phase_index)),
+                    accepted_count_limit(local_search, local),
                 );
                 phase_with_outcome(*phase_index, outcome.trace_label(), declaration)
             }
@@ -68,7 +109,7 @@ where
             ),
             Self::DefaultRuntime {
                 phase_index,
-                local_search_declaration,
+                local_search,
                 construction_execution,
                 outcome,
                 ..
@@ -78,7 +119,22 @@ where
                     .map(default_construction_plan)
                     .into_iter()
                     .collect::<Vec<_>>();
-                children.extend(local_search_declaration.take());
+                if let Some(search) = local_search {
+                    let RuntimeLocalSearch::AcceptorForager {
+                        selector: SelectorBinding::Omitted { policy, .. },
+                        ..
+                    } = search
+                    else {
+                        unreachable!("default search uses the omitted selector")
+                    };
+                    let mut declaration = defaults
+                        .local_search_plan
+                        .as_ref()
+                        .expect("lowered default search")
+                        .candidate_trace_plan();
+                    add_eligibility(&mut declaration, omitted);
+                    children.push(policy_plan(declaration, config, None, *policy));
+                }
                 CandidateTracePhasePlan::known(
                     "solverforge.runtime.default_runtime",
                     [
@@ -119,7 +175,7 @@ where
 }
 
 /// Adds `key` to a plan node, keeping its attributes sorted and unique.
-pub(super) fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
+fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
     let position = plan
         .attributes
         .binary_search_by(|attribute| attribute.key.as_str().cmp(key))
@@ -131,4 +187,68 @@ pub(super) fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, va
             value,
         },
     );
+}
+fn add_eligibility(plan: &mut CandidateTracePhasePlan, facts: &Eligibility) {
+    let report = facts.report();
+    if !report.is_empty() {
+        insert_attribute(plan, "selector_eligibility", report);
+    }
+}
+
+/// Keep the resolved choice distinct from its source: a solver-wide request
+/// can skip an incompatible phase while still adapting a later one.
+fn policy_plan(
+    mut plan: CandidateTracePhasePlan,
+    solver: &impl RuntimeConfig,
+    requested: Option<SearchPolicy>,
+    resolved: Option<SearchPolicy>,
+) -> CandidateTracePhasePlan {
+    let active = resolved == Some(SearchPolicy::Adaptive);
+    let reason = match (requested, solver.root().search_policy) {
+        (Some(_), _) => "phase_request",
+        (None, Some(SearchPolicy::Adaptive)) if !active => "incompatible_selector",
+        (None, Some(_)) => "solver_request",
+        (None, None) => "not_qualified",
+    };
+    insert_attribute(
+        &mut plan,
+        "search_policy",
+        if active { "adaptive" } else { "static" }.into(),
+    );
+    insert_attribute(&mut plan, "search_policy_reason", reason.into());
+    plan
+}
+
+impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+    H: RuntimeSource<S, V, DM, IDM>,
+{
+    pub(super) fn final_phase_plan(&mut self) -> CandidateTracePhasePlan {
+        let problem_change_passes = (self.problem_change_passes > 0).then(|| {
+            (
+                "problem_change_passes",
+                self.problem_change_passes.to_string(),
+            )
+        });
+        CandidateTracePhasePlan::known(
+            "solverforge.runtime.compiled",
+            std::iter::once(("phase_count", self.phases.len().to_string()))
+                .chain(problem_change_passes),
+            self.phases
+                .iter_mut()
+                .map(|phase| {
+                    phase.take_candidate_trace_plan(
+                        &self.config,
+                        &self.mandatory_bindings,
+                        &self.omitted_eligibility,
+                    )
+                })
+                .collect(),
+        )
+    }
 }

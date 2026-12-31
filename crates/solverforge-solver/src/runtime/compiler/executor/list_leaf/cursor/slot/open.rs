@@ -15,17 +15,137 @@ impl RuntimeListNeighborhoodSpec {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
+pub(in super::super) fn open_ruin<'a, S, V, DM, IDM>(
     spec: RuntimeListNeighborhoodSpec,
     move_access: RuntimeListSlot<'a, S, V, DM, IDM>,
     solution: &S,
     is_pinned: impl Fn(usize) -> bool,
     context: MoveStreamContext,
+    seed: u64,
+) -> RuntimeListSlotCursor<'a, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
+    DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let slot = &move_access;
+    let RuntimeListNeighborhoodSpec::Ruin {
+        min_ruin_count,
+        max_ruin_count,
+        moves_per_step,
+        max_source_list_len,
+        skip_empty_destinations,
+        source,
+        bounds,
+    } = spec
+    else {
+        unreachable!("only ruin specs draw seeds")
+    };
+    let source_pool = runtime_ruin_source_pool(
+        slot,
+        solution,
+        max_source_list_len,
+        matches!(source, RuinSourceShape::Contiguous { .. }).then_some(&is_pinned),
+    );
+    if let RuinSourceShape::Contiguous { max_routes } = source {
+        let max_routes = usize::from(max_routes.get());
+        let rng = SmallRng::seed_from_u64(seed);
+        let probe = RuntimeRuinProbe::new(*slot);
+        if let Some(emitter) =
+            runtime_grouped_ruin_emitter(move_access, solution, skip_empty_destinations, bounds)
+        {
+            return RuntimeListSlotCursor::ContiguousGroupRuin(ContiguousRuinCursor::new(
+                emitter,
+                probe,
+                rng,
+                source_pool,
+                moves_per_step,
+                min_ruin_count,
+                max_ruin_count,
+                max_routes,
+            ));
+        }
+        return RuntimeListSlotCursor::ContiguousRuin(ContiguousRuinCursor::new(
+            RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
+            probe,
+            rng,
+            source_pool,
+            moves_per_step,
+            min_ruin_count,
+            max_ruin_count,
+            max_routes,
+        ));
+    }
+    let grouped =
+        runtime_grouped_ruin_emitter(move_access, solution, skip_empty_destinations, bounds);
+    let chain = context
+        .adaptive_defaults
+        .then(|| chain_sources(slot, solution, &is_pinned, context, grouped.as_ref()))
+        .flatten();
+    let elimination = if context.adaptive_defaults {
+        elimination_source(
+            slot,
+            solution,
+            &is_pinned,
+            context.step_index(),
+            max_ruin_count,
+            context.bias,
+        )
+    } else {
+        None
+    };
+    if let Some(emitter) = grouped {
+        return RuntimeListSlotCursor::GroupRuin(
+            RuinCursor::new(
+                emitter,
+                SmallRng::seed_from_u64(seed),
+                source_pool,
+                moves_per_step,
+                min_ruin_count,
+                max_ruin_count,
+            )
+            .with_elimination(elimination)
+            .with_chain(chain)
+            .with_escape(context.escape()),
+        );
+    }
+    let regional = context.adaptive_defaults
+        && context.step_index() % 4 == 3
+        && matches!(context.bias, SearchBias::Broaden | SearchBias::Escape)
+        && max_ruin_count >= 3
+        && recreates_nearby(slot)
+        && !slot.ownership_policy().is_explicit()
+        && !(0..ListAccess::entity_count(slot, solution)).any(is_pinned);
+    RuntimeListSlotCursor::Ruin(
+        RuinCursor::new(
+            RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
+            SmallRng::seed_from_u64(seed),
+            source_pool,
+            moves_per_step,
+            min_ruin_count,
+            max_ruin_count,
+        )
+        .with_elimination(elimination)
+        .with_chain(chain)
+        .with_regional(regional.then_some(seed))
+        .with_repartition(regional && context.escape() && context.step_index() % 16 == 15)
+        .with_escape(context.escape()),
+    )
+}
+
+pub(in super::super) fn open_slot_cursor<'a, S, V, DM, IDM>(
+    spec: RuntimeListNeighborhoodSpec,
+    move_access: RuntimeListSlot<'a, S, V, DM, IDM>,
+    solution: &S,
+    context: MoveStreamContext,
     kopt_patterns: &'a [KOptReconnection],
-    ruin_seed: Option<u64>,
-    work: &mut impl crate::stats::choice::Observe,
-) -> Result<RuntimeListSlotCursor<'a, S, V, DM, IDM>, ()>
+    precedence_route_graph: Option<
+        crate::heuristic::selector::precedence_route::PrecedenceRouteGraph,
+    >,
+    durations: Option<Vec<i64>>,
+) -> RuntimeListSlotCursor<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
@@ -35,19 +155,11 @@ where
 {
     let slot = &move_access;
     let descriptor_index = slot.descriptor_index();
-    let mut durations = (matches!(spec, RuntimeListNeighborhoodSpec::Precedence)
-        && slot.precedence_policy().is_explicit())
-    .then(Vec::new);
-    let precedence_route_graph = if spec.uses_route_graph() {
-        runtime_precedence_graph(slot, solution, durations.as_mut(), work)?
-    } else {
-        None
-    };
     // Only list-change has a public dynamic selector. Its
     // salt profile is preserved below. Dynamic bindings for the other list
     // families are newly exposed by this compiled leaf and intentionally use
     // the documented canonical shared-cursor profile, not a fallback path.
-    Ok(match spec {
+    match spec {
         RuntimeListNeighborhoodSpec::Change => {
             // The one shared cursor carries the dynamic change stream
             // profile as data. Every other operation remains a single common
@@ -150,7 +262,7 @@ where
         }
         RuntimeListNeighborhoodSpec::Precedence => {
             let (Some(durations), Some(graph)) = (durations, precedence_route_graph) else {
-                return Ok(RuntimeListSlotCursor::Empty);
+                return RuntimeListSlotCursor::Empty;
             };
             RuntimeListSlotCursor::Precedence(PrecedenceCursor::new(
                 crate::heuristic::selector::list_kernel::critical_analysis_from_graph(
@@ -307,120 +419,7 @@ where
                 descriptor_index,
             ))
         }
-        RuntimeListNeighborhoodSpec::Ruin {
-            min_ruin_count,
-            max_ruin_count,
-            moves_per_step,
-            max_source_list_len,
-            skip_empty_destinations,
-            source,
-            bounds,
-        } => {
-            let Some(seed) = ruin_seed else {
-                return Ok(RuntimeListSlotCursor::Empty);
-            };
-            let source_pool = runtime_ruin_source_pool(
-                slot,
-                solution,
-                max_source_list_len,
-                matches!(source, RuinSourceShape::Contiguous { .. }).then_some(&is_pinned),
-            );
-            if let RuinSourceShape::Contiguous { max_routes } = source {
-                let max_routes = usize::from(max_routes.get());
-                let rng = SmallRng::seed_from_u64(seed);
-                let probe = RuntimeRuinProbe::new(*slot);
-                if let Some(emitter) = runtime_grouped_ruin_emitter(
-                    move_access,
-                    solution,
-                    skip_empty_destinations,
-                    bounds,
-                ) {
-                    return Ok(RuntimeListSlotCursor::ContiguousGroupRuin(
-                        ContiguousRuinCursor::new(
-                            emitter,
-                            probe,
-                            rng,
-                            source_pool,
-                            moves_per_step,
-                            min_ruin_count,
-                            max_ruin_count,
-                            max_routes,
-                        ),
-                    ));
-                }
-                return Ok(RuntimeListSlotCursor::ContiguousRuin(
-                    ContiguousRuinCursor::new(
-                        RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
-                        probe,
-                        rng,
-                        source_pool,
-                        moves_per_step,
-                        min_ruin_count,
-                        max_ruin_count,
-                        max_routes,
-                    ),
-                ));
-            }
-            let grouped = runtime_grouped_ruin_emitter(
-                move_access,
-                solution,
-                skip_empty_destinations,
-                bounds,
-            );
-            let chain = context
-                .adaptive_defaults
-                .then(|| chain_sources(slot, solution, &is_pinned, context, grouped.as_ref()))
-                .flatten();
-            let elimination = if context.adaptive_defaults {
-                elimination_source(
-                    slot,
-                    solution,
-                    &is_pinned,
-                    context.step_index(),
-                    max_ruin_count,
-                    context.bias,
-                )
-            } else {
-                None
-            };
-            if let Some(emitter) = grouped {
-                return Ok(RuntimeListSlotCursor::GroupRuin(
-                    RuinCursor::new(
-                        emitter,
-                        SmallRng::seed_from_u64(seed),
-                        source_pool,
-                        moves_per_step,
-                        min_ruin_count,
-                        max_ruin_count,
-                    )
-                    .with_elimination(elimination)
-                    .with_chain(chain)
-                    .with_escape(context.escape()),
-                ));
-            }
-            let regional = context.adaptive_defaults
-                && context.step_index() % 4 == 3
-                && matches!(context.bias, SearchBias::Broaden | SearchBias::Escape)
-                && max_ruin_count >= 3
-                && recreates_nearby(slot)
-                && !slot.ownership_policy().is_explicit()
-                && !(0..ListAccess::entity_count(slot, solution)).any(is_pinned);
-            RuntimeListSlotCursor::Ruin(
-                RuinCursor::new(
-                    RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
-                    SmallRng::seed_from_u64(seed),
-                    source_pool,
-                    moves_per_step,
-                    min_ruin_count,
-                    max_ruin_count,
-                )
-                .with_elimination(elimination)
-                .with_chain(chain)
-                .with_regional(regional.then_some(seed))
-                .with_repartition(regional && context.escape() && context.step_index() % 16 == 15)
-                .with_escape(context.escape()),
-            )
-        }
+        RuntimeListNeighborhoodSpec::Ruin { .. } => unreachable!("ruin opens with its own seed"),
         RuntimeListNeighborhoodSpec::GroupChange {
             max_member_distance,
         } => {
@@ -444,5 +443,5 @@ where
                 descriptor_index,
             ))
         }
-    })
+    }
 }

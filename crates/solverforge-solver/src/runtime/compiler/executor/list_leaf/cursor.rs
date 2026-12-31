@@ -64,22 +64,20 @@ where
         score_director: &D,
         context: MoveStreamContext,
     ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
-        let ruin_seeds = match self.plan.spec {
-            RuntimeListNeighborhoodSpec::Ruin { .. } => stream_state
-                .ruin_rngs_mut(self.plan.slots.len())
-                .iter_mut()
-                .map(|rng| rng.random::<u64>() ^ context.offset_seed(0x7157_8011_C0DE_0001) as u64)
-                .collect(),
-            _ => Vec::new(),
-        };
-        #[cfg(test)]
-        crate::stats::choice::TURN_TRACE.with_borrow_mut(|trace| {
-            if let Some(t) = trace {
-                t.seeds.extend_from_slice(&ruin_seeds);
-            }
-        });
         let mut pending = Vec::new();
-        let pools = stream_state.slot_positions_mut(self.plan.slots.len());
+        let pools = &mut stream_state.slot_positions;
+        let ruin_rngs = &mut stream_state.ruin_rngs;
+        assert_eq!(
+            pools.len(),
+            self.plan.slots.len(),
+            "list stream state must belong to its frozen leaf"
+        );
+        let ruin = matches!(self.plan.spec, RuntimeListNeighborhoodSpec::Ruin { .. });
+        assert_eq!(
+            ruin_rngs.len(),
+            if ruin { pools.len() } else { 0 },
+            "list ruin stream state must belong to its frozen leaf"
+        );
         let slot_cursors = self
             .plan
             .slots
@@ -97,23 +95,39 @@ where
                     });
                     return RuntimeListSlotCursor::Empty;
                 }
+                if let Some(rng) = ruin_rngs.get_mut(slot_index) {
+                    let seed =
+                        rng.random::<u64>() ^ context.offset_seed(0x7157_8011_C0DE_0001) as u64;
+                    #[cfg(test)]
+                    crate::stats::choice::TURN_TRACE.with_borrow_mut(|trace| {
+                        if let Some(t) = trace {
+                            t.seeds.push(seed);
+                        }
+                    });
+                    return slot::open_ruin(
+                        self.plan.spec,
+                        slot,
+                        score_director.working_solution(),
+                        |entity| {
+                            crate::pinning::entity_is_pinned(
+                                score_director,
+                                slot.descriptor_index(),
+                                entity,
+                            )
+                        },
+                        context,
+                        seed,
+                    );
+                }
                 open_slot_cursor(
                     self.plan.spec,
                     slot,
                     score_director.working_solution(),
-                    |entity| {
-                        crate::pinning::entity_is_pinned(
-                            score_director,
-                            slot.descriptor_index(),
-                            entity,
-                        )
-                    },
                     context,
                     &self.plan.kopt_patterns,
-                    ruin_seeds.get(slot_index).copied(),
-                    &mut (),
+                    None,
+                    None,
                 )
-                .expect("unobserved slot opening cannot stop")
             })
             .collect::<Vec<_>>();
         let mut slot_cursors = slot_cursors;
@@ -191,15 +205,6 @@ impl RuntimeListNeighborhoodStreamState {
         }
     }
 
-    fn slot_positions_mut(&mut self, expected_slots: usize) -> &mut [Vec<CandidatePosition>] {
-        assert_eq!(
-            self.slot_positions.len(),
-            expected_slots,
-            "list stream state must belong to its frozen leaf"
-        );
-        &mut self.slot_positions
-    }
-
     /// Capacity of the slot tables (summed) and of the union table held for
     /// the next open.
     #[cfg(test)]
@@ -236,15 +241,6 @@ impl RuntimeListNeighborhoodStreamState {
                 *positions = store.take_position_pool();
             }
         }
-    }
-
-    fn ruin_rngs_mut(&mut self, expected_slots: usize) -> &mut [SmallRng] {
-        assert_eq!(
-            self.ruin_rngs.len(),
-            expected_slots,
-            "list ruin stream state must belong to its frozen leaf"
-        );
-        &mut self.ruin_rngs
     }
 }
 
@@ -375,17 +371,23 @@ where
         while let Some(pending) = self.pending.last_mut() {
             let selector = pending.selector;
             let index = pending.index;
+            let slot = selector.plan.slots[index].bind(pending.providers);
+            let mut durations =
+                (matches!(selector.plan.spec, RuntimeListNeighborhoodSpec::Precedence)
+                    && slot.precedence_policy().is_explicit())
+                .then(Vec::new);
+            let graph =
+                precedence::runtime_precedence_graph(&slot, solution, durations.as_mut(), work)
+                    .ok()?;
             let mut cursor = open_slot_cursor(
                 selector.plan.spec,
-                selector.plan.slots[index].bind(pending.providers),
+                slot,
                 solution,
-                |_| unreachable!("only ruin opening queries pins"),
                 pending.context,
                 &selector.plan.kopt_patterns,
-                None,
-                work,
-            )
-            .ok()?;
+                graph,
+                durations,
+            );
             if let Some(store) = cursor.store_mut() {
                 *store = CandidateStore::with_position_pool(std::mem::take(&mut pending.positions));
             }

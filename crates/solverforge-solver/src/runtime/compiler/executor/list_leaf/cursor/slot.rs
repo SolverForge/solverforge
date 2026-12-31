@@ -26,14 +26,13 @@ use super::super::RuntimeListMove;
 use super::groups::{
     chain_sources, elimination_source, runtime_group_snapshots, runtime_grouped_ruin_emitter,
 };
-use super::precedence::runtime_precedence_graph;
 use super::probe::{
     runtime_ruin_source_pool, runtime_selected_owners, RuntimeKOptProbe, RuntimeNearbyProbe,
     RuntimeRuinProbe,
 };
 
 mod open;
-pub(super) use open::open_slot_cursor;
+pub(super) use open::{open_ruin, open_slot_cursor};
 
 pub(super) enum RuntimeListSlotCursor<'a, S, V, DM, IDM>
 where
@@ -102,17 +101,19 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    pub(super) fn pull<'d>(
+    pub(super) fn pull<'d, W: crate::stats::choice::Observe>(
         &mut self,
         solution: &S,
-        work: &mut impl crate::stats::choice::Observe,
+        work: &mut W,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         // Only these two kernels consume timing or work. Keep ordinary discovery
         // in the same concrete dispatch as sizing, independent of observer type.
         match self {
             Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
-            Self::Ruin(cursor) => cursor.pull(solution, work),
+            Self::Ruin(cursor) if W::CAN_STOP || work.meter().is_some() => {
+                cursor.pull(solution, work)
+            }
             _ => self.next_owned_candidate(solution),
         }
     }

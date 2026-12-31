@@ -155,9 +155,9 @@ where
         self.pull_with_timing(work, |_| None)
     }
 
-    pub(crate) fn pull_with_timing<'d>(
+    pub(crate) fn pull_with_timing<'d, W: crate::stats::choice::Observe>(
         &mut self,
-        work: &mut impl crate::stats::choice::Observe,
+        work: &mut W,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<E::Move> {
         if matches!(self.analysis.opening, Opening::Pending(_)) {
@@ -170,6 +170,16 @@ where
                 work,
             )?;
         }
+        // Timing is only needed to open the analysis. Reuse the same walk
+        // for cursor sizing and for a non-stopping observer.
+        if W::CAN_STOP {
+            self.walk(work)
+        } else {
+            self.walk(&mut ())
+        }
+    }
+
+    fn walk(&mut self, work: &mut impl crate::stats::choice::Observe) -> Option<E::Move> {
         loop {
             if work.stopped() {
                 return None;

@@ -11,23 +11,28 @@ impl PlanningSolution for Plan {
     fn set_score(&mut self, _: Option<Self::Score>) {}
 }
 
+fn improving_history(adaptive: bool) -> (LateAcceptanceAcceptor<Plan>, HardSoftScore) {
+    let mut a = LateAcceptanceAcceptor::<Plan>::new(8);
+    if adaptive {
+        a.enable_adaptive_history();
+    }
+    let mut current = HardSoftScore::of(-1, 0);
+    a.phase_started(&current);
+    for i in 1..=11 {
+        let next = HardSoftScore::of(-1, i);
+        assert!(a.is_accepted(&current, &next, None));
+        a.step_ended(&next, None);
+        current = next;
+    }
+    a.search_window(true);
+    (a, current)
+}
+
 #[test]
 fn adaptive_history_preserves_clocks_and_reanchors_only_on_hard_gain() {
     for adaptive in [false, true] {
-        let mut a = LateAcceptanceAcceptor::<Plan>::new(8);
-        if adaptive {
-            a.enable_adaptive_history();
-        }
+        let (mut a, current) = improving_history(adaptive);
         let start = HardSoftScore::of(-1, 0);
-        a.phase_started(&start);
-        let mut current = start;
-        for i in 1..=11 {
-            let next = HardSoftScore::of(-1, i);
-            assert!(a.is_accepted(&current, &next, None));
-            a.step_ended(&next, None);
-            current = next;
-        }
-        a.search_window(true);
         for _ in 0..19 {
             assert!(!a.is_accepted(&current, &start, None));
         }
@@ -42,6 +47,26 @@ fn adaptive_history_preserves_clocks_and_reanchors_only_on_hard_gain() {
         let better = HardSoftScore::of(0, -100);
         a.step_ended(&better, None);
         assert!(a.score_history.iter().all(|s| *s == Some(better)));
+    }
+}
+
+#[test]
+fn progress_only_control_uses_actual_calls_in_short_windows() {
+    for (neutral, rejected, threshold) in [(1, 3, 2), (1, 2, 4), (2, 1, 4), (3, 1, 6)] {
+        let (mut a, current) = improving_history(true);
+        let start = HardSoftScore::of(-1, 0);
+        for _ in 0..neutral {
+            assert!(a.is_accepted(&current, &current, None));
+        }
+        for _ in 0..rejected {
+            assert!(!a.is_accepted(&current, &start, None));
+        }
+        // Trials alone cannot close a window. An empty dry window cannot reuse it.
+        assert_eq!(a.lag, 8);
+        a.search_window(false);
+        a.search_window(false);
+        assert!(!a.is_accepted(&current, &HardSoftScore::of(-1, threshold - 1), None));
+        assert!(a.is_accepted(&current, &HardSoftScore::of(-1, threshold), None));
     }
 }
 

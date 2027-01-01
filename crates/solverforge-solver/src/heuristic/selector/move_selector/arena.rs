@@ -11,9 +11,9 @@ where
     _phantom: PhantomData<fn() -> S>,
 }
 
-/// IDs after first_id map directly to offsets. Slot zero can hold an older
-/// survivor, identified by its reverse mapping. Removed offsets use usize::MAX.
-/// Only the live prefix needs reverse mappings for swap removal.
+/// `position` in ID order indexes `id_at_position` in payload order.
+/// The live prefix mirrors the moves; the tail holds removed IDs until
+/// compaction. The two columns share one allocation, not an ordering.
 pub(crate) struct CandidatePosition {
     position: usize,
     id_at_position: CandidateId,
@@ -87,26 +87,66 @@ where
                 id_at_position: CandidateId::new(self.first_id),
             });
         }
-        let id = CandidateId::new(self.first_id + self.positions.len());
         let position = self.live.len();
+        if self.positions.len() >= 2 * position {
+            self.compact_index();
+        }
+        let end = self.positions.len();
+        let id = CandidateId::new(self.first_id + end);
+        // If a retired ID occupies the new live slot, park it at the end
+        // so older IDs remain searchable without shifting payloads.
+        let tail = if position < end {
+            let retired = self.positions[position].id_at_position;
+            let offset = self.offset(retired).expect("retired ID stays indexed");
+            self.positions[offset].position = end;
+            self.positions[position].id_at_position = id;
+            retired
+        } else {
+            id
+        };
         self.positions.push(CandidatePosition {
             position,
-            id_at_position: id,
+            id_at_position: tail,
         });
-        self.positions[position].id_at_position = id;
         id
+    }
+
+    fn compact_index(&mut self) {
+        let live = self.live.len();
+        let mut kept = 0;
+        for i in 0..self.positions.len() {
+            let position = self.positions[i].position;
+            if position < live {
+                self.positions[kept].position = position;
+                kept += 1;
+            }
+        }
+        debug_assert_eq!(kept, live);
+        self.first_id += self.positions.len() - kept;
+        self.positions.truncate(kept);
+    }
+
+    fn offset(&self, id: CandidateId) -> Option<usize> {
+        // New IDs form a dense suffix. Only pre-compaction survivors can
+        // lie to the right of their predicted offset in the sorted index.
+        let offset = id.index().saturating_sub(self.first_id);
+        let entry = self.positions.get(offset)?;
+        if self.positions[entry.position].id_at_position == id {
+            return Some(offset);
+        }
+        self.positions
+            .binary_search_by_key(&id.index(), |entry| {
+                self.positions[entry.position].id_at_position.index()
+            })
+            .ok()
     }
 
     fn position(&self, id: CandidateId) -> Option<usize> {
         if self.positions.is_empty() {
             return (id.index() == self.first_id && !self.live.is_empty()).then_some(0);
         }
-        let offset = id.index().saturating_sub(self.first_id);
-        let entry = self.positions.get(offset)?;
-        if offset == 0 && entry.id_at_position != id {
-            return None;
-        }
-        (entry.position < self.live.len()).then_some(entry.position)
+        let position = self.positions[self.offset(id)?].position;
+        (position < self.live.len()).then_some(position)
     }
 
     #[cfg(test)]
@@ -130,11 +170,16 @@ where
     }
 
     fn unlink(&mut self, id: CandidateId) -> Option<usize> {
-        let position = self.position(id)?;
         if self.live.len() == 1 {
+            let position = self.position(id)?;
             self.first_id = self.len();
             self.positions.clear();
             return Some(position);
+        }
+        let offset = self.offset(id)?;
+        let position = self.positions[offset].position;
+        if position >= self.live.len() {
+            return None;
         }
         if self.live.len() == 2 {
             // After swap removal the sole survivor occupies slot zero. Slide
@@ -148,13 +193,14 @@ where
             };
             return Some(position);
         }
-        self.positions[id.index().saturating_sub(self.first_id)].position = usize::MAX;
-        debug_assert_eq!(self.positions[position].id_at_position, id);
         let last = self.live.len() - 1;
         if position != last {
             let moved = self.positions[last].id_at_position;
+            let moved_offset = self.offset(moved).expect("live ID stays indexed");
+            self.positions[moved_offset].position = position;
+            self.positions[offset].position = last;
             self.positions[position].id_at_position = moved;
-            self.positions[moved.index() - self.first_id].position = position;
+            self.positions[last].id_at_position = id;
         }
         Some(position)
     }

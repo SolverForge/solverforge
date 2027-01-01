@@ -138,6 +138,71 @@ fn a_retained_winner_does_not_index_every_rejected_trial() {
 }
 
 #[test]
+fn multiple_retained_candidates_do_not_index_every_rejected_trial() {
+    let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
+    let mut held = Vec::new();
+    for i in 0..4096 {
+        let trial = store.push(StoredMove(Arc::new(AtomicUsize::new(i))));
+        assert_eq!(trial.index(), i);
+        if i < 17 {
+            held.push(trial);
+            continue;
+        }
+        let rejected = if i % 23 == 0 {
+            std::mem::replace(&mut held[i % 17], trial)
+        } else {
+            trial
+        };
+        assert!(store.release_candidate(rejected));
+        assert!(!store.release_candidate(rejected));
+        for &id in &held {
+            assert_eq!(
+                store.get_mut(id).unwrap().0.load(Ordering::Relaxed),
+                id.index()
+            );
+        }
+    }
+    for i in 0..store.len() {
+        let id = CandidateId::new(i);
+        assert_eq!(store.candidate(id).is_some(), held.contains(&id));
+    }
+    for id in held {
+        assert_eq!(
+            store.take_candidate(id).0.load(Ordering::Relaxed),
+            id.index()
+        );
+    }
+    assert!(store.take_position_pool().capacity() <= 128);
+}
+
+#[test]
+fn compacted_ids_survive_regrowth_and_draining() {
+    let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
+    let mut live = Vec::new();
+    for target in [7, 3, 32, 2, 64, 1, 21, 0, 12, 0] {
+        for _ in 0..96 {
+            let i = store.len();
+            let id = store.push(StoredMove(Arc::new(AtomicUsize::new(i))));
+            assert_eq!(id.index(), i);
+            live.push(id);
+            while live.len() > target {
+                let removed = live.swap_remove((i * 13 + 7) % live.len());
+                let payload = store.take_candidate(removed);
+                assert_eq!(payload.0.load(Ordering::Relaxed), removed.index());
+                assert!(!store.release_candidate(removed));
+            }
+        }
+        for i in 0..store.len() {
+            let id = CandidateId::new(i);
+            assert_eq!(
+                store.get_mut(id).map(|mov| mov.0.load(Ordering::Relaxed)),
+                live.contains(&id).then_some(i)
+            );
+        }
+    }
+}
+
+#[test]
 fn candidate_store_tracks_displaced_ids_across_repeated_holes() {
     let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
     let mut issued = Vec::new();

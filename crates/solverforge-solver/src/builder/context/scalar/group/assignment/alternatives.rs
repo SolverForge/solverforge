@@ -46,6 +46,49 @@ impl<S> ScalarAssignmentBinding<S> {
         stopped: impl FnMut() -> bool,
     ) -> Option<Alternatives> {
         let source = self.target.candidates(solution, row, limit);
+        self.ordered_alternatives(solution, row, source, stopped)
+    }
+
+    pub(crate) fn candidate_values_observed(
+        &self,
+        solution: &S,
+        row: usize,
+        limit: Option<usize>,
+        values: &mut Vec<usize>,
+        mut stopped: impl FnMut() -> bool,
+    ) -> Option<()> {
+        values.clear();
+        let source = self.target.candidates(solution, row, limit);
+        if source.len() <= GENERATION_POLL_INTERVAL {
+            match source {
+                CandidateValues::Range(range) => values.extend(range),
+                CandidateValues::Slice(slice) => values.extend_from_slice(slice),
+            }
+            if self.numeric_order() {
+                values.sort_unstable();
+            } else {
+                values.sort_by_key(|&value| (self.value_order_key(solution, row, value), value));
+            }
+            return Some(());
+        }
+        let ordered = self.ordered_alternatives(solution, row, source, &mut stopped)?;
+        for value in ordered {
+            values.push(value);
+            if values.len().is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+                values.clear();
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn ordered_alternatives(
+        &self,
+        solution: &S,
+        row: usize,
+        source: CandidateValues<'_>,
+        stopped: impl FnMut() -> bool,
+    ) -> Option<Alternatives> {
         let key = |value| (self.value_order_key(solution, row, value), value);
         Some(match (source, self.numeric_order()) {
             (CandidateValues::Range(range), true) => Alternatives::Range(range),

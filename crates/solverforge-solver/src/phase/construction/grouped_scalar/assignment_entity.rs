@@ -2,11 +2,12 @@ use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{
-    order_candidates, ordered_entities, AssignmentMoveIntent, ScalarAssignmentMoveOptions,
+    check_chunk, order_candidates, ordered_entities, AssignmentMoveIntent,
+    ScalarAssignmentMoveOptions,
 };
 use super::assignment_family::AssignmentPass;
 use super::assignment_path::{assignment_move_for_entity_value, AssignmentRequest};
-use super::assignment_scarcity::{required_value_degrees, sort_values_by_required_scarcity};
+use super::assignment_scarcity::required_value_degrees;
 use super::assignment_state::ScalarAssignmentState;
 use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
@@ -21,24 +22,19 @@ pub(super) struct EntityValueCursor {
     pub(super) value_degrees: FastMap<usize, usize>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) kind: AssignmentMoveKind,
-    // Place free values before any rematches. The direct pass uses opening
-    // degrees; the augmenting pass counts only unassigned demand.
+    // The direct pass uses opening degrees; rematches count only unassigned demand.
     pub(super) pass: AssignmentPass,
 }
 
 impl EntityValueCursor {
-    pub(super) fn next<'a, S, ShouldStop>(
+    pub(super) fn next<'a, S: PlanningSolution>(
         &mut self,
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
         edits: &mut Vec<CompoundScalarEdit<'a, S>>,
-        should_stop: &mut ShouldStop,
-    ) -> Option<CompoundScalarMove<'a, S>>
-    where
-        S: PlanningSolution,
-        ShouldStop: Discovery,
-    {
+        should_stop: &mut impl Discovery,
+    ) -> Option<CompoundScalarMove<'a, S>> {
         if self.pass == AssignmentPass::RefreshSupport {
             self.entities = super::assignment_scarcity::required_entities_by_scarcity(
                 group,
@@ -59,14 +55,15 @@ impl EntityValueCursor {
             // Preserve the traversal boundary, including failed rows before
             // it that still contribute demand. Cancellation leaves the map
             // empty so the next controlled pull retries the whole recount.
-            self.retain_unassigned(state);
-            self.value_degrees = required_value_degrees(
-                group,
-                solution,
-                &self.entities,
-                self.options.value_candidate_limit,
+            super::assignment_scarcity::retain_unassigned(
+                &mut self.entities,
+                &mut self.entity_pos,
+                state,
                 should_stop,
             )?;
+            let limit = self.options.value_candidate_limit;
+            self.value_degrees =
+                required_value_degrees(group, solution, &self.entities, limit, should_stop)?;
         }
         let intent = self.kind.intent();
         loop {
@@ -90,17 +87,21 @@ impl EntityValueCursor {
             }
             if self.values.is_empty() {
                 should_stop.probe();
-                group.candidate_values_into(
+                group.candidate_values_observed(
                     solution,
                     entity_index,
                     self.options.value_candidate_limit,
                     &mut self.values,
-                );
+                    || should_stop.poll(),
+                )?;
                 // Both stable rankings preserve the binding's (priority, value) tie order.
                 if self.kind == AssignmentMoveKind::Required
                     && self.options.required_scarcity_ordering
                 {
-                    sort_values_by_required_scarcity(&self.value_degrees, &mut self.values);
+                    if self.rank_scarcity(should_stop).is_none() {
+                        self.values.clear();
+                        return None;
+                    }
                 } else {
                     state.sort_values_by_target_pressure(
                         &self.value_degrees,
@@ -139,57 +140,57 @@ impl EntityValueCursor {
         }
     }
 
-    /* Ends the direct pass of a required cursor: generation restarts at the
-    first row with rematches allowed, and the value degrees are recounted
-    over the rows still unassigned. `Some(false)` when there is no
-    augmenting pass to run, `None` when stopped while recounting. */
-    fn begin_augmenting_pass<S, ShouldStop>(
+    fn rank_scarcity(&mut self, stop: &mut impl Discovery) -> Option<()> {
+        let degree = |v: &usize| self.value_degrees.get(v).copied().unwrap_or(usize::MAX);
+        if self.values.len() <= crate::phase::control::GENERATION_POLL_INTERVAL {
+            self.values.sort_by_key(degree);
+            return Some(());
+        }
+        let mut heap = std::collections::BinaryHeap::with_capacity(self.values.len());
+        for (i, &value) in self.values.iter().enumerate() {
+            check_chunk(i, stop)?;
+            heap.push((degree(&value), i, value));
+        }
+        for (i, slot) in self.values.iter_mut().rev().enumerate() {
+            check_chunk(i, stop)?;
+            *slot = heap.pop().expect("one key per candidate").2;
+        }
+        Some(())
+    }
+
+    // Restart at the first unassigned row with rematches allowed.
+    fn begin_augmenting_pass<S: PlanningSolution>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         state: &ScalarAssignmentState,
-        should_stop: &mut ShouldStop,
-    ) -> Option<bool>
-    where
-        S: PlanningSolution,
-        ShouldStop: Discovery,
-    {
+        should_stop: &mut impl Discovery,
+    ) -> Option<bool> {
         if self.kind != AssignmentMoveKind::Required
             || self.pass == AssignmentPass::Augmenting
             || self.options.max_depth == 0
         {
             return Some(false);
         }
-        self.retain_unassigned(state);
+        super::assignment_scarcity::retain_unassigned(
+            &mut self.entities,
+            &mut self.entity_pos,
+            state,
+            should_stop,
+        )?;
         if self.entities.is_empty() {
             return Some(false);
         }
         if self.options.required_scarcity_ordering {
-            self.value_degrees = required_value_degrees(
-                group,
-                solution,
-                &self.entities,
-                self.options.value_candidate_limit,
-                should_stop,
-            )?;
+            let limit = self.options.value_candidate_limit;
+            self.value_degrees =
+                required_value_degrees(group, solution, &self.entities, limit, should_stop)?;
         }
         self.pass = AssignmentPass::Augmenting;
         self.entity_pos = 0;
         self.values.clear();
         self.value_pos = 0;
         Some(true)
-    }
-
-    fn retain_unassigned(&mut self, state: &ScalarAssignmentState) {
-        let mut position = 0;
-        self.entities.retain(|&row| {
-            let keep = state.current_value(row).is_none();
-            if !keep && position < self.entity_pos {
-                self.entity_pos -= 1;
-            }
-            position += usize::from(keep);
-            keep
-        });
     }
 
     fn request_depth(&self) -> usize {
@@ -200,9 +201,7 @@ impl EntityValueCursor {
         }
     }
 
-    /* Carries the cursor past a finished placement: generation moves past
-    `placed` and restarts the value list of the row it stands on, whose
-    candidates were built before the placement was committed. */
+    // A placement invalidates even the next row's pre-commit values.
     pub(super) fn resume_after_placement(&mut self, placed: usize) {
         if self.entities.get(self.entity_pos) == Some(&placed) {
             self.entity_pos += 1;
@@ -490,3 +489,6 @@ impl OptionalAdjustmentCursor {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;

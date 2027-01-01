@@ -175,21 +175,6 @@ impl<S> ScalarGroupMemberBinding<S> {
         }
     }
 
-    /// Appends the candidate values of `entity_index` to `values`, so a
-    /// caller refilling its own buffer allocates at most once.
-    pub(crate) fn extend_candidate_values(
-        &self,
-        solution: &S,
-        entity_index: usize,
-        value_candidate_limit: Option<usize>,
-        values: &mut Vec<usize>,
-    ) {
-        match self.candidates(solution, entity_index, value_candidate_limit) {
-            CandidateValues::Range(range) => values.extend(range),
-            CandidateValues::Slice(slice) => values.extend_from_slice(slice),
-        }
-    }
-
     pub(crate) fn candidates<'a>(
         &self,
         solution: &'a S,

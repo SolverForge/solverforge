@@ -6,6 +6,38 @@ use crate::planning::scalar::target::ScalarTarget;
 use crate::planning::{ScalarGroup, ScalarGroupLimits};
 use solverforge_core::score::SoftScore;
 
+mod available;
+
+#[test]
+fn interrupted_compaction_keeps_the_next_unassigned_row_on_either_side_of_the_cursor() {
+    let group = binding(ValueSource::EntitySlice {
+        values_for_entity: |plan: &Plan, row, _| &plan.legal[row],
+    });
+    let plan = Plan {
+        candidates: vec![vec![]; 3 * N],
+        legal: vec![vec![0]; 3 * N],
+        ..Plan::default()
+    };
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    for row in (0..3 * N).step_by(2) {
+        state.set_value(&group, &plan, row, Some(0));
+    }
+    for cutoff in [1, 2] {
+        let mut rows: Vec<_> = (0..3 * N).collect();
+        let boundary = N + 3;
+        let mut cursor = boundary;
+        let mut polls = 0;
+        assert!(retain_unassigned(&mut rows, &mut cursor, &state, &mut || {
+            polls += 1;
+            polls == cutoff
+        })
+        .is_none());
+        retain_unassigned(&mut rows, &mut cursor, &state, &mut || false).unwrap();
+        assert!(rows.iter().copied().eq((1..3 * N).step_by(2)));
+        assert_eq!(rows[cursor], boundary);
+    }
+}
+
 const N: usize = GENERATION_POLL_INTERVAL;
 
 #[derive(Clone, Debug, Default)]

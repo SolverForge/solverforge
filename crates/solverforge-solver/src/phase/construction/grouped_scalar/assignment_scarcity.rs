@@ -237,6 +237,34 @@ pub(super) fn direct_support<S>(
     Some(true)
 }
 
+// Only assigned rows are displaced into the unread suffix. Until the
+// scan crosses the cursor, all swaps stay before its original boundary.
+// Once crossed, the compacted boundary is valid even on interruption.
+pub(super) fn retain_unassigned(
+    rows: &mut Vec<usize>,
+    cursor: &mut usize,
+    state: &ScalarAssignmentState,
+    stop: &mut impl Discovery,
+) -> Option<()> {
+    let boundary = *cursor;
+    let mut write = 0;
+    for read in 0..rows.len() {
+        if read == boundary {
+            *cursor = write;
+        }
+        if read != 0 && read.is_multiple_of(GENERATION_POLL_INTERVAL) && stop.poll() {
+            return None;
+        }
+        if state.current_value(rows[read]).is_none() {
+            rows.swap(write, read);
+            write += 1;
+        }
+    }
+    *cursor = (*cursor).min(write);
+    rows.truncate(write);
+    Some(())
+}
+
 pub(super) fn required_value_degrees<S, ShouldStop>(
     group: &ScalarAssignmentBinding<S>,
     solution: &S,
@@ -272,12 +300,6 @@ where
     Some(degrees)
 }
 
-pub(super) fn sort_values_by_required_scarcity(
-    degrees: &FastMap<usize, usize>,
-    values: &mut [usize],
-) {
-    values.sort_by_key(|value| degrees.get(value).copied().unwrap_or(usize::MAX));
-}
 // Count distinct movable rows with direct domain and capacity support.
 // A zero count is not exclusion: a displacement can still free the value.
 pub(super) fn available_support<S>(
@@ -290,7 +312,6 @@ pub(super) fn available_support<S>(
     stop: &mut impl FnMut() -> bool,
 ) -> Option<FastMap<usize, usize>> {
     let mut support = FastMap::default();
-    let mut values = Vec::new();
     for &row in rows {
         if stop() || work.stopped() {
             return None;
@@ -298,20 +319,39 @@ pub(super) fn available_support<S>(
         if let Some(cost) = work.meter() {
             cost.probes += 1;
         }
-        group.candidate_values_into(solution, row, limit, &mut values);
-        // Binding orders by (declared priority, value), so duplicates are adjacent.
-        values.dedup();
-        for (i, &value) in values.iter().enumerate() {
+        let values = group.path_alternatives(solution, row, limit, || stop() || work.stopped())?;
+        // Poll on raw alternatives: a single duplicate run may span the domain.
+        let mut previous = None;
+        for (i, value) in values.enumerate() {
             if i.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
                 return None;
             }
+            if previous == Some(value) {
+                continue;
+            }
+            previous = Some(value);
             if state.current_value(row) == Some(value) {
                 continue;
             }
             if let Some(cost) = work.meter() {
                 cost.probes += 1;
             }
-            if group.value_is_legal(solution, row, Some(value))
+            let legal = if let Some(domain) = group.target.legal_slice(solution, row) {
+                let mut found = false;
+                for chunk in domain.chunks(GENERATION_POLL_INTERVAL) {
+                    if stop() || work.stopped() {
+                        return None;
+                    }
+                    if chunk.contains(&value) {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            } else {
+                group.value_is_legal(solution, row, Some(value))
+            };
+            if legal
                 && group.capacity_key(solution, row, value).is_none_or(|key| {
                     state
                         .capacity_occupants(key)

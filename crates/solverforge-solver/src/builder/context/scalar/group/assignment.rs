@@ -292,6 +292,7 @@ impl<S> ScalarAssignmentBinding<S> {
         matches!(&self.metadata, AssignmentMetadataAccess::Static(m) if m.value_order.is_none())
     }
 
+    #[cfg(test)]
     pub(crate) fn candidate_values(
         &self,
         solution: &S,
@@ -303,25 +304,16 @@ impl<S> ScalarAssignmentBinding<S> {
         values
     }
 
-    /// Refills `values` with the candidate values of `entity_index` in value
-    /// order, reusing its allocation.
+    #[cfg(test)]
     pub(crate) fn candidate_values_into(
         &self,
         solution: &S,
-        entity_index: usize,
-        value_candidate_limit: Option<usize>,
+        row: usize,
+        limit: Option<usize>,
         values: &mut Vec<usize>,
     ) {
-        values.clear();
-        self.target
-            .extend_candidate_values(solution, entity_index, value_candidate_limit, values);
-        if self.numeric_order() {
-            values.sort_unstable();
-        } else {
-            values.sort_by_key(|value| {
-                (self.value_order_key(solution, entity_index, *value), *value)
-            });
-        }
+        self.candidate_values_observed(solution, row, limit, values, || false)
+            .unwrap();
     }
 
     pub(crate) fn value_is_legal(

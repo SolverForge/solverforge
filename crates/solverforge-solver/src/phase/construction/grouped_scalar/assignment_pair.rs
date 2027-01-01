@@ -368,8 +368,13 @@ impl PairWindowCursor {
             if self.left_values.is_empty() {
                 let left = state.position_rows()[self.left_pos];
                 stop_scan.probe();
-                self.left_values =
-                    group.candidate_values(solution, left, self.options.value_candidate_limit);
+                group.candidate_values_observed(
+                    solution,
+                    left,
+                    self.options.value_candidate_limit,
+                    &mut self.left_values,
+                    || stop_scan.poll(),
+                )?;
                 self.left_value_pos = 0;
             }
             while self.right_pos < right_limit {
@@ -379,8 +384,13 @@ impl PairWindowCursor {
                 if self.right_values.is_empty() {
                     let right = state.position_rows()[self.right_pos];
                     stop_scan.probe();
-                    self.right_values =
-                        group.candidate_values(solution, right, self.options.value_candidate_limit);
+                    group.candidate_values_observed(
+                        solution,
+                        right,
+                        self.options.value_candidate_limit,
+                        &mut self.right_values,
+                        || stop_scan.poll(),
+                    )?;
                     self.right_value_pos = 0;
                 }
                 let left = state.position_rows()[self.left_pos];

@@ -96,7 +96,19 @@ fn path_ranking_stops_before_reading_the_next_chunk_and_retries_in_order() {
     CALLS.set(0);
     let retry = group.path_alternatives(&plan, 0, limit, || false).unwrap();
     assert_eq!(CALLS.get(), 2 * N + 1);
-    assert!(retry.eq(group.candidate_values(&plan, 0, limit)));
+    let mut values = vec![usize::MAX];
+    let mut polls = 0;
+    assert!(group
+        .candidate_values_observed(&plan, 0, limit, &mut values, || {
+            polls += 1;
+            polls == 3
+        })
+        .is_none());
+    assert!(values.is_empty());
+    group
+        .candidate_values_observed(&plan, 0, limit, &mut values, || false)
+        .unwrap();
+    assert!(retry.eq(values));
 }
 
 #[test]

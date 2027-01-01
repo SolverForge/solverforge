@@ -257,8 +257,7 @@ impl CycleWindowCursor {
                         return None;
                     }
                     let attempt = self.variant;
-                    self.variant += 1;
-                    let Some(edits) = ejection_reinsert_edits(
+                    let edits = ejection_reinsert_edits(
                         group,
                         solution,
                         state,
@@ -266,9 +265,8 @@ impl CycleWindowCursor {
                         attempt,
                         self.options,
                         stop_scan,
-                    ) else {
-                        continue;
-                    };
+                    )?;
+                    self.variant += 1;
                     if edits.len() < 2 {
                         continue;
                     }
@@ -310,6 +308,7 @@ where
         .iter()
         .map(|entity| group.target().compound_edit(*entity, None))
         .collect::<Vec<_>>();
+    let mut values = Vec::new();
     for offset in 0..window.len() {
         if stop_scan.poll() {
             return None;
@@ -317,7 +316,13 @@ where
         let position = (attempt % window.len() + offset) % window.len();
         let entity = window[position];
         stop_scan.probe();
-        let values = group.candidate_values(solution, entity, options.value_candidate_limit);
+        group.candidate_values_observed(
+            solution,
+            entity,
+            options.value_candidate_limit,
+            &mut values,
+            || stop_scan.poll(),
+        )?;
         let mut found = false;
         for value_offset in 0..values.len() {
             if stop_scan.poll() {
@@ -340,7 +345,8 @@ where
         if !found {
             edits[position].to_value = None;
             if state.is_required(entity) {
-                return None;
+                edits.clear();
+                return Some(edits);
             }
         }
     }

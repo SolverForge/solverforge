@@ -4,6 +4,7 @@ mod carriers_not_clone;
 mod clone_tracking;
 mod contiguous_ruin;
 mod descent;
+mod elimination;
 mod groups;
 mod leaf_adapter;
 mod move_size;

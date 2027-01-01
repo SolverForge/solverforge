@@ -26,9 +26,9 @@ impl Winner {
         self.suffix.clear();
     }
 
-    fn unwind(&mut self, entry: (usize, usize, usize)) {
-        if entry.2 < self.shared {
-            self.shared = entry.2;
+    fn unwind(&mut self, len: usize, entry: (usize, usize, usize)) {
+        if len < self.shared {
+            self.shared = len;
             self.suffix.push(entry);
         }
     }
@@ -55,12 +55,12 @@ impl<E> Trail<'_, E> {
         access: &A,
         d: &mut D,
         owner: usize,
+        first: usize,
         positions: impl Iterator<Item = usize>,
     ) {
         let descriptor = access.descriptor_index();
         d.before_variable_changed(descriptor, owner);
-        for pos in positions {
-            let index = self.placed.len();
+        for (index, pos) in (first..).zip(positions) {
             access.list_insert(
                 d.working_solution_mut(),
                 owner,
@@ -83,7 +83,7 @@ impl<E> Trail<'_, E> {
             d.before_variable_changed(descriptor, owner);
             while self.placed.len() > mark && self.placed.last().is_some_and(|p| p.0 == owner) {
                 let entry @ (_, pos, index) = self.placed.pop().unwrap();
-                self.winner.unwind(entry);
+                self.winner.unwind(self.placed.len(), entry);
                 self.values[index] = Some(access.list_remove(d.working_solution_mut(), owner, pos));
             }
             d.after_variable_changed(descriptor, owner);
@@ -107,6 +107,8 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
     let mut search = Search {
         plan,
         restrictions,
+        order: &[],
+        won_on_path: false,
         remaining: MAX_CLOSURES,
         next_terminal: 0,
         no_spare: plan.unit_ends.len() >= 3
@@ -117,8 +119,17 @@ pub(super) fn transfer<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>
                 .is_none(),
         best: None,
     };
-    search.visit(access, d, control, &mut trail, 0);
-    debug_assert!(trail.placed.is_empty());
+    // Give the emitted order its entire original allowance. Only unused
+    // closures fund other simple paths through the same frozen units.
+    for &order in orders(plan.unit_ends.len()) {
+        search.order = order;
+        search.won_on_path = false;
+        search.next_terminal = 0;
+        if !search.visit(access, d, control, &mut trail, 0) || search.remaining == 0 {
+            break;
+        }
+        debug_assert!(trail.placed.is_empty());
+    }
     trail.replay(access, plan, d, control)
 }
 
@@ -132,7 +143,13 @@ impl<E> Trail<'_, E> {
     ) -> RuinUndo {
         debug_assert_eq!(self.winner.shared, 0);
         self.placed = std::mem::take(&mut self.winner.suffix);
-        self.placed.reverse();
+        // Each unit lands on a distinct owner, so replay can restore the
+        // recipe's member order without changing any insertion coordinate.
+        if self.placed.windows(2).all(|pair| pair[0].2 > pair[1].2) {
+            self.placed.reverse();
+        } else {
+            self.placed.sort_unstable_by_key(|entry| entry.2);
+        }
         let mut applied = 0;
         if !self.placed.is_empty() && control.poll() {
             let descriptor = access.descriptor_index();
@@ -163,7 +180,27 @@ impl<E> Trail<'_, E> {
     }
 }
 
+// Chain legality admits two to four distinct source owners. Keep the
+// seed fixed and vary only the order of subsequent displacements.
+fn orders(units: usize) -> &'static [&'static [usize]] {
+    match units {
+        2 => &[&[0, 1]],
+        3 => &[&[0, 1, 2], &[0, 2, 1]],
+        4 => &[
+            &[0, 1, 2, 3],
+            &[0, 1, 3, 2],
+            &[0, 2, 1, 3],
+            &[0, 2, 3, 1],
+            &[0, 3, 1, 2],
+            &[0, 3, 2, 1],
+        ],
+        _ => unreachable!("invalid chain depth"),
+    }
+}
+
 struct Search<'a, Sc> {
+    order: &'static [usize],
+    won_on_path: bool,
     plan: &'a GroupRuinPlan,
     restrictions: &'a [OwnerRestriction],
     remaining: usize,
@@ -172,6 +209,13 @@ struct Search<'a, Sc> {
     best: Option<Sc>,
 }
 impl<Sc: Copy + Ord> Search<'_, Sc> {
+    fn unit(&self, depth: usize) -> std::ops::Range<usize> {
+        let i = self.order[depth];
+        let ends = &self.plan.unit_ends;
+        let start = if i == 0 { 0 } else { usize::from(ends[i - 1]) };
+        start..usize::from(ends[i])
+    }
+
     // Intermediate links displace the next frozen unit. The last link
     // closes on an unused owner or fills the original vacancy. Every
     // return restores its caller's mark.
@@ -184,21 +228,21 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         depth: usize,
     ) -> bool {
         let mark = trail.placed.len();
-        let end = usize::from(self.plan.unit_ends[depth]);
-        let next = self.plan.removed.get(end).map(|p| p.0);
-        let Some(owner) = next else {
+        if depth + 1 == self.order.len() {
             return self.close(access, d, control, trail, depth);
-        };
+        }
+        let unit = self.unit(depth);
+        let (owner, gap) = self.plan.removed[self.unit(depth + 1).start];
         if !control.poll() {
             return false;
         }
-        if !self.restrictions[depth].allows(owner)
+        if !self.restrictions[self.order[depth]].allows(owner)
             || crate::pinning::entity_is_pinned(d, access.descriptor_index(), owner)
         {
             // Only this branch is blocked; try the next parent placement.
             return true;
         }
-        let width = end - mark;
+        let width = unit.len();
         let len = access.list_len(d.working_solution(), owner);
         let gaps = self.plan.bounds.max_member_gap();
         // Count only siblings that can receive at least one closure. A
@@ -220,7 +264,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         // Preserve the displacement gap even when deeper handoffs get
         // only one trial. Otherwise a long route can exclude every cycle
         // that keeps the surrounding stops in their original positions.
-        let vacancy = self.plan.removed[end].1.min(len);
+        let vacancy = gap.min(len);
         let mut covered = false;
         for rank in 0..count {
             if !control.edit() {
@@ -250,7 +294,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             let share = self.remaining.div_ceil(count - rank);
             let reserve = self.remaining - share;
             self.remaining = share;
-            trail.push(access, d, owner, positions.iter().copied());
+            trail.push(access, d, owner, unit.start, positions.iter().copied());
             let more = self.visit(access, d, control, trail, depth + 1);
             trail.rewind(access, d, mark);
             // Only a local quota may end this branch without stopping its
@@ -273,7 +317,8 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         depth: usize,
     ) -> bool {
         let mark = trail.placed.len();
-        let width = self.plan.removed.len() - mark;
+        let unit = self.unit(depth);
+        let width = unit.len();
         let (source, gap) = self.plan.removed[0];
         // A two-link return is a swap only if both stops fill the original
         // vacancies. Widened singleton draws can reinsert elsewhere instead.
@@ -281,38 +326,43 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             && self.plan.widen
             && width == 1
             && mark == 1
-            && self.restrictions[depth].allows(source)
+            && self.restrictions[self.order[depth]].allows(source)
             && !crate::pinning::entity_is_pinned(d, access.descriptor_index(), source);
         let pivot = trail.placed[0].1;
-        let displaced_gap = self.plan.removed[mark].1;
+        let displaced_gap = self.plan.removed[unit.start].1;
         let quota = self.remaining / 2;
         // Longer rotations can preserve every load when no spare route
         // can accept an extra unit. With a single trial left, reserve it
         // for the rotation only along the original vacancy path.
         let rotate = depth >= 2
-            && self.restrictions[depth].allows(source)
+            && self.restrictions[self.order[depth]].allows(source)
             && !crate::pinning::entity_is_pinned(d, access.descriptor_index(), source)
-            && (self.no_spare
-                || self.remaining > 1
-                || self.plan.units().skip(1).zip(self.plan.units()).all(
-                    |(destination, incoming)| {
-                        trail.placed[incoming.start].1 == self.plan.removed[destination.start].1
-                    },
-                ));
+            && (self.no_spare || self.remaining > 1 || {
+                let mut offset = 0;
+                (0..depth).all(|i| {
+                    let pos = trail.placed[offset].1;
+                    offset += self.unit(i).len();
+                    pos == self.plan.removed[self.unit(i + 1).start].1
+                })
+            });
         let mut score = |d: &mut D, control: &mut C, owner, positions: &[usize]| {
             if !control.edit() {
                 return false;
             }
-            trail.push(access, d, owner, positions.iter().copied());
+            trail.push(access, d, owner, unit.start, positions.iter().copied());
             let allowed = control.score();
             if allowed {
                 let score = d.calculate_score();
-                // Prefer the original open transfer on a tie, then the
-                // canonical insertion trail within each kind of closure.
+                // Keep earlier displacement orders on ties. Within an order,
+                // prefer open transfers, then the canonical insertion trail.
                 if self.best.is_none_or(|old| {
-                    score > old || (score == old && trail.winner.prefers(&trail.placed, source))
+                    score > old
+                        || (score == old
+                            && self.won_on_path
+                            && trail.winner.prefers(&trail.placed, source))
                 }) {
                     self.best = Some(score);
+                    self.won_on_path = true;
                     trail.winner.select(trail.placed.len());
                 }
                 self.remaining -= 1;
@@ -356,7 +406,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             if !control.poll() {
                 return false;
             }
-            if !self.restrictions[depth].allows(owner)
+            if !self.restrictions[self.order[depth]].allows(owner)
                 || self.plan.removed.iter().any(|p| p.0 == owner)
                 || crate::pinning::entity_is_pinned(d, access.descriptor_index(), owner)
             {

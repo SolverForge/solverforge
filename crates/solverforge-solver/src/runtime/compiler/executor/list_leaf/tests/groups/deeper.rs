@@ -45,8 +45,8 @@ fn third_displacement_beats_every_two_link_closure() {
                 d.working_solution().routes,
                 [vec![], vec![6, 0, 1], vec![7, 2, 3], vec![8, 4, 5]]
             );
-            // Each of nine partial paths also closes on the original vacancy.
-            assert_eq!(budget.record.scores, 36);
+            // The original 36 closures run first; the reverse order uses the balance.
+            assert_eq!(budget.record.scores, 64);
             let mut replica = director(initial.clone());
             m.replay(m.placements(&undo).unwrap(), &mut replica);
             assert_eq!(
@@ -86,8 +86,8 @@ fn fourth_link_closes_on_the_only_unused_owner() {
     assert!(m.is_doable(&d));
     let mut budget = RepairBudget::new(&|| false, None);
     let undo = m.trial(&mut d, &mut budget);
-    // Two open placements and one closed rotation; ties stay open.
-    assert_eq!(budget.record.scores, 3);
+    // Two open placements and one rotation per order. Ties keep the first order.
+    assert_eq!(budget.record.scores, 18);
     assert_eq!(
         d.working_solution().routes,
         [vec![], vec![0], vec![1], vec![2], vec![3, 4]]

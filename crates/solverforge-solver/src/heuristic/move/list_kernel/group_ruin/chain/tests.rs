@@ -63,9 +63,9 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
         placed: RuinUndo::new(),
         winner: Winner::default(),
     };
-    trail.push(&access, &mut d, 1, 1..9);
+    trail.push(&access, &mut d, 1, 0, 1..9);
     for start in [1, 0] {
-        trail.push(&access, &mut d, 2, start..start + 2);
+        trail.push(&access, &mut d, 2, 8, start..start + 2);
         if start == 0 {
             assert!(trail.winner.prefers(&trail.placed, 0));
         }
@@ -78,11 +78,11 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
     trail.rewind(&access, &mut d, 0);
     assert!(trail.winner.suffix.spilled());
     let backing = trail.winner.suffix.as_ptr();
-    trail.push(&access, &mut d, 1, 0..8);
-    trail.push(&access, &mut d, 0, 0..2);
+    trail.push(&access, &mut d, 1, 0, 0..8);
+    trail.push(&access, &mut d, 0, 8, 0..2);
     assert!(!trail.winner.prefers(&trail.placed, 0));
     trail.rewind(&access, &mut d, 8);
-    trail.push(&access, &mut d, 2, 1..3);
+    trail.push(&access, &mut d, 2, 8, 1..3);
     assert!(trail.winner.prefers(&trail.placed, 0));
     trail.rewind(&access, &mut d, 0);
     let undo = trail.replay(&access, &plan, &mut d, &mut ());

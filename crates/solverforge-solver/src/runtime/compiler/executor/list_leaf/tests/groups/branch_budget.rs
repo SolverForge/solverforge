@@ -108,7 +108,7 @@ fn single_closure_branches_rotate_legal_terminals() {
 
 #[test]
 fn full_owners_can_rotate_without_a_spare_slot() {
-    for (count, step, trials) in [(3, 13, 4), (4, 17, 16)] {
+    for (count, step, trials) in [(3, 13, 8), (4, 17, 32)] {
         let mut initial = initial_plan();
         initial.routes = vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]];
         initial.routes.truncate(count);
@@ -138,7 +138,7 @@ fn full_owners_can_rotate_without_a_spare_slot() {
         );
         let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
         assert_eq!(m.telemetry_label(), "runtime_list_chain");
-        // Two insertion choices at each handoff, one vacancy and three more gaps if a spare exists.
+        // Both displacement orders have two choices per handoff, then a vacancy and any spare gaps.
         for limit in 0..=trials {
             let mut budget = RepairBudget::new(&|| false, Some(limit));
             let undo = m.trial(&mut d, &mut budget);
@@ -327,6 +327,65 @@ fn widened_exchange_reinserts_both_stops_away_from_their_vacancies() {
             m.undo_move(&mut d, undo);
             assert_eq!(d.working_solution().routes, initial.routes);
             assert_eq!(d.calculate_score(), SoftScore::of(-2));
+        }
+    }
+}
+
+#[test]
+fn every_four_owner_cycle_and_gap_replays_after_sibling_backtracking() {
+    // The odd stop stays on each route. Independently choose the first and
+    // last displaced owners; the remaining owner must be the middle link.
+    let routes = || (0..4).map(|i| vec![2 * i, 2 * i + 1]).collect();
+    let selector = whole(Slot::from_static(native_slot(), 0));
+    for first in 1usize..4 {
+        for last in (1..4).filter(|&i| i != first) {
+            let middle = (1..4).find(|&i| i != first && i != last).unwrap();
+            for gaps in 0..8 {
+                let mut target = [[2 * last, 1]; 4];
+                for (from, to) in [(0, first), (first, middle), (middle, last)] {
+                    target[to] = [2 * from, 2 * to + 1];
+                    if gaps & (1 << (to - 1)) != 0 {
+                        target[to].reverse();
+                    }
+                }
+                let mut initial = initial_plan();
+                initial.routes = routes();
+                let penalty = IncrementalUniConstraint::new(
+                    ConstraintRef::new("", "cycle"),
+                    ImpactType::Penalty,
+                    source(
+                        (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+                        ChangeSource::Descriptor(0),
+                    ),
+                    move |_: &ListPlan, row: &Vec<usize>| !target.iter().any(|r| row == r),
+                    |_: &Vec<usize>| SoftScore::of(1),
+                    false,
+                );
+                let mut d = ScoreDirector::new(initial, (penalty,));
+                assert_eq!(d.calculate_score(), SoftScore::of(-4));
+                let mut state = selector.selector.new_stream_state();
+                let mut cursor = selector.selector.open_cursor_with_stream_state(
+                    &mut state,
+                    &selector.providers,
+                    &d,
+                    MoveStreamContext::new(33, 3, None).with_adaptive_defaults(true),
+                );
+                let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+                assert_eq!(m.telemetry_label(), "runtime_list_chain");
+                let mut budget = RepairBudget::new(&|| false, None);
+                let undo = m.trial(&mut d, &mut budget);
+                assert_eq!(budget.record.scores, 48);
+                assert_eq!(d.working_solution().routes, target);
+                assert_eq!(d.calculate_score(), SoftScore::of(0));
+                let mut other = initial_plan();
+                other.routes = routes();
+                let mut replica = director(other);
+                m.replay(m.placements(&undo).unwrap(), &mut replica);
+                assert_eq!(replica.working_solution().routes, target);
+                m.undo_move(&mut d, undo);
+                assert_eq!(d.working_solution().routes, routes());
+                assert_eq!(d.calculate_score(), SoftScore::of(-4));
+            }
         }
     }
 }

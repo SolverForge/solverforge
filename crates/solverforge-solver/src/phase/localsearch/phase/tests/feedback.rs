@@ -36,15 +36,18 @@ fn repeated_restoration_counts_each_commit_but_only_credits_fresh_scores() {
         history.ledger.attempt(0, lane, true, false);
         history.ledger.consume(0, Trial::Retain(id));
         let repaired = HardSoftScore::of(0, soft);
+        history.fingerprint(7);
         history.committed(id, broken, best, repaired, Some(best));
         history.finish_step();
         history.begin_step(repaired);
         history.ledger.attempt(0, 1, true, false);
         history.ledger.consume(0, Trial::Retain(id));
+        history.fingerprint(7);
         history.committed(id, repaired, best, broken, Some(best));
         history.finish_step();
     }
     let row = &history.ledger.report.nodes[0];
+    assert!(row.iter().all(|c| c.repeated_fingerprints == 0));
     assert_eq!((row[0].restorations, row[1].restorations), (4, 1));
     assert_eq!((row[0].repair_commits, row[1].repair_commits), (4, 1));
     assert_eq!((row[0].credited_commits, row[1].credited_commits), (2, 1));
@@ -326,15 +329,15 @@ fn only_the_improving_lane_receives_credit() {
         h.ledger.attempt(0, lane, true, false);
         h.ledger.consume(0, Trial::Retain(i));
         let new = SoftScore::of(i as i64);
+        h.region(Some((0, i)));
+        h.fingerprint(7);
         h.committed(i, score, score, new, Some(new));
+        h.finish_step();
     }
-    assert_eq!(
-        h.ledger.report.nodes[0]
-            .iter()
-            .map(|c| c.direct_gain)
-            .sum::<u128>(),
-        4
-    );
+    let row = &h.ledger.report.nodes[0];
+    assert_eq!(row[1].repeated_fingerprints, 1);
+    assert_eq!((row[0].direct_gain, row[1].direct_gain), (0, 4));
+    assert_eq!(h.bias(), SearchBias::Focus(0, 1));
     let policy = h.ledger.policies[0].as_ref().unwrap();
     assert_eq!([policy.pending_reward(0), policy.pending_reward(1)], [0, 4]);
 }

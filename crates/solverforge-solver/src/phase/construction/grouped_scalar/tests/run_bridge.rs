@@ -73,14 +73,18 @@ fn bridge_exchanges_donor_capacity_before_repairing_residuals() {
             (1, 2) => 3 * 3 + 1,
             (3, 2) => 3,
             (2, 2) => 5 * 3,
+            // Row 5 needs row 6's slot. Row 6 must skip the occupied
+            // endpoint at row 0 before it can finish the augmenting path.
+            (5, 1) => 6 * 3,
+            (5, 2) | (6, 1) => 2,
             _ => row * 3 + value,
         })
     });
-    for residual in [false, true] {
+    for residuals in 0..=2 {
         let mut plan = fragmented();
-        if residual {
+        for i in 0..residuals {
             plan.assignments.push(Some(0));
-            plan.sequences.push(6);
+            plan.sequences.push(6 + i);
         }
         let mut state = targeted(&group, &plan);
         let before = state.index_snapshot();
@@ -90,11 +94,12 @@ fn bridge_exchanges_donor_capacity_before_repairing_residuals() {
         }
         assert_eq!(
             state.assignment_feasible_after_edits(&group, &plan, &anchors),
-            !residual
+            residuals == 0
         );
         let mut opts = options(0);
         opts.value_candidate_limit = None;
-        opts.max_rematch_size = anchors.len() + usize::from(residual);
+        opts.max_depth = 2;
+        opts.max_rematch_size = anchors.len() + residuals;
         let index = assigned_value_sequence_index(&state, opts);
         let mut polls = 0;
         let mut cursor = ValueBlockReassignmentCursor::new(opts, &index);
@@ -105,9 +110,7 @@ fn bridge_exchanges_donor_capacity_before_repairing_residuals() {
             })
             .unwrap();
         let mut expected = vec![Some(2); 5];
-        if residual {
-            expected.push(Some(1));
-        }
+        expected.extend((1..=residuals).map(Some));
         let check = |candidate: crate::heuristic::r#move::CompoundScalarMove<'_, ValuePlan>| {
             let edits = candidate.edits();
             assert_eq!(edits.len(), opts.max_rematch_size);

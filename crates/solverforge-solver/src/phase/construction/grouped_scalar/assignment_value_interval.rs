@@ -1,7 +1,7 @@
 use super::assignment_block::exchange_buckets;
 use super::assignment_candidate::{check_chunk, ScalarAssignmentMoveOptions};
 use super::assignment_state::ScalarAssignmentState;
-use super::assignment_stream::{Discovery, Scan};
+use super::assignment_stream::Discovery;
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
@@ -181,18 +181,14 @@ impl IntervalCursor {
                             ends.push(edits.len());
                         } else if probing && state.guide_penalties {
                             // A stopped path is not a failed probe: retry this same cut.
-                            let mut repair = Scan::<_, 1>::new(stop);
                             repaired = super::assignment_path::repair_window(
                                 group,
                                 solution,
                                 state,
                                 self.options,
                                 &mut edits,
-                                &mut repair,
-                            );
-                            if repair.cancelled {
-                                return None;
-                            }
+                                stop,
+                            )?;
                             if repaired {
                                 ends.push(edits.len());
                             }

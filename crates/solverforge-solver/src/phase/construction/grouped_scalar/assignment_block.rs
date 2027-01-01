@@ -241,25 +241,23 @@ impl ValueBlockReassignmentCursor {
                         sequence_window.map(|key| (key, source_value, Some(target_value))),
                         stop,
                     )?;
-                    self.len += 1;
-                    if edits.len() < 2 {
-                        continue;
-                    }
-                    let direct =
-                        state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes());
-                    if !direct && !state.guide_penalties {
-                        continue;
-                    }
-                    if !direct
-                        && !super::assignment_path::repair_window(
+                    let feasible = edits.len() >= 2
+                        && (state.scalar_edits_feasible(
                             group,
                             solution,
-                            state,
-                            self.options,
-                            &mut edits,
-                            stop,
-                        )
-                    {
+                            &edits,
+                            &mut stop.probes(),
+                        ) || (state.guide_penalties
+                            && super::assignment_path::repair_window(
+                                group,
+                                solution,
+                                state,
+                                self.options,
+                                &mut edits,
+                                stop,
+                            )?));
+                    self.len += 1;
+                    if !feasible {
                         continue;
                     }
                     if let Some(mov) = move_from_edits(

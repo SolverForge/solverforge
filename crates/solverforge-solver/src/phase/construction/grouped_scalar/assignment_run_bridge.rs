@@ -1,5 +1,5 @@
 use super::super::assignment_path::repair_window;
-use super::super::assignment_stream::{Discovery, Scan};
+use super::super::assignment_stream::Discovery;
 use super::{
     move_from_edits, AssignedValueSequenceIndex, CompoundScalarMove, PlanningSolution,
     ScalarAssignmentBinding, ScalarAssignmentState, ValueBlockReassignmentCursor,
@@ -101,18 +101,8 @@ impl ValueBlockReassignmentCursor {
                     if point > end
                         && !state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
                     {
-                        let mut repair = Scan::<_, 1>::new(stop);
-                        let repaired = repair_window(
-                            group,
-                            solution,
-                            state,
-                            self.options,
-                            &mut edits,
-                            &mut repair,
-                        );
-                        if repair.cancelled {
-                            return None;
-                        }
+                        let repaired =
+                            repair_window(group, solution, state, self.options, &mut edits, stop)?;
                         if !repaired {
                             continue 'donor;
                         }

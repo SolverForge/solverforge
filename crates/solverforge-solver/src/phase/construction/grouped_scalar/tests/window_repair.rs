@@ -143,13 +143,12 @@ fn rollback_restores_sparse_membership() {
         assert!(block
             .next(&index, &b, &p, &mut state, &mut || {
                 count += 1;
-                count > limit
+                count == limit + 1
             })
             .is_none());
         assert_eq!(state.index_snapshot(), before);
-        let mut retry = ValueBlockReassignmentCursor::new(opts, &index);
         assert_eq!(
-            retry
+            block
                 .next(&index, &b, &p, &mut state, &mut || false)
                 .unwrap()
                 .edits()

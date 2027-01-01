@@ -1,4 +1,4 @@
-use super::assignment_stream::Discovery;
+use super::assignment_stream::{Discovery, Scan};
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{AssignmentMoveIntent, ScalarAssignmentMoveOptions};
@@ -353,12 +353,15 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     state: &mut ScalarAssignmentState,
     options: ScalarAssignmentMoveOptions,
     edits: &mut Vec<CompoundScalarEdit<'a, S>>,
-    stop: &mut impl Discovery,
-) -> bool {
+    control: &mut impl Discovery,
+) -> Option<bool> {
     let anchors = edits.len();
     if anchors >= options.max_rematch_size || options.max_depth == 0 {
-        return false;
+        return Some(false);
     }
+    // A cancelled branch must not count as a rejected window, even if the
+    // control reports the stop only once. Unwind before handing it back.
+    let stop = &mut Scan::<_, 1>::new(control);
     let mut overlay = state.take_path_overlay();
     overlay.clear();
     let mut scratch = state.take_path_scratch();
@@ -458,5 +461,5 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     overlay.clear();
     state.restore_path_overlay(overlay);
     state.restore_path_scratch(scratch);
-    repaired
+    (!stop.cancelled).then_some(repaired)
 }

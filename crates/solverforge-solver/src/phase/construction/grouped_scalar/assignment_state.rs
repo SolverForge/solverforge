@@ -1,3 +1,4 @@
+use super::assignment_stream::Probes;
 use crate::builder::ScalarAssignmentBinding;
 use crate::planning::ScalarEdit;
 #[path = "assignment_overlay.rs"]
@@ -231,12 +232,13 @@ impl ScalarAssignmentState {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         edits: &[ScalarEdit<S>],
+        probes: &mut Probes<'_>,
     ) -> bool {
         // Final feasibility stays overlay-based on the committed baseline; the
         // caller restores the path overlay. Nothing here may mutate base rows:
         // augmentation reference math depends on feasibility and recorded keys
         // seeing the same baseline as candidate discovery.
-        self.scalar_edits_feasible(group, solution, edits)
+        self.scalar_edits_feasible(group, solution, edits, probes)
     }
 
     pub(super) fn capacity_occupants(&self, key: usize) -> &[usize] {

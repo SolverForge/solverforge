@@ -1,3 +1,4 @@
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{
@@ -37,7 +38,7 @@ impl EntityValueCursor {
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
         if self.pass == AssignmentPass::RefreshSupport {
             self.entities = super::assignment_scarcity::required_entities_by_scarcity(
@@ -59,7 +60,7 @@ impl EntityValueCursor {
                 }
                 continue;
             }
-            if should_stop() {
+            if should_stop.poll() {
                 return None;
             }
             let entity_index = self.entities[self.entity_pos];
@@ -72,6 +73,7 @@ impl EntityValueCursor {
                 continue;
             }
             if self.values.is_empty() {
+                should_stop.probe();
                 group.candidate_values_into(
                     solution,
                     entity_index,
@@ -90,7 +92,7 @@ impl EntityValueCursor {
                         solution,
                         entity_index,
                         &mut self.values,
-                        should_stop,
+                        &mut || should_stop.poll(),
                     )?;
                 }
                 self.value_pos = 0;
@@ -107,7 +109,7 @@ impl EntityValueCursor {
                     edits,
                     should_stop,
                 );
-                if should_stop() {
+                if should_stop.poll() {
                     return None;
                 }
                 self.value_pos += 1;
@@ -134,7 +136,7 @@ impl EntityValueCursor {
     ) -> Option<bool>
     where
         S: PlanningSolution,
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
         if self.kind != AssignmentMoveKind::Required
             || self.pass == AssignmentPass::Augmenting
@@ -274,17 +276,17 @@ impl CapacityCursor {
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
         loop {
-            if should_stop() {
+            if should_stop.poll() {
                 return None;
             }
             if let Some(cursor) = &mut self.repair_cursor {
                 if let Some(mov) = cursor.next(group, solution, state, edits, should_stop) {
                     return Some(mov);
                 }
-                if should_stop() {
+                if should_stop.poll() {
                     return None;
                 }
                 self.repair_cursor = None;
@@ -308,6 +310,7 @@ impl CapacityCursor {
                     state,
                     &edits,
                     "scalar_assignment_capacity_repair",
+                    &mut should_stop.probes(),
                 ) {
                     return Some(mov);
                 }
@@ -397,7 +400,7 @@ impl OptionalAdjustmentCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -415,13 +418,13 @@ impl OptionalAdjustmentCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
-            if stop_scan() {
+            if stop_scan.poll() {
                 return None;
             }
             let entity_index = self.targets[self.target_pos];
@@ -433,6 +436,7 @@ impl OptionalAdjustmentCursor {
                 state,
                 &edits,
                 "scalar_assignment_optional_release",
+                &mut stop_scan.probes(),
             ) {
                 return Some(mov);
             }
@@ -445,18 +449,18 @@ impl OptionalAdjustmentCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
     {
         while self.target_pos < self.targets.len() {
-            if stop_scan() {
+            if stop_scan.poll() {
                 return None;
             }
             let target = self.targets[self.target_pos];
             while self.source_pos < self.sources.len() {
-                if stop_scan() {
+                if stop_scan.poll() {
                     return None;
                 }
                 let source = self.sources[self.source_pos];
@@ -471,6 +475,7 @@ impl OptionalAdjustmentCursor {
                     state,
                     &edits,
                     "scalar_assignment_optional_transfer",
+                    &mut stop_scan.probes(),
                 ) {
                     return Some(mov);
                 }

@@ -1,3 +1,4 @@
+use super::assignment_stream::{Discovery, Probes};
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{AssignmentMoveIntent, ScalarAssignmentMoveOptions};
@@ -22,9 +23,9 @@ pub(super) fn assignment_move_for_entity_value<'a, S, ShouldStop>(
 ) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
+    ShouldStop: Discovery,
 {
-    if should_stop() {
+    if should_stop.poll() {
         return None;
     }
     let entity_index = assignment.entity_index;
@@ -35,7 +36,9 @@ where
     edits.clear();
     // With no optional blockers and no rematch, only the arrival can change.
     if assignment.depth == 0 && state.only_required && state.current_value(entity_index).is_none() {
-        if !group.value_is_legal(solution, entity_index, Some(value))
+        if !should_stop
+            .probes()
+            .legal(group, solution, entity_index, Some(value))
             || !super::assignment_scarcity::direct_support(
                 group,
                 solution,
@@ -48,7 +51,13 @@ where
             return None;
         }
         edits.push(group.edit(entity_index, Some(value)));
-        return move_from_edits(group, solution, edits, intent.reason);
+        return move_from_edits(
+            group,
+            solution,
+            edits,
+            intent.reason,
+            &mut should_stop.probes(),
+        );
     }
     let mut overlay = state.take_path_overlay();
     overlay.clear();
@@ -62,11 +71,20 @@ where
     );
     let produced = search.discover(state, assignment, &mut work, should_stop);
     state.restore_path_scratch(scratch);
-    let feasible = produced && state.refresh_trial_edits(group, solution, edits);
+    let feasible =
+        produced && state.refresh_trial_edits(group, solution, edits, &mut should_stop.probes());
     overlay.clear();
     state.restore_path_overlay(overlay);
     feasible
-        .then(|| move_from_edits(group, solution, edits, intent.reason))
+        .then(|| {
+            move_from_edits(
+                group,
+                solution,
+                edits,
+                intent.reason,
+                &mut should_stop.probes(),
+            )
+        })
         .flatten()
 }
 
@@ -140,9 +158,9 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         should_stop: &mut ShouldStop,
     ) -> bool
     where
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
-        if should_stop()
+        if should_stop.poll()
             || work.overlay.current_value(state, assignment.entity_index) == Some(assignment.value)
         {
             return false;
@@ -158,16 +176,16 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         should_stop: &mut ShouldStop,
     ) -> bool
     where
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
-        if should_stop() {
+        if should_stop.poll() {
             return false;
         }
         let entity_index = assignment.entity_index;
         let value = assignment.value;
-        if !self
-            .group
-            .value_is_legal(self.solution, entity_index, Some(value))
+        if !should_stop
+            .probes()
+            .legal(self.group, self.solution, entity_index, Some(value))
         {
             return false;
         }
@@ -198,6 +216,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
             entity_index,
             value,
             work.blockers,
+            &mut should_stop.probes(),
         );
         if self.allow_optional_displacement {
             let before = work.edits.len();
@@ -217,6 +236,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                     entity_index,
                     value,
                     work.blockers,
+                    &mut should_stop.probes(),
                 );
             }
         }
@@ -230,6 +250,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                     self.solution,
                     entity_index,
                     value,
+                    &mut should_stop.probes(),
                 ),
             }
         {
@@ -257,11 +278,12 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
             return false;
         };
 
+        should_stop.probe();
         let alternatives =
             self.group
                 .candidate_values(self.solution, blocker, self.value_candidate_limit);
         for alternative in alternatives {
-            if should_stop() {
+            if should_stop.poll() {
                 work.visiting.remove(&entity_index);
                 return false;
             }
@@ -287,6 +309,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                     entity_index,
                     value,
                     work.blockers,
+                    &mut should_stop.probes(),
                 );
                 if !work.blockers.is_empty()
                     || !match reassign_verdict {
@@ -297,6 +320,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                             self.solution,
                             entity_index,
                             value,
+                            &mut should_stop.probes(),
                         ),
                     }
                 {
@@ -324,11 +348,12 @@ pub(super) fn move_from_edits<'a, S>(
     solution: &S,
     edits: &[ScalarEdit<S>],
     reason: &'static str,
+    probes: &mut Probes<'_>,
 ) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
 {
-    compound_move_for_assignment_edits(group, solution, edits, reason)
+    compound_move_for_assignment_edits(group, solution, edits, reason, probes)
 }
 /// Stage every arrival before searching: only occupants still blocking the
 /// final window need a path. No speculative state escapes this call.
@@ -338,7 +363,7 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     state: &mut ScalarAssignmentState,
     options: ScalarAssignmentMoveOptions,
     edits: &mut Vec<impl AssignmentEdit<'a, S>>,
-    stop: &mut impl FnMut() -> bool,
+    stop: &mut impl Discovery,
 ) -> bool {
     let anchors = edits.len();
     if anchors >= options.max_rematch_size || options.max_depth == 0 {
@@ -352,84 +377,91 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     let pinned = |row| {
         S::HAS_PINNED_ENTITIES && solution.is_entity_pinned(group.target.descriptor_index, row)
     };
-    let repaired =
-        (|| {
-            for edit in edits.iter() {
-                if stop() || pinned(edit.entity_index()) {
+    let repaired = (|| {
+        for edit in edits.iter() {
+            if stop.poll() || pinned(edit.entity_index()) {
+                return false;
+            }
+            overlay.set_value(state, edit.entity_index(), edit.to_value());
+        }
+        for i in 0..anchors {
+            let row = edits[i].entity_index();
+            let Some(target) = edits[i].to_value() else {
+                return false;
+            };
+            loop {
+                if stop.poll() {
                     return false;
                 }
-                overlay.set_value(state, edit.entity_index(), edit.to_value());
-            }
-            for i in 0..anchors {
-                let row = edits[i].entity_index();
-                let Some(target) = edits[i].to_value() else {
-                    return false;
-                };
-                loop {
-                    if stop() {
-                        return false;
-                    }
-                    // An allowed neighbor may itself be an anchor. Only rematch
-                    // actual conflicts, rechecking after each displacement.
-                    overlay.capacity_blockers(
+                // An allowed neighbor may itself be an anchor. Only rematch
+                // actual conflicts, rechecking after each displacement.
+                overlay.capacity_blockers(
+                    state,
+                    group,
+                    solution,
+                    row,
+                    target,
+                    &mut scratch.blockers,
+                );
+                let Some(blocker) = scratch.blockers.iter().copied().min().or_else(|| {
+                    overlay.first_rule_blocker(
                         state,
                         group,
                         solution,
                         row,
                         target,
+                        &mut stop.probes(),
+                    )
+                }) else {
+                    break;
+                };
+                let start = edits.len();
+                if start >= options.max_rematch_size
+                    || pinned(blocker)
+                    || edits.iter().any(|e| e.entity_index() == blocker)
+                {
+                    return false;
+                }
+                let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
+                let mut resolved = false;
+                stop.probe();
+                for value in
+                    group.candidate_values(solution, blocker, options.value_candidate_limit)
+                {
+                    if stop.poll() {
+                        return false;
+                    }
+                    let mark = overlay.checkpoint();
+                    let mut work = AssignmentPathWork::new(
+                        &mut overlay,
+                        &mut scratch.visiting,
+                        edits,
                         &mut scratch.blockers,
                     );
-                    let Some(blocker) = scratch.blockers.iter().copied().min().or_else(|| {
-                        overlay.first_rule_blocker(state, group, solution, row, target)
-                    }) else {
+                    if search.discover(
+                        state,
+                        AssignmentRequest::root(blocker, value, depth),
+                        &mut work,
+                        stop,
+                    ) && (start..edits.len()).all(|j| {
+                        !pinned(edits[j].entity_index())
+                            && !edits[..j]
+                                .iter()
+                                .any(|e| e.entity_index() == edits[j].entity_index())
+                    }) {
+                        resolved = true;
                         break;
-                    };
-                    let start = edits.len();
-                    if start >= options.max_rematch_size
-                        || pinned(blocker)
-                        || edits.iter().any(|e| e.entity_index() == blocker)
-                    {
-                        return false;
                     }
-                    let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
-                    let mut resolved = false;
-                    for value in
-                        group.candidate_values(solution, blocker, options.value_candidate_limit)
-                    {
-                        if stop() {
-                            return false;
-                        }
-                        let mark = overlay.checkpoint();
-                        let mut work = AssignmentPathWork::new(
-                            &mut overlay,
-                            &mut scratch.visiting,
-                            edits,
-                            &mut scratch.blockers,
-                        );
-                        if search.discover(
-                            state,
-                            AssignmentRequest::root(blocker, value, depth),
-                            &mut work,
-                            stop,
-                        ) && (start..edits.len()).all(|j| {
-                            !pinned(edits[j].entity_index())
-                                && !edits[..j]
-                                    .iter()
-                                    .any(|e| e.entity_index() == edits[j].entity_index())
-                        }) {
-                            resolved = true;
-                            break;
-                        }
-                        overlay.rollback(mark);
-                        edits.truncate(start);
-                    }
-                    if !resolved {
-                        return false;
-                    }
+                    overlay.rollback(mark);
+                    edits.truncate(start);
+                }
+                if !resolved {
+                    return false;
                 }
             }
-            !stop() && state.scalar_edits_feasible(group, solution, edits)
-        })();
+        }
+        !stop.poll() && state.scalar_edits_feasible(group, solution, edits, &mut stop.probes())
+    })();
     if !repaired {
         edits.truncate(anchors);
     }

@@ -1,3 +1,4 @@
+use super::assignment_stream::Probes;
 use solverforge_core::fast_hash::FastMap;
 
 use super::assignment_state::ScalarAssignmentState;
@@ -81,6 +82,7 @@ impl AssignmentPathOverlay {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn blockers<S>(
         &mut self,
         state: &ScalarAssignmentState,
@@ -89,9 +91,10 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
+        probes: &mut Probes<'_>,
     ) -> Option<bool> {
         self.capacity_blockers(state, group, solution, entity, value, blockers);
-        self.complete_blockers(state, group, solution, entity, value, blockers)
+        self.complete_blockers(state, group, solution, entity, value, blockers, probes)
     }
 
     pub(super) fn capacity_blockers<S>(
@@ -128,6 +131,7 @@ impl AssignmentPathOverlay {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn complete_blockers<S>(
         &mut self,
         state: &ScalarAssignmentState,
@@ -136,8 +140,10 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
+        probes: &mut Probes<'_>,
     ) -> Option<bool> {
-        let verdict = self.push_rule_blockers(state, group, solution, entity, value, blockers);
+        let verdict =
+            self.push_rule_blockers(state, group, solution, entity, value, blockers, probes);
         blockers.sort_unstable();
         blockers.dedup();
         verdict
@@ -150,11 +156,13 @@ impl AssignmentPathOverlay {
         solution: &S,
         entity: usize,
         value: usize,
+        probes: &mut Probes<'_>,
     ) -> bool {
-        group.value_is_legal(solution, entity, Some(value))
-            && self.rule_allows(state, group, solution, entity, value)
+        probes.legal(group, solution, entity, Some(value))
+            && self.rule_allows(state, group, solution, entity, value, probes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_rule_blockers<S>(
         &mut self,
         state: &ScalarAssignmentState,
@@ -163,11 +171,12 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
+        probes: &mut Probes<'_>,
     ) -> Option<bool> {
         if !group.has_assignment_rule() {
             return None;
         }
-        if self.rule_allows(state, group, solution, entity, value) {
+        if self.rule_allows(state, group, solution, entity, value, probes) {
             return Some(true);
         }
         let Some(sequence) = group.sequence_key(solution, entity, value) else {
@@ -195,8 +204,9 @@ impl AssignmentPathOverlay {
         solution: &S,
         entity: usize,
         value: usize,
+        probes: &mut Probes<'_>,
     ) -> bool {
-        self.first_rule_blocker(state, group, solution, entity, value)
+        self.first_rule_blocker(state, group, solution, entity, value, probes)
             .is_none()
     }
 
@@ -207,6 +217,7 @@ impl AssignmentPathOverlay {
         solution: &S,
         entity: usize,
         value: usize,
+        probes: &mut Probes<'_>,
     ) -> Option<usize> {
         if !group.has_assignment_rule() {
             return None;
@@ -215,8 +226,7 @@ impl AssignmentPathOverlay {
         if let Some(previous) = sequence.checked_sub(1) {
             self.collect_members(state, group, solution, value, previous);
             if let Some(row) = self.members.iter().copied().find(|&left| {
-                left != entity
-                    && !group.assignment_edge_allowed(solution, left, value, entity, value)
+                left != entity && !probes.edge_allowed(group, solution, left, value, entity, value)
             }) {
                 return Some(row);
             }
@@ -225,7 +235,7 @@ impl AssignmentPathOverlay {
             self.collect_members(state, group, solution, value, next);
             if let Some(row) = self.members.iter().copied().find(|&right| {
                 right != entity
-                    && !group.assignment_edge_allowed(solution, entity, value, right, value)
+                    && !probes.edge_allowed(group, solution, entity, value, right, value)
             }) {
                 return Some(row);
             }

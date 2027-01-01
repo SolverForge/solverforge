@@ -1,4 +1,5 @@
 use super::assignment_block::window_edits;
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -38,7 +39,7 @@ impl ValueRunReleaseCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -46,7 +47,7 @@ impl ValueRunReleaseCursor {
         while self.value_pos < index.values.len() {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     if self.start_pos + self.len > index.sequence_keys.len() {
@@ -71,6 +72,7 @@ impl ValueRunReleaseCursor {
                         state,
                         &edits,
                         "scalar_assignment_value_run_release",
+                        &mut stop_scan.probes(),
                     ) {
                         return Some(mov);
                     }

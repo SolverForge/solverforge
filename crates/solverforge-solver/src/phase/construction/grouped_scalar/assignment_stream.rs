@@ -45,6 +45,7 @@ where
 mod dispatch;
 #[cfg(test)]
 use dispatch::next_family_move;
+pub(super) use dispatch::{Discovery, Probes, Scan};
 
 #[cfg(test)]
 #[path = "tests/index_laziness.rs"]
@@ -343,7 +344,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                     solution,
                     &mut self.state,
                     options,
-                    &mut stop_open,
+                    &mut dispatch::Observed(should_stop, work),
                 );
             }
             AssignmentMoveFamily::OptionalAssign => AssignmentFamilyCursor::optional_entity_values(

@@ -1,6 +1,7 @@
 use super::assignment_block::exchange_buckets;
 use super::assignment_candidate::{check_chunk, ScalarAssignmentMoveOptions};
 use super::assignment_state::ScalarAssignmentState;
+use super::assignment_stream::{Discovery, Scan};
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
@@ -72,7 +73,7 @@ impl IntervalCursor {
         state: &ScalarAssignmentState,
         a: usize,
         b: usize,
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<(usize, usize)> {
         let side = |key| match (state.sequence_rows(a, key), state.sequence_rows(b, key)) {
             (Some(_), None) => 1,
@@ -80,7 +81,7 @@ impl IntervalCursor {
             _ => 0,
         };
         for i in 0..keys.len().min(8) {
-            if stop() {
+            if stop.poll() {
                 return None;
             }
             let offset = (self.key_origin + i) % keys.len();
@@ -122,7 +123,7 @@ impl IntervalCursor {
         solution: &S,
         state: &mut ScalarAssignmentState,
         _: &mut Vec<ScalarEdit<S>>,
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>> {
         let mut edits: Vec<CompoundScalarEdit<'a, S>> = Vec::new();
         let keys = index.sequence_keys.canonical();
@@ -147,7 +148,7 @@ impl IntervalCursor {
                 // leading keys duplicate a later start; interior gaps cost span.
                 let points = keys[offset..].iter().chain(&keys[..offset]);
                 'points: for &key in points {
-                    if stop() {
+                    if stop.poll() {
                         return None;
                     }
                     if key < first || key - first >= self.options.max_rematch_size {
@@ -161,7 +162,7 @@ impl IntervalCursor {
                             // a longer interval. Never emit a partial bucket.
                             if (S::HAS_PINNED_ENTITIES
                                 && solution.is_entity_pinned(group.target.descriptor_index, row))
-                                || !group.value_is_legal(solution, row, Some(to))
+                                || !stop.probes().legal(group, solution, row, Some(to))
                             {
                                 break 'points;
                             }
@@ -177,23 +178,21 @@ impl IntervalCursor {
                         continue;
                     }
                     if mark != edits.len() && self.promoted != Some((offset, edits.len())) {
-                        if state.scalar_edits_feasible(group, solution, &edits) {
+                        if state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
+                        {
                             ends.push(edits.len());
                         } else if probing && state.guide_penalties {
                             // A stopped path is not a failed probe: retry this same cut.
-                            let mut cancelled = false;
+                            let mut repair = Scan::<_, 1>::new(stop);
                             repaired = super::assignment_path::repair_window(
                                 group,
                                 solution,
                                 state,
                                 self.options,
                                 &mut edits,
-                                &mut || {
-                                    cancelled = cancelled || stop();
-                                    cancelled
-                                },
+                                &mut repair,
                             );
-                            if cancelled {
+                            if repair.cancelled {
                                 return None;
                             }
                             if repaired {
@@ -205,7 +204,7 @@ impl IntervalCursor {
                         break;
                     }
                 }
-                if stop() {
+                if stop.poll() {
                     return None;
                 }
                 let Some(&last) = ends.last() else {

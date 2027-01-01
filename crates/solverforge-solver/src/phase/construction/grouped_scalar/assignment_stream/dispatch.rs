@@ -1,4 +1,103 @@
-use super::*;
+use super::{
+    AssignedValueSequenceIndex, AssignmentFamilyCursor, CompoundScalarMove, PlanningSolution,
+    ScalarAssignmentBinding, ScalarAssignmentMoveCursor, ScalarAssignmentState, ScalarEdit,
+};
+use crate::stats::choice::Observe;
+
+// A stop poll is not work. Charge at the domain access instead, including
+// misses, and forward charges even between amortized cancellation polls.
+pub(in super::super) trait Discovery {
+    fn poll(&mut self) -> bool;
+    fn probes(&mut self) -> Probes<'_>;
+
+    fn probe(&mut self) {
+        self.probes().probe();
+    }
+}
+
+// Validation needs the current counter, not a specialization for every
+// scan and cancellation callback that can reach the same edit overlay.
+#[derive(Default)]
+pub(in super::super) struct Probes<'a>(Option<&'a mut u128>);
+
+impl Probes<'_> {
+    fn probe(&mut self) {
+        if let Some(count) = &mut self.0 {
+            **count += 1;
+        }
+    }
+
+    pub(in super::super) fn legal<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        row: usize,
+        value: Option<usize>,
+    ) -> bool {
+        self.probe();
+        group.value_is_legal(solution, row, value)
+    }
+    pub(in super::super) fn edge_allowed<S>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        left: usize,
+        left_value: usize,
+        right: usize,
+        right_value: usize,
+    ) -> bool {
+        self.probe();
+        group.assignment_edge_allowed(solution, left, left_value, right, right_value)
+    }
+}
+
+impl<F: FnMut() -> bool> Discovery for F {
+    fn poll(&mut self) -> bool {
+        self()
+    }
+    fn probes(&mut self) -> Probes<'_> {
+        Probes::default()
+    }
+}
+
+pub(super) struct Observed<'a, F, W>(pub(super) &'a mut F, pub(super) &'a mut W);
+
+impl<F: FnMut() -> bool, W: Observe> Discovery for Observed<'_, F, W> {
+    fn poll(&mut self) -> bool {
+        (self.0)() || self.1.stopped()
+    }
+    fn probes(&mut self) -> Probes<'_> {
+        Probes(self.1.meter().map(|cost| &mut cost.probes))
+    }
+}
+
+pub(in super::super) struct Scan<'a, D, const INTERVAL: usize> {
+    pub(in super::super) control: &'a mut D,
+    scanned: usize,
+    pub(in super::super) cancelled: bool,
+}
+
+impl<'a, D, const INTERVAL: usize> Scan<'a, D, INTERVAL> {
+    pub(in super::super) fn new(control: &'a mut D) -> Self {
+        Self {
+            control,
+            scanned: 0,
+            cancelled: false,
+        }
+    }
+}
+
+impl<D: Discovery, const INTERVAL: usize> Discovery for Scan<'_, D, INTERVAL> {
+    fn poll(&mut self) -> bool {
+        self.scanned = self.scanned.wrapping_add(1);
+        self.cancelled =
+            self.cancelled || (self.scanned.is_multiple_of(INTERVAL) && self.control.poll());
+        self.cancelled
+    }
+    fn probes(&mut self) -> Probes<'_> {
+        self.control.probes()
+    }
+}
 
 pub(super) fn next_family_move<'a, const PLACEMENT: bool, S, ShouldStop>(
     cursor: &mut AssignmentFamilyCursor,
@@ -11,21 +110,15 @@ pub(super) fn next_family_move<'a, const PLACEMENT: bool, S, ShouldStop>(
 ) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
+    ShouldStop: Discovery,
 {
-    if should_stop() {
+    if should_stop.poll() {
         return None;
     }
     // Dispatch already polled on entry. Amortize further control reads over
     // rejected coordinates, but keep per-edit checks inside repair searches.
-    let mut scanned = 0usize;
-    let mut cancelled = false;
-    let mut stop_scan = || {
-        scanned = scanned.wrapping_add(1);
-        cancelled |= scanned.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
-            && should_stop();
-        cancelled
-    };
+    let mut stop_scan =
+        Scan::<_, { crate::phase::control::GENERATION_POLL_INTERVAL }>::new(should_stop);
     let index = || index.expect("value-family open must initialize the index");
     let candidate = match cursor {
         AssignmentFamilyCursor::EntityValues(c) => {
@@ -61,7 +154,7 @@ where
         }
         AssignmentFamilyCursor::Empty => None,
     };
-    if candidate.is_none() && !should_stop() {
+    if candidate.is_none() && !should_stop.poll() {
         *cursor = AssignmentFamilyCursor::Empty;
     }
     candidate
@@ -125,7 +218,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 solution,
                 &mut self.state,
                 &mut self.edit_scratch,
-                &mut || should_stop() || work.stopped(),
+                &mut Observed(should_stop, work),
             )
         };
         if candidate.is_none() && !should_stop() && !work.stopped() {

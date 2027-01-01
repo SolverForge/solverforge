@@ -1,3 +1,4 @@
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -63,7 +64,7 @@ impl ValueLongWindowCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -113,7 +114,7 @@ impl ValueWindowCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -134,7 +135,7 @@ impl ValueWindowCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
         reason: &'static str,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
@@ -147,7 +148,7 @@ impl ValueWindowCursor {
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.start_pos <= keys.len() - self.min_len {
                 while self.len <= self.max_len.min(keys.len() - self.start_pos) {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     let window = keys.window(self.start_pos, self.len);
@@ -164,8 +165,14 @@ impl ValueWindowCursor {
                     if edits.len() < 2 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(group, solution, state, &edits, reason)
-                    {
+                    if let Some(mov) = move_from_coordinates(
+                        group,
+                        solution,
+                        state,
+                        &edits,
+                        reason,
+                        &mut stop_scan.probes(),
+                    ) {
                         return Some(mov);
                     }
                 }
@@ -205,7 +212,7 @@ impl ValueBlockReassignmentCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -220,7 +227,7 @@ impl ValueBlockReassignmentCursor {
         while let Some(pair) = self.pairs.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
-                    if stop() {
+                    if stop.poll() {
                         return None;
                     }
                     if self.start_pos + self.len > index.sequence_keys.len() {
@@ -239,7 +246,8 @@ impl ValueBlockReassignmentCursor {
                     if edits.len() < 2 {
                         continue;
                     }
-                    let direct = state.assignment_feasible_after_edits(group, solution, &edits);
+                    let direct =
+                        state.coordinates_feasible(group, solution, &edits, &mut stop.probes());
                     if !direct && !state.guide_penalties {
                         continue;
                     }
@@ -264,6 +272,7 @@ impl ValueBlockReassignmentCursor {
                         solution,
                         &scalar_edits,
                         "scalar_assignment_value_block_reassignment",
+                        &mut stop.probes(),
                     ) {
                         return Some(mov);
                     }
@@ -299,7 +308,7 @@ pub(super) fn window_edits<S: PlanningSolution>(
     solution: &S,
     state: &ScalarAssignmentState,
     steps: impl IntoIterator<Item = (usize, usize, Option<usize>)>,
-    stop: &mut impl FnMut() -> bool,
+    stop: &mut impl Discovery,
 ) -> Option<Vec<(usize, Option<usize>)>> {
     let buckets = steps
         .into_iter()
@@ -312,14 +321,10 @@ fn collect_window_edits<'a, S: PlanningSolution>(
     solution: &S,
     state: &ScalarAssignmentState,
     buckets: impl Iterator<Item = (&'a [usize], Option<usize>)>,
-    stop: &mut impl FnMut() -> bool,
+    stop: &mut impl Discovery,
 ) -> Option<Vec<(usize, Option<usize>)>> {
     let mut edits = Vec::new();
     let mut scanned = 0;
-    let mut advance = || {
-        scanned += 1;
-        super::assignment_candidate::check_chunk(scanned, stop)
-    };
     for (rows, to) in buckets {
         if rows.is_empty() && to.is_none() {
             // Release requires a continuous run.
@@ -327,16 +332,18 @@ fn collect_window_edits<'a, S: PlanningSolution>(
         }
         for &row in rows {
             let legal = match to {
-                Some(_) => group.value_is_legal(solution, row, to),
+                Some(_) => stop.probes().legal(group, solution, row, to),
                 None => !state.is_required(row),
             };
             if legal {
                 edits.push((row, to));
             }
-            advance()?;
+            scanned += 1;
+            super::assignment_candidate::check_chunk(scanned, stop)?;
         }
         if rows.is_empty() {
-            advance()?;
+            scanned += 1;
+            super::assignment_candidate::check_chunk(scanned, stop)?;
         }
     }
     Some(edits)

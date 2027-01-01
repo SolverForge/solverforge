@@ -1,4 +1,5 @@
 use super::assignment_block::window_edits;
+use super::assignment_stream::Discovery;
 use crate::planning::ScalarEdit;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
@@ -49,7 +50,7 @@ impl ValueWindowCycleCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -57,7 +58,7 @@ impl ValueWindowCycleCursor {
         while let Some((first, second, third)) = self.triples.current(&index.values) {
             while self.start_pos < index.sequence_keys.len() {
                 while self.len <= self.max_len {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     if self.start_pos + self.len > index.sequence_keys.len() {
@@ -101,6 +102,7 @@ impl ValueWindowCycleCursor {
                         state,
                         &edits,
                         "scalar_assignment_value_window_cycle",
+                        &mut stop_scan.probes(),
                     ) {
                         return Some(mov);
                     }
@@ -125,7 +127,7 @@ impl ValueWindowCycleCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<Option<CompoundScalarMove<'a, S>>> {
         let mut edits = SmallVec::<[ScalarEdit<S>; 8]>::new();
         let mut participants = 0u8;
@@ -176,7 +178,7 @@ impl ValueWindowCycleCursor {
         if !has_swap
             || participants != 0b111
             || (!has_triple && values[1] > values[2])
-            || !state.scalar_edits_feasible(group, solution, &edits)
+            || !state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
             || edits.iter().any(|edit| {
                 let row = edit.entity_index();
                 edit.to_value()
@@ -191,6 +193,7 @@ impl ValueWindowCycleCursor {
             solution,
             &edits,
             "scalar_assignment_value_window_cycle",
+            &mut stop.probes(),
         ))
     }
 }

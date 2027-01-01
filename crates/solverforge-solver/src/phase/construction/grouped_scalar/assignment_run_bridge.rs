@@ -1,4 +1,5 @@
 use super::super::assignment_path::repair_window;
+use super::super::assignment_stream::{Discovery, Scan};
 use super::{
     move_from_edits, AssignedValueSequenceIndex, CompoundScalarMove, PlanningSolution,
     ScalarAssignmentBinding, ScalarAssignmentState, ValueBlockReassignmentCursor,
@@ -14,7 +15,7 @@ impl ValueBlockReassignmentCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<Option<CompoundScalarMove<'a, S>>> {
         if index.values.len() < 2 || index.sequence_keys.len() < 4 {
             return Some(None);
@@ -29,7 +30,7 @@ impl ValueBlockReassignmentCursor {
         let mut candidates = Vec::new();
         let mut edits = Vec::new();
         'gap: for &left in index.sequence_keys.iter() {
-            if stop() {
+            if stop.poll() {
                 return None;
             }
             if state.sequence_rows(target, left).is_none() {
@@ -46,7 +47,7 @@ impl ValueBlockReassignmentCursor {
                 if next - left > limit {
                     continue 'gap;
                 }
-                if stop() {
+                if stop.poll() {
                     return None;
                 }
                 end = next;
@@ -59,7 +60,7 @@ impl ValueBlockReassignmentCursor {
             'segment: while key <= end {
                 let mark = edits.len();
                 'donor: for &source in index.values.iter() {
-                    if stop() {
+                    if stop.poll() {
                         return None;
                     }
                     if state.sequence_rows(source, key).is_none()
@@ -70,7 +71,7 @@ impl ValueBlockReassignmentCursor {
                     edits.truncate(mark);
                     let mut point = key;
                     while let Some(rows) = state.sequence_rows(source, point) {
-                        if stop() {
+                        if stop.poll() {
                             return None;
                         }
                         let &[row] = rows else { continue 'donor };
@@ -82,6 +83,7 @@ impl ValueBlockReassignmentCursor {
                             continue 'donor;
                         }
                         candidates.clear();
+                        stop.probe();
                         group.target.extend_candidate_values(
                             solution,
                             row,
@@ -96,20 +98,19 @@ impl ValueBlockReassignmentCursor {
                     }
                     // A later donor can vacate a slot needed by this run.
                     // Only the complete bridge has residual obligations.
-                    if point > end && !state.scalar_edits_feasible(group, solution, &edits) {
-                        let mut stopped = false;
+                    if point > end
+                        && !state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
+                    {
+                        let mut repair = Scan::<_, 1>::new(stop);
                         let repaired = repair_window(
                             group,
                             solution,
                             state,
                             self.options,
                             &mut edits,
-                            &mut || {
-                                stopped = stopped || stop();
-                                stopped
-                            },
+                            &mut repair,
                         );
-                        if stopped {
+                        if repair.cancelled {
                             return None;
                         }
                         if !repaired {
@@ -126,6 +127,7 @@ impl ValueBlockReassignmentCursor {
                 solution,
                 &edits,
                 "scalar_assignment_value_block_reassignment",
+                &mut stop.probes(),
             ) {
                 return Some(Some(candidate));
             }

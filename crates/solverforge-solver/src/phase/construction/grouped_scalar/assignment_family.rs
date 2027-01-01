@@ -1,3 +1,4 @@
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_block::{
@@ -81,7 +82,7 @@ impl AssignmentFamilyCursor {
     ) -> Option<Self>
     where
         S: PlanningSolution,
-        ShouldStop: FnMut() -> bool,
+        ShouldStop: Discovery,
     {
         let mut value_degrees = FastMap::default();
         let mut entities = if options.required_scarcity_ordering {
@@ -100,10 +101,10 @@ impl AssignmentFamilyCursor {
                 |entity_index| {
                     state.is_required(entity_index) && state.current_value(entity_index).is_none()
                 },
-                should_stop,
+                &mut || should_stop.poll(),
             )?
         };
-        if should_stop() {
+        if should_stop.poll() {
             return None;
         }
         order_candidates(&mut entities, options);

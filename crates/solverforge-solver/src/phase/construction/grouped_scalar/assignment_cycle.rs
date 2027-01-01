@@ -1,3 +1,4 @@
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -32,7 +33,7 @@ impl RematchPass {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         rows: &[usize],
-        stop: &mut impl FnMut() -> bool,
+        stop: &mut impl Discovery,
     ) -> Option<bool> {
         if matches!(self, Self::Original) {
             return Some(true);
@@ -40,7 +41,7 @@ impl RematchPass {
         let first = group.position_key(solution, rows[0]);
         let mut same = first.is_some();
         for (i, &row) in rows[1..].iter().enumerate() {
-            if i != 0 && stop() {
+            if i != 0 && stop.poll() {
                 return None;
             }
             if group.position_key(solution, row) != first {
@@ -126,7 +127,7 @@ impl CycleWindowCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -153,7 +154,7 @@ impl CycleWindowCursor {
         solution: &S,
         state: &mut ScalarAssignmentState,
         entities: &[usize],
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -163,7 +164,7 @@ impl CycleWindowCursor {
         }
         while self.start < entities.len() {
             while self.len <= self.max_len {
-                if stop_scan() {
+                if stop_scan.poll() {
                     return None;
                 }
                 if self.start + self.len > entities.len() {
@@ -175,13 +176,13 @@ impl CycleWindowCursor {
                     continue;
                 }
                 while self.variant < 2 {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     let direction = if self.variant == 0 { 1 } else { self.len - 1 };
                     let mut edits = Vec::with_capacity(self.len);
                     for (offset, &entity_index) in window.iter().enumerate() {
-                        if stop_scan() {
+                        if stop_scan.poll() {
                             return None;
                         }
                         let source_entity = window[(offset + direction) % self.len];
@@ -203,6 +204,7 @@ impl CycleWindowCursor {
                         state,
                         &edits,
                         "scalar_assignment_augmenting_rematch",
+                        &mut stop_scan.probes(),
                     ) {
                         return Some(mov);
                     }
@@ -227,7 +229,7 @@ impl CycleWindowCursor {
         solution: &S,
         state: &mut ScalarAssignmentState,
         entities: &[usize],
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -235,7 +237,7 @@ impl CycleWindowCursor {
         let attempt_count = self.options.max_depth.max(1);
         while self.start < entities.len() {
             while self.len <= self.max_len {
-                if stop_scan() {
+                if stop_scan.poll() {
                     return None;
                 }
                 if self.start + self.len > entities.len() {
@@ -251,7 +253,7 @@ impl CycleWindowCursor {
                     continue;
                 }
                 while self.variant < attempt_count {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     let attempt = self.variant;
@@ -276,6 +278,7 @@ impl CycleWindowCursor {
                         state,
                         &edits,
                         "scalar_assignment_ejection_reinsert",
+                        &mut stop_scan.probes(),
                     ) {
                         return Some(mov);
                     }
@@ -298,7 +301,7 @@ fn ejection_reinsert_edits<S>(
     window: &[usize],
     attempt: usize,
     options: ScalarAssignmentMoveOptions,
-    stop_scan: &mut impl FnMut() -> bool,
+    stop_scan: &mut impl Discovery,
 ) -> Option<Vec<(usize, Option<usize>)>>
 where
     S: PlanningSolution,
@@ -308,20 +311,28 @@ where
         .map(|entity| (*entity, None))
         .collect::<Vec<_>>();
     for offset in 0..window.len() {
-        if stop_scan() {
+        if stop_scan.poll() {
             return None;
         }
         let position = (attempt % window.len() + offset) % window.len();
         let entity = window[position];
+        stop_scan.probe();
         let values = group.candidate_values(solution, entity, options.value_candidate_limit);
         let mut found = false;
         for value_offset in 0..values.len() {
-            if stop_scan() {
+            if stop_scan.poll() {
                 return None;
             }
             let value = values[(attempt % values.len() + value_offset) % values.len()];
             edits[position].1 = Some(value);
-            if state.reinsert_value_allowed(group, solution, &edits, entity, value) {
+            if state.reinsert_value_allowed(
+                group,
+                solution,
+                &edits,
+                entity,
+                value,
+                &mut stop_scan.probes(),
+            ) {
                 found = true;
                 break;
             }

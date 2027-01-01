@@ -1,3 +1,4 @@
+use super::assignment_stream::{Discovery, Scan};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::fast_hash::FastMap;
 
@@ -15,18 +16,19 @@ pub(super) fn required_entities_by_scarcity<S, ShouldStop>(
 ) -> Option<Vec<usize>>
 where
     S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
+    ShouldStop: Discovery,
 {
     let mut entities = Vec::new();
     let mut values = Vec::new();
     for entity_index in 0..group.entity_count(solution) {
-        if should_stop() {
+        if should_stop.poll() {
             return None;
         }
         if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
             continue;
         }
         values.clear();
+        should_stop.probe();
         group.target.extend_candidate_values(
             solution,
             entity_index,
@@ -35,7 +37,7 @@ where
         );
         if let Some(degrees) = degrees.as_deref_mut() {
             for (i, &v) in values.iter().enumerate() {
-                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
                     return None;
                 }
                 *degrees.entry(v).or_default() += 1;
@@ -46,22 +48,26 @@ where
             values.sort_unstable();
             values.dedup();
             let legal = group.target.legal_slice(solution, entity_index);
+            if legal.is_some() {
+                should_stop.probe();
+            }
             let all_legal = legal == Some(values.as_slice());
             let mut count = 0;
-            let mut edges = 0usize;
+            let mut edges = Scan::<_, GENERATION_POLL_INTERVAL>::new(should_stop);
             for (i, &value) in values.iter().enumerate() {
-                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && edges.control.poll() {
                     return None;
                 }
                 if (all_legal
                     || legal.map_or_else(
-                        || group.value_is_legal(solution, entity_index, Some(value)),
+                        || {
+                            edges
+                                .probes()
+                                .legal(group, solution, entity_index, Some(value))
+                        },
                         |domain| domain.contains(&value),
                     ))
-                    && direct_support(group, solution, state, entity_index, value, &mut || {
-                        edges += 1;
-                        edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop()
-                    })?
+                    && direct_support(group, solution, state, entity_index, value, &mut edges)?
                 {
                     count += 1;
                 }
@@ -75,7 +81,7 @@ where
         } else {
             values.len()
         };
-        if should_stop() {
+        if should_stop.poll() {
             return None;
         }
         entities.push((
@@ -85,7 +91,7 @@ where
         ));
     }
     entities.sort_unstable();
-    if should_stop() {
+    if should_stop.poll() {
         return None;
     }
     Some(
@@ -105,7 +111,7 @@ pub(super) fn direct_support<S>(
     state: &ScalarAssignmentState,
     row: usize,
     value: usize,
-    stop_edge: &mut impl FnMut() -> bool,
+    stop_edge: &mut impl Discovery,
 ) -> Option<bool> {
     debug_assert!(state.current_value(row).is_none());
     if group
@@ -130,7 +136,7 @@ pub(super) fn direct_support<S>(
                 .copied()
                 .chain(std::iter::once(row))
             {
-                if stop_edge() {
+                if stop_edge.poll() {
                     return None;
                 }
                 let (left, right) = if other < seq {
@@ -138,7 +144,10 @@ pub(super) fn direct_support<S>(
                 } else {
                     (peer, neighbor)
                 };
-                if !group.assignment_edge_allowed(solution, left, value, right, value) {
+                if !stop_edge
+                    .probes()
+                    .edge_allowed(group, solution, left, value, right, value)
+                {
                     return Some(false);
                 }
             }
@@ -156,16 +165,17 @@ pub(super) fn required_value_degrees<S, ShouldStop>(
 ) -> Option<FastMap<usize, usize>>
 where
     S: PlanningSolution,
-    ShouldStop: FnMut() -> bool,
+    ShouldStop: Discovery,
 {
     let mut degrees = FastMap::default();
     let mut processed_edges = 0usize;
     let mut values = Vec::new();
     for entity_index in entities {
-        if should_stop() {
+        if should_stop.poll() {
             return None;
         }
         values.clear();
+        should_stop.probe();
         group.target.extend_candidate_values(
             solution,
             *entity_index,
@@ -175,12 +185,12 @@ where
         for value in values.iter().copied() {
             *degrees.entry(value).or_insert(0) += 1;
             processed_edges += 1;
-            if processed_edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop() {
+            if processed_edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
                 return None;
             }
         }
     }
-    if should_stop() {
+    if should_stop.poll() {
         return None;
     }
     Some(degrees)
@@ -209,6 +219,9 @@ pub(super) fn available_support<S>(
         if stop() || work.stopped() {
             return None;
         }
+        if let Some(cost) = work.meter() {
+            cost.probes += 1;
+        }
         group.candidate_values_into(solution, row, limit, &mut values);
         // Binding orders by (declared priority, value), so duplicates are adjacent.
         values.dedup();
@@ -216,11 +229,13 @@ pub(super) fn available_support<S>(
             if i.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
                 return None;
             }
+            if state.current_value(row) == Some(value) {
+                continue;
+            }
             if let Some(cost) = work.meter() {
                 cost.probes += 1;
             }
-            if state.current_value(row) != Some(value)
-                && group.value_is_legal(solution, row, Some(value))
+            if group.value_is_legal(solution, row, Some(value))
                 && group.capacity_key(solution, row, value).is_none_or(|key| {
                     state
                         .capacity_occupants(key)

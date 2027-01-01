@@ -1,4 +1,5 @@
 use super::assignment_block::window_edits;
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
@@ -43,7 +44,7 @@ impl ValueRunGapSwapCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
         S: PlanningSolution,
@@ -64,7 +65,7 @@ impl ValueRunGapSwapCursor {
                     }
                 }
                 while self.release_pos < self.release_sequences.len() {
-                    if stop_scan() {
+                    if stop_scan.poll() {
                         return None;
                     }
                     let fill_sequence = self.fill_sequences[self.fill_pos];
@@ -89,6 +90,7 @@ impl ValueRunGapSwapCursor {
                         state,
                         &edits,
                         "scalar_assignment_value_run_gap_swap",
+                        &mut stop_scan.probes(),
                     ) {
                         return Some(mov);
                     }
@@ -105,14 +107,14 @@ impl ValueRunGapSwapCursor {
         &mut self,
         index: &AssignedValueSequenceIndex,
         state: &ScalarAssignmentState,
-        stop_scan: &mut impl FnMut() -> bool,
+        stop_scan: &mut impl Discovery,
     ) -> Option<()> {
         if !self.fill_sequences.is_empty() || !self.release_sequences.is_empty() {
             return Some(());
         }
         let (target, source) = self.pairs.current(&index.values)?;
         for &key in index.sequence_keys.iter() {
-            if stop_scan() {
+            if stop_scan.poll() {
                 self.fill_sequences.clear();
                 self.release_sequences.clear();
                 return None;

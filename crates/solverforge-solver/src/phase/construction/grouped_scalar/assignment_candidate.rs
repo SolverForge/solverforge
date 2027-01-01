@@ -1,3 +1,4 @@
+use super::assignment_stream::Discovery;
 use crate::builder::ScalarAssignmentBinding;
 
 mod key;
@@ -127,8 +128,8 @@ pub(super) fn order_candidates<T>(candidates: &mut [T], options: ScalarAssignmen
     }
 }
 
-pub(super) fn check_chunk(row: usize, should_stop: &mut impl FnMut() -> bool) -> Option<()> {
-    if row.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) && should_stop() {
+pub(super) fn check_chunk(row: usize, should_stop: &mut impl Discovery) -> Option<()> {
+    if row.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) && should_stop.poll() {
         return None;
     }
     Some(())

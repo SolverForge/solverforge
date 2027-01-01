@@ -1,3 +1,4 @@
+use super::assignment_stream::Probes;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_state::ScalarAssignmentState;
@@ -108,11 +109,12 @@ pub(super) fn move_from_coordinates<'a, S: PlanningSolution>(
     state: &mut ScalarAssignmentState,
     edits: &[(usize, Option<usize>)],
     reason: &'static str,
+    probes: &mut Probes<'_>,
 ) -> Option<CompoundScalarMove<'a, S>> {
-    if !state.assignment_feasible_after_edits(group, solution, edits) {
+    if !state.coordinates_feasible(group, solution, edits, probes) {
         return None;
     }
-    compound_move_for_assignment_edits(group, solution, edits, reason)
+    compound_move_for_assignment_edits(group, solution, edits, reason, probes)
 }
 
 pub(super) fn compound_move_for_assignment_edits<'a, S>(
@@ -120,6 +122,7 @@ pub(super) fn compound_move_for_assignment_edits<'a, S>(
     solution: &S,
     edits: &[impl AssignmentEdit<'a, S>],
     reason: &'static str,
+    probes: &mut Probes<'_>,
 ) -> Option<CompoundScalarMove<'a, S>>
 where
     S: PlanningSolution,
@@ -138,7 +141,7 @@ where
         {
             return None;
         }
-        if !group.value_is_legal(solution, edit.entity_index(), edit.to_value()) {
+        if !probes.legal(group, solution, edit.entity_index(), edit.to_value()) {
             return None;
         }
         compound_edits.push(

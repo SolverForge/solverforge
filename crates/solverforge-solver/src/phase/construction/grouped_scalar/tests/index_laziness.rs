@@ -488,6 +488,8 @@ fn grouped_ls_cursor_reactivates_from_committed_state_between_steps() {
         "the reactivated cursor must not refill the already-committed row: {second:?}"
     );
 }
+#[path = "index_laziness/discovery.rs"]
+mod discovery;
 #[path = "index_laziness/families.rs"]
 mod families;
 #[path = "index_laziness/guidance.rs"]

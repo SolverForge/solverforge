@@ -130,6 +130,47 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
+    /// Check each group once, at its first declared member, even if it is
+    /// not the first position on the route.
+    pub(super) fn can_empty(
+        &self,
+        entity: usize,
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Result<bool, ()> {
+        for (pos, &group) in self.group_at[entity].iter().enumerate() {
+            if work.stopped() {
+                return Err(());
+            }
+            if group == u32::MAX {
+                continue;
+            }
+            let group = group as usize;
+            let Some((owner, first)) = self.placement.member_position(&self.groups, group, 0)
+            else {
+                return Ok(false);
+            };
+            if owner != entity {
+                return Ok(false);
+            }
+            if first != pos {
+                continue;
+            }
+            for i in 1..self.groups.members(group).len() {
+                if work.stopped() {
+                    return Err(());
+                }
+                if self
+                    .placement
+                    .member_position(&self.groups, group, i)
+                    .is_none_or(|(e, _)| e != entity)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn chain_unit_allowed(
         &self,
         owner: usize,
@@ -214,19 +255,6 @@ where
     }
 
     fn eliminate(&self, entity: usize, len: usize, widen: bool) -> Option<Self::Move> {
-        for &group in &self.group_at[entity] {
-            if group == u32::MAX {
-                continue;
-            }
-            let group = group as usize;
-            if !(0..self.groups.members(group).len()).all(|i| {
-                self.placement
-                    .member_position(&self.groups, group, i)
-                    .is_some_and(|(owner, _)| owner == entity)
-            }) {
-                return None;
-            }
-        }
         let mut plan = self.group_ruin_plan((0..len).map(|p| (entity, p)));
         plan.eliminate = true;
         plan.widen = widen;

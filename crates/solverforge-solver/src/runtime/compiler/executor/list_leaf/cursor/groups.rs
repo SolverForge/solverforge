@@ -102,9 +102,9 @@ pub(in super::super) fn elimination_source<S, V, DM, IDM>(
     slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
     solution: &S,
     pinned: impl Fn(usize) -> bool,
-    step: u64,
+    context: MoveStreamContext,
     limit: usize,
-    bias: crate::heuristic::selector::move_selector::SearchBias,
+    grouped: Option<&GroupedRuinEmitter<'_, S, V, DM, IDM>>,
     work: &mut impl Observe,
 ) -> Result<Option<(usize, usize, bool)>, ()>
 where
@@ -114,6 +114,8 @@ where
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
     let count = ListAccess::entity_count(slot, solution);
+    let step = context.step_index();
+    let bias = context.bias;
     if count < 2 || !step.is_multiple_of(2) || slot.precedence_policy().has_successors() {
         return Ok(None);
     }
@@ -159,6 +161,11 @@ where
                 {
                     continue 'owners;
                 }
+            }
+        }
+        if let Some(emitter) = grouped {
+            if !emitter.can_empty(owner, work)? {
+                continue;
             }
         }
         return Ok(Some((

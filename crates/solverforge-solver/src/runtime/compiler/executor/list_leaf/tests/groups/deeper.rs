@@ -96,29 +96,32 @@ fn fourth_link_closes_on_the_only_unused_owner() {
     assert_eq!(d.working_solution().routes, initial.routes);
 }
 use super::super::super::cursor::groups::elimination_source;
-use crate::heuristic::selector::move_selector::SearchBias::{Focus, Ordinary};
+use crate::heuristic::selector::move_selector::SearchBias::Focus;
 #[test]
 fn elimination_needs_two_unpinned_occupied_owners() {
     let slot = Slot::from_static(native_slot(), 0);
     let slot = slot.access();
     let mut plan = initial_plan();
     plan.routes.push(vec![]);
+    let start = MoveStreamContext::default().with_adaptive_defaults(true);
+    let mut next = MoveStreamContext::new(2, 0, None).with_adaptive_defaults(true);
     for pinned in [0, 1] {
         assert_eq!(
-            elimination_source(&slot, &plan, |e| e == pinned, 0, 5, Ordinary, &mut ()).unwrap(),
+            elimination_source(&slot, &plan, |e| e == pinned, start, 5, None, &mut ()).unwrap(),
             None
         );
     }
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 0, 3, Ordinary, &mut ()).unwrap(),
+        elimination_source(&slot, &plan, |_| false, start, 3, None, &mut ()).unwrap(),
         None
     );
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 2, 5, Ordinary, &mut ()).unwrap(),
+        elimination_source(&slot, &plan, |_| false, next, 5, None, &mut ()).unwrap(),
         Some((1, 4, false))
     );
+    next.bias = Focus(0, 0);
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 2, 5, Focus(0, 0), &mut ()).unwrap(),
+        elimination_source(&slot, &plan, |_| false, next, 5, None, &mut ()).unwrap(),
         Some((0, 4, false))
     );
 }

@@ -325,6 +325,32 @@ fn group_cannot_split_and_failed_elimination_restores_all_owners() {
 }
 
 #[test]
+fn elimination_skips_both_halves_of_a_split_group() {
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 2, 3], vec![1, 4, 5], vec![7, 6]];
+    let selector = whole(grouped_slot(pairs));
+    let mut d = director(initial.clone());
+    let mut stream = selector.selector.new_stream_state();
+    let mut cursor = selector.selector.open_cursor_with_stream_state(
+        &mut stream,
+        &selector.providers,
+        &d,
+        MoveStreamContext::default().with_adaptive_defaults(true),
+    );
+    let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert_eq!(m.telemetry_label(), "runtime_list_eliminate");
+    assert!(m.is_doable(&d));
+    let mut budget = crate::heuristic::r#move::list_kernel::RepairBudget::new(&|| false, None);
+    let undo = m.trial(&mut d, &mut budget);
+    let routes = &d.working_solution().routes;
+    assert!(routes[2].is_empty());
+    assert!(routes[0].contains(&0) && routes[1].contains(&1));
+    assert!(routes.iter().any(|r| r.contains(&6) && r.contains(&7)));
+    m.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial.routes);
+}
+
+#[test]
 fn fixed_owner_prevents_elimination() {
     for restricted in [0, usize::MAX] {
         let slot = if restricted == 0 {

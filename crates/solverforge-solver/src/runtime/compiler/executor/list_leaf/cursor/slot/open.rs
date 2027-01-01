@@ -99,9 +99,9 @@ where
                 slot,
                 solution,
                 &is_pinned,
-                context.step_index(),
+                context,
                 max_ruin_count,
-                context.bias,
+                grouped.as_ref(),
                 work,
             )
             .ok()?,

@@ -1,4 +1,5 @@
 mod list;
+mod weights;
 
 use crate::builder::selector::types::SequentialMoveCarrier;
 use crate::heuristic::r#move::{

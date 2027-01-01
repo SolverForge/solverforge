@@ -308,6 +308,20 @@ fn neutral_cycle_changes_priority() {
     let repeated = winner(neutral(1), true);
     assert_ne!(repeated, ordinary);
     assert_eq!(repeated, winner(dry(1, 0), true));
+
+    // Alternate regions so only a returning fingerprint can broaden the next move.
+    let alternating = |last| {
+        let mut h = history();
+        let score = HardSoftScore::of(0, 0);
+        for (row, key) in [(1, 7), (0, 11), (1, last)] {
+            h.fingerprint(key);
+            assert_eq!(commit(&mut h, row, score, score), None);
+        }
+        h
+    };
+    assert_eq!(winner(alternating(13), true), ordinary);
+    assert_eq!(winner(alternating(7), true), repeated);
+    assert_eq!(winner(alternating(7), false), ordinary);
 }
 
 #[test]

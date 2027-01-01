@@ -310,7 +310,7 @@ where
         self.clear();
         self.input.initialize(solution);
         let inserted = self.input.handles();
-        self.tokens.reserve(inserted.len());
+        self.tokens.reserve_for(&inserted);
         let mut sink_removed = Vec::new();
         let mut sink_inserted = Vec::new();
         self.apply_changes(

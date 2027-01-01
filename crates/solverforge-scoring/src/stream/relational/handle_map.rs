@@ -10,9 +10,13 @@ impl<T> HandleMap<T> {
     pub(crate) fn new() -> Self {
         Self { slots: Vec::new() }
     }
-    /// Live handles need at least this many slots, even for sparse inputs.
-    pub(crate) fn reserve(&mut self, additional: usize) {
-        self.slots.reserve(additional);
+    /// Filters preserve upstream slot numbers, even when they leave holes.
+    pub(crate) fn reserve_for(&mut self, handles: &[RowHandle]) {
+        if let Some(last) = handles.iter().map(|h| h.slot()).max() {
+            let required = last as usize + 1;
+            self.slots
+                .reserve_exact(required.saturating_sub(self.slots.len()));
+        }
     }
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
@@ -73,4 +77,22 @@ impl<T> HandleMap<T> {
         }
         self.get_mut(h).expect("inserted side-table entry")
     }
+}
+
+#[test]
+fn sparse_handles_do_not_grow_the_reserved_table_during_population() {
+    let mut map = HandleMap::new();
+    let handles = [15, 2, 0, 7, 4, 5, 6, 8, 10, 11, 12, 13, 14].map(|slot| RowHandle::new(slot, 0));
+    map.reserve_for(&handles);
+    let reserved = map.slots.capacity();
+    for h in handles {
+        map.insert(h, h.slot());
+    }
+    assert_eq!(map.slots.capacity(), reserved);
+    assert_eq!(map.get(RowHandle::new(1, 0)), None);
+    map.clear();
+    map.reserve_for(&handles);
+    map.insert(RowHandle::new(15, 1), 42);
+    assert_eq!(map.get(handles[0]), None);
+    assert_eq!(map.slots.capacity(), reserved);
 }

@@ -203,14 +203,14 @@ where
             probed: true,
         };
         let left = self.left.handles();
-        self.left_live.reserve(left.len());
+        self.left_live.reserve_for(&left);
         for &handle in &left {
             let row = self.left.resolve(solution, handle).expect("live left row");
             self.left_live.insert(handle, initial);
             self.plan.insert_left(&mut self.indexes, handle, &row);
         }
         let right = self.right.handles();
-        self.right_live.reserve(right.len());
+        self.right_live.reserve_for(&right);
         for handle in right {
             let row = self
                 .right

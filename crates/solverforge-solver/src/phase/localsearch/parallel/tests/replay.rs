@@ -4,6 +4,7 @@ use std::any::TypeId;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 
+use rand::{rngs::StdRng, RngExt, SeedableRng};
 use solverforge_core::domain::{
     EntityDescriptor, PlanningSolution, SolutionDescriptor, VariableDescriptor,
 };
@@ -26,6 +27,7 @@ use crate::heuristic::selector::move_selector::{
 };
 use crate::phase::localsearch::phase::{solve_local_search_with_evaluator, REPAIR_PICKED};
 use crate::phase::localsearch::{AcceptedCountForager, HillClimbingAcceptor, MoveCursorSource};
+use crate::realtime::problem_change::ClosureProblemChange;
 use crate::scope::SolverScope;
 
 #[derive(Clone, Debug)]
@@ -166,12 +168,24 @@ impl MoveCursorSource<Plan, Repair> for Source {
     fn open_cursor<D: Director<Plan>>(
         &mut self,
         _: &mut (),
-        _: &D,
+        director: &D,
         _: MoveStreamContext,
     ) -> Cursor {
-        Cursor(ArenaMoveCursor::from_moves((1..=9).rev().map(|count| {
-            Repair(RuinSources::single(0, (1..=count).collect()))
-        })))
+        let plan = director.working_solution();
+        let pair = if PICK_GENERATION.load(SeqCst) == u64::MAX {
+            [2, 1]
+        } else {
+            [1, 2]
+        };
+        assert_eq!(plan.routes[0][1..3], pair);
+        assert_eq!(plan.stops[pair[0]].location, Some((0, 1)));
+        assert_eq!(plan.stops[pair[1]].location, Some((0, 2)));
+        // Exhaust the stale step after one window. Its consumption sets the
+        // fresh window width to three, so the winner survives two later windows.
+        let draws = if pair == [2, 1] { 3 } else { 9 };
+        Cursor(ArenaMoveCursor::from_moves((1..=9).rev().take(draws).map(
+            |count| Repair(RuinSources::single(0, (1..=count).collect())),
+        )))
     }
 }
 
@@ -257,6 +271,7 @@ fn earlier_window_repair_replays_on_every_replica_without_placement_search() {
         stops: (0..11).map(|id| Stop { id, location: None }).collect(),
         score: None,
     };
+    plan.routes[0].swap(1, 2);
     plan.update_all_shadows();
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>())
         .with_entity(
@@ -272,14 +287,25 @@ fn earlier_window_repair_replays_on_every_replica_without_placement_search() {
             p.stops.len()
         }
     });
-    let mut scope = SolverScope::new(director);
+    let mut scope = SolverScope::new(director).with_seed(19);
     scope.start_solving();
     let generation = scope.working_solution_generation();
-    let mut pool = EvaluatorPool::new(3);
+    // Keep every source coordinate valid but change which stops it names.
+    let change = ClosureProblemChange::<Plan, _>::new("exchange stops", |d| {
+        let plan = d.working_solution_mut();
+        plan.routes[0].swap(1, 2);
+        plan.update_all_shadows();
+    });
+    let mut evaluator = (EvaluatorPool::new(3), Some(change));
     REPAIR_PICKED.set(Some(|generation| {
-        assert_eq!(ROLLBACKS.load(SeqCst), 9);
+        assert_eq!(ROLLBACKS.swap(0, SeqCst), 3);
         PICK_GENERATION.store(generation, SeqCst);
-        COMMIT.store(true, SeqCst);
+        // Replay remains forbidden until a fresh trial wins on the new generation.
+        REPAIR_PICKED.set(Some(|current| {
+            assert_eq!(current, PICK_GENERATION.load(SeqCst));
+            assert_eq!(ROLLBACKS.load(SeqCst), 9);
+            COMMIT.store(true, SeqCst);
+        }));
     }));
     solve_local_search_with_evaluator(
         &mut Source,
@@ -287,12 +313,20 @@ fn earlier_window_repair_replays_on_every_replica_without_placement_search() {
         &mut HillClimbingAcceptor::new(),
         &mut AcceptedCountForager::new(9, false),
         Some(1),
-        &mut pool,
+        &mut evaluator,
         &mut scope,
     );
-    assert_eq!(PICK_GENERATION.load(SeqCst), generation);
-    assert_eq!(scope.working_solution_generation(), generation + 1);
-    assert_eq!(scope.stats().moves_evaluated(), 9);
+    let (mut pool, pending) = evaluator;
+    assert!(pending.is_none());
+    assert_eq!(scope.stats().problem_changes_applied(), 1);
+    assert_eq!(PICK_GENERATION.load(SeqCst), generation + 1);
+    assert_eq!(scope.working_solution_generation(), generation + 2);
+    // Only the two step openings draw seeds; replay consumes no solver RNG.
+    let mut expected = StdRng::seed_from_u64(19);
+    let _ = expected.random::<u64>();
+    let _ = expected.random::<u64>();
+    assert_eq!(scope.random_u64(), expected.random::<u64>());
+    assert_eq!(scope.stats().moves_evaluated(), 12);
     assert_eq!(scope.stats().moves_applied(), 1);
     assert_winner(scope.working_solution());
     assert_eq!(pool.replicas().count(), 2);

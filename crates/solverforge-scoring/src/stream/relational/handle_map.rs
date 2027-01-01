@@ -13,7 +13,10 @@ impl<T> HandleMap<T> {
     /// Filters preserve upstream slot numbers, even when they leave holes.
     pub(crate) fn reserve_for(&mut self, handles: &[RowHandle]) {
         if let Some(last) = handles.iter().map(|h| h.slot()).max() {
-            let required = last as usize + 1;
+            // A filtered source can admit new rows after initialization. Keep
+            // the geometric capacity of incremental insertion, without its
+            // intermediate allocations or a doubling on the first new row.
+            let required = (last as usize + 1).next_power_of_two();
             self.slots
                 .reserve_exact(required.saturating_sub(self.slots.len()));
         }
@@ -77,6 +80,21 @@ impl<T> HandleMap<T> {
         }
         self.get_mut(h).expect("inserted side-table entry")
     }
+}
+
+#[test]
+fn newly_accepted_rows_use_the_remaining_slot_capacity() {
+    let mut map = HandleMap::new();
+    let handles = std::array::from_fn::<_, 13, _>(|slot| RowHandle::new(slot as u32, 0));
+    map.reserve_for(&handles);
+    for h in handles {
+        map.insert(h, h.slot());
+    }
+    let reserved = map.slots.capacity();
+    for slot in 13..16 {
+        map.insert(RowHandle::new(slot, 0), slot);
+    }
+    assert_eq!(map.slots.capacity(), reserved);
 }
 
 #[test]

@@ -9,8 +9,10 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
 use solverforge_scoring::{Director, IncrementalUniConstraint};
 
-#[test]
-fn only_committed_guided_opens_read_penalties() {
+#[path = "guidance/unsupported.rs"]
+mod unsupported;
+
+fn row_group() -> crate::builder::context::scalar::ScalarGroupBinding<Plan> {
     let slot = ScalarVariableSlot::new(
         0,
         0,
@@ -38,6 +40,12 @@ fn only_committed_guided_opens_read_penalties() {
         .expect("assignment binding")
         .target_mut()
         .set_construction_binding_index(0);
+    group
+}
+
+#[test]
+fn only_committed_guided_opens_read_penalties() {
+    let group = row_group();
     let groups = std::slice::from_ref(&group);
     let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(8), false);
 
@@ -162,29 +170,6 @@ fn only_committed_guided_opens_read_penalties() {
         ),
         3
     );
-    // A director without attributable penalties still exposes ordinary moves.
-    let unsupported = ScoreDirector::new(
-        Plan {
-            values: vec![Some(0), Some(2), Some(0)],
-            score: None,
-        },
-        (),
-    );
-    let mut ordinary = selector.open_group(groups, &mut None, &unsupported, committed);
-    let mut fresh = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
-    fresh.protect_effects = true;
-    fresh.learn_family = true;
-    let id = ordinary
-        .pull_group(
-            unsupported.working_solution(),
-            &mut || false,
-            &mut fresh,
-            |d, s, r| unsupported.penalized_rows(d, s, r),
-            |_, _| unreachable!(),
-        )
-        .unwrap();
-    assert!(ordinary.candidate(id).is_some());
-    assert!(fresh.penalties.active(0).is_none());
 }
 #[test]
 fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {

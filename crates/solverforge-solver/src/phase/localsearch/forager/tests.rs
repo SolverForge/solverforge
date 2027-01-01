@@ -2,17 +2,17 @@ use super::*;
 
 use crate::heuristic::r#move::ChangeMove;
 use crate::heuristic::selector::move_selector::CandidateId;
-use solverforge_core::score::SoftScore;
+use solverforge_core::score::{Score, SoftScore};
 
 mod improving;
 
 #[derive(Clone, Debug)]
-struct DummySolution {
-    score: Option<SoftScore>,
+struct DummySolution<T = SoftScore> {
+    score: Option<T>,
 }
 
-impl PlanningSolution for DummySolution {
-    type Score = SoftScore;
+impl<T: Score> PlanningSolution for DummySolution<T> {
+    type Score = T;
 
     fn score(&self) -> Option<Self::Score> {
         self.score
@@ -27,6 +27,52 @@ type TestMove = ChangeMove<DummySolution, i32>;
 
 fn zero() -> SoftScore {
     SoftScore::of(0)
+}
+
+#[test]
+fn score_priority_survives_either_candidate_order_without_a_feasible_incumbent() {
+    use solverforge_core::score::{BendableScore, HardMediumSoftScore, HardSoftScore};
+
+    fn check<T: Score>(incumbent: T, higher: T, lower: T) {
+        type Pick<T> = AcceptedCountForager<DummySolution<T>>;
+        type Edit<T> = ChangeMove<DummySolution<T>, i32>;
+        assert!(higher > lower && lower > incumbent);
+        for (seed, scores) in [[higher, lower], [lower, higher]].into_iter().enumerate() {
+            let mut f = Pick::<T>::new(2, true);
+            <Pick<T> as LocalSearchForager<_, Edit<T>>>::step_started(
+                &mut f,
+                incumbent,
+                incumbent,
+                seed as u64,
+            );
+            for (id, score) in scores.into_iter().enumerate() {
+                <Pick<T> as LocalSearchForager<_, Edit<T>>>::add_move_index(
+                    &mut f,
+                    CandidateId::new(id),
+                    score,
+                );
+            }
+            assert_eq!(
+                <Pick<T> as LocalSearchForager<_, Edit<T>>>::pick_move_index(&mut f),
+                Some((CandidateId::new(seed), higher))
+            );
+        }
+    }
+    check(
+        HardSoftScore::of(-2, 0),
+        HardSoftScore::of(-1, i64::MIN),
+        HardSoftScore::of(-2, i64::MAX),
+    );
+    check(
+        HardMediumSoftScore::of(-1, -2, 0),
+        HardMediumSoftScore::of(-1, -1, i64::MIN),
+        HardMediumSoftScore::of(-1, -2, i64::MAX),
+    );
+    check(
+        BendableScore::<1, 2>::of([-1], [0, 0]),
+        BendableScore::of([-1], [1, i64::MIN]),
+        BendableScore::of([-1], [0, i64::MAX]),
+    );
 }
 
 #[test]

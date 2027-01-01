@@ -55,6 +55,8 @@ struct Run {
     consumed_pulls: Vec<String>,
     repairs: Vec<(u64, solverforge::CandidateTraceIdentity)>,
     shares: Vec<ConsumedChoice>,
+    first_cutoff: Option<u64>,
+    best_routes: Vec<Vec<Vec<usize>>>,
 }
 
 fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run {
@@ -62,11 +64,30 @@ fn solve(manager: &'static SolverManager<RoutePlan>, move_threads: usize) -> Run
 }
 
 fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run {
-    let (job_id, mut receiver) = manager.solve(plan).expect("job should start");
+    let paired = plan.repair_depth > 0;
+    // Explicit evaluator counts are capped by the submitting Rayon pool.
+    // Wait for events outside it so even a one-thread pool can run the job.
+    let pool = (paired && plan.move_threads > 1).then(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(plan.move_threads)
+            .build()
+            .unwrap()
+    });
+    let submit = || manager.solve(plan).expect("job should start");
+    let (job_id, mut receiver) = match &pool {
+        Some(pool) => pool.install(submit),
+        None => submit(),
+    };
+    let mut best_routes = Vec::new();
     let mut completed = None;
     while let Some(event) = receiver.blocking_recv() {
         match event {
-            SolverEvent::BestSolution { .. } | SolverEvent::Progress { .. } => {}
+            SolverEvent::BestSolution { solution, .. } => {
+                if paired {
+                    best_routes.push(solution.routes.into_iter().map(|r| r.visits).collect());
+                }
+            }
+            SolverEvent::Progress { .. } => {}
             SolverEvent::Completed { metadata, solution } => {
                 assert_eq!(
                     metadata.terminal_reason,
@@ -93,13 +114,23 @@ fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run 
     // Speculative pulls are the only legitimate difference between thread
     // counts: every candidate the coordinator consumed, and what it decided
     // about it, must match the sequential run in order.
+    let mut first_cutoff = None;
     let consumed_pulls = trace
         .pulls
         .iter()
         .filter(|pull| {
-            !pull
+            let discarded = pull
                 .dispositions
-                .contains(&CandidateTraceDisposition::DiscardedSpeculative)
+                .contains(&CandidateTraceDisposition::DiscardedSpeculative);
+            if paired && discarded {
+                // Preview-relative Cartesian opens must wait for ordered demand.
+                assert!(matches!(
+                    &pull.identity,
+                    Some(solverforge::CandidateTraceIdentity::Operation(_))
+                ));
+                first_cutoff.get_or_insert(pull.step_index);
+            }
+            !discarded
         })
         .map(|pull| {
             format!(
@@ -150,6 +181,8 @@ fn run_plan(manager: &'static SolverManager<RoutePlan>, plan: RoutePlan) -> Run 
         consumed_pulls,
         repairs,
         shares,
+        first_cutoff,
+        best_routes,
     }
 }
 
@@ -340,7 +373,17 @@ fn assert_repair_trajectory(depth: usize) {
         );
         run
     });
+    assert_eq!(runs[0].first_cutoff, None);
+    assert!(!runs[0].best_routes.is_empty());
     for run in &runs[1..] {
+        // Require an actual first-accepted cutoff, then a later seeded repair.
+        // The recipe identifies removal positions, not reinsertion destinations.
+        let cutoff = run.first_cutoff.expect("expected a speculative suffix");
+        assert!(
+            run.repairs.iter().any(|(step, _)| *step > cutoff),
+            "depth {depth}: no repair after cutoff at step {cutoff}"
+        );
+        assert_eq!(run.best_routes, runs[0].best_routes);
         assert_eq!(run.repairs, runs[0].repairs);
         assert_eq!(run.shares, runs[0].shares);
         assert_eq!(run.consumed_pulls, runs[0].consumed_pulls);

@@ -117,14 +117,14 @@ where
             Self::Ruin(cursor) if W::CAN_STOP || work.meter().is_some() => {
                 cursor.pull(solution, work)
             }
-            Self::Change(cursor) => cursor.next_owned_candidate(solution),
-            Self::NearbyChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::Swap(cursor) => cursor.next_owned_candidate(solution),
-            Self::Permute(cursor) => cursor.next_owned_candidate(solution),
-            Self::NearbySwap(cursor) => cursor.next_owned_candidate(solution),
-            Self::SublistChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::SublistSwap(cursor) => cursor.next_owned_candidate(solution),
-            Self::Reverse(cursor) => cursor.next_owned_candidate(solution),
+            Self::Change(cursor) => cursor.pull(work),
+            Self::NearbyChange(cursor) => cursor.pull(solution, work),
+            Self::Swap(cursor) => cursor.pull(work),
+            Self::Permute(cursor) => cursor.pull(work),
+            Self::NearbySwap(cursor) => cursor.pull(solution, work),
+            Self::SublistChange(cursor) => cursor.pull(work),
+            Self::SublistSwap(cursor) => cursor.pull(work),
+            Self::Reverse(cursor) => cursor.pull(work),
             Self::KOpt(cursor) => cursor.next_owned_candidate(solution),
             Self::NearbyKOpt(cursor) => cursor.next_owned_candidate(solution),
             Self::Ruin(cursor) => cursor.next_owned_candidate(solution),

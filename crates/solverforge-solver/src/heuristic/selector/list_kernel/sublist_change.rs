@@ -7,6 +7,7 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
+use crate::stats::choice::Observe;
 
 use super::{SelectedListOwners, SublistChangeEmitter};
 
@@ -170,8 +171,11 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self) -> Option<E::Move> {
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         loop {
+            if work.stopped() {
+                return None;
+            }
             let (source_entity, source_len, segment_start, segment_end, segment_size) =
                 self.current_segment()?;
             if source_len < self.min_segment_size || segment_size == 0 {
@@ -182,6 +186,9 @@ where
                 SublistChangeStage::Intra => {
                     let post_removal_len = source_len - segment_size;
                     while self.intra_destination_offset <= post_removal_len {
+                        if work.stopped() {
+                            return None;
+                        }
                         let destination_position = ordered_index(
                             self.intra_destination_offset,
                             post_removal_len + 1,
@@ -190,28 +197,32 @@ where
                                 ^ source_entity as u64
                                 ^ segment_start as u64,
                         );
+                        let allowed = destination_position != segment_start
+                            && (!self.owners.is_present()
+                                || self.owners.segment_allows(
+                                    self.source_idx,
+                                    segment_start,
+                                    segment_end,
+                                    source_entity,
+                                ));
+                        let cycle = match &mut self.precedence_route_graph {
+                            Some(graph) if allowed => {
+                                let cyclic = graph.observed_sublist_change(
+                                    source_entity,
+                                    segment_start,
+                                    segment_end,
+                                    destination_position,
+                                    work,
+                                )?;
+                                if work.stopped() {
+                                    return None;
+                                }
+                                cyclic
+                            }
+                            _ => false,
+                        };
                         self.intra_destination_offset += 1;
-                        if destination_position == segment_start {
-                            continue;
-                        }
-                        if self.owners.is_present()
-                            && !self.owners.segment_allows(
-                                self.source_idx,
-                                segment_start,
-                                segment_end,
-                                source_entity,
-                            )
-                        {
-                            continue;
-                        }
-                        if self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                            graph.intra_sublist_change_introduces_cycle(
-                                source_entity,
-                                segment_start,
-                                segment_end,
-                                destination_position,
-                            )
-                        }) {
+                        if !allowed || cycle {
                             continue;
                         }
                         return Some(self.emitter.emit_sublist_change(
@@ -232,6 +243,9 @@ where
                 }
                 SublistChangeStage::Inter => {
                     while self.destination_idx < self.entities.len() {
+                        if work.stopped() {
+                            return None;
+                        }
                         if self.destination_idx == self.source_idx {
                             self.destination_idx += 1;
                             continue;
@@ -283,7 +297,7 @@ where
     E: SublistChangeEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.next_move().map(|mov| self.store.push(mov))
+        self.pull(&mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -296,7 +310,7 @@ where
 
     #[inline(never)]
     fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-        self.next_move()
+        self.pull(&mut ())
     }
 
     fn next_owned_candidate_matching(
@@ -305,7 +319,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move()?;
+            let mov = self.pull(&mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

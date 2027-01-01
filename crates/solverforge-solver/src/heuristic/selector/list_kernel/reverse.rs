@@ -7,6 +7,7 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
+use crate::stats::choice::Observe;
 
 use super::ReverseEmitter;
 
@@ -67,8 +68,11 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self) -> Option<E::Move> {
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         loop {
+            if work.stopped() {
+                return None;
+            }
             let entity = *self.entities.get(self.entity_idx)?;
             let len = self.route_lens[self.entity_idx];
             if len < 2 {
@@ -78,6 +82,9 @@ where
                 continue;
             }
             while self.start_offset < len {
+                if work.stopped() {
+                    return None;
+                }
                 let start = ordered_index(
                     self.start_offset,
                     len,
@@ -94,10 +101,18 @@ where
                             self.context,
                             STATIC_REVERSE_END_SALT ^ entity as u64 ^ start as u64,
                         );
+                    let cycle = match &mut self.precedence_route_graph {
+                        Some(graph) => {
+                            let cyclic = graph.observed_reverse(entity, start, end, work)?;
+                            if work.stopped() {
+                                return None;
+                            }
+                            cyclic
+                        }
+                        None => false,
+                    };
                     self.end_offset += 1;
-                    if self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                        graph.intra_list_reverse_introduces_cycle(entity, start, end)
-                    }) {
+                    if cycle {
                         continue;
                     }
                     return Some(self.emitter.emit_reverse(entity, start, end));
@@ -118,7 +133,7 @@ where
     E: ReverseEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.next_move().map(|mov| self.store.push(mov))
+        self.pull(&mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -130,7 +145,7 @@ where
     }
 
     fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-        self.next_move()
+        self.pull(&mut ())
     }
 
     fn next_owned_candidate_matching(
@@ -139,7 +154,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move()?;
+            let mov = self.pull(&mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

@@ -9,6 +9,7 @@ use crate::heuristic::selector::move_selector::{
 use crate::heuristic::selector::nearby_list_support::BoundedNearbyCandidates;
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
 use crate::list_placement::OwnerRestriction;
+use crate::stats::choice::Observe;
 
 use super::{NearbySwapProbe, SwapEmitter};
 
@@ -35,6 +36,8 @@ where
     current_source: (usize, usize),
     destinations: BoundedNearbyCandidates,
     destination_offset: usize,
+    // A partial ranking is not ready for emission until this scan finishes.
+    pending_destination: Option<usize>,
     fixed_to_current_entity: bool,
     precedence_route_graph: Option<PrecedenceRouteGraph>,
     descriptor_index: usize,
@@ -74,6 +77,7 @@ where
             current_source: (0, 0),
             destinations: BoundedNearbyCandidates::new(max_nearby),
             destination_offset: 0,
+            pending_destination: None,
             fixed_to_current_entity,
             precedence_route_graph: None,
             descriptor_index,
@@ -99,7 +103,7 @@ where
             .owner_restriction(solution, self.entity_count, entity, position)
     }
 
-    fn load_next_source(&mut self, solution: &S) -> bool {
+    fn load_next_source(&mut self, solution: &S, work: &mut impl Observe) -> bool {
         while self.source_idx < self.entities.len() {
             // Keep the original indices for pair uniqueness and distance ties.
             let source = if self.source_idx == 0 {
@@ -118,24 +122,35 @@ where
             }
 
             while self.source_pos_offset < source_len {
+                if work.stopped() {
+                    return false;
+                }
                 let source_position = ordered_index(
                     self.source_pos_offset,
                     source_len,
                     self.context,
                     self.source_salt ^ source_entity as u64 ^ self.descriptor_index as u64,
                 );
-                self.source_pos_offset += 1;
+
                 let source_restriction = self
                     .probe
                     .has_owner_binding()
                     .then(|| self.restriction_at(solution, source_entity, source_position))
                     .flatten();
                 if self.probe.has_owner_binding() && source_restriction.is_none() {
+                    if self.pending_destination.take().is_some() {
+                        self.destinations.clear();
+                    }
+                    self.source_pos_offset += 1;
                     continue;
                 }
 
-                self.destinations.clear();
-                for destination_position in source_position + 1..source_len {
+                if self.pending_destination.is_none() {
+                    self.destinations.clear();
+                }
+                for destination_position in
+                    self.pending_destination.unwrap_or(source_position + 1)..source_len
+                {
                     let destination_restriction = self
                         .probe
                         .has_owner_binding()
@@ -151,14 +166,23 @@ where
                     {
                         continue;
                     }
-                    if self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                        graph.intra_list_swap_introduces_cycle(
+                    if let Some(graph) = &mut self.precedence_route_graph {
+                        match graph.observed_swap(
                             source_entity,
                             source_position,
                             destination_position,
-                        )
-                    }) {
-                        continue;
+                            work,
+                        ) {
+                            Some(cyclic) if !work.stopped() => {
+                                if cyclic {
+                                    continue;
+                                }
+                            }
+                            _ => {
+                                self.pending_destination = Some(destination_position);
+                                return false;
+                            }
+                        }
                     }
                     let distance = self.probe.distance(
                         solution,
@@ -173,6 +197,8 @@ where
                     }
                 }
 
+                self.pending_destination = None;
+                self.source_pos_offset += 1;
                 if !self.fixed_to_current_entity {
                     for (destination_idx, &destination_entity) in self.entities.iter().enumerate() {
                         if destination_idx <= source {
@@ -237,8 +263,14 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self, solution: &S) -> Option<E::Move> {
-        if self.destination_offset >= self.destinations.len() && !self.load_next_source(solution) {
+    pub(crate) fn pull(&mut self, solution: &S, work: &mut impl Observe) -> Option<E::Move> {
+        if work.stopped() {
+            return None;
+        }
+        if (self.pending_destination.is_some()
+            || self.destination_offset >= self.destinations.len())
+            && !self.load_next_source(solution, work)
+        {
             return None;
         }
         let (source_entity, source_position) = self.current_source;
@@ -263,7 +295,7 @@ where
     P: NearbySwapProbe<S>,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.next_move(solution).map(|mov| self.store.push(mov))
+        self.pull(solution, &mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -276,7 +308,7 @@ where
 
     #[inline(always)]
     fn next_owned_candidate(&mut self, solution: &S) -> Option<E::Move> {
-        self.next_move(solution)
+        self.pull(solution, &mut ())
     }
 
     #[inline(always)]
@@ -286,7 +318,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move(solution)?;
+            let mov = self.pull(solution, &mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

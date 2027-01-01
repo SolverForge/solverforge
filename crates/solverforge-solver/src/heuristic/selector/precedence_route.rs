@@ -132,6 +132,7 @@ impl PrecedenceRouteGraph {
         &self.route_nodes
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_list_change_introduces_cycle(
         &mut self,
         entity: usize,
@@ -153,6 +154,7 @@ impl PrecedenceRouteGraph {
         self.observed_sublist_change(entity, source, source + 1, insert, work)
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_list_swap_introduces_cycle(
         &mut self,
         entity: usize,
@@ -173,6 +175,7 @@ impl PrecedenceRouteGraph {
         self.observed_sublist_swap(entity, first, first + 1, second, second + 1, work)
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_list_reverse_introduces_cycle(
         &mut self,
         entity: usize,
@@ -209,6 +212,7 @@ impl PrecedenceRouteGraph {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_sublist_change_introduces_cycle(
         &mut self,
         entity: usize,
@@ -241,6 +245,7 @@ impl PrecedenceRouteGraph {
         self.observed_sublist_swap(entity, a, b, b, d, work)
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_sublist_swap_introduces_cycle(
         &mut self,
         entity: usize,
@@ -298,6 +303,7 @@ impl PrecedenceRouteGraph {
         self.delta_introduces_cycle(work)
     }
 
+    #[cfg(test)]
     pub(crate) fn intra_list_permutation_introduces_cycle(
         &mut self,
         entity: usize,

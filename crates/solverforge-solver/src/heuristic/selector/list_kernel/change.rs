@@ -10,6 +10,7 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
+use crate::stats::choice::Observe;
 
 use super::{ChangeEmitter, SelectedListOwners};
 
@@ -139,8 +140,11 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self) -> Option<E::Move> {
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         loop {
+            if work.stopped() {
+                return None;
+            }
             let (source_entity, source_len, source_position) = self.current_source()?;
             if source_len == 0 {
                 self.src_idx += 1;
@@ -158,26 +162,37 @@ where
                                 ^ source_entity as u64
                                 ^ source_position as u64,
                         );
-                        self.intra_dst_offset += 1;
+                        if work.stopped() {
+                            return None;
+                        }
                         if source_position == destination_position
                             || destination_position == source_position + 1
+                            || (self.owners.is_present()
+                                && !self.owners.allows(
+                                    self.src_idx,
+                                    source_position,
+                                    source_entity,
+                                ))
                         {
+                            self.intra_dst_offset += 1;
                             continue;
                         }
-                        if self.owners.is_present()
-                            && !self
-                                .owners
-                                .allows(self.src_idx, source_position, source_entity)
-                        {
-                            continue;
-                        }
-                        if self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                            graph.intra_list_change_introduces_cycle(
+                        let cyclic = if let Some(graph) = &mut self.precedence_route_graph {
+                            let cyclic = graph.observed_change(
                                 source_entity,
                                 source_position,
                                 destination_position,
-                            )
-                        }) {
+                                work,
+                            )?;
+                            if work.stopped() {
+                                return None;
+                            }
+                            cyclic
+                        } else {
+                            false
+                        };
+                        self.intra_dst_offset += 1;
+                        if cyclic {
                             continue;
                         }
                         return Some(self.emitter.emit_change(
@@ -247,7 +262,7 @@ where
     E: ChangeEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.next_move().map(|mov| self.store.push(mov))
+        self.pull(&mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -260,7 +275,7 @@ where
 
     #[inline(never)]
     fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-        self.next_move()
+        self.pull(&mut ())
     }
 
     #[inline(always)]
@@ -270,7 +285,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move()?;
+            let mov = self.pull(&mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

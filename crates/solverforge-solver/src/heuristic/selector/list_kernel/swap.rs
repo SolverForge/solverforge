@@ -10,6 +10,7 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
+use crate::stats::choice::Observe;
 
 use super::{SelectedListOwners, SwapEmitter};
 
@@ -135,8 +136,11 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self) -> Option<E::Move> {
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         loop {
+            if work.stopped() {
+                return None;
+            }
             if self.entity_idx >= self.entities.len() {
                 return None;
             }
@@ -170,28 +174,36 @@ where
                                         ^ first_entity as u64
                                         ^ first_position as u64,
                                 );
-                            self.second_position_offset += 1;
-                            if self.owners.has_matrix()
-                                && (!self
-                                    .owners
-                                    .restriction_at(self.entity_idx, first_position)
-                                    .is_some_and(|restriction| restriction.allows(first_entity))
-                                    || !self
-                                        .owners
-                                        .restriction_at(self.entity_idx, second_position)
-                                        .is_some_and(|restriction| {
-                                            restriction.allows(first_entity)
-                                        }))
-                            {
+                            if work.stopped() {
+                                return None;
+                            }
+                            if !self.owner_allows_swap(
+                                self.entity_idx,
+                                first_position,
+                                first_entity,
+                                self.entity_idx,
+                                second_position,
+                                first_entity,
+                            ) {
+                                self.second_position_offset += 1;
                                 continue;
                             }
-                            if self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                                graph.intra_list_swap_introduces_cycle(
+                            let cyclic = if let Some(graph) = &mut self.precedence_route_graph {
+                                let cyclic = graph.observed_swap(
                                     first_entity,
                                     first_position,
                                     second_position,
-                                )
-                            }) {
+                                    work,
+                                )?;
+                                if work.stopped() {
+                                    return None;
+                                }
+                                cyclic
+                            } else {
+                                false
+                            };
+                            self.second_position_offset += 1;
+                            if cyclic {
                                 continue;
                             }
                             return Some(self.emitter.emit_swap(
@@ -278,7 +290,7 @@ where
     E: SwapEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.next_move().map(|mov| self.store.push(mov))
+        self.pull(&mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -291,7 +303,7 @@ where
 
     #[inline(always)]
     fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-        self.next_move()
+        self.pull(&mut ())
     }
 
     #[inline(always)]
@@ -301,7 +313,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move()?;
+            let mov = self.pull(&mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

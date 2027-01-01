@@ -7,8 +7,12 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
 use crate::heuristic::selector::precedence_route::PrecedenceRouteGraph;
+use crate::stats::choice::Observe;
 
 use super::{SelectedListOwners, SublistSwapEmitter};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ListSegment {
@@ -50,11 +54,18 @@ impl SublistSegmentCursor {
         }
     }
 
-    fn next(&mut self, context: MoveStreamContext) -> Option<ListSegment> {
-        if self.route_len < self.min_segment_size {
-            return None;
-        }
+    fn peek(
+        &mut self,
+        context: MoveStreamContext,
+        work: &mut impl Observe,
+    ) -> Result<Option<ListSegment>, ()> {
         loop {
+            if work.stopped() {
+                return Err(());
+            }
+            if self.route_len < self.min_segment_size {
+                return Ok(None);
+            }
             if let Some(start) = self.current_start {
                 if self.size_offset < self.current_size_count {
                     let segment_size = self.min_segment_size
@@ -64,17 +75,16 @@ impl SublistSegmentCursor {
                             context,
                             0x5B15_75A0_9000_0003 ^ self.entity as u64 ^ start as u64,
                         );
-                    self.size_offset += 1;
-                    return Some(ListSegment {
+                    return Ok(Some(ListSegment {
                         start,
                         end: start + segment_size,
-                    });
+                    }));
                 }
                 self.current_start = None;
             }
 
             if self.start_offset >= self.route_len {
-                return None;
+                return Ok(None);
             }
             let start = ordered_index(
                 self.start_offset,
@@ -172,35 +182,7 @@ where
         )
     }
 
-    fn segment_allows(
-        &self,
-        entity_idx: usize,
-        segment: ListSegment,
-        destination_entity: usize,
-    ) -> bool {
-        self.owners
-            .segment_allows(entity_idx, segment.start, segment.end, destination_entity)
-    }
-
-    fn owner_allows_swap(
-        &self,
-        first_entity_idx: usize,
-        first: ListSegment,
-        first_entity: usize,
-        second_entity_idx: usize,
-        second: ListSegment,
-        second_entity: usize,
-    ) -> bool {
-        if first_entity == second_entity {
-            self.segment_allows(first_entity_idx, first, first_entity)
-                && self.segment_allows(second_entity_idx, second, first_entity)
-        } else {
-            self.segment_allows(first_entity_idx, first, second_entity)
-                && self.segment_allows(second_entity_idx, second, first_entity)
-        }
-    }
-
-    fn next_first_segment(&mut self) -> Option<ListSegment> {
+    fn next_first_segment(&mut self, work: &mut impl Observe) -> Option<ListSegment> {
         loop {
             if self.first_entity_idx >= self.entities.len() {
                 return None;
@@ -208,11 +190,12 @@ where
             if self.first_segments.is_none() {
                 self.first_segments = Some(self.segment_cursor(self.first_entity_idx));
             }
-            if let Some(first) = self
+            let cursor = self
                 .first_segments
                 .as_mut()
-                .and_then(|cursor| cursor.next(self.context))
-            {
+                .expect("first cursor initialized");
+            if let Some(first) = cursor.peek(self.context, work).ok()? {
+                cursor.size_offset += 1;
                 self.first_segment = Some(first);
                 self.second_entity_idx = self.first_entity_idx;
                 self.second_segments = None;
@@ -227,14 +210,14 @@ where
     }
 
     #[inline(always)]
-    fn next_move(&mut self) -> Option<E::Move> {
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         loop {
             if self.first_entity_idx >= self.entities.len() {
                 return None;
             }
             let first = match self.first_segment {
                 Some(first) => first,
-                None => self.next_first_segment()?,
+                None => self.next_first_segment(work)?,
             };
             let first_entity = self.entities[self.first_entity_idx];
             if self.second_entity_idx < self.first_entity_idx {
@@ -252,42 +235,44 @@ where
                 if self.second_segments.is_none() {
                     self.second_segments = Some(self.segment_cursor(self.second_entity_idx));
                 }
-                while let Some(second) = self
+                let cursor = self
                     .second_segments
                     .as_mut()
-                    .and_then(|cursor| cursor.next(self.context))
-                {
-                    if self.first_entity_idx == self.second_entity_idx {
-                        if second.start < first.end {
-                            continue;
-                        }
-                        if first.start == second.start && first.end == second.end {
-                            continue;
-                        }
-                    }
-                    if self.owners.is_present()
-                        && !self.owner_allows_swap(
-                            self.first_entity_idx,
-                            first,
-                            first_entity,
-                            self.second_entity_idx,
-                            second,
-                            second_entity,
-                        )
-                    {
-                        continue;
-                    }
-                    if first_entity == second_entity
-                        && self.precedence_route_graph.as_mut().is_some_and(|graph| {
-                            graph.intra_sublist_swap_introduces_cycle(
+                    .expect("second cursor initialized");
+                while let Some(second) = cursor.peek(self.context, work).ok()? {
+                    let allowed = (self.first_entity_idx != self.second_entity_idx
+                        || (second.start >= first.end && first != second))
+                        && (!self.owners.is_present()
+                            || (self.owners.segment_allows(
+                                self.first_entity_idx,
+                                first.start,
+                                first.end,
+                                second_entity,
+                            ) && self.owners.segment_allows(
+                                self.second_entity_idx,
+                                second.start,
+                                second.end,
+                                first_entity,
+                            )));
+                    let cycle = match &mut self.precedence_route_graph {
+                        Some(graph) if allowed && first_entity == second_entity => {
+                            let cyclic = graph.observed_sublist_swap(
                                 first_entity,
                                 first.start,
                                 first.end,
                                 second.start,
                                 second.end,
-                            )
-                        })
-                    {
+                                work,
+                            )?;
+                            if work.stopped() {
+                                return None;
+                            }
+                            cyclic
+                        }
+                        _ => false,
+                    };
+                    cursor.size_offset += 1;
+                    if !allowed || cycle {
                         continue;
                     }
                     return Some(self.emitter.emit_sublist_swap(
@@ -315,7 +300,7 @@ where
     E: SublistSwapEmitter<S>,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        self.next_move().map(|mov| self.store.push(mov))
+        self.pull(&mut ()).map(|mov| self.store.push(mov))
     }
 
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -328,7 +313,7 @@ where
 
     #[inline(never)]
     fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-        self.next_move()
+        self.pull(&mut ())
     }
 
     fn next_owned_candidate_matching(
@@ -337,7 +322,7 @@ where
         predicate: for<'a> fn(MoveCandidateRef<'a, S, E::Move>) -> bool,
     ) -> Option<E::Move> {
         loop {
-            let mov = self.next_move()?;
+            let mov = self.pull(&mut ())?;
             if predicate(MoveCandidateRef::Borrowed(&mov)) {
                 return Some(mov);
             }

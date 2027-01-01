@@ -57,11 +57,42 @@ fn remaining_path_promotes_the_only_improving_adjacent_change() {
         ],
         vec![vec![0, 1, 2], vec![3]],
     );
-    let ordinary = order(&director, false);
-    let guided = order(&director, true);
-    assert!(
-        matches!(&guided[0], ListMoveUnion::ListChange(m) if m.source_position()==1 && m.dest_position()==3)
+    use crate::heuristic::selector::precedence_route::CYCLE_DFS_VISITS;
+
+    let mut d = scored(director);
+    assert_eq!(d.calculate_score(), HardSoftScore::of(0, -13));
+    let ordinary = order(&d, false);
+    let s = selector();
+    let mut cursor = s.open_cursor_with_context(
+        &d,
+        MoveStreamContext::default().with_adaptive_defaults(true),
     );
+    CYCLE_DFS_VISITS.set(0);
+    let first = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert!(CYCLE_DFS_VISITS.replace(0) > 0);
+    assert!(matches!(&first, ListMoveUnion::ListChange(m)
+        if m.source_position() == 1 && m.dest_position() == 3));
+    let mut guided = vec![first];
+    guided.extend(std::iter::from_fn(|| {
+        cursor.next_owned_candidate(d.working_solution())
+    }));
+
+    // Compare the first changes, excluding multi-block ruins. Only the
+    // second exchange advances the ten-unit tail through task 2.
+    let baseline = ordinary
+        .iter()
+        .find(|m| matches!(m, ListMoveUnion::ListChange(_)))
+        .unwrap();
+    for (candidate, route, span) in [(baseline, [1, 0, 2], 13), (&guided[0], [0, 2, 1], 12)] {
+        let undo = candidate.do_move(&mut d);
+        assert_eq!(d.working_solution().machines[0].tasks, route);
+        assert_eq!(makespan(d.working_solution()), Some(span));
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
+        candidate.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().machines[0].tasks, [0, 1, 2]);
+        assert_eq!(makespan(d.working_solution()), Some(13));
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -13));
+    }
     let mut original = move_debug_order(ordinary);
     let mut reordered = move_debug_order(guided);
     assert_ne!(original[0], reordered[0]);

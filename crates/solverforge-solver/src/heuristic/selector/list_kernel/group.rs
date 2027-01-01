@@ -134,25 +134,38 @@ impl PlacementStream {
         }
     }
 
-    fn positions(&self) -> JointPositions {
-        let mut positions = JointPositions::with_capacity(self.member_count);
-        let mut position = self.values[0];
-        positions.push(position);
-        for &gap in &self.values[1..] {
-            position += gap + 1;
-            positions.push(position);
-        }
-        positions
+    fn positions(&self) -> impl Iterator<Item = usize> + '_ {
+        self.values.iter().scan(0usize, |base, gap| {
+            let position = *base + gap;
+            *base = position + 1;
+            Some(position)
+        })
     }
 
-    fn next(&mut self, context: MoveStreamContext) -> Option<JointPositions> {
+    fn at_end(&self) -> bool {
+        let mut remaining = self.list_len;
+        for (level, (&offset, &gap)) in self.offsets.iter().zip(&self.values).enumerate() {
+            let last = if level == 0 {
+                remaining
+            } else {
+                remaining.min(self.max_gap)
+            };
+            if offset != last {
+                return false;
+            }
+            remaining -= gap;
+        }
+        true
+    }
+
+    fn advance(&mut self, context: MoveStreamContext) -> bool {
         if self.member_count == 0 {
-            return None;
+            return false;
         }
         if !self.started {
             self.started = true;
             self.fill_from(0, context);
-            return Some(self.positions());
+            return true;
         }
         let mut level = self.member_count;
         while level > 0 {
@@ -161,10 +174,10 @@ impl PlacementStream {
                 self.offsets[level] += 1;
                 self.values[level] = self.value_at(level, self.offsets[level], context);
                 self.fill_from(level + 1, context);
-                return Some(self.positions());
+                return true;
             }
         }
-        None
+        false
     }
 }
 
@@ -214,10 +227,19 @@ where
     }
 
     pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
-        let (group, destination_entity, destination_positions) = self.next_placement(work)?;
-        let snapshot = &self.groups[group];
+        let (group, destination_entity) = self.next_placement(work)?;
+        let snapshot = &mut self.groups[group];
+        let stream = &self.current.as_ref().expect("active placement").2;
+        let destination_positions = stream.positions().collect();
+        let last_owner = self.destination_offset + 1 == self.entity_lens.len()
+            || matches!(snapshot.restriction, OwnerRestriction::Fixed(_));
+        let sources = if last_owner && stream.at_end() {
+            std::mem::take(&mut snapshot.members)
+        } else {
+            snapshot.members.clone()
+        };
         Some(self.emitter.emit_group_change(GroupChangeCoordinates {
-            sources: snapshot.members.clone(),
+            sources,
             destination_entity,
             destination_positions,
         }))
@@ -227,10 +249,7 @@ where
         std::iter::from_fn(|| self.next_placement(&mut ())).count()
     }
 
-    fn next_placement(
-        &mut self,
-        work: &mut impl Observe,
-    ) -> Option<(usize, usize, JointPositions)> {
+    fn next_placement(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
                 let snapshot = &self.groups[*group];
@@ -238,21 +257,21 @@ where
                     if work.stopped() {
                         return None;
                     }
-                    let Some(positions) = stream.next(self.context) else {
+                    if !stream.advance(self.context) {
                         break;
-                    };
+                    }
                     if let Some(cost) = work.meter() {
                         cost.probes += 1;
                     }
-                    let identity = snapshot.members.iter().zip(&positions).all(
-                        |(&(entity, position), &target)| {
+                    let identity = snapshot.members.iter().zip(stream.positions()).all(
+                        |(&(entity, position), target)| {
                             entity == *destination && position == target
                         },
                     );
                     if identity {
                         continue;
                     }
-                    return Some((*group, *destination, positions));
+                    return Some((*group, *destination));
                 }
                 self.current = None;
                 self.destination_offset += 1;

@@ -430,6 +430,50 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
         .next_owned_candidate(d.working_solution())
         .is_none());
 }
+#[test]
+fn last_relocation_takes_spilled_sources_without_invalidating_earlier_draws() {
+    use super::super::emission::RuntimeListEmitter;
+    use crate::heuristic::r#move::list_kernel::MemberCoordinates;
+    use crate::heuristic::selector::list_kernel::{GroupChangeCursor, GroupSnapshot};
+    use crate::list_placement::OwnerRestriction;
+
+    let (providers, slots) = Slot::collect(vec![grouped_slot(pairs)]);
+    let members: MemberCoordinates = (0..6).map(|pos| (0, pos)).collect();
+    assert!(members.spilled());
+    let original = members.as_ptr();
+    let mut cursor = GroupChangeCursor::<ListPlan, _>::new(
+        RuntimeListEmitter::new(slots[0].bind(&providers), false),
+        vec![GroupSnapshot {
+            members,
+            restriction: OwnerRestriction::Unrestricted,
+        }],
+        vec![6, 2],
+        MoveStreamContext::default(),
+        Some(0),
+        0,
+    );
+    let retained = cursor.pull(&mut ()).unwrap();
+    let middle = cursor.pull(&mut ()).unwrap();
+    let last = cursor.pull(&mut ()).unwrap();
+    assert!(cursor.pull(&mut ()).is_none());
+    for (offset, candidate) in [retained, middle, last].iter().enumerate() {
+        let RuntimeListRecipe::GroupChange { coordinates, .. } = candidate.recipe() else {
+            panic!("expected a group relocation");
+        };
+        assert_eq!(coordinates.sources.as_ptr() == original, offset == 2);
+        assert!(coordinates
+            .sources
+            .iter()
+            .copied()
+            .eq((0..6).map(|i| (0, i))));
+        assert!(coordinates
+            .destination_positions
+            .iter()
+            .copied()
+            .eq(offset..offset + 6));
+    }
+}
+
 mod branch_budget;
 mod cancellation;
 #[path = "groups/deeper.rs"]

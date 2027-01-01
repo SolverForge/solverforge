@@ -263,16 +263,21 @@ fn best_critical_change(
         let Some(route) = graph.route(block.entity) else {
             continue;
         };
+        let first = route[block.start];
+        let mut first_tail = 0;
+        let mut prefix_end = 0;
+        let mut prefix_bound = 0;
         for pos in block.start..block.end {
             check(work)?;
             let (a, b) = (route[pos], route[pos + 1]);
             // b inherits the machine predecessor, a inherits the successor.
-            let ready = maximum(graph.fixed_predecessors(b), finish, work)?
-                .max(pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0));
+            let release = maximum(graph.fixed_predecessors(b), finish, work)?;
+            let ready = release.max(pos.checked_sub(1).map(|p| finish(route[p])).unwrap_or(0));
             let end_b = ready.saturating_add(durations[b]);
             let end_a = end_b.max(timing.earliest[a]).saturating_add(durations[a]);
-            let after_a = maximum(graph.fixed_successors(a), tail, work)?
-                .max(route.get(pos + 2).copied().map(tail).unwrap_or(0));
+            let successor = route.get(pos + 2).copied().map(tail).unwrap_or(0);
+            let fixed_tail = maximum(graph.fixed_successors(a), tail, work)?;
+            let after_a = fixed_tail.max(successor);
             let after_b = maximum(graph.fixed_successors(b), tail, work)?;
             let estimate = end_b
                 .saturating_add(after_b)
@@ -281,6 +286,26 @@ fn best_critical_change(
             if estimate < timing.makespan && rank < best {
                 best = rank;
                 choice = Some((index, pos - block.start));
+            }
+
+            // Shift the first task past the growing prefix. Each crossed
+            // task can feed a separate tied tail, even before the block ends.
+            if pos == block.start {
+                first_tail = fixed_tail;
+                prefix_end = end_b;
+                prefix_bound = end_b.saturating_add(after_b);
+                continue;
+            }
+            prefix_end = prefix_end.max(release).saturating_add(durations[b]);
+            prefix_bound = prefix_bound.max(prefix_end.saturating_add(after_b));
+            let end_first = prefix_end
+                .max(timing.earliest[first])
+                .saturating_add(durations[first]);
+            let estimate = prefix_bound.max(end_first.saturating_add(first_tail.max(successor)));
+            let rank = (timing.shared[route[block.start + 1]] == 0, estimate);
+            if estimate < timing.makespan && rank < best {
+                best = rank;
+                choice = Some((index, block.first_shift_index(pos + 2)));
             }
         }
         if block.end < 2 || block.len() < 2 {

@@ -71,6 +71,59 @@ fn progress_only_control_uses_actual_calls_in_short_windows() {
 }
 
 #[test]
+fn step_budget_control_only_vetoes_widening_without_a_full_lag_left() {
+    use crate::termination::{StepCountTermination, Termination};
+    use crate::test_utils::{create_scope, TestSolution};
+    use solverforge_core::score::SoftScore;
+
+    for (limit, expected) in [(Some(20), false), (Some(21), true), (None, true)] {
+        let mut scope = create_scope();
+        if let Some(limit) = limit {
+            StepCountTermination::new(limit).install_inphase_limits(&mut scope);
+        }
+        let mut arms = [(); 2].map(|_| LateAcceptanceAcceptor::<TestSolution>::new(8));
+        let mut current = SoftScore::of(0);
+        for a in &mut arms {
+            a.enable_adaptive_history();
+            a.phase_started(&current);
+        }
+        for i in 1..=11 {
+            let next = SoftScore::of(i);
+            for a in &mut arms {
+                assert!(a.is_accepted(&current, &next, None));
+                a.step_ended(&next, None);
+            }
+            scope.increment_step_count();
+            current = next;
+        }
+        for a in &mut arms {
+            a.search_window(true);
+            for _ in 0..19 {
+                assert!(!a.is_accepted(&current, &SoftScore::of(0), None));
+            }
+        }
+        let [mut progress, mut budget] = arms;
+        let previous = budget.lag;
+        progress.search_window(false);
+        budget.search_window(false);
+        assert_eq!((progress.lag, budget.lag), (10, 10));
+
+        // Experimental arm only: require room for a full widened lag in
+        // completed steps. Rejected trials spend none of this budget.
+        if scope
+            .inphase_step_count_limit
+            .is_some_and(|cap| cap.saturating_sub(scope.total_step_count()) < budget.lag as u64)
+        {
+            budget.lag = previous;
+        }
+        let candidate = SoftScore::of(2);
+        assert!(progress.is_accepted(&current, &candidate, None));
+        assert_eq!(budget.is_accepted(&current, &candidate, None), expected);
+        assert!(budget.is_accepted(&current, &SoftScore::of(4), None));
+    }
+}
+
+#[test]
 fn changing_lag_reads_actual_steps_across_wraps_and_restarts() {
     for nominal in 1usize..=17 {
         let mut a = LateAcceptanceAcceptor::<Plan>::new(nominal);

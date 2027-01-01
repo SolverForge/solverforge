@@ -9,6 +9,8 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
 use solverforge_scoring::{Director, IncrementalUniConstraint};
 
+#[path = "guidance/storage.rs"]
+mod storage;
 #[path = "guidance/unsupported.rs"]
 mod unsupported;
 

@@ -207,17 +207,30 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             }
         }
 
-        let candidate = {
+        // A pinned proposal is neither a duplicate nor family exhaustion.
+        // Continue the same turn before assigning an identity or spending a yield.
+        let candidate = loop {
             let cursor = &mut self.family_slots[slot_index].cursor;
             let index = self.index_cache.as_ref();
-            next_family_move::<PLACEMENT, _, _>(
+            let Some(candidate) = next_family_move::<PLACEMENT, _, _>(
                 cursor,
                 index,
                 group,
                 solution,
                 &mut self.state,
                 &mut Observed(should_stop, work),
-            )
+            ) else {
+                break None;
+            };
+            if S::HAS_PINNED_ENTITIES
+                && candidate
+                    .edits()
+                    .iter()
+                    .any(|edit| solution.is_entity_pinned(edit.descriptor_index, edit.entity_index))
+            {
+                continue;
+            }
+            break Some(candidate);
         };
         if candidate.is_none() && !should_stop() && !work.stopped() {
             self.family_slots[slot_index].exhausted = true;

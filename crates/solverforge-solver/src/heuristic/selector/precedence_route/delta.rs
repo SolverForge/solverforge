@@ -69,13 +69,65 @@ pub(super) fn append_edge_diff(
     }
 }
 
+/// The opening graph is immutable. Give every node left by Kahn's pass
+/// the same maximal rank, so even on cyclic input no live edge goes downhill.
+#[derive(Default)]
+pub(super) struct CycleProbe {
+    rank: Vec<usize>,
+    seen: Vec<u32>,
+    epoch: u32,
+}
+
+impl CycleProbe {
+    pub(super) fn prepare(
+        &mut self,
+        predecessors: &[Vec<usize>],
+        successors: &[Vec<usize>],
+        degree: &mut Vec<usize>,
+        ready: &mut Vec<usize>,
+    ) {
+        if !self.rank.is_empty() {
+            return;
+        }
+        self.rank.resize(successors.len(), usize::MAX);
+        self.seen.resize(successors.len(), 0);
+        degree.clear();
+        ready.clear();
+        for (node, incoming) in predecessors.iter().enumerate() {
+            degree.push(incoming.len());
+            if incoming.is_empty() {
+                ready.push(node);
+            }
+        }
+        let mut rank = 0;
+        while let Some(node) = ready.pop() {
+            self.rank[node] = rank;
+            rank += 1;
+            for &next in &successors[node] {
+                degree[next] -= 1;
+                if degree[next] == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+    }
+
+    fn advance(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.seen.fill(0);
+            self.epoch = 1;
+        }
+    }
+}
+
 pub(super) fn added_edges_introduce_cycle(
     fixed_successors: &[Vec<usize>],
     successors: &[Vec<usize>],
     removed: &[(usize, usize)],
     added: &[(usize, usize)],
     active_added: &mut Vec<(usize, usize)>,
-    visited: &mut Vec<bool>,
+    probe: &mut CycleProbe,
     stack: &mut Vec<usize>,
 ) -> bool {
     let route_delta = RouteDeltaView {
@@ -85,20 +137,26 @@ pub(super) fn added_edges_introduce_cycle(
         added: &[],
     };
     active_added.clear();
-    if visited.len() < successors.len() {
-        visited.resize(successors.len(), false);
-    }
+    // A return path can descend only at a previously added edge. Beyond
+    // every such source and the target it cannot come back.
+    let mut ceiling = 0;
     for &(from, to) in added {
         if route_delta.with_added(active_added).edge_active(from, to) {
             continue;
         }
-        visited.fill(false);
+        ceiling = ceiling.max(probe.rank[from]);
+        if probe.rank[to] > ceiling {
+            active_added.push((from, to));
+            continue;
+        }
+        probe.advance();
         stack.clear();
         if reaches_with_route_delta(
             to,
             from,
             route_delta.with_added(active_added),
-            visited,
+            probe,
+            ceiling,
             stack,
         ) {
             return true;
@@ -253,25 +311,25 @@ fn reaches_with_route_delta(
     source: usize,
     target: usize,
     route_delta: RouteDeltaView<'_>,
-    visited: &mut [bool],
+    probe: &mut CycleProbe,
+    ceiling: usize,
     stack: &mut Vec<usize>,
 ) -> bool {
-    if source >= route_delta.successors.len() || target >= route_delta.successors.len() {
-        return false;
-    }
+    let epoch = probe.epoch;
+    let visited = &mut probe.seen;
     stack.push(source);
     while let Some(node) = stack.pop() {
         #[cfg(test)]
-        if !visited[node] {
+        if visited[node] != epoch {
             super::CYCLE_DFS_VISITS.with(|visits| visits.set(visits.get() + 1));
         }
         if node == target {
             return true;
         }
-        if visited[node] {
+        if visited[node] == epoch {
             continue;
         }
-        visited[node] = true;
+        visited[node] = epoch;
         for &successor in &route_delta.successors[node] {
             if route_delta.removed.contains(&(node, successor))
                 && !route_delta
@@ -281,12 +339,12 @@ fn reaches_with_route_delta(
             {
                 continue;
             }
-            if !visited.get(successor).copied().unwrap_or(true) {
+            if probe.rank[successor] <= ceiling && visited[successor] != epoch {
                 stack.push(successor);
             }
         }
         for &(from, to) in route_delta.added {
-            if from == node && !visited.get(to).copied().unwrap_or(true) {
+            if from == node && probe.rank[to] <= ceiling && visited[to] != epoch {
                 stack.push(to);
             }
         }

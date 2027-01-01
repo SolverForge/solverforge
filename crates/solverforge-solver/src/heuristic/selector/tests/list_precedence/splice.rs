@@ -66,8 +66,8 @@ fn generated_change_separates_cycle_visits_from_downstream_timing() {
             let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
             assert!(matches!(&candidate, ListMoveUnion::ListChange(m)
                 if m.source_position() == 0 && m.dest_position() == 2));
-            // Probe 1→0 visits 0; probe 0→2 visits the untouched suffix.
-            assert_eq!(CYCLE_DFS_VISITS.replace(0), len - 1);
+            // Probe 1→0 visits 0; 0→2 cannot return from the suffix.
+            assert_eq!(CYCLE_DFS_VISITS.replace(0), 1);
 
             let mut trial = None;
             for undo in [false, true, false] {

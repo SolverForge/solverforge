@@ -88,8 +88,7 @@ pub(crate) struct PrecedenceRouteGraph {
     scratch_added: Vec<(usize, usize)>,
     scratch_indegree: Vec<usize>,
     scratch_ready: Vec<usize>,
-    scratch_visited: Vec<bool>,
-    scratch_stack: Vec<usize>,
+    cycle_probe: delta::CycleProbe,
     scratch_active_added: Vec<(usize, usize)>,
 }
 
@@ -347,14 +346,20 @@ impl PrecedenceRouteGraph {
     }
 
     fn delta_introduces_cycle(&mut self) -> bool {
+        self.cycle_probe.prepare(
+            &self.predecessors,
+            &self.successors,
+            &mut self.scratch_indegree,
+            &mut self.scratch_ready,
+        );
         added_edges_introduce_cycle(
             &self.fixed_successors,
             &self.successors,
             &self.scratch_removed,
             &self.scratch_added,
             &mut self.scratch_active_added,
-            &mut self.scratch_visited,
-            &mut self.scratch_stack,
+            &mut self.cycle_probe,
+            &mut self.scratch_ready,
         )
     }
 }

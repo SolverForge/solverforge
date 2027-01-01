@@ -286,12 +286,12 @@ fn generated_swap_counts_cycle_dfs_visits_before_scoring() {
     };
     for len in [4, 512] {
         // Both sizes change just two joins. Probing 1→0 visits 0 alone;
-        // probing 0→2 then walks the entire unchanged suffix.
+        // the rank bound rules out a return path from 2.
         let slot = native_slot().with_precedence_hooks(Some(|_, _| 1), Some(|_, _, _| {}));
         let (candidate, visits) =
             first(len, Slot::from_static(slot.with_generated_list_access(), 0));
         assert_eq!(candidate, Some(RecipeSignature::Swap(0, 0, 0, 1)));
-        assert_eq!(visits, len - 1);
+        assert_eq!(visits, 1);
         let plain = Slot::from_static(native_slot().with_generated_list_access(), 0);
         assert_eq!(first(len, plain), (candidate, 0));
     }

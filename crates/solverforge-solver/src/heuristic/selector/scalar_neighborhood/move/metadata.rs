@@ -13,6 +13,10 @@ use crate::heuristic::r#move::MoveTabuSignature;
 use super::super::spec::RuntimeScalarRecipe;
 use super::recipe_slot;
 
+#[cfg(test)]
+#[path = "../tests/metadata.rs"]
+mod tests;
+
 pub(super) fn tabu_signature<S, D>(
     recipe: &RuntimeScalarRecipe<'_, S>,
     director: &D,
@@ -202,25 +206,39 @@ where
         .and_then(|&entity| slot.current_value(director.working_solution(), entity));
     let mut move_id = scoped_move_identity(scope, TABU_OP_PILLAR_SWAP, std::iter::empty());
     append_canonical_usize_slice_pair(&mut move_id, left, right);
-    let mut entities = left
-        .iter()
-        .chain(right)
-        .copied()
-        .map(encode_usize)
-        .collect::<Vec<_>>();
-    entities.sort_unstable();
-    entities.dedup();
-    MoveTabuSignature::from_self_undoing_identity(scope, move_id)
-        .with_entity_tokens(
-            entities
-                .iter()
-                .copied()
-                .map(|entity| scope.entity_token(entity)),
-        )
-        .with_destination_value_tokens([
-            scope.value_token(encode_option_debug(right_value.as_ref())),
-            scope.value_token(encode_option_debug(left_value.as_ref())),
-        ])
+    // PillarGroups lends sorted windows, which can overlap within one pillar.
+    debug_assert!(left.is_sorted() && right.is_sorted());
+    let mut signature = MoveTabuSignature::from_self_undoing_identity(scope, move_id);
+    signature.entity_tokens.reserve(left.len() + right.len());
+    let (mut left, mut right) = (left, right);
+    let mut previous = None;
+    loop {
+        let entity = match (left, right) {
+            ([], []) => break,
+            ([a, ..], [b, rest @ ..]) if a > b => {
+                right = rest;
+                *b
+            }
+            ([a, rest @ ..], _) => {
+                left = rest;
+                *a
+            }
+            ([], [b, rest @ ..]) => {
+                right = rest;
+                *b
+            }
+        };
+        if Some(entity) != previous {
+            signature
+                .entity_tokens
+                .push(scope.entity_token(encode_usize(entity)));
+            previous = Some(entity);
+        }
+    }
+    signature.with_destination_value_tokens([
+        scope.value_token(encode_option_debug(right_value.as_ref())),
+        scope.value_token(encode_option_debug(left_value.as_ref())),
+    ])
 }
 
 fn ruin<S, D>(

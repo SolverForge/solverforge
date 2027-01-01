@@ -38,6 +38,62 @@ pub(super) fn assert_committed_edit(
 }
 
 #[test]
+fn pressure_orders_return_on_exhaustion_and_early_step_close() {
+    use AssignmentMoveFamily::{OptionalRelease, OptionalTransfer, Reassignment};
+    let (binding, mut plan) = fixture_with("optional", |s| s.with_required_entity(|_, _| false));
+    plan.values = vec![Some(0), Some(0), Some(2), Some(3), Some(1), None];
+    let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 16, 0);
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let mut storage = None;
+    for drain in [false, true, false] {
+        let mut cursor = ScalarAssignmentMoveCursor::with_pooled_state(options, state);
+        for kind in [OptionalRelease, OptionalTransfer, Reassignment] {
+            let family = cursor
+                .open_family_cursor(&binding, &plan, kind, options, &mut || false, &mut ())
+                .unwrap();
+            cursor
+                .family_slots
+                .iter_mut()
+                .find(|s| s.family == kind)
+                .unwrap()
+                .cursor = family;
+        }
+        assert!(cursor.state.pressure_rows.is_empty());
+        if drain {
+            for slot in &mut cursor.family_slots {
+                while next_family_move::<false, _, _>(
+                    &mut slot.cursor,
+                    None,
+                    &binding,
+                    &plan,
+                    &mut cursor.state,
+                    &mut || false,
+                )
+                .is_some()
+                {}
+            }
+            assert_eq!(cursor.state.pressure_rows.len(), 3);
+        }
+        state = cursor.into_state();
+        assert_eq!(state.pressure_rows.len(), 3);
+        assert!(state
+            .pressure_rows
+            .iter()
+            .all(|v| v.is_empty() && v.capacity() >= 5));
+        let mut addresses = state
+            .pressure_rows
+            .iter()
+            .map(Vec::as_ptr)
+            .collect::<Vec<_>>();
+        addresses.sort_unstable();
+        if let Some(previous) = &storage {
+            assert_eq!(previous, &addresses);
+        }
+        storage = Some(addresses);
+    }
+}
+
+#[test]
 fn optional_pressure_prices_each_source_once_and_rotates_tied_edits() {
     use AssignmentMoveFamily::{OptionalRelease, OptionalTransfer};
 

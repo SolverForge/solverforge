@@ -42,6 +42,16 @@ pub(super) enum AssignmentFamilyCursor {
 }
 
 impl AssignmentFamilyCursor {
+    pub(super) fn recycle(self, state: &mut ScalarAssignmentState) {
+        match self {
+            Self::EntityValues(c) if c.kind == AssignmentMoveKind::Reassignment => {
+                state.recycle_pressure(c.entities)
+            }
+            Self::OptionalAdjustment(c) => state.recycle_pressure(c.into_pressure_rows()),
+            _ => {}
+        }
+    }
+
     pub(super) fn optional_entity_values<S, IsCompleted>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
@@ -157,7 +167,7 @@ impl AssignmentFamilyCursor {
         order_candidates(&mut entities, options);
         state.guide_endpoints(group, solution, &mut entities, work);
         let support = if state.guide_penalties {
-            super::assignment_scarcity::available_support(
+            let Some(support) = super::assignment_scarcity::available_support(
                 group,
                 solution,
                 state,
@@ -165,7 +175,11 @@ impl AssignmentFamilyCursor {
                 options.value_candidate_limit,
                 work,
                 stop,
-            )?
+            ) else {
+                state.recycle_pressure(entities);
+                return None;
+            };
+            support
         } else {
             FastMap::default()
         };

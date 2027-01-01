@@ -345,6 +345,13 @@ pub(super) struct OptionalAdjustmentCursor {
 }
 
 impl OptionalAdjustmentCursor {
+    pub(super) fn into_pressure_rows(self) -> Vec<usize> {
+        match self.kind {
+            OptionalAdjustmentKind::Release => self.targets,
+            OptionalAdjustmentKind::Transfer => self.sources,
+        }
+    }
+
     pub(super) fn release<S: PlanningSolution>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,

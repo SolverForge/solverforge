@@ -487,6 +487,11 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             ),
             AssignmentMoveFamily::Done => AssignmentFamilyCursor::Empty,
         };
-        (!should_stop()).then_some(cursor)
+        if should_stop() {
+            cursor.recycle(&mut self.state);
+            None
+        } else {
+            Some(cursor)
+        }
     }
 }

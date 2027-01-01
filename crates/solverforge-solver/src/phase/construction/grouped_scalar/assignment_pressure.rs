@@ -46,7 +46,18 @@ impl ScalarAssignmentState {
             }
             a.cmp(b)
         });
-        Some(self.pressure_keys.drain(..).map(|key| key.3).collect())
+        // Release, transfer and reassignment can be live together. Each
+        // borrows one buffer until exhaustion or the end of the step.
+        let mut rows = self.pressure_rows.pop().unwrap_or_default();
+        rows.extend(self.pressure_keys.drain(..).map(|key| key.3));
+        Some(rows)
+    }
+
+    pub(in super::super) fn recycle_pressure(&mut self, mut rows: Vec<usize>) {
+        if rows.capacity() != 0 {
+            rows.clear();
+            self.pressure_rows.push(rows);
+        }
     }
 
     pub(in super::super) fn sort_values_by_target_pressure<S>(

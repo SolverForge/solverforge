@@ -154,7 +154,7 @@ where
         AssignmentFamilyCursor::Empty => None,
     };
     if candidate.is_none() && !should_stop.poll() {
-        *cursor = AssignmentFamilyCursor::Empty;
+        std::mem::replace(cursor, AssignmentFamilyCursor::Empty).recycle(state);
     }
     candidate
 }
@@ -162,6 +162,11 @@ where
 impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
     /// Return the maintained base and rotated buffers to the solve-owned pool.
     pub(crate) fn into_state(mut self) -> ScalarAssignmentState {
+        if !PLACEMENT {
+            for slot in self.family_slots {
+                slot.cursor.recycle(&mut self.state);
+            }
+        }
         self.state.finish_step(self.index_cache);
         self.state
     }

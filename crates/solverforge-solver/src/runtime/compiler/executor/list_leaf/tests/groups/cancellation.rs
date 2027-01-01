@@ -17,6 +17,49 @@ fn counted_pairs(plan: &ListPlan, element: &usize, members: &mut Vec<usize>) {
     pairs(plan, element, members);
 }
 
+#[test]
+fn grouped_draw_resumes_after_one_failed_pair_or_destination_probe() {
+    use crate::stats::choice::Cost;
+    struct OneProbe(Cost);
+    impl Observe for OneProbe {
+        fn stopped(&mut self) -> bool {
+            self.0.probes >= 1
+        }
+        fn meter(&mut self) -> Option<&mut Cost> {
+            Some(&mut self.0)
+        }
+    }
+    let d = director(initial_plan());
+    let solution = d.working_solution();
+    for fixture in [
+        selector(
+            ListLeafKind::GroupChange,
+            group_change(None),
+            grouped_slot(pairs),
+        ),
+        selector(
+            ListLeafKind::GroupSwap,
+            MoveSelectorConfig::ListGroupSwapMoveSelector(Default::default()),
+            grouped_slot(pairs),
+        ),
+    ] {
+        let open = || fixture.selector.open_cursor(&fixture.providers, &d);
+        let mut baseline = open();
+        let mut interrupted = open();
+        let mut work = OneProbe(Cost::default());
+        assert!(interrupted.pull_move(solution, &mut work).is_none());
+        assert_eq!(work.0.probes, 1);
+        for _ in 0..3 {
+            let expected = baseline.pull_move(solution, &mut ()).unwrap();
+            let actual = interrupted.pull_move(solution, &mut ()).unwrap();
+            assert_eq!(
+                actual.candidate_trace_identity(),
+                expected.candidate_trace_identity()
+            );
+        }
+    }
+}
+
 struct StopAfterThree;
 impl Observe for StopAfterThree {
     fn stopped(&mut self) -> bool {

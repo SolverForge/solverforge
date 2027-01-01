@@ -108,10 +108,11 @@ where
         work: &mut W,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        // Only these two kernels consume timing or work. Keep ordinary discovery
-        // in the same concrete dispatch as sizing, independent of observer type.
+        // Keep unobserved discovery in the same concrete dispatch as sizing.
         match self {
             Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
+            Self::GroupChange(cursor) => cursor.pull(work),
+            Self::GroupSwap(cursor) => cursor.pull(work),
             Self::Ruin(cursor) if W::CAN_STOP || work.meter().is_some() => {
                 cursor.pull(solution, work)
             }

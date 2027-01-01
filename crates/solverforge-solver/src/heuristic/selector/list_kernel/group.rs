@@ -19,6 +19,17 @@ use crate::heuristic::selector::move_selector::{
 };
 use crate::list_groups::JointPositions;
 use crate::list_placement::OwnerRestriction;
+use crate::stats::choice::Observe;
+
+fn probe(work: &mut impl Observe) -> Option<()> {
+    if work.stopped() {
+        return None;
+    }
+    if let Some(cost) = work.meter() {
+        cost.probes += 1;
+    }
+    Some(())
+}
 
 const GROUP_SALT: u64 = 0x6A0F_C4A4_6E00_0001;
 const DESTINATION_SALT: u64 = 0x6A0F_C4A4_6E00_0002;
@@ -202,8 +213,8 @@ where
         }
     }
 
-    fn next_move(&mut self) -> Option<E::Move> {
-        let (group, destination_entity, destination_positions) = self.next_placement()?;
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
+        let (group, destination_entity, destination_positions) = self.next_placement(work)?;
         let snapshot = &self.groups[group];
         Some(self.emitter.emit_group_change(GroupChangeCoordinates {
             sources: snapshot.members.clone(),
@@ -213,14 +224,26 @@ where
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_placement()).count()
+        std::iter::from_fn(|| self.next_placement(&mut ())).count()
     }
 
-    fn next_placement(&mut self) -> Option<(usize, usize, JointPositions)> {
+    fn next_placement(
+        &mut self,
+        work: &mut impl Observe,
+    ) -> Option<(usize, usize, JointPositions)> {
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
                 let snapshot = &self.groups[*group];
-                while let Some(positions) = stream.next(self.context) {
+                loop {
+                    if work.stopped() {
+                        return None;
+                    }
+                    let Some(positions) = stream.next(self.context) else {
+                        break;
+                    };
+                    if let Some(cost) = work.meter() {
+                        cost.probes += 1;
+                    }
                     let identity = snapshot.members.iter().zip(&positions).all(
                         |(&(entity, position), &target)| {
                             entity == *destination && position == target
@@ -242,6 +265,7 @@ where
                 self.destination_offset = 0;
                 continue;
             }
+            probe(work)?;
             let group = ordered_index(
                 self.group_offset,
                 self.groups.len(),
@@ -322,8 +346,8 @@ where
         })
     }
 
-    fn next_move(&mut self) -> Option<E::Move> {
-        let [(first, first_entity), (second, second_entity)] = self.next_pair()?;
+    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
+        let [(first, first_entity), (second, second_entity)] = self.next_pair(work)?;
         Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
             first_entity,
             first_positions: self.groups[first].positions(),
@@ -333,14 +357,15 @@ where
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_pair()).count()
+        std::iter::from_fn(|| self.next_pair(&mut ())).count()
     }
 
-    fn next_pair(&mut self) -> Option<[(usize, usize); 2]> {
+    fn next_pair(&mut self, work: &mut impl Observe) -> Option<[(usize, usize); 2]> {
         let count = self.groups.len();
         while self.first_offset < count {
             let first = ordered_index(self.first_offset, count, self.context, self.salt);
             while self.second_offset < count {
+                probe(work)?;
                 let second = ordered_index(
                     self.second_offset,
                     count,
@@ -382,7 +407,7 @@ macro_rules! group_move_cursor {
             E: $emitter<S>,
         {
             fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-                self.next_move().map(|mov| self.store.push(mov))
+                self.pull(&mut ()).map(|mov| self.store.push(mov))
             }
 
             fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
@@ -394,7 +419,7 @@ macro_rules! group_move_cursor {
             }
 
             fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-                self.next_move()
+                self.pull(&mut ())
             }
 
             fn release_candidate(&mut self, id: CandidateId) -> bool {

@@ -405,3 +405,57 @@ fn augmenting_assignment_restores_index_after_final_feasibility() {
         Some(candidate.edits().len())
     );
 }
+
+#[test]
+fn assignment_discovery_transfers_the_edit_buffer_through_dedup_and_winner_take() {
+    use super::assignment_candidate::AssignmentMoveIndex;
+    use crate::heuristic::selector::move_selector::{CandidateStore, MoveCandidateRef};
+
+    let limits = ScalarGroupLimits::new();
+    let binding = assignment_binding(&descriptor(), limits);
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![Some(0), Some(1), None],
+        candidates: vec![vec![0, 2], vec![1, 2], vec![0, 2]],
+        pinned_assignment: None,
+    };
+    let mut state = ScalarAssignmentState::new(&binding, &plan);
+    let mut seen = AssignmentMoveIndex::default();
+    let mut store = CandidateStore::<AssignmentPlan, _>::new();
+    let mut discover = |value, depth, edits: &mut Vec<_>| {
+        assignment_move_for_entity_value(
+            &binding,
+            &plan,
+            &mut state,
+            AssignmentRequest::root(2, value, depth),
+            ScalarAssignmentMoveOptions::for_construction(limits),
+            AssignmentMoveIntent::required(),
+            edits,
+            &mut || false,
+        )
+        .expect("legal assignment")
+    };
+    let mut trail = Vec::with_capacity(8);
+    let origin = trail.as_ptr();
+    let mut candidate = discover(0, 3, &mut trail);
+    assert_eq!(trail.capacity(), 0);
+    assert!(seen.retain_unique(&mut candidate));
+    let winner = store.push(candidate);
+    let mut other = discover(2, 0, &mut trail);
+    assert_ne!(other.edits().as_ptr(), origin);
+    assert!(seen.retain_unique(&mut other));
+    let rejected = store.push(other);
+    assert!(store.release_candidate(rejected));
+    assert!(!seen.retain_unique(&mut discover(2, 0, &mut trail)));
+    let MoveCandidateRef::Borrowed(trial) = store.candidate(winner).unwrap() else {
+        panic!("the retained candidate must be borrowed");
+    };
+    assert_eq!(trial.edits().as_ptr(), origin);
+    let selected = store.take_candidate(winner);
+    assert_eq!(selected.edits().as_ptr(), origin);
+    assert!(selected
+        .edits()
+        .iter()
+        .map(|edit| (edit.entity_index, edit.to_value))
+        .eq([(0, Some(2)), (2, Some(0))]));
+}

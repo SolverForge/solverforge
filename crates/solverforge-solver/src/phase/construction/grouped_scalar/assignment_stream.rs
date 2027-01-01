@@ -12,7 +12,6 @@ use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::phase::construction::ConstructionSlotId;
-use crate::planning::ScalarEdit;
 use solverforge_core::fast_hash::FastSet;
 
 /* Buffers `resume_after_placement` refills on every placement: the rows
@@ -38,8 +37,6 @@ where
     seen: AssignmentMoveIndex,
     yielded: usize,
     interval_prefixes: bool,
-    // The edit list every augmenting-path discovery of this cursor refills.
-    edit_scratch: Vec<ScalarEdit<S>>,
 }
 
 mod dispatch;
@@ -185,7 +182,6 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
             seen: AssignmentMoveIndex::default(),
             yielded: 0,
             interval_prefixes: false,
-            edit_scratch: Vec::new(),
         }
     }
 

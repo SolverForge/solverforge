@@ -108,16 +108,14 @@ fn combined_exchange_matches_every_legal_assignment_after_each_interruption() {
         let index = assigned_value_sequence_index(&state, opts);
         let mut drain = |cancel: usize| {
             let mut cursor = IntervalCursor::new(opts, &index, rank);
-            let mut scratch = Vec::new();
             let mut polls = 0;
             let mut interrupted = false;
             let mut proposals = Vec::new();
             loop {
-                let trial =
-                    cursor.next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-                        polls += 1;
-                        polls == cancel
-                    });
+                let trial = cursor.next(&index, &group, &plan, &mut state, &mut || {
+                    polls += 1;
+                    polls == cancel
+                });
                 assert_eq!(state.index_snapshot(), before);
                 if !interrupted && polls == cancel {
                     assert!(trial.is_none());

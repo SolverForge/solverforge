@@ -2,13 +2,12 @@ use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
-use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
-use super::move_build::move_from_coordinates;
+use super::move_build::{move_from_edits, move_from_window};
 use crate::builder::ScalarAssignmentBinding;
-use crate::heuristic::r#move::CompoundScalarMove;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 
 pub(super) struct ValueWindowCursor {
     pairs: ValuePairCoordinates,
@@ -165,11 +164,11 @@ impl ValueWindowCursor {
                     if edits.len() < 2 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(
+                    if let Some(mov) = move_from_window(
                         group,
                         solution,
                         state,
-                        &edits,
+                        edits,
                         reason,
                         &mut stop_scan.probes(),
                     ) {
@@ -235,7 +234,7 @@ impl ValueBlockReassignmentCursor {
                     }
                     let (source_value, target_value) = pair;
                     let sequence_window = index.sequence_keys.window(self.start_pos, self.len);
-                    let edits = window_edits(
+                    let mut edits = window_edits(
                         group,
                         solution,
                         state,
@@ -247,21 +246,17 @@ impl ValueBlockReassignmentCursor {
                         continue;
                     }
                     let direct =
-                        state.coordinates_feasible(group, solution, &edits, &mut stop.probes());
+                        state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes());
                     if !direct && !state.guide_penalties {
                         continue;
                     }
-                    let mut scalar_edits = edits
-                        .iter()
-                        .map(|(row, value)| group.edit(*row, *value))
-                        .collect::<Vec<_>>();
                     if !direct
                         && !super::assignment_path::repair_window(
                             group,
                             solution,
                             state,
                             self.options,
-                            &mut scalar_edits,
+                            &mut edits,
                             stop,
                         )
                     {
@@ -270,7 +265,7 @@ impl ValueBlockReassignmentCursor {
                     if let Some(mov) = move_from_edits(
                         group,
                         solution,
-                        &scalar_edits,
+                        &mut edits,
                         "scalar_assignment_value_block_reassignment",
                         &mut stop.probes(),
                     ) {
@@ -303,26 +298,26 @@ pub(super) fn exchange_buckets(
 // cover an entire bucket. Count missing buckets too, for sparse windows.
 // Each row belongs to exactly one (value, key) and each source is visited
 // once, so the index itself supplies uniqueness in traversal order.
-pub(super) fn window_edits<S: PlanningSolution>(
-    group: &ScalarAssignmentBinding<S>,
+pub(super) fn window_edits<'g, S: PlanningSolution>(
+    group: &'g ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
     steps: impl IntoIterator<Item = (usize, usize, Option<usize>)>,
     stop: &mut impl Discovery,
-) -> Option<Vec<(usize, Option<usize>)>> {
+) -> Option<Vec<CompoundScalarEdit<'g, S>>> {
     let buckets = steps
         .into_iter()
         .map(|(key, from, to)| (state.sequence_rows(from, key).unwrap_or_default(), to));
     collect_window_edits(group, solution, state, buckets, stop)
 }
 
-fn collect_window_edits<'a, S: PlanningSolution>(
-    group: &ScalarAssignmentBinding<S>,
+fn collect_window_edits<'a, 'g, S: PlanningSolution>(
+    group: &'g ScalarAssignmentBinding<S>,
     solution: &S,
     state: &ScalarAssignmentState,
     buckets: impl Iterator<Item = (&'a [usize], Option<usize>)>,
     stop: &mut impl Discovery,
-) -> Option<Vec<(usize, Option<usize>)>> {
+) -> Option<Vec<CompoundScalarEdit<'g, S>>> {
     let mut edits = Vec::new();
     let mut scanned = 0;
     for (rows, to) in buckets {
@@ -336,7 +331,7 @@ fn collect_window_edits<'a, S: PlanningSolution>(
                 None => !state.is_required(row),
             };
             if legal {
-                edits.push((row, to));
+                edits.push(group.target().compound_edit(row, to));
             }
             scanned += 1;
             super::assignment_candidate::check_chunk(scanned, stop)?;

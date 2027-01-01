@@ -56,17 +56,15 @@ fn failed_cut_repairs_only_the_blocker_and_preserves_every_ordinary_end() {
         opts.value_candidate_limit = None;
         let index = assigned_value_sequence_index(&state, opts);
         let mut cursor = IntervalCursor::new(opts, &index, rank);
-        let mut scratch = Vec::new();
         let mut proposals = Vec::new();
         let mut polls = 0;
         loop {
             let mut interrupted = false;
-            let trial = cursor.next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
+            let trial = cursor.next(&index, &group, &plan, &mut state, &mut || {
                 polls += 1;
                 interrupted |= polls == cancel;
                 polls == cancel
             });
-            assert_eq!(scratch.capacity(), 0, "interval built scalar scratch edits");
             assert_eq!(before, state.index_snapshot());
             if interrupted {
                 assert!(trial.is_none());

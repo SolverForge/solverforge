@@ -93,7 +93,7 @@ impl ValueBlockReassignmentCursor {
                         if !candidates.contains(&target) {
                             continue 'donor;
                         }
-                        edits.push(group.edit(row, Some(target)));
+                        edits.push(group.target().compound_edit(row, Some(target)));
                         point += 1;
                     }
                     // A later donor can vacate a slot needed by this run.
@@ -125,7 +125,7 @@ impl ValueBlockReassignmentCursor {
             if let Some(candidate) = move_from_edits(
                 group,
                 solution,
-                &edits,
+                &mut edits,
                 "scalar_assignment_value_block_reassignment",
                 &mut stop.probes(),
             ) {

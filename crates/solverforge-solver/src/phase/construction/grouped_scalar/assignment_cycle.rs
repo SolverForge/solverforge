@@ -3,9 +3,9 @@ use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_state::ScalarAssignmentState;
-use super::move_build::move_from_coordinates;
+use super::move_build::move_from_window;
 use crate::builder::ScalarAssignmentBinding;
-use crate::heuristic::r#move::CompoundScalarMove;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 
 // Position keys describe ordering, not symmetry. On guided turns visit
 // mixed positions first, then replay only skipped coordinates in order.
@@ -191,18 +191,18 @@ impl CycleWindowCursor {
                             break;
                         };
                         if state.current_value(entity_index) != Some(value) {
-                            edits.push((entity_index, Some(value)));
+                            edits.push(group.target().compound_edit(entity_index, Some(value)));
                         }
                     }
                     self.variant += 1;
                     if edits.len() < 2 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(
+                    if let Some(mov) = move_from_window(
                         group,
                         solution,
                         state,
-                        &edits,
+                        edits,
                         "scalar_assignment_augmenting_rematch",
                         &mut stop_scan.probes(),
                     ) {
@@ -272,11 +272,11 @@ impl CycleWindowCursor {
                     if edits.len() < 2 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(
+                    if let Some(mov) = move_from_window(
                         group,
                         solution,
                         state,
-                        &edits,
+                        edits,
                         "scalar_assignment_ejection_reinsert",
                         &mut stop_scan.probes(),
                     ) {
@@ -294,21 +294,21 @@ impl CycleWindowCursor {
     }
 }
 
-fn ejection_reinsert_edits<S>(
-    group: &ScalarAssignmentBinding<S>,
+fn ejection_reinsert_edits<'a, S>(
+    group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
     window: &[usize],
     attempt: usize,
     options: ScalarAssignmentMoveOptions,
     stop_scan: &mut impl Discovery,
-) -> Option<Vec<(usize, Option<usize>)>>
+) -> Option<Vec<CompoundScalarEdit<'a, S>>>
 where
     S: PlanningSolution,
 {
     let mut edits = window
         .iter()
-        .map(|entity| (*entity, None))
+        .map(|entity| group.target().compound_edit(*entity, None))
         .collect::<Vec<_>>();
     for offset in 0..window.len() {
         if stop_scan.poll() {
@@ -324,7 +324,7 @@ where
                 return None;
             }
             let value = values[(attempt % values.len() + value_offset) % values.len()];
-            edits[position].1 = Some(value);
+            edits[position].to_value = Some(value);
             if state.reinsert_value_allowed(
                 group,
                 solution,
@@ -338,12 +338,12 @@ where
             }
         }
         if !found {
-            edits[position].1 = None;
+            edits[position].to_value = None;
             if state.is_required(entity) {
                 return None;
             }
         }
     }
-    edits.retain(|(entity, next)| state.current_value(*entity) != *next);
+    edits.retain(|edit| state.current_value(edit.entity_index) != edit.to_value);
     Some(edits)
 }

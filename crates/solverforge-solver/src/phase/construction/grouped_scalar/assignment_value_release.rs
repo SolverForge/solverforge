@@ -5,7 +5,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_index::AssignedValueSequenceIndex;
-use super::move_build::move_from_coordinates;
+use super::move_build::move_from_window;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 
@@ -66,11 +66,11 @@ impl ValueRunReleaseCursor {
                     if edits.len() < 2 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(
+                    if let Some(mov) = move_from_window(
                         group,
                         solution,
                         state,
-                        &edits,
+                        edits,
                         "scalar_assignment_value_run_release",
                         &mut stop_scan.probes(),
                     ) {

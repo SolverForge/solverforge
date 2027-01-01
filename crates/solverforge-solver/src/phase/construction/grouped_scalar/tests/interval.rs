@@ -106,14 +106,7 @@ fn interval_reopens_reach_all_pair_starts_even_when_axes_rotate_together() {
         let opts = options(rotation).with_max_moves(usize::MAX);
         let index = assigned_value_sequence_index(&state, opts);
         let opening = IntervalCursor::new(opts, &index, rotation)
-            .next(
-                &index,
-                &group,
-                &plan,
-                &mut state,
-                &mut Vec::new(),
-                &mut || false,
-            )
+            .next(&index, &group, &plan, &mut state, &mut || false)
             .unwrap();
         let first = endpoint(&opening, 2);
         assert!(starts.insert((first[0].0, first[1].0)));
@@ -175,37 +168,25 @@ fn interval_joins_both_cuts_in_one_trial_then_covers_remaining_ends() {
     let index = assigned_value_sequence_index(&state, opts);
     let mut total = 0;
     IntervalCursor::new(opts, &index, 1)
-        .next(
-            &index,
-            &group,
-            &plan,
-            &mut state,
-            &mut Vec::new(),
-            &mut || {
-                total += 1;
-                false
-            },
-        )
+        .next(&index, &group, &plan, &mut state, &mut || {
+            total += 1;
+            false
+        })
         .unwrap();
     assert!(total > 0);
     for cancel in 0..=total {
         let mut cursor = IntervalCursor::new(opts, &index, 1);
-        let mut scratch = Vec::new();
         let mut polls = 0;
         if cancel > 0 {
             assert!(cursor
-                .next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
+                .next(&index, &group, &plan, &mut state, &mut || {
                     polls += 1;
                     polls == cancel
                 })
                 .is_none());
         }
         let mut seen = std::collections::BTreeSet::new();
-        while let Some(trial) =
-            cursor.next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-                false
-            })
-        {
+        while let Some(trial) = cursor.next(&index, &group, &plan, &mut state, &mut || false) {
             let start = trial.edits()[0].entity_index;
             let ends = trial.prefix_ends().unwrap();
             if seen.is_empty() {
@@ -235,13 +216,8 @@ fn interval_joins_right_cut_when_left_cut_is_neutral() {
     let index = assigned_value_sequence_index(&state, opts);
     for (rank, first) in [(1, 0), (2, 2), (3, 3)] {
         let mut cursor = IntervalCursor::new(opts, &index, rank);
-        let mut scratch = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
-        while let Some(trial) =
-            cursor.next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-                false
-            })
-        {
+        while let Some(trial) = cursor.next(&index, &group, &plan, &mut state, &mut || false) {
             let start = trial.edits()[0].entity_index;
             let ends = trial.prefix_ends().unwrap();
             if seen.is_empty() {
@@ -303,11 +279,10 @@ fn interval_skips_forbidden_edges_and_trims_tail_without_mutating_the_base() {
     let index = assigned_value_sequence_index(&state, opts);
     for cancel in [None, Some(1), Some(3), Some(5)] {
         let mut cursor = IntervalCursor::new(opts, &index, 0);
-        let mut scratch = Vec::new();
         if let Some(at) = cancel {
             let mut polls = 0;
             assert!(cursor
-                .next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
+                .next(&index, &group, &plan, &mut state, &mut || {
                     polls += 1;
                     polls >= at
                 })
@@ -315,9 +290,7 @@ fn interval_skips_forbidden_edges_and_trims_tail_without_mutating_the_base() {
             assert_eq!(polls, at);
         }
         let trial = cursor
-            .next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-                false
-            })
+            .next(&index, &group, &plan, &mut state, &mut || false)
             .unwrap();
         assert_eq!(trial.prefix_ends(), Some(&[1, 3][..]));
         assert_eq!(trial.edits().len(), 3);
@@ -338,19 +311,57 @@ fn interval_never_crosses_pinned_rows_or_counts_sparse_gaps_as_one_point() {
     let mut state = ScalarAssignmentState::new(&group, &plan);
     let index = assigned_value_sequence_index(&state, opts);
     let mut cursor = IntervalCursor::new(opts, &index, 0);
-    let mut scratch = Vec::new();
     for row in 0..3 {
         let trial = cursor
-            .next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-                false
-            })
+            .next(&index, &group, &plan, &mut state, &mut || false)
             .unwrap();
         assert_eq!(trial.prefix_ends(), Some(&[1][..]));
         assert_eq!(trial.edits()[0].entity_index, row);
     }
     assert!(cursor
-        .next(&index, &group, &plan, &mut state, &mut scratch, &mut || {
-            false
-        })
+        .next(&index, &group, &plan, &mut state, &mut || false)
         .is_none());
+}
+
+#[test]
+fn window_validation_transfers_the_discovered_trail_in_bucket_order() {
+    use crate::phase::construction::grouped_scalar::{
+        assignment_block::window_edits, assignment_stream::Probes, move_build::move_from_window,
+    };
+    let group = binding();
+    let plan = ValuePlan {
+        assignments: vec![Some(0), Some(1), Some(0), Some(1)],
+        sequences: vec![0, 0, 1, 1],
+        score: None,
+    };
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let edits = window_edits(
+        &group,
+        &plan,
+        &state,
+        [
+            (1, 1, Some(0)),
+            (1, 0, Some(1)),
+            (0, 1, Some(0)),
+            (0, 0, Some(1)),
+        ],
+        &mut || false,
+    )
+    .unwrap();
+    let origin = edits.as_ptr();
+    let candidate = move_from_window(
+        &group,
+        &plan,
+        &mut state,
+        edits,
+        "swap",
+        &mut Probes::default(),
+    )
+    .unwrap();
+    assert_eq!(candidate.edits().as_ptr(), origin);
+    assert!(candidate
+        .edits()
+        .iter()
+        .map(|edit| (edit.entity_index, edit.to_value))
+        .eq([(3, Some(0)), (2, Some(1)), (1, Some(0)), (0, Some(1))]));
 }

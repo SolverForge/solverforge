@@ -6,7 +6,6 @@ use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
-use crate::planning::ScalarEdit;
 use solverforge_core::domain::PlanningSolution;
 
 enum Probe {
@@ -122,7 +121,6 @@ impl IntervalCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        _: &mut Vec<ScalarEdit<S>>,
         stop: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>> {
         let mut edits: Vec<CompoundScalarEdit<'a, S>> = Vec::new();

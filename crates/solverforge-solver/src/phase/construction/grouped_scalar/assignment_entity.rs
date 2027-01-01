@@ -10,8 +10,7 @@ use super::assignment_scarcity::{required_value_degrees, sort_values_by_required
 use super::assignment_state::ScalarAssignmentState;
 use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
-use crate::heuristic::r#move::CompoundScalarMove;
-use crate::planning::ScalarEdit;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use solverforge_core::fast_hash::FastMap;
 
 pub(super) struct EntityValueCursor {
@@ -33,7 +32,7 @@ impl EntityValueCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        edits: &mut Vec<ScalarEdit<S>>,
+        edits: &mut Vec<CompoundScalarEdit<'a, S>>,
         should_stop: &mut ShouldStop,
     ) -> Option<CompoundScalarMove<'a, S>>
     where
@@ -271,7 +270,7 @@ impl CapacityCursor {
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
         state: &mut ScalarAssignmentState,
-        edits: &mut Vec<ScalarEdit<S>>,
+        edits: &mut Vec<CompoundScalarEdit<'a, S>>,
         should_stop: &mut ShouldStop,
     ) -> Option<CompoundScalarMove<'a, S>>
     where

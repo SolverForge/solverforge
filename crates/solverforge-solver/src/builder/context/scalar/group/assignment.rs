@@ -4,7 +4,7 @@ use solverforge_core::domain::{
     DynamicScalarAssignmentMetadata, DynamicScalarAssignmentMetadataCapabilities,
 };
 
-use crate::planning::{ScalarAssignmentDeclaration, ScalarAssignmentRule, ScalarEdit};
+use crate::planning::{ScalarAssignmentDeclaration, ScalarAssignmentRule};
 
 use super::member::ScalarGroupMemberBinding;
 
@@ -326,15 +326,6 @@ impl<S> ScalarAssignmentBinding<S> {
         value: Option<usize>,
     ) -> bool {
         self.target.value_is_legal(solution, entity_index, value)
-    }
-
-    pub(crate) fn edit(&self, entity_index: usize, value: Option<usize>) -> ScalarEdit<S> {
-        ScalarEdit::from_descriptor_index(
-            self.target.descriptor_index,
-            entity_index,
-            self.target.variable_name,
-            value,
-        )
     }
 
     pub(crate) fn remaining_required_count(&self, solution: &S) -> u64 {

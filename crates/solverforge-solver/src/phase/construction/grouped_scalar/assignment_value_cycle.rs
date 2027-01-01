@@ -1,15 +1,12 @@
 use super::assignment_block::window_edits;
 use super::assignment_stream::Discovery;
-use crate::planning::ScalarEdit;
-use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
-use super::assignment_path::move_from_edits;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_coordinates::ValueCycleCoordinates;
 use super::assignment_value_index::AssignedValueSequenceIndex;
-use super::move_build::move_from_coordinates;
+use super::move_build::{move_from_edits, move_from_window};
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 
@@ -96,11 +93,11 @@ impl ValueWindowCycleCursor {
                     if edits.len() < 3 {
                         continue;
                     }
-                    if let Some(mov) = move_from_coordinates(
+                    if let Some(mov) = move_from_window(
                         group,
                         solution,
                         state,
-                        &edits,
+                        edits,
                         "scalar_assignment_value_window_cycle",
                         &mut stop_scan.probes(),
                     ) {
@@ -129,7 +126,7 @@ impl ValueWindowCycleCursor {
         state: &mut ScalarAssignmentState,
         stop: &mut impl Discovery,
     ) -> Option<Option<CompoundScalarMove<'a, S>>> {
-        let mut edits = SmallVec::<[ScalarEdit<S>; 8]>::new();
+        let mut edits = Vec::new();
         let mut participants = 0u8;
         let mut has_swap = false;
         let mut has_triple = false;
@@ -170,7 +167,7 @@ impl ValueWindowCycleCursor {
                     next
                 }];
                 participants |= 1 << i;
-                edits.push(group.edit(row, Some(to)));
+                edits.push(group.target().compound_edit(row, Some(to)));
             }
         }
         // Pure triples and single-pair windows are already emitted. When all
@@ -180,8 +177,8 @@ impl ValueWindowCycleCursor {
             || (!has_triple && values[1] > values[2])
             || !state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
             || edits.iter().any(|edit| {
-                let row = edit.entity_index();
-                edit.to_value()
+                let row = edit.entity_index;
+                edit.to_value
                     .and_then(|v| group.sequence_key(solution, row, v))
                     != state.recorded_sequence_key(row)
             })
@@ -191,7 +188,7 @@ impl ValueWindowCycleCursor {
         Some(move_from_edits(
             group,
             solution,
-            &edits,
+            &mut edits,
             "scalar_assignment_value_window_cycle",
             &mut stop.probes(),
         ))

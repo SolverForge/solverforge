@@ -388,7 +388,6 @@ fn reassignment_prices_each_assigned_row_once_and_rotates_ties() {
             &binding,
             &plan,
             &mut cursor.state,
-            &mut cursor.edit_scratch,
             &mut || false,
         ) {
             edits.push(union_edit_rows(&mov));

@@ -4,53 +4,6 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::context::{ScalarAssignmentBinding, ScalarCandidate, ScalarGroupBinding};
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
-use crate::planning::ScalarEdit;
-
-pub(super) trait AssignmentEdit<'a, S> {
-    fn from_binding(
-        group: &'a ScalarAssignmentBinding<S>,
-        row: usize,
-        value: Option<usize>,
-    ) -> Self;
-    fn entity_index(&self) -> usize;
-    fn to_value(&self) -> Option<usize>;
-}
-
-impl<'a, S> AssignmentEdit<'a, S> for ScalarEdit<S> {
-    fn from_binding(
-        group: &'a ScalarAssignmentBinding<S>,
-        row: usize,
-        value: Option<usize>,
-    ) -> Self {
-        group.edit(row, value)
-    }
-
-    fn entity_index(&self) -> usize {
-        self.entity_index()
-    }
-
-    fn to_value(&self) -> Option<usize> {
-        self.to_value()
-    }
-}
-
-impl<'a, S> AssignmentEdit<'a, S> for CompoundScalarEdit<'a, S> {
-    fn from_binding(
-        group: &'a ScalarAssignmentBinding<S>,
-        row: usize,
-        value: Option<usize>,
-    ) -> Self {
-        group.target().compound_edit(row, value)
-    }
-
-    fn entity_index(&self) -> usize {
-        self.entity_index
-    }
-
-    fn to_value(&self) -> Option<usize> {
-        self.to_value
-    }
-}
 
 pub(crate) fn compound_move_for_group_candidate<'a, S>(
     group: &'a ScalarGroupBinding<S>,
@@ -86,20 +39,6 @@ pub(super) fn compound_move_for_prevalidated_group_candidate<'a, S>(
     CompoundScalarMove::new(candidate.reason(), edits)
 }
 
-impl<'a, S> AssignmentEdit<'a, S> for (usize, Option<usize>) {
-    fn from_binding(_: &'a ScalarAssignmentBinding<S>, row: usize, value: Option<usize>) -> Self {
-        (row, value)
-    }
-
-    fn entity_index(&self) -> usize {
-        self.0
-    }
-
-    fn to_value(&self) -> Option<usize> {
-        self.1
-    }
-}
-
 // Keep validation and materialization shared across scan callbacks. The
 // coordinates already identify the target rows; no ScalarEdit buffer is needed.
 #[inline(never)]
@@ -114,42 +53,45 @@ pub(super) fn move_from_coordinates<'a, S: PlanningSolution>(
     if !state.coordinates_feasible(group, solution, edits, probes) {
         return None;
     }
-    compound_move_for_assignment_edits(group, solution, edits, reason, probes)
+    let mut bound = Vec::with_capacity(edits.len());
+    for &(row, value) in edits {
+        if !probes.legal(group, solution, row, value) {
+            return None;
+        }
+        bound.push(group.target().compound_edit(row, value));
+    }
+    (!bound.is_empty()).then(|| CompoundScalarMove::new(reason, bound))
 }
 
-pub(super) fn compound_move_for_assignment_edits<'a, S>(
+pub(super) fn move_from_window<'a, S: PlanningSolution>(
     group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
-    edits: &[impl AssignmentEdit<'a, S>],
+    state: &mut ScalarAssignmentState,
+    mut edits: Vec<CompoundScalarEdit<'a, S>>,
     reason: &'static str,
     probes: &mut Probes<'_>,
-) -> Option<CompoundScalarMove<'a, S>>
-where
-    S: PlanningSolution,
-{
-    if edits.is_empty() {
+) -> Option<CompoundScalarMove<'a, S>> {
+    if !state.scalar_edits_feasible(group, solution, &edits, probes) {
         return None;
     }
+    move_from_edits(group, solution, &mut edits, reason, probes)
+}
 
-    // An assignment path names each row once; its few edits are checked for
-    // a repeated row by a scan instead of a hashed set built per move.
-    let mut compound_edits = Vec::with_capacity(edits.len());
-    for (position, edit) in edits.iter().enumerate() {
-        if edits[..position]
+// The overlay already rejected repeated rows. Keep the final legality probes
+// in discovery order and transfer the trail only when every edit passes.
+pub(super) fn move_from_edits<'a, S>(
+    group: &'a ScalarAssignmentBinding<S>,
+    solution: &S,
+    edits: &mut Vec<CompoundScalarEdit<'a, S>>,
+    reason: &'static str,
+    probes: &mut Probes<'_>,
+) -> Option<CompoundScalarMove<'a, S>> {
+    if edits.is_empty()
+        || edits
             .iter()
-            .any(|earlier| earlier.entity_index() == edit.entity_index())
-        {
-            return None;
-        }
-        if !probes.legal(group, solution, edit.entity_index(), edit.to_value()) {
-            return None;
-        }
-        compound_edits.push(
-            group
-                .target()
-                .compound_edit(edit.entity_index(), edit.to_value()),
-        );
+            .any(|edit| !probes.legal(group, solution, edit.entity_index, edit.to_value))
+    {
+        return None;
     }
-
-    Some(CompoundScalarMove::new(reason, compound_edits))
+    Some(CompoundScalarMove::new(reason, std::mem::take(edits)))
 }

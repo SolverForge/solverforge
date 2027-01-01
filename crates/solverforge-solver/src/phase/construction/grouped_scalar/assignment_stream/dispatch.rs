@@ -1,6 +1,6 @@
 use super::{
     AssignedValueSequenceIndex, AssignmentFamilyCursor, CompoundScalarMove, PlanningSolution,
-    ScalarAssignmentBinding, ScalarAssignmentMoveCursor, ScalarAssignmentState, ScalarEdit,
+    ScalarAssignmentBinding, ScalarAssignmentMoveCursor, ScalarAssignmentState,
 };
 use crate::stats::choice::Observe;
 
@@ -105,7 +105,6 @@ pub(super) fn next_family_move<'a, const PLACEMENT: bool, S, ShouldStop>(
     group: &'a ScalarAssignmentBinding<S>,
     solution: &S,
     state: &mut ScalarAssignmentState,
-    edits: &mut Vec<ScalarEdit<S>>,
     should_stop: &mut ShouldStop,
 ) -> Option<CompoundScalarMove<'a, S>>
 where
@@ -122,10 +121,12 @@ where
     let index = || index.expect("value-family open must initialize the index");
     let candidate = match cursor {
         AssignmentFamilyCursor::EntityValues(c) => {
-            c.next(group, solution, state, edits, should_stop)
+            c.next(group, solution, state, &mut Vec::new(), should_stop)
         }
         _ if PLACEMENT => unreachable!("placement opened a non-entity cursor"),
-        AssignmentFamilyCursor::Capacity(c) => c.next(group, solution, state, edits, should_stop),
+        AssignmentFamilyCursor::Capacity(c) => {
+            c.next(group, solution, state, &mut Vec::new(), should_stop)
+        }
         AssignmentFamilyCursor::OptionalAdjustment(c) => {
             c.next(group, solution, state, &mut stop_scan)
         }
@@ -134,9 +135,7 @@ where
         AssignmentFamilyCursor::ValueWindow(c) => {
             c.next(index(), group, solution, state, &mut stop_scan)
         }
-        AssignmentFamilyCursor::Interval(c) => {
-            c.next(index(), group, solution, state, edits, should_stop)
-        }
+        AssignmentFamilyCursor::Interval(c) => c.next(index(), group, solution, state, should_stop),
         AssignmentFamilyCursor::ValueLongWindow(c) => {
             c.next(index(), group, solution, state, &mut stop_scan)
         }
@@ -217,7 +216,6 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 group,
                 solution,
                 &mut self.state,
-                &mut self.edit_scratch,
                 &mut Observed(should_stop, work),
             )
         };

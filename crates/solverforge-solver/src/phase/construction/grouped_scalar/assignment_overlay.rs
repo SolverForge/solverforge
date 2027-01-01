@@ -1,6 +1,6 @@
 use super::super::assignment_stream::Probes;
-use super::super::move_build::AssignmentEdit;
 use super::{ScalarAssignmentBinding, ScalarAssignmentState};
+use crate::heuristic::r#move::CompoundScalarEdit;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
 #[derive(Default)]
@@ -10,7 +10,6 @@ pub(super) struct OverlayScratch {
     capacity_deltas: FastMap<usize, isize>,
     arrivals: FastMap<(usize, usize), Vec<usize>>,
     rows: Vec<Vec<usize>>,
-    edited: Vec<(usize, Option<usize>, Option<usize>)>,
     checked: Vec<(usize, usize)>,
 }
 
@@ -32,37 +31,35 @@ impl ScalarAssignmentState {
         edits: &[(usize, Option<usize>)],
         probes: &mut Probes<'_>,
     ) -> bool {
-        self.final_edits_feasible(group, solution, edits.iter().copied(), probes)
+        self.final_edits_feasible(group, solution, || edits.iter().copied(), probes)
     }
 
     pub(in super::super) fn scalar_edits_feasible<'a, S>(
         &mut self,
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
-        edits: &[impl AssignmentEdit<'a, S>],
+        edits: &[CompoundScalarEdit<'a, S>],
         probes: &mut Probes<'_>,
     ) -> bool {
         self.final_edits_feasible(
             group,
             solution,
-            edits
-                .iter()
-                .map(|edit| (edit.entity_index(), edit.to_value())),
+            || edits.iter().map(|edit| (edit.entity_index, edit.to_value)),
             probes,
         )
     }
 
-    fn final_edits_feasible<S>(
+    fn final_edits_feasible<S, I: Iterator<Item = (usize, Option<usize>)>>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        edits: impl IntoIterator<Item = (usize, Option<usize>)>,
+        edits: impl Fn() -> I,
         probes: &mut Probes<'_>,
     ) -> bool {
         let mut overlay = std::mem::take(&mut self.overlay);
-        let feasible = overlay.prepare(self, group, solution, edits, true, probes)
+        let feasible = overlay.prepare(self, group, solution, edits(), true, probes)
             && overlay.capacity_feasible(self)
-            && overlay.rules_feasible(self, group, solution, probes);
+            && overlay.rules_feasible(self, group, solution, edits(), probes);
         self.overlay = overlay;
         feasible
     }
@@ -73,14 +70,20 @@ impl ScalarAssignmentState {
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
-        edits: &[(usize, Option<usize>)],
+        edits: &[CompoundScalarEdit<'_, S>],
         entity: usize,
         value: usize,
         probes: &mut Probes<'_>,
     ) -> bool {
         let mut overlay = std::mem::take(&mut self.overlay);
-        let allowed = overlay.prepare(self, group, solution, edits.iter().copied(), false, probes)
-            && overlay.reinsert_allowed(self, group, solution, entity, value, probes);
+        let allowed = overlay.prepare(
+            self,
+            group,
+            solution,
+            edits.iter().map(|edit| (edit.entity_index, edit.to_value)),
+            false,
+            probes,
+        ) && overlay.reinsert_allowed(self, group, solution, entity, value, probes);
         self.overlay = overlay;
         allowed
     }
@@ -104,7 +107,6 @@ impl OverlayScratch {
         self.targets.clear();
         self.changed.clear();
         self.capacity_deltas.clear();
-        self.edited.clear();
         self.checked.clear();
         for (_, mut row) in self.arrivals.drain() {
             row.clear();
@@ -119,7 +121,6 @@ impl OverlayScratch {
                 return false;
             }
             let previous = state.current_value(entity);
-            self.edited.push((entity, previous, next));
             if let Some(key) = state.rows[entity].capacity() {
                 *self.capacity_deltas.entry(key).or_default() -= 1;
             }
@@ -219,6 +220,7 @@ impl OverlayScratch {
         state: &ScalarAssignmentState,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
+        edits: impl Iterator<Item = (usize, Option<usize>)>,
         probes: &mut Probes<'_>,
     ) -> bool {
         if !group.has_assignment_rule() {
@@ -226,15 +228,15 @@ impl OverlayScratch {
         }
         let mut checked = std::mem::take(&mut self.checked);
         let mut feasible = true;
-        'edits: for (entity, previous, next) in &self.edited {
-            for (membership, value) in [*previous, *next].into_iter().enumerate() {
+        'edits: for (entity, next) in edits {
+            for (membership, value) in [state.current_value(entity), next].into_iter().enumerate() {
                 let Some(value) = value else {
                     continue;
                 };
                 let sequence = if membership == 0 {
-                    state.recorded_sequence_key(*entity)
+                    state.recorded_sequence_key(entity)
                 } else {
-                    group.sequence_key(solution, *entity, value)
+                    group.sequence_key(solution, entity, value)
                 };
                 let Some(sequence) = sequence else {
                     continue;

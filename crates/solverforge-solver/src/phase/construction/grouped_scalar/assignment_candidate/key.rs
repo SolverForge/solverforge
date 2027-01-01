@@ -33,42 +33,41 @@ impl AssignmentMoveIndex {
         candidate: &mut CompoundScalarMove<'_, S>,
     ) -> bool {
         let start = self.arena.len();
-        self.arena.reserve(candidate.edits().len());
+        let mut processed = 0;
         let mut fingerprint = 0_u64;
         let mut keep = |edits: &[CompoundScalarEdit<'_, S>]| {
             // Ends increase, so even rejected prefixes feed the next endpoint.
-            let processed = self.arena.len() - start;
             for edit in &edits[processed..] {
-                let key = edit_key(edit);
                 let mut hasher = FastHasher::default();
-                key.hash(&mut hasher);
+                edit_key(edit).hash(&mut hasher);
                 fingerprint = fingerprint.wrapping_add(hasher.finish());
-                self.arena.push(key);
             }
-            self.register(start, fingerprint)
+            processed = edits.len();
+            self.register(start, fingerprint, edits)
         };
-        let unique = if candidate.prefix_ends().is_some() {
+        if candidate.prefix_ends().is_some() {
             candidate.retain_prefixes(keep)
         } else {
             keep(candidate.edits())
-        };
-        // retain_prefixes trims the move to its last accepted end only on success.
-        self.arena.truncate(if unique {
-            start + candidate.edits().len()
-        } else {
-            start
-        });
-        unique
+        }
     }
 
-    fn register(&mut self, start: usize, fingerprint: u64) -> bool {
-        let edits = &self.arena[start..];
+    fn register<S>(
+        &mut self,
+        start: usize,
+        fingerprint: u64,
+        edits: &[CompoundScalarEdit<'_, S>],
+    ) -> bool {
         let bucket = self.starts.entry((edits.len(), fingerprint)).or_default();
         for &offset in bucket.iter() {
             if same_edits(&self.arena[offset..offset + edits.len()], edits) {
                 return false;
             }
         }
+        // Exact identities must outlive released moves. Only accepted endpoints
+        // extend the arena, sharing the prefix already stored for this trial.
+        let stored = self.arena.len() - start;
+        self.arena.extend(edits[stored..].iter().map(edit_key));
         bucket.push(start);
         true
     }
@@ -76,14 +75,21 @@ impl AssignmentMoveIndex {
 
 // Both slices come from the same length bucket. Compare borrowed keys so a
 // reordered hit never needs a second copy of the recipe.
-fn same_edits(left: &[EditKey], right: &[EditKey]) -> bool {
-    if left == right {
+fn same_edits<S>(left: &[EditKey], right: &[CompoundScalarEdit<'_, S>]) -> bool {
+    if left
+        .iter()
+        .zip(right)
+        .all(|(key, edit)| *key == edit_key(edit))
+    {
         return true;
     }
     if left.len() <= 8 {
         return left.iter().all(|edit| {
             left.iter().filter(|value| *value == edit).count()
-                == right.iter().filter(|value| *value == edit).count()
+                == right
+                    .iter()
+                    .filter(|value| edit_key(value) == *edit)
+                    .count()
         });
     }
     let mut counts = FastMap::default();
@@ -91,7 +97,7 @@ fn same_edits(left: &[EditKey], right: &[EditKey]) -> bool {
         *counts.entry(edit).or_insert(0_usize) += 1;
     }
     for edit in right {
-        let Some(count) = counts.get_mut(edit) else {
+        let Some(count) = counts.get_mut(&edit_key(edit)) else {
             return false;
         };
         if *count == 0 {
@@ -207,17 +213,13 @@ mod tests {
                 let mut seen = AssignmentMoveIndex::default();
                 let mut recipe = vec![base; len];
                 recipe[0] = changed;
-                seen.arena.extend(&recipe);
-                assert!(seen.register(0, 42));
+                assert!(seen.register(seen.arena.len(), 42, &edits(&recipe)));
                 recipe[1] = changed;
-                seen.arena.extend(&recipe);
-                assert!(seen.register(len, 42));
+                assert!(seen.register(seen.arena.len(), 42, &edits(&recipe)));
                 recipe.reverse();
-                seen.arena.extend(&recipe);
-                assert!(!seen.register(2 * len, 42));
+                assert!(!seen.register(seen.arena.len(), 42, &edits(&recipe)));
                 recipe[len - 1] = base;
-                seen.arena.extend(&recipe);
-                assert!(!seen.register(3 * len, 42));
+                assert!(!seen.register(seen.arena.len(), 42, &edits(&recipe)));
                 assert_eq!(&seen.starts[&(len, 42)][..], &[0, len]);
             }
         }
@@ -234,7 +236,10 @@ mod tests {
         assert_eq!(seen.arena, keys);
         assert_eq!(seen.starts.len(), keys.len());
         assert!(seen.starts.values().all(|starts| starts.as_slice() == [0]));
+        seen.arena.shrink_to_fit();
+        let capacity = seen.arena.capacity();
         assert!(!seen.retain_unique(&mut trial()));
+        assert_eq!(seen.arena.capacity(), capacity);
         assert_eq!(seen.arena, keys);
         seen.clear();
         assert!(seen.starts.is_empty() && seen.arena.is_empty());

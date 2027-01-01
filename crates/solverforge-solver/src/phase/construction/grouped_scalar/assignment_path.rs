@@ -1,13 +1,12 @@
-use super::assignment_stream::{Discovery, Probes};
+use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{AssignmentMoveIntent, ScalarAssignmentMoveOptions};
 use super::assignment_path_overlay::AssignmentPathOverlay;
 use super::assignment_state::ScalarAssignmentState;
-use super::move_build::{compound_move_for_assignment_edits, AssignmentEdit};
+use super::move_build::move_from_edits;
 use crate::builder::ScalarAssignmentBinding;
-use crate::heuristic::r#move::CompoundScalarMove;
-use crate::planning::ScalarEdit;
+use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use solverforge_core::fast_hash::FastSet;
 
 #[allow(clippy::too_many_arguments)]
@@ -18,7 +17,7 @@ pub(super) fn assignment_move_for_entity_value<'a, S, ShouldStop>(
     assignment: AssignmentRequest,
     options: ScalarAssignmentMoveOptions,
     intent: AssignmentMoveIntent,
-    edits: &mut Vec<ScalarEdit<S>>,
+    edits: &mut Vec<CompoundScalarEdit<'a, S>>,
     should_stop: &mut ShouldStop,
 ) -> Option<CompoundScalarMove<'a, S>>
 where
@@ -50,7 +49,8 @@ where
         {
             return None;
         }
-        edits.push(group.edit(entity_index, Some(value)));
+        edits.reserve_exact(1);
+        edits.push(group.target().compound_edit(entity_index, Some(value)));
         return move_from_edits(
             group,
             solution,
@@ -72,7 +72,7 @@ where
     let produced = search.discover(state, assignment, &mut work, should_stop);
     state.restore_path_scratch(scratch);
     let feasible =
-        produced && state.refresh_trial_edits(group, solution, edits, &mut should_stop.probes());
+        produced && state.scalar_edits_feasible(group, solution, edits, &mut should_stop.probes());
     overlay.clear();
     state.restore_path_overlay(overlay);
     feasible
@@ -150,11 +150,11 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         }
     }
 
-    pub(super) fn discover<E: AssignmentEdit<'a, S>, ShouldStop>(
+    pub(super) fn discover<ShouldStop>(
         &self,
         state: &ScalarAssignmentState,
         assignment: AssignmentRequest,
-        work: &mut AssignmentPathWork<'_, E>,
+        work: &mut AssignmentPathWork<'_, CompoundScalarEdit<'a, S>>,
         should_stop: &mut ShouldStop,
     ) -> bool
     where
@@ -168,11 +168,11 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         self.assign(state, assignment, work, should_stop)
     }
 
-    fn assign<E: AssignmentEdit<'a, S>, ShouldStop>(
+    fn assign<ShouldStop>(
         &self,
         state: &ScalarAssignmentState,
         assignment: AssignmentRequest,
-        work: &mut AssignmentPathWork<'_, E>,
+        work: &mut AssignmentPathWork<'_, CompoundScalarEdit<'a, S>>,
         should_stop: &mut ShouldStop,
     ) -> bool
     where
@@ -225,7 +225,8 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                     continue;
                 }
                 work.overlay.set_value(state, blocker, None);
-                work.edits.push(E::from_binding(self.group, blocker, None));
+                work.edits
+                    .push(self.group.target().compound_edit(blocker, None));
             }
             // Only a displacement invalidates the first blocker set and verdict.
             if work.edits.len() != before {
@@ -260,7 +261,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         if work.blockers.is_empty() {
             work.overlay.set_value(state, entity_index, Some(value));
             work.edits
-                .push(E::from_binding(self.group, entity_index, Some(value)));
+                .push(self.group.target().compound_edit(entity_index, Some(value)));
             return true;
         }
 
@@ -330,7 +331,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                 }
                 work.overlay.set_value(state, entity_index, Some(value));
                 work.edits
-                    .push(E::from_binding(self.group, entity_index, Some(value)));
+                    .push(self.group.target().compound_edit(entity_index, Some(value)));
                 work.visiting.remove(&entity_index);
                 return true;
             }
@@ -343,18 +344,6 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
     }
 }
 
-pub(super) fn move_from_edits<'a, S>(
-    group: &'a ScalarAssignmentBinding<S>,
-    solution: &S,
-    edits: &[ScalarEdit<S>],
-    reason: &'static str,
-    probes: &mut Probes<'_>,
-) -> Option<CompoundScalarMove<'a, S>>
-where
-    S: PlanningSolution,
-{
-    compound_move_for_assignment_edits(group, solution, edits, reason, probes)
-}
 /// Stage every arrival before searching: only occupants still blocking the
 /// final window need a path. No speculative state escapes this call.
 pub(super) fn repair_window<'a, S: PlanningSolution>(
@@ -362,7 +351,7 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     solution: &S,
     state: &mut ScalarAssignmentState,
     options: ScalarAssignmentMoveOptions,
-    edits: &mut Vec<impl AssignmentEdit<'a, S>>,
+    edits: &mut Vec<CompoundScalarEdit<'a, S>>,
     stop: &mut impl Discovery,
 ) -> bool {
     let anchors = edits.len();
@@ -379,14 +368,14 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
     };
     let repaired = (|| {
         for edit in edits.iter() {
-            if stop.poll() || pinned(edit.entity_index()) {
+            if stop.poll() || pinned(edit.entity_index) {
                 return false;
             }
-            overlay.set_value(state, edit.entity_index(), edit.to_value());
+            overlay.set_value(state, edit.entity_index, edit.to_value);
         }
         for i in 0..anchors {
-            let row = edits[i].entity_index();
-            let Some(target) = edits[i].to_value() else {
+            let row = edits[i].entity_index;
+            let Some(target) = edits[i].to_value else {
                 return false;
             };
             loop {
@@ -418,7 +407,7 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
                 let start = edits.len();
                 if start >= options.max_rematch_size
                     || pinned(blocker)
-                    || edits.iter().any(|e| e.entity_index() == blocker)
+                    || edits.iter().any(|e| e.entity_index == blocker)
                 {
                     return false;
                 }
@@ -444,10 +433,10 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
                         &mut work,
                         stop,
                     ) && (start..edits.len()).all(|j| {
-                        !pinned(edits[j].entity_index())
+                        !pinned(edits[j].entity_index)
                             && !edits[..j]
                                 .iter()
-                                .any(|e| e.entity_index() == edits[j].entity_index())
+                                .any(|e| e.entity_index == edits[j].entity_index)
                     }) {
                         resolved = true;
                         break;

@@ -158,6 +158,12 @@ fn visit(
                     if f != target || (same && pos <= from) {
                         continue;
                     }
+                    // Adjacent repaired stops can also trade places by either
+                    // singleton transfer. Keep the first proposal in row order:
+                    // a right-hand stop seen first already moved left at rank 0.
+                    if same && pos == from + 1 && j < i {
+                        continue;
+                    }
                     if attempt(rows, Edit::Exchange(i, j))? {
                         return Some(true);
                     }
@@ -189,6 +195,18 @@ fn visit(
                 }
                 *more |= offset < last;
                 let position = gap(if same { from } else { anchor }, last, offset);
+                if same && width == 1 {
+                    // Moving right over a repaired neighbor repeats an exchange.
+                    // Moving left is new only if the neighbor has not run yet.
+                    if (position == from + 1 && left.len() > 1)
+                        || (position + 1 == from
+                            && rows[..i]
+                                .iter()
+                                .any(|&(e, p, _)| e == owner && p == position))
+                    {
+                        continue;
+                    }
+                }
                 for reverse in [false, true] {
                     if reverse && width == 1 {
                         break;

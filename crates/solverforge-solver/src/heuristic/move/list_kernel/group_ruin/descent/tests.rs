@@ -109,6 +109,27 @@ fn spilled_edits_use_the_seed_storage_in_both_coordinate_orders() {
     assert_eq!(steps.as_ptr(), storage);
     assert!(steps.iter().copied().eq((0..9).map(|i| (i / 5, 0, i))));
 }
+
+#[test]
+fn regional_adjacent_exchanges_spend_one_trial_in_either_insertion_order() {
+    for order in [[0, 1], [1, 0]] {
+        let mut plan = plan(true);
+        plan.unit_ends.truncate(2);
+        plan.removed.truncate(2);
+        let mut rows: RuinUndo = order.into_iter().map(|pos| (0, pos, pos)).collect();
+        let mut probes = 0;
+        regional::search(&plan, &[0], &[2], &mut rows, |_, rows, edit| {
+            edit.apply(rows, false);
+            assert!(rows.iter().all(|&(_, pos, id)| pos == 1 - id));
+            edit.apply(rows, true);
+            probes += 1;
+            Some(false)
+        });
+        assert_eq!(probes, 1);
+        assert!(rows.iter().all(|&(_, pos, id)| pos == id));
+    }
+}
+
 #[test]
 fn regional_stop_returns_the_last_gain_in_seed_storage() {
     let plan = plan(true);

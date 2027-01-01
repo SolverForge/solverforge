@@ -27,7 +27,7 @@ mod swap;
 
 pub(crate) use swap::{
     group_swap_candidate_trace_identity, group_swap_do_move, group_swap_is_doable,
-    group_swap_tabu_signature, group_swap_undo_move,
+    group_swap_tabu_signature, group_swap_undo_move, GroupSwapView,
 };
 
 /// `(entity, position)` of every member of a group, in declared order.

@@ -12,6 +12,7 @@ use crate::heuristic::r#move::list_kernel::{
     k_opt_do_move, k_opt_undo_move, multi_swap_do_move, multi_swap_undo_move, permute_do_move,
     repartition_apply, reverse_do_move, ruin_do_move, ruin_undo_move, sublist_change_do_move,
     sublist_change_undo_move, sublist_swap_do_move, sublist_swap_undo_move, swap_do_move,
+    GroupChangeView, GroupSwapView,
 };
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -47,6 +48,48 @@ macro_rules! ruin_move {
 
 mod legality;
 mod replay;
+
+impl<S, V, DM, IDM> RuntimeListMoveAccess<'_, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+{
+    pub(super) fn group_change<D: Director<S>>(
+        &self,
+        coordinates: GroupChangeView<'_>,
+        owners: &[usize],
+        director: &mut D,
+    ) {
+        element_move!(self, group_change_do_move, coordinates, owners, director);
+    }
+
+    pub(super) fn undo_group_change<D: Director<S>>(
+        &self,
+        coordinates: GroupChangeView<'_>,
+        owners: &[usize],
+        director: &mut D,
+    ) {
+        element_move!(self, group_change_undo_move, coordinates, owners, director);
+    }
+
+    pub(super) fn group_swap<D: Director<S>>(
+        &self,
+        coordinates: GroupSwapView<'_>,
+        owners: &[usize],
+        director: &mut D,
+    ) {
+        element_move!(self, group_swap_do_move, coordinates, owners, director);
+    }
+
+    pub(super) fn undo_group_swap<D: Director<S>>(
+        &self,
+        coordinates: GroupSwapView<'_>,
+        owners: &[usize],
+        director: &mut D,
+    ) {
+        element_move!(self, group_swap_undo_move, coordinates, owners, director);
+    }
+}
 
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
     recipe: RuntimeListRecipe<'a, S, V, DM, IDM>,
@@ -210,26 +253,14 @@ where
                 access,
                 coordinates,
             } => {
-                element_move!(
-                    *access,
-                    group_change_do_move,
-                    coordinates.view(),
-                    self.owners(),
-                    score_director
-                );
+                access.group_change(coordinates.view(), self.owners(), score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::GroupSwap {
                 access,
                 coordinates,
             } => {
-                element_move!(
-                    *access,
-                    group_swap_do_move,
-                    coordinates.view(),
-                    self.owners(),
-                    score_director
-                );
+                access.group_swap(coordinates.view(), self.owners(), score_director);
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::Repartition { access, plan } => {
@@ -332,26 +363,14 @@ where
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => element_move!(
-                *access,
-                group_change_undo_move,
-                coordinates.view(),
-                self.owners(),
-                score_director
-            ),
+            ) => access.undo_group_change(coordinates.view(), self.owners(), score_director),
             (
                 RuntimeListRecipe::GroupSwap {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => element_move!(
-                *access,
-                group_swap_undo_move,
-                coordinates.view(),
-                self.owners(),
-                score_director
-            ),
+            ) => access.undo_group_swap(coordinates.view(), self.owners(), score_director),
             (RuntimeListRecipe::Repartition { access, plan }, RuntimeListMoveUndo::None) => {
                 ruin_move!(*access, repartition_apply, plan, score_director, true)
             }

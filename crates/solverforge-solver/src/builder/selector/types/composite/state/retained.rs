@@ -143,7 +143,7 @@ where
                 self.retain_at(child, id)
             }
             CursorNode::Union(cursor) => {
-                let (child, id) = cursor.coordinate(id).unwrap();
+                let (child, id) = cursor.remove(id).unwrap();
                 self.retain_at(child, id)
             }
             CursorNode::Cartesian(cursor) => cursor.remove(id).expect("retained child pair"),
@@ -291,7 +291,7 @@ where
             CursorNode::Limited { child, .. } => self.take_at(*child, id),
             CursorNode::Union(cursor) => {
                 let (child, id) = cursor
-                    .coordinate(id)
+                    .remove(id)
                     .expect("selected union candidate must exist");
                 self.take_at(child, id)
             }
@@ -322,7 +322,7 @@ where
                 self.release_at(child, id)
             }
             CursorNode::Union(cursor) => cursor
-                .coordinate(id)
+                .remove(id)
                 .is_some_and(|(child, id)| self.release_at(child, id)),
             CursorNode::Cartesian(cursor) => cursor.remove(id).is_some_and(|h| {
                 // Selection drains shared leaves. A stale sibling still owns
@@ -352,7 +352,7 @@ where
             CursorNode::Limited { child, .. } => self.apply_at(*child, id, director),
             CursorNode::Union(cursor) => {
                 let (child, id) = cursor
-                    .coordinate(id)
+                    .remove(id)
                     .expect("selected union candidate must exist");
                 self.apply_at(child, id, director);
             }

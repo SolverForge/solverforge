@@ -351,7 +351,7 @@ where
                     work,
                     |arena, index, work| arena.pull_at(children[index], director, resources, work),
                 )?;
-                Some(self.union_at(node).discover(index, children[index], id))
+                Some(self.union_at(node).discover(index, id))
             }
             CursorNode::Cartesian(_) if work.ledger().is_some_and(|w| w.defer_effect()) => None,
             CursorNode::Cartesian(_) => work.product(node, |scan| {

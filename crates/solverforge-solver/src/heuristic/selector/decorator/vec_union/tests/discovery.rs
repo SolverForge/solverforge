@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn union_bounds_discovery_while_earlier_winners_survive_rejections() {
+    let mut cursor = ResourceVecUnionMoveCursor::new(
+        vec![
+            ResourceTestCursor::new(0..2048, Rc::default(), "a"),
+            ResourceTestCursor::new(2048..4096, Rc::default(), "b"),
+        ],
+        UnionSelectionOrder::RoundRobin,
+        MoveStreamContext::default(),
+        vec![1, 1],
+    );
+    let mut director = TestDirector::new();
+    let mut reasons = Vec::new();
+    for i in 0..4096 {
+        let id = cursor
+            .next_candidate_with_resources(&mut director, &mut reasons)
+            .unwrap();
+        assert_eq!(id.index(), i);
+        assert_eq!(cursor.selector_index(id), Some(i % 2));
+        if !matches!(i, 1 | 6 | 1025) {
+            assert!(cursor.release_candidate(id));
+        }
+        if i == 1024 {
+            assert_eq!(cursor.take_candidate(CandidateId::new(1)), TestMove(2048));
+        }
+    }
+    assert!(cursor.discovered.suffix.capacity() <= 16);
+    assert!(cursor.candidate(CandidateId::new(1)).is_none());
+    assert!(!cursor.release_candidate(CandidateId::new(5)));
+    assert_eq!(
+        cursor.take_candidate(CandidateId::new(1025)),
+        TestMove(2560)
+    );
+    assert_eq!(cursor.take_candidate(CandidateId::new(6)), TestMove(3));
+}
+
+#[test]
 fn equal_union_retains_only_width_and_matches_explicit_unit_draws() {
     for order in [
         UnionSelectionOrder::Sequential,

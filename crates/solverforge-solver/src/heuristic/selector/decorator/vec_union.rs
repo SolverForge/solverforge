@@ -168,33 +168,8 @@ pub(crate) mod productivity;
 mod scheduler;
 pub(crate) use scheduler::UnionScheduler;
 
-#[derive(Default)]
-struct UnionDiscovery {
-    // Child zero initially emits the global IDs themselves. Only store
-    // mappings from the first divergence onward, even if IDs later realign.
-    identity_prefix: usize,
-    suffix: Vec<(usize, CandidateId)>,
-}
-
-impl UnionDiscovery {
-    fn push(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
-        let global_id = CandidateId::new(self.identity_prefix + self.suffix.len());
-        if cursor_index == 0 && self.suffix.is_empty() && child_index == global_id {
-            self.identity_prefix += 1;
-        } else {
-            self.suffix.push((cursor_index, child_index));
-        }
-        global_id
-    }
-
-    fn resolve(&self, id: CandidateId) -> Option<(usize, CandidateId)> {
-        if id.index() < self.identity_prefix {
-            Some((0, id))
-        } else {
-            self.suffix.get(id.index() - self.identity_prefix).copied()
-        }
-    }
-}
+mod discovery;
+pub(crate) use discovery::UnionDiscovery;
 
 pub(crate) struct VecUnionMoveCursor<S, M, C>
 where
@@ -229,7 +204,7 @@ where
     }
 
     pub(crate) fn has_issued_ids(&self) -> bool {
-        self.discovered.identity_prefix != 0 || !self.discovered.suffix.is_empty()
+        self.discovered.issued != 0
     }
 
     pub(crate) fn child_cursors_mut(&mut self) -> &mut [C] {
@@ -245,7 +220,7 @@ where
 
     /// Hands the discovered-candidate table back, emptied, for the next open.
     pub(crate) fn take_discovered_pool(&mut self) -> Vec<(usize, CandidateId)> {
-        let mut pool = std::mem::take(&mut self.discovered.suffix);
+        let mut pool = std::mem::take(&mut self.discovered).suffix;
         pool.clear();
         pool
     }
@@ -310,7 +285,7 @@ where
     fn take_candidate(&mut self, index: CandidateId) -> M {
         let (cursor_index, child_index) = self
             .discovered
-            .resolve(index)
+            .remove(index)
             .expect("unknown union candidate");
         self.cursors[cursor_index].take_candidate(child_index)
     }
@@ -322,13 +297,13 @@ where
     ) {
         let (cursor_index, child_index) = self
             .discovered
-            .resolve(index)
+            .remove(index)
             .expect("unknown union candidate");
         self.cursors[cursor_index].apply_owned_candidate(child_index, score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        let Some((cursor_index, child_index)) = self.discovered.resolve(index) else {
+        let Some((cursor_index, child_index)) = self.discovered.remove(index) else {
             return false;
         };
         self.cursors[cursor_index].release_candidate(child_index)
@@ -396,7 +371,7 @@ where
 
     /// Hands the discovered-candidate table back, emptied, for the next open.
     pub(crate) fn take_discovered_pool(&mut self) -> Vec<(usize, CandidateId)> {
-        let mut pool = std::mem::take(&mut self.discovered.suffix);
+        let mut pool = std::mem::take(&mut self.discovered).suffix;
         pool.clear();
         pool
     }
@@ -448,7 +423,7 @@ where
     fn take_candidate(&mut self, index: CandidateId) -> M {
         let (cursor_index, child_index) = self
             .discovered
-            .resolve(index)
+            .remove(index)
             .expect("unknown union candidate");
         self.cursors[cursor_index].take_candidate(child_index)
     }
@@ -460,13 +435,13 @@ where
     ) {
         let (cursor_index, child_index) = self
             .discovered
-            .resolve(index)
+            .remove(index)
             .expect("unknown union candidate");
         self.cursors[cursor_index].apply_owned_candidate(child_index, score_director);
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        let Some((cursor_index, child_index)) = self.discovered.resolve(index) else {
+        let Some((cursor_index, child_index)) = self.discovered.remove(index) else {
             return false;
         };
         self.cursors[cursor_index].release_candidate(child_index)

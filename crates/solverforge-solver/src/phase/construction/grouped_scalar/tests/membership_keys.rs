@@ -11,8 +11,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "membership_keys/fact_refresh.rs"]
 mod fact_refresh;
+#[path = "membership_keys/legal_edits.rs"]
+mod legal_edits;
 #[path = "placement_prefix.rs"]
 mod placement_prefix;
+#[path = "membership_keys/scale.rs"]
+mod scale;
 #[path = "target_pressure.rs"]
 mod target_pressure;
 
@@ -367,55 +371,16 @@ fn run_pressure_only_revisits_split_and_joined_runs() {
 fn exhaustive_membership_trial_undo_and_commit() {
     static READS: AtomicUsize = AtomicUsize::new(0);
     let group = binding();
-    let domain = [None, Some(0), Some(1), Some(2)];
     for mask in 0..256 {
         let mut plan = Plan {
-            values: (0..4).map(|i| domain[(mask >> (2 * i)) & 3]).collect(),
+            values: (0..4)
+                .map(|i| legal_edits::DOMAIN[(mask >> (2 * i)) & 3])
+                .collect(),
             key_epoch: 0,
             sequence_reads: &READS,
             capacity_reads: &READS,
         };
-        let mut state = ScalarAssignmentState::new(&group, &plan);
-        let before = state.index_snapshot();
-        for a in 0..4 {
-            for b in a + 1..4 {
-                for x in domain {
-                    for y in domain {
-                        let old = [(a, plan.values[a]), (b, plan.values[b])];
-                        let edits = [(a, x), (b, y)];
-                        let mut overlay = AssignmentPathOverlay::default();
-                        let root = overlay.checkpoint();
-                        for (row, v) in edits {
-                            overlay.set_value(&state, row, v);
-                            plan.values[row] = v;
-                        }
-                        for (i, &v) in plan.values.iter().enumerate() {
-                            assert_eq!(overlay.current_value(&state, i), v);
-                        }
-                        overlay.rollback(root);
-                        for (row, v) in old {
-                            assert_eq!(overlay.current_value(&state, row), v);
-                        }
-                        assert_eq!(state.index_snapshot(), before);
-                        state.refresh_rows(&group, &plan, edits, false);
-                        for (i, v) in plan.values.iter().enumerate() {
-                            if let Some(value) = v {
-                                let rows = (0..4)
-                                    .filter(|&j| j % 3 == i % 3 && plan.values[j] == *v)
-                                    .collect::<Vec<_>>();
-                                assert_eq!(state.capacity_occupants(i % 3 * 3 + value), rows);
-                                assert_eq!(state.sequence_members(*value, i), [i]);
-                            }
-                        }
-                        for (row, v) in old {
-                            plan.values[row] = v;
-                        }
-                        state.refresh_rows(&group, &plan, old, false);
-                        assert_eq!(state.index_snapshot(), before);
-                    }
-                }
-            }
-        }
+        legal_edits::exercise(&group, &mut plan);
     }
 }
 #[test]

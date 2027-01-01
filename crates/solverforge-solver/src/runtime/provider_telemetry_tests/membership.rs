@@ -6,6 +6,137 @@ use solverforge_config::{
     UnionSelectionOrder,
 };
 
+#[derive(Clone, Debug)]
+struct OrderedShifts {
+    order: [usize; 2],
+    positions: [usize; 2],
+    workers: [Option<usize>; 2],
+    score: Option<HardSoftScore>,
+}
+
+impl PlanningSolution for OrderedShifts {
+    type Score = HardSoftScore;
+
+    fn score(&self) -> Option<Self::Score> {
+        self.score
+    }
+
+    fn set_score(&mut self, score: Option<Self::Score>) {
+        self.score = score;
+    }
+
+    fn update_all_shadows(&mut self) {
+        self.update_entity_shadows(1, 0);
+    }
+
+    fn list_shadow_elements(&self, descriptor: usize, _: usize) -> Option<(usize, &[usize])> {
+        (descriptor == 1).then_some((0, &self.order))
+    }
+
+    fn update_entity_shadows(&mut self, descriptor: usize, _: usize) {
+        if descriptor == 1 {
+            for (position, &shift) in self.order.iter().enumerate() {
+                self.positions[shift] = position;
+            }
+        }
+    }
+}
+
+#[test]
+fn list_commit_rekeys_pooled_capacity_without_changing_workers() {
+    use crate::builder::selector::{AssignmentPool, GroupedScalarSelector};
+    use crate::heuristic::r#move::ListSwapMove;
+    use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+    use crate::stats::choice::Ledger;
+    use solverforge_scoring::ScoreDirector;
+
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Shift",
+        |p: &OrderedShifts| p.workers.len(),
+        "worker",
+        |p, row, _| p.workers[row],
+        |p, row, _, value| p.workers[row] = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, row, _| if row == 0 { &[0] } else { &[1, 2, 3] },
+        },
+        true,
+    );
+    // Shift zero holds its list position. Workers 2 and 3 need positions 0 and 1.
+    let declaration = ScalarGroup::assignment(
+        "assignment",
+        ScalarTarget::from_descriptor_index(0, "worker"),
+    )
+    .with_required_entity(|_: &OrderedShifts, _| true)
+    .with_capacity_key(|p, row, worker| match (row, worker) {
+        (0, _) => Some(p.positions[0]),
+        (1, 2 | 3) => Some(worker - 2),
+        _ => None,
+    });
+    let mut groups = bind_scalar_groups(vec![declaration], &[slot]);
+    groups[0]
+        .assignment_mut()
+        .unwrap()
+        .target_mut()
+        .set_construction_binding_index(0);
+    let selector = GroupedScalarSelector::new(0, None, None, false);
+    let mut scope = SolverScope::new(ScoreDirector::simple_zero(OrderedShifts {
+        order: [0, 1],
+        positions: [usize::MAX; 2],
+        workers: [Some(0), Some(1)],
+        score: None,
+    }));
+    scope.initialize_working_solution_as_best();
+    let swap = ListSwapMove::new(
+        0,
+        0,
+        0,
+        1,
+        |p: &OrderedShifts, _| p.order.len(),
+        |p, _, i| p.order.get(i).copied(),
+        |p, _, i, v| p.order[i] = v,
+        "order",
+        1,
+    );
+    let mut pool = None;
+    for (step, available) in [3, 2, 3].into_iter().enumerate() {
+        if step != 0 {
+            scope.apply_committed_move(&swap);
+        }
+        let plan = scope.working_solution();
+        assert_eq!(plan.workers, [Some(0), Some(1)]);
+        assert_eq!(plan.positions, [step % 2, 1 - step % 2]);
+        let context =
+            MoveStreamContext::default().at_generation(scope.working_solution_generation());
+        let drain = |pool: &mut AssignmentPool| {
+            let mut cursor = selector.open_group(&groups, pool, scope.score_director(), context);
+            let mut work = Ledger::new(vec![vec![selector.family_count()]], 1);
+            work.protect_effects = true;
+            work.start_step();
+            let mut stream = Vec::new();
+            while let Some(id) =
+                cursor.pull_group(plan, &mut || false, &mut work, |_, _, _| 0, |_, _| 0)
+            {
+                let mov = cursor.take_candidate(id);
+                stream.push(
+                    mov.edits()
+                        .iter()
+                        .map(|edit| (edit.entity_index, edit.to_value))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            *pool = cursor.into_pooled_assignment();
+            (stream, work.meter.index_rows)
+        };
+        let warm = drain(&mut pool);
+        assert_eq!(warm, drain(&mut None));
+        assert_eq!(warm.0, [vec![(1, Some(available))]]);
+        assert_eq!(warm.1, 2);
+        assert_eq!(drain(&mut pool), (warm.0, 0));
+    }
+}
+
 fn spread(plan: &Shifts, _: RepairLimits) -> Vec<RepairCandidate<Shifts>> {
     if plan.workers[0] != Some(0) {
         return vec![];

@@ -96,8 +96,13 @@ where
     {
         stream_context.bias = crate::heuristic::selector::move_selector::SearchBias::Ordinary;
     }
-    let (mut cursor, mut view) =
-        move_source.open_step(resources, step_scope.score_director(), stream_context);
+    let mut storage = Source::Storage::default();
+    let (mut cursor, mut view) = move_source.open_step(
+        resources,
+        &mut storage,
+        step_scope.score_director(),
+        stream_context,
+    );
     let resources = view.borrow_mut();
     step_scope
         .phase_scope_mut()

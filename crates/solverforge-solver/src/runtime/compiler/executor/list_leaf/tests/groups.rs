@@ -8,6 +8,7 @@ use solverforge_config::{
 };
 
 use crate::heuristic::r#move::Move;
+use crate::heuristic::selector::list_kernel::GroupStores;
 use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 
 use super::super::super::super::graph::ListLeafKind;
@@ -78,6 +79,8 @@ fn exercise(selector: &Selector, pair_count: usize, kind: &str) -> usize {
     let mut score_director = director(initial_plan());
     let initial = score_director.working_solution().routes.clone();
     let mut stream_state = selector.selector.new_stream_state();
+    let mut stores = GroupStores::default();
+    let mut writers = stores.writer();
     let mut cursor = selector.selector.open_cursor_with_stream_state(
         &mut stream_state,
         &selector.providers,
@@ -85,9 +88,15 @@ fn exercise(selector: &Selector, pair_count: usize, kind: &str) -> usize {
         MoveStreamContext::default(),
     );
     let mut moves = Vec::new();
-    while let Some(candidate) = cursor.next_owned_candidate(score_director.working_solution()) {
+    while let Some(candidate) = cursor.pull_with_timing(
+        score_director.working_solution(),
+        &mut (),
+        |_| None,
+        &mut writers,
+    ) {
         moves.push(candidate);
     }
+    drop(cursor);
     let mut doable = 0;
     for candidate in moves {
         if !candidate.is_doable(&score_director) {
@@ -130,8 +139,13 @@ fn grouped_sizing_counts_draws_without_emitting_moves() {
         assert_eq!(fixture.selector.size(&fixture.providers, &d), expected);
         assert_eq!(GROUP_EMISSIONS.get(), 0);
 
+        let mut stores = GroupStores::default();
+        let mut writers = stores.writer();
         let mut cursor = fixture.selector.open_cursor(&fixture.providers, &d);
-        let actual = std::iter::from_fn(|| cursor.pull_move(d.working_solution(), &mut ())).count();
+        let actual = std::iter::from_fn(|| {
+            cursor.pull_with_timing(d.working_solution(), &mut (), |_| None, &mut writers)
+        })
+        .count();
         assert_eq!(actual, expected);
         assert_eq!(GROUP_EMISSIONS.get(), actual);
     }
@@ -429,49 +443,6 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
     assert!(adaptive
         .next_owned_candidate(d.working_solution())
         .is_none());
-}
-#[test]
-fn last_relocation_takes_spilled_sources_without_invalidating_earlier_draws() {
-    use super::super::emission::RuntimeListEmitter;
-    use crate::heuristic::r#move::list_kernel::MemberCoordinates;
-    use crate::heuristic::selector::list_kernel::{GroupChangeCursor, GroupSnapshot};
-    use crate::list_placement::OwnerRestriction;
-
-    let (providers, slots) = Slot::collect(vec![grouped_slot(pairs)]);
-    let members: MemberCoordinates = (0..6).map(|pos| (0, pos)).collect();
-    assert!(members.spilled());
-    let original = members.as_ptr();
-    let mut cursor = GroupChangeCursor::<ListPlan, _>::new(
-        RuntimeListEmitter::new(slots[0].bind(&providers), false),
-        vec![GroupSnapshot {
-            members,
-            restriction: OwnerRestriction::Unrestricted,
-        }],
-        vec![6, 2],
-        MoveStreamContext::default(),
-        Some(0),
-        0,
-    );
-    let retained = cursor.pull(&mut ()).unwrap();
-    let middle = cursor.pull(&mut ()).unwrap();
-    let last = cursor.pull(&mut ()).unwrap();
-    assert!(cursor.pull(&mut ()).is_none());
-    for (offset, candidate) in [retained, middle, last].iter().enumerate() {
-        let RuntimeListRecipe::GroupChange { coordinates, .. } = candidate.recipe() else {
-            panic!("expected a group relocation");
-        };
-        assert_eq!(coordinates.sources.as_ptr() == original, offset == 2);
-        assert!(coordinates
-            .sources
-            .iter()
-            .copied()
-            .eq((0..6).map(|i| (0, i))));
-        assert!(coordinates
-            .destination_positions
-            .iter()
-            .copied()
-            .eq(offset..offset + 6));
-    }
 }
 
 mod branch_budget;

@@ -1,4 +1,5 @@
 use super::{Observe, Scan, SnapshotWriter};
+use crate::heuristic::selector::snapshots::SnapshotTable;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::scalar_access::ScalarSlotRef;
@@ -48,43 +49,13 @@ where
     Some(groups)
 }
 
-/// Sizing and empty openings keep their table local. The first emitted
-/// recipe transfers it to step storage so all draws can borrow its windows.
-enum Groups<'a> {
-    Local(PillarGroups<usize>),
-    Frozen(&'a PillarGroups<usize>),
-}
-
-impl<'a> Groups<'a> {
-    fn table(&self) -> &PillarGroups<usize> {
-        match self {
-            Self::Local(groups) => groups,
-            Self::Frozen(groups) => groups,
-        }
-    }
-
-    fn freeze(
-        &mut self,
-        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
-    ) -> &'a PillarGroups<usize> {
-        match *self {
-            Self::Frozen(groups) => groups,
-            Self::Local(ref mut groups) => {
-                let frozen = snapshots.push(std::mem::take(groups));
-                *self = Self::Frozen(frozen);
-                frozen
-            }
-        }
-    }
-}
-
 /// Streams pillar-change inputs. The first pull collects the pure group
 /// snapshot and fixes the seeded input order; a reached input visits its
 /// legal values into reusable scratch at entry and indexes the original
 /// intersection by seeded draw without permuting or copying it.
 pub(super) struct PillarChangeCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
-    inputs: Groups<'a>,
+    inputs: SnapshotTable<'a, PillarGroups<usize>>,
     current_values: Vec<usize>,
     legal_value_scratch: Vec<usize>,
     value_candidate_limit: Option<usize>,
@@ -117,7 +88,7 @@ where
         )?;
         Some(Self {
             slot,
-            inputs: Groups::Local(inputs),
+            inputs: SnapshotTable::Local(inputs),
             current_values: Vec::new(),
             legal_value_scratch: Vec::new(),
             value_candidate_limit,
@@ -215,7 +186,7 @@ fn pillar_pair(groups: usize, reverse: usize) -> (usize, usize) {
 /// quadratic grid is opened or charged before the first compatibility test.
 pub(super) struct PillarSwapCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
-    groups: Groups<'a>,
+    groups: SnapshotTable<'a, PillarGroups<usize>>,
     context: MoveStreamContext,
     salt: u64,
     pair_count: usize,
@@ -247,7 +218,7 @@ where
             .expect("pillar pair count exceeds addressable range");
         Some(Self {
             slot,
-            groups: Groups::Local(groups),
+            groups: SnapshotTable::Local(groups),
             context,
             salt: 0x5CA1_A2C0_711A_0003 ^ identity,
             pair_count,

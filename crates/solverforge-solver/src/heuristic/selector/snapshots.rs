@@ -46,13 +46,6 @@ impl<'a, T> SnapshotWriter<'a, T> {
         Self { tail: None }
     }
 
-    pub(crate) fn reborrow(&mut self) -> SnapshotWriter<'_, T> {
-        self.tail
-            .as_deref_mut()
-            .expect("bound step storage")
-            .writer()
-    }
-
     pub(crate) fn push(&mut self, value: T) -> &'a T {
         let tail = self.tail.take().expect("bound step storage");
         let opening = tail.first.insert(Box::new(Opening {
@@ -61,6 +54,33 @@ impl<'a, T> SnapshotWriter<'a, T> {
         }));
         self.tail = Some(&mut opening.next);
         &opening.value
+    }
+}
+
+/// Sizing and empty openings keep their table local. The first emitted
+/// recipe transfers it to step storage so all draws can borrow its windows.
+pub(crate) enum SnapshotTable<'a, T> {
+    Local(T),
+    Frozen(&'a T),
+}
+
+impl<'a, T: Default> SnapshotTable<'a, T> {
+    pub(crate) fn table(&self) -> &T {
+        match self {
+            Self::Local(table) => table,
+            Self::Frozen(table) => table,
+        }
+    }
+
+    pub(crate) fn freeze(&mut self, snapshots: &mut SnapshotWriter<'a, T>) -> &'a T {
+        match *self {
+            Self::Frozen(table) => table,
+            Self::Local(ref mut table) => {
+                let frozen = snapshots.push(std::mem::take(table));
+                *self = Self::Frozen(frozen);
+                frozen
+            }
+        }
     }
 }
 

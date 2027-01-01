@@ -43,15 +43,23 @@ fn grouped_draw_resumes_after_one_failed_pair_or_destination_probe() {
             grouped_slot(pairs),
         ),
     ] {
+        let mut stores = GroupStores::default();
+        let mut writers = stores.writer();
         let open = || fixture.selector.open_cursor(&fixture.providers, &d);
         let mut baseline = open();
         let mut interrupted = open();
         let mut work = OneProbe(Cost::default());
-        assert!(interrupted.pull_move(solution, &mut work).is_none());
+        assert!(interrupted
+            .pull_with_timing(solution, &mut work, |_| None, &mut writers)
+            .is_none());
         assert_eq!(work.0.probes, 1);
         for _ in 0..3 {
-            let expected = baseline.pull_move(solution, &mut ()).unwrap();
-            let actual = interrupted.pull_move(solution, &mut ()).unwrap();
+            let expected = baseline
+                .pull_with_timing(solution, &mut (), |_| None, &mut writers)
+                .unwrap();
+            let actual = interrupted
+                .pull_with_timing(solution, &mut (), |_| None, &mut writers)
+                .unwrap();
             assert_eq!(
                 actual.candidate_trace_identity(),
                 expected.candidate_trace_identity()
@@ -96,6 +104,8 @@ fn grouped_open_interrupts_inside_hook_scan_and_retries_same_seed() {
             grouped_slot(counted_pairs),
         ),
     ] {
+        let mut stores = GroupStores::default();
+        let mut writers = stores.writer();
         let open = || {
             fixture.selector.open_cursor_with_stream_state(
                 &mut fixture.selector.new_stream_state(),
@@ -108,16 +118,16 @@ fn grouped_open_interrupts_inside_hook_scan_and_retries_same_seed() {
         let mut interrupted = open();
         assert_eq!(READS.get(), 0);
         assert!(interrupted
-            .pull_move(solution, &mut StopAfterThree)
+            .pull_with_timing(solution, &mut StopAfterThree, |_| None, &mut writers)
             .is_none());
         assert_eq!(READS.get(), 3);
         let mut baseline = open();
         for draw in 0..3 {
             let expected = baseline
-                .pull_move(solution, &mut ())
+                .pull_with_timing(solution, &mut (), |_| None, &mut writers)
                 .map(|m| m.candidate_trace_identity());
             let actual = interrupted
-                .pull_move(solution, &mut ())
+                .pull_with_timing(solution, &mut (), |_| None, &mut writers)
                 .map(|m| m.candidate_trace_identity());
             assert!(draw > 0 || expected.is_some());
             assert_eq!(actual, expected);

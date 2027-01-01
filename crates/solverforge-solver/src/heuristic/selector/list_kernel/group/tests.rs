@@ -1,10 +1,10 @@
 use solverforge_config::SelectionOrder;
 
 use super::{
-    GroupSnapshot, GroupSwapCoordinates, GroupSwapCursor, GroupSwapEmitter, MoveStreamContext,
-    Observe, OwnerRestriction, PlacementStream,
+    GroupChangeCoordinates, GroupChangeCursor, GroupChangeEmitter, GroupSnapshot, GroupStores,
+    GroupSwapCoordinates, GroupSwapCursor, GroupSwapEmitter, MoveStreamContext, Observe,
+    OwnerRestriction, PlacementStream, SnapshotTable,
 };
-use crate::heuristic::r#move::list_swap::ListSwapMove;
 use crate::stats::choice::Cost;
 use crate::test_utils::TestSolution;
 
@@ -18,7 +18,6 @@ fn canonical_spilled_placements_use_only_the_gap_buffer() {
         assert!(stream.offsets.is_empty());
         assert!(!stream.offsets.spilled());
         assert!(stream.positions().eq((0..=6).filter(|&i| i != skipped)));
-        assert_eq!(stream.at_end(), skipped == 0);
     }
     assert!(!stream.advance(context));
 }
@@ -26,11 +25,19 @@ fn canonical_spilled_placements_use_only_the_gap_buffer() {
 #[derive(Debug)]
 struct BorrowOnly;
 
-impl GroupSwapEmitter<TestSolution> for BorrowOnly {
-    type Move = ListSwapMove<TestSolution, usize>;
+impl<'a> GroupSwapEmitter<'a, TestSolution> for BorrowOnly {
+    type Move = GroupSwapCoordinates<'a>;
 
-    fn emit_group_swap(&self, _: GroupSwapCoordinates) -> Self::Move {
-        panic!("borrowed traversal must not emit owned moves")
+    fn emit_group_swap(&self, coordinates: Self::Move) -> Self::Move {
+        coordinates
+    }
+}
+
+impl<'a> GroupChangeEmitter<'a, TestSolution> for BorrowOnly {
+    type Move = GroupChangeCoordinates<'a>;
+
+    fn emit_group_change(&self, coordinates: Self::Move) -> Self::Move {
+        coordinates
     }
 }
 
@@ -87,15 +94,17 @@ fn random_swap_draws_borrow_both_spilled_snapshots_at_original_ranks() {
         assert_eq!(work.polls, 6);
         assert_eq!(work.cost.probes, 0);
         for slot in [1, 3, 7] {
-            assert!(cursor.groups[slot].is_none());
+            assert!(cursor.groups.table()[slot].is_none());
         }
         let pointers = [0, 2, 4].map(|slot| {
-            let snapshot = cursor.groups[slot].as_ref().unwrap();
+            let snapshot = cursor.groups.table()[slot].as_ref().unwrap();
             assert!(snapshot.positions.spilled());
             snapshot.positions.as_ptr()
         });
+        let mut stores = GroupStores::default();
+        let mut writers = stores.writer();
         for &(first, second, probes) in expected {
-            let view = cursor.next_swap_view(&mut work).unwrap();
+            let view = cursor.pull(&mut work, &mut writers).unwrap();
             assert_eq!((view.first_entity, view.second_entity), (first, second));
             assert_eq!(view.first_positions, positions[first]);
             assert_eq!(view.second_positions, positions[second]);
@@ -103,7 +112,7 @@ fn random_swap_draws_borrow_both_spilled_snapshots_at_original_ranks() {
             assert_eq!(view.second_positions.as_ptr(), pointers[second]);
             assert_eq!(work.cost.probes, probes);
         }
-        assert!(cursor.next_swap_view(&mut work).is_none());
+        assert!(cursor.pull(&mut work, &mut writers).is_none());
         assert_eq!(work.cost.probes, 64);
     }
 }
@@ -126,10 +135,76 @@ fn swap_cancellation_stops_snapshot_chunks_and_preserves_unprobed_pair() {
         stop_at: 2,
         ..Work::default()
     };
-    assert!(cursor.next_swap_view(&mut work).is_none());
+    let mut stores = GroupStores::default();
+    let mut writers = stores.writer();
+    assert!(cursor.pull(&mut work, &mut writers).is_none());
+    assert!(matches!(cursor.groups, SnapshotTable::Local(_)));
     assert_eq!(work.cost.probes, 1);
-    let view = cursor.next_swap_view(&mut work).unwrap();
+    let view = cursor.pull(&mut work, &mut writers).unwrap();
     assert_eq!((view.first_entity, view.second_entity), (0, 1));
     assert_eq!(work.cost.probes, 2);
     assert_eq!(cursor.remaining_count(), 2);
+}
+
+#[test]
+fn group_changes_keep_inline_and_spilled_sources_after_cursor_drop() {
+    let mut stores = GroupStores::default();
+    let mut writers = stores.writer();
+    let mut retained = Vec::new();
+    for size in [2, 6] {
+        let groups = vec![group(0, 0..size)];
+        let source = groups[0].members.as_ptr();
+        let mut cursor = GroupChangeCursor::new(
+            BorrowOnly,
+            groups,
+            vec![size, 1],
+            MoveStreamContext::default(),
+            None,
+            0,
+        );
+        for skipped in (0..=size).rev() {
+            let draw = cursor.pull(&mut (), &mut writers).unwrap();
+            assert_eq!(draw.destination_entity, 1);
+            assert!(draw
+                .destination_positions
+                .iter()
+                .copied()
+                .eq((0..=size).filter(|&i| i != skipped)));
+            assert_eq!(draw.sources.as_ptr(), source);
+            retained.push(draw);
+        }
+        assert!(cursor.pull(&mut (), &mut writers).is_none());
+    }
+    for draw in retained {
+        assert!(draw
+            .sources
+            .iter()
+            .copied()
+            .eq((0..draw.sources.len()).map(|i| (0, i))));
+    }
+}
+
+#[test]
+fn count_only_group_openings_keep_their_tables_local() {
+    let context = MoveStreamContext::default();
+    let mut changes = GroupChangeCursor::new(
+        BorrowOnly,
+        vec![group(0, 0..2)],
+        vec![2, 1],
+        context,
+        None,
+        0,
+    );
+    assert_eq!(changes.remaining_count(), 3);
+    assert!(matches!(changes.groups, SnapshotTable::Local(_)));
+    let mut swaps = GroupSwapCursor::new(
+        BorrowOnly,
+        vec![group(0, [0]), group(1, [1])],
+        context,
+        0,
+        &mut (),
+    )
+    .unwrap();
+    assert_eq!(swaps.remaining_count(), 1);
+    assert!(matches!(swaps.groups, SnapshotTable::Local(_)));
 }

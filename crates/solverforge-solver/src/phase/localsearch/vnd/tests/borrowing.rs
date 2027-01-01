@@ -11,6 +11,7 @@ impl crate::phase::localsearch::step_source::StepMoves<InterruptPlan, ()> for Ne
 }
 
 impl StepSource<InterruptPlan, (), InterruptMove> for Neighborhood {
+    type Storage = ();
     type Resources<'step> = ();
     type View<'step> = ();
     fn adaptive(&mut self) -> bool {
@@ -24,6 +25,7 @@ impl StepSource<InterruptPlan, (), InterruptMove> for Neighborhood {
     fn open_step<'step, D: Director<InterruptPlan>>(
         &'step mut self,
         shared: &'step mut InterruptMove,
+        _: &'step mut Self::Storage,
         director: &D,
         _: MoveStreamContext,
     ) -> (Self::Cursor<'step>, ()) {

@@ -10,12 +10,11 @@ impl Drop for Payload<'_> {
 }
 
 #[test]
-fn earlier_openings_survive_appends_and_expire_on_step_reentry() {
+fn earlier_openings_survive_appends_and_expire_at_step_exit() {
     let drops = Cell::new(0);
-    let mut store = SnapshotStore::default();
-    let mut phase = store.writer();
     {
-        let mut step = phase.reborrow();
+        let mut store = SnapshotStore::default();
+        let mut step = store.writer();
         let first = step.push(Payload(&drops, 7));
         for i in 1..8192 {
             let current = step.push(Payload(&drops, i));
@@ -24,8 +23,9 @@ fn earlier_openings_survive_appends_and_expire_on_step_reentry() {
         }
         assert_eq!(drops.get(), 0);
     }
-    let mut next = phase.reborrow();
     assert_eq!(drops.get(), 8192);
+    let mut store = SnapshotStore::default();
+    let mut next = store.writer();
     next.push(Payload(&drops, 9));
     drop(store);
     assert_eq!(drops.get(), 8193);

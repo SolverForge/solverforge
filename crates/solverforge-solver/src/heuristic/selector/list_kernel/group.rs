@@ -5,18 +5,17 @@
 //! member allows. They choose coordinates only; emitters build the moves.
 
 use std::fmt::Debug;
+use std::marker::PhantomData;
 
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::r#move::list_kernel::{
-    GroupChangeCoordinates, GroupSwapCoordinates, GroupSwapView, MemberCoordinates,
+    GroupChangeCoordinates, GroupSwapCoordinates, MemberCoordinates,
 };
-use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::list_support::ordered_index;
-use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
-};
+use crate::heuristic::selector::move_selector::MoveStreamContext;
+use crate::heuristic::selector::snapshots::{SnapshotStore, SnapshotTable, SnapshotWriter};
 use crate::list_groups::JointPositions;
 use crate::list_placement::OwnerRestriction;
 use crate::stats::choice::Observe;
@@ -42,17 +41,49 @@ const PARTNER_SALT: u64 = 0x6A0F_C4A4_6E00_0004;
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Emits one group change for already-approved coordinates.
-pub(crate) trait GroupChangeEmitter<S: PlanningSolution>: Send + Sync + Debug {
-    type Move: Move<S>;
+pub(crate) trait GroupChangeEmitter<'a, S: PlanningSolution>: Send + Sync + Debug {
+    type Move;
 
-    fn emit_group_change(&self, coordinates: GroupChangeCoordinates) -> Self::Move;
+    fn emit_group_change(&self, coordinates: GroupChangeCoordinates<'a>) -> Self::Move;
 }
 
 /// Emits one group swap for already-approved coordinates.
-pub(crate) trait GroupSwapEmitter<S: PlanningSolution>: Send + Sync + Debug {
-    type Move: Move<S>;
+pub(crate) trait GroupSwapEmitter<'a, S: PlanningSolution>: Send + Sync + Debug {
+    type Move;
 
-    fn emit_group_swap(&self, coordinates: GroupSwapCoordinates) -> Self::Move;
+    fn emit_group_swap(&self, coordinates: GroupSwapCoordinates<'a>) -> Self::Move;
+}
+
+/// Per-step storage for group openings that emitted at least one move.
+#[derive(Default)]
+pub(crate) struct GroupStores {
+    changes: SnapshotStore<Vec<GroupSnapshot>>,
+    swaps: SnapshotStore<Vec<Option<SwapSnapshot>>>,
+}
+
+impl GroupStores {
+    pub(crate) fn writer(&mut self) -> GroupWriters<'_> {
+        GroupWriters {
+            changes: self.changes.writer(),
+            swaps: self.swaps.writer(),
+        }
+    }
+}
+
+/// Publication tails shared by group cursors in the current step.
+pub(crate) struct GroupWriters<'a> {
+    changes: SnapshotWriter<'a, Vec<GroupSnapshot>>,
+    swaps: SnapshotWriter<'a, Vec<Option<SwapSnapshot>>>,
+}
+
+#[cfg(test)]
+impl GroupWriters<'_> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            changes: SnapshotWriter::empty(),
+            swaps: SnapshotWriter::empty(),
+        }
+    }
 }
 
 /// One fully assigned group as the group cursors see it.
@@ -156,27 +187,6 @@ impl PlacementStream {
         })
     }
 
-    fn at_end(&self) -> bool {
-        let mut remaining = self.list_len;
-        let offsets = if self.offsets.is_empty() {
-            &self.values
-        } else {
-            &self.offsets
-        };
-        for (level, (&offset, &gap)) in offsets.iter().zip(&self.values).enumerate() {
-            let last = if level == 0 {
-                remaining
-            } else {
-                remaining.min(self.max_gap)
-            };
-            if offset != last {
-                return false;
-            }
-            remaining -= gap;
-        }
-        true
-    }
-
     fn advance(&mut self, context: MoveStreamContext) -> bool {
         if self.member_count == 0 {
             return false;
@@ -214,14 +224,14 @@ impl PlacementStream {
 }
 
 /// Streams every bounded joint relocation of every assigned group.
-pub(crate) struct GroupChangeCursor<S, E>
+pub(crate) struct GroupChangeCursor<'a, S, E>
 where
     S: PlanningSolution,
-    E: GroupChangeEmitter<S>,
+    E: GroupChangeEmitter<'a, S>,
 {
-    pub(crate) store: CandidateStore<S, E::Move>,
+    solution: PhantomData<fn() -> S>,
     emitter: E,
-    groups: Vec<GroupSnapshot>,
+    groups: SnapshotTable<'a, Vec<GroupSnapshot>>,
     entity_lens: Vec<usize>,
     context: MoveStreamContext,
     max_member_gap: Option<usize>,
@@ -231,10 +241,10 @@ where
     current: Option<(usize, usize, PlacementStream)>,
 }
 
-impl<S, E> GroupChangeCursor<S, E>
+impl<'a, S, E> GroupChangeCursor<'a, S, E>
 where
     S: PlanningSolution,
-    E: GroupChangeEmitter<S>,
+    E: GroupChangeEmitter<'a, S>,
 {
     pub(crate) fn new(
         emitter: E,
@@ -245,9 +255,9 @@ where
         descriptor_index: usize,
     ) -> Self {
         Self {
-            store: CandidateStore::new(),
+            solution: PhantomData,
             emitter,
-            groups,
+            groups: SnapshotTable::Local(groups),
             entity_lens,
             context,
             max_member_gap,
@@ -258,23 +268,15 @@ where
         }
     }
 
-    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
+    pub(crate) fn pull(
+        &mut self,
+        work: &mut impl Observe,
+        writers: &mut GroupWriters<'a>,
+    ) -> Option<E::Move> {
         let (group, destination_entity) = self.next_placement(work)?;
-        // Random draws can revisit both a group and its fixed owner.
-        let last_draw = self.context.selection_order()
-            != solverforge_config::SelectionOrder::Random
-            || (self.group_offset + 1 == self.groups.len()
-                && self.destination_offset + 1 == self.entity_lens.len());
-        let snapshot = &mut self.groups[group];
+        let sources = &self.groups.freeze(&mut writers.changes)[group].members;
         let stream = &self.current.as_ref().expect("active placement").2;
         let destination_positions = stream.positions().collect();
-        let last_owner = self.destination_offset + 1 == self.entity_lens.len()
-            || matches!(snapshot.restriction, OwnerRestriction::Fixed(_));
-        let sources = if last_draw && last_owner && stream.at_end() {
-            std::mem::take(&mut snapshot.members)
-        } else {
-            snapshot.members.clone()
-        };
         Some(self.emitter.emit_group_change(GroupChangeCoordinates {
             sources,
             destination_entity,
@@ -287,9 +289,10 @@ where
     }
 
     fn next_placement(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
+        let groups = self.groups.table();
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
-                let snapshot = &self.groups[*group];
+                let snapshot = &groups[*group];
                 loop {
                     if work.stopped() {
                         return None;
@@ -313,7 +316,7 @@ where
                 self.current = None;
                 self.destination_offset += 1;
             }
-            if self.group_offset >= self.groups.len() {
+            if self.group_offset >= groups.len() {
                 return None;
             }
             if self.destination_offset >= self.entity_lens.len() {
@@ -322,19 +325,14 @@ where
                 continue;
             }
             probe(work)?;
-            let group = ordered_index(
-                self.group_offset,
-                self.groups.len(),
-                self.context,
-                self.salt,
-            );
+            let group = ordered_index(self.group_offset, groups.len(), self.context, self.salt);
             let destination = ordered_index(
                 self.destination_offset,
                 self.entity_lens.len(),
                 self.context,
                 (self.salt ^ DESTINATION_SALT ^ group as u64).wrapping_mul(MIX),
             );
-            let snapshot = &self.groups[group];
+            let snapshot = &groups[group];
             if !snapshot.restriction.allows(destination) {
                 self.destination_offset += 1;
                 continue;
@@ -358,25 +356,25 @@ where
 }
 
 /// Streams every exchange of two equally sized groups on different owners.
-pub(crate) struct GroupSwapCursor<S, E>
+pub(crate) struct GroupSwapCursor<'a, S, E>
 where
     S: PlanningSolution,
-    E: GroupSwapEmitter<S>,
+    E: GroupSwapEmitter<'a, S>,
 {
-    pub(crate) store: CandidateStore<S, E::Move>,
+    solution: PhantomData<fn() -> S>,
     emitter: E,
     // Empty and mixed-owner slots still participate in seeded draws.
-    groups: Vec<Option<SwapSnapshot>>,
+    groups: SnapshotTable<'a, Vec<Option<SwapSnapshot>>>,
     context: MoveStreamContext,
     salt: u64,
     first_offset: usize,
     second_offset: usize,
 }
 
-impl<S, E> GroupSwapCursor<S, E>
+impl<'a, S, E> GroupSwapCursor<'a, S, E>
 where
     S: PlanningSolution,
-    E: GroupSwapEmitter<S>,
+    E: GroupSwapEmitter<'a, S>,
 {
     pub(crate) fn new(
         emitter: E,
@@ -391,9 +389,9 @@ where
             .collect::<Result<_, _>>()
             .ok()?;
         Some(Self {
-            store: CandidateStore::new(),
+            solution: PhantomData,
             emitter,
-            groups,
+            groups: SnapshotTable::Local(groups),
             context,
             salt: GROUP_SALT ^ PARTNER_SALT ^ descriptor_index as u64,
             first_offset: 0,
@@ -401,24 +399,30 @@ where
         })
     }
 
-    pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
-        let view = self.next_swap_view(work)?;
-        // Owned moves can outlive the cursor; both snapshots remain reusable.
-        let coordinates = GroupSwapCoordinates {
-            first_entity: view.first_entity,
-            first_positions: JointPositions::from_slice(view.first_positions),
-            second_entity: view.second_entity,
-            second_positions: JointPositions::from_slice(view.second_positions),
-        };
-        Some(self.emitter.emit_group_swap(coordinates))
+    pub(crate) fn pull(
+        &mut self,
+        work: &mut impl Observe,
+        writers: &mut GroupWriters<'a>,
+    ) -> Option<E::Move> {
+        let (first, second) = self.next_pair(work)?;
+        let groups = self.groups.freeze(&mut writers.swaps);
+        let a = groups[first].as_ref().expect("eligible first group");
+        let b = groups[second].as_ref().expect("eligible second group");
+        Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
+            first_entity: a.owner,
+            first_positions: &a.positions,
+            second_entity: b.owner,
+            second_positions: &b.positions,
+        }))
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_swap_view(&mut ()).map(|_| ())).count()
+        std::iter::from_fn(|| self.next_pair(&mut ())).count()
     }
 
-    fn next_swap_view(&mut self, work: &mut impl Observe) -> Option<GroupSwapView<'_>> {
-        let count = self.groups.len();
+    fn next_pair(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
+        let groups = self.groups.table();
+        let count = groups.len();
         while self.first_offset < count {
             let first = ordered_index(self.first_offset, count, self.context, self.salt);
             while self.second_offset < count {
@@ -434,7 +438,7 @@ where
                 if second <= first {
                     continue;
                 }
-                let (Some(a), Some(b)) = (&self.groups[first], &self.groups[second]) else {
+                let (Some(a), Some(b)) = (&groups[first], &groups[second]) else {
                     continue;
                 };
                 if a.owner == b.owner
@@ -444,12 +448,7 @@ where
                 {
                     continue;
                 }
-                return Some(GroupSwapView {
-                    first_entity: a.owner,
-                    first_positions: &a.positions,
-                    second_entity: b.owner,
-                    second_positions: &b.positions,
-                });
+                return Some((first, second));
             }
             self.first_offset += 1;
             self.second_offset = 0;
@@ -457,36 +456,3 @@ where
         None
     }
 }
-
-macro_rules! group_move_cursor {
-    ($cursor:ident, $emitter:ident) => {
-        impl<S, E> MoveCursor<S, E::Move> for $cursor<S, E>
-        where
-            S: PlanningSolution,
-            E: $emitter<S>,
-        {
-            fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-                self.pull(&mut ()).map(|mov| self.store.push(mov))
-            }
-
-            fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, E::Move>> {
-                self.store.candidate(id)
-            }
-
-            fn take_candidate(&mut self, id: CandidateId) -> E::Move {
-                self.store.take_candidate(id)
-            }
-
-            fn next_owned_candidate(&mut self, _solution: &S) -> Option<E::Move> {
-                self.pull(&mut ())
-            }
-
-            fn release_candidate(&mut self, id: CandidateId) -> bool {
-                self.store.release_candidate(id)
-            }
-        }
-    };
-}
-
-group_move_cursor!(GroupChangeCursor, GroupChangeEmitter);
-group_move_cursor!(GroupSwapCursor, GroupSwapEmitter);

@@ -27,13 +27,13 @@ pub(crate) struct GroupSwapView<'a> {
     pub(crate) second_positions: &'a [usize],
 }
 
-impl GroupSwapCoordinates {
+impl GroupSwapCoordinates<'_> {
     pub(crate) fn view(&self) -> GroupSwapView<'_> {
         GroupSwapView {
             first_entity: self.first_entity,
-            first_positions: &self.first_positions,
+            first_positions: self.first_positions,
             second_entity: self.second_entity,
-            second_positions: &self.second_positions,
+            second_positions: self.second_positions,
         }
     }
 }

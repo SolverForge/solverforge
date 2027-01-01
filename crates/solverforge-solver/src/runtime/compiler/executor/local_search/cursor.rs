@@ -124,9 +124,12 @@ where
                 draw
             }
             RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
-                let mov = cursor.pull_with_timing(solution, work, |descriptor| {
-                    director.precedence_timing(descriptor)
-                })?;
+                let mov = cursor.pull_with_timing(
+                    solution,
+                    work,
+                    |descriptor| director.precedence_timing(descriptor),
+                    &mut resources.groups,
+                )?;
                 Some(store.push(RuntimeNeighborhoodMove::List(mov)))
             }
             RuntimeNeighborhoodLeafCursorInner::Grouped(cursor) => {

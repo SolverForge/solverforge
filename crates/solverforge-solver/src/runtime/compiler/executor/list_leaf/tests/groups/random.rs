@@ -5,12 +5,14 @@ use crate::heuristic::selector::list_kernel::{GroupChangeCursor, GroupSnapshot};
 use crate::list_placement::OwnerRestriction;
 
 #[test]
-fn random_relocations_keep_sources_until_the_last_draw() {
+fn random_relocations_reuse_the_same_sources_on_repeated_draws() {
     let (providers, slots) = Slot::collect(vec![grouped_slot(pairs)]);
     let mut director = director(initial_plan());
     for restriction in [OwnerRestriction::Unrestricted, OwnerRestriction::Fixed(0)] {
         let mut repeated = false;
         for seed in 0..32 {
+            let mut stores = GroupStores::default();
+            let mut writers = stores.writer();
             let open = || {
                 GroupChangeCursor::<ListPlan, _>::new(
                     RuntimeListEmitter::new(slots[0].bind(&providers), false),
@@ -29,14 +31,18 @@ fn random_relocations_keep_sources_until_the_last_draw() {
                 )
             };
             let expected = open().remaining_count();
+            let mut sources = [None; 2];
             let mut cursor = open();
             let mut seen = [0; 2];
-            while let Some(candidate) = cursor.pull(&mut ()) {
+            while let Some(candidate) = cursor.pull(&mut (), &mut writers) {
                 let RuntimeListRecipe::GroupChange { coordinates, .. } = candidate.recipe() else {
                     panic!("expected a group relocation");
                 };
                 assert_eq!(coordinates.sources.len(), 2);
-                seen[coordinates.sources[0].1 / 2] += 1;
+                let index = coordinates.sources[0].1 / 2;
+                let original = *sources[index].get_or_insert(coordinates.sources);
+                assert!(std::ptr::eq(original, coordinates.sources));
+                seen[index] += 1;
                 assert!(candidate.is_doable(&director));
                 let undo = candidate.do_move(&mut director);
                 candidate.undo_move(&mut director, undo);

@@ -2,22 +2,24 @@
 
 use smallvec::smallvec;
 
+use crate::list_groups::JointPositions;
+
 use super::{GroupSwapCoordinates, Side};
 
 #[test]
 fn swap_view_borrows_both_groups_in_declared_order() {
+    let first: JointPositions = smallvec![4, 0, 2, 6, 8];
+    let second: JointPositions = smallvec![3, 5, 1, 7, 9];
     let coordinates = GroupSwapCoordinates {
         first_entity: 1,
-        first_positions: smallvec![4, 0, 2, 6, 8],
+        first_positions: &first,
         second_entity: 0,
-        second_positions: smallvec![3, 5, 1, 7, 9],
+        second_positions: &second,
     };
-    let first = coordinates.first_positions.as_slice();
-    let second = coordinates.second_positions.as_slice();
     let view = coordinates.view();
     assert_eq!((view.first_entity, view.second_entity), (1, 0));
-    assert!(std::ptr::eq(view.first_positions, first));
-    assert!(std::ptr::eq(view.second_positions, second));
+    assert!(std::ptr::eq(view.first_positions, first.as_slice()));
+    assert!(std::ptr::eq(view.second_positions, second.as_slice()));
 }
 
 #[test]

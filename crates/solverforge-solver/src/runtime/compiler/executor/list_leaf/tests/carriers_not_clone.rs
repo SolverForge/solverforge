@@ -30,8 +30,8 @@ impl<T: Clone> AmbiguousIfClone<IsClone> for T {}
 
 #[test]
 fn move_carriers_and_borrowed_access_are_not_clone() {
-    <GroupChangeCoordinates as AmbiguousIfClone<_>>::check();
-    <GroupSwapCoordinates as AmbiguousIfClone<_>>::check();
+    <GroupChangeCoordinates<'static> as AmbiguousIfClone<_>>::check();
+    <GroupSwapCoordinates<'static> as AmbiguousIfClone<_>>::check();
     <GroupRuinPlan as AmbiguousIfClone<_>>::check();
     <RuinSources as AmbiguousIfClone<_>>::check();
     <Repartition as AmbiguousIfClone<_>>::check();

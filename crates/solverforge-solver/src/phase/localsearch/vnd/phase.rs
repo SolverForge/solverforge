@@ -87,8 +87,13 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, Tag, Source, R>(
                     .working_solution_generation(),
             )
             .with_move_signatures(false);
-        let (mut cursor, mut step_resources) =
-            neighborhoods[k].open_step(resources, step_scope.score_director(), stream_context);
+        let mut storage = Source::Storage::default();
+        let (mut cursor, mut step_resources) = neighborhoods[k].open_step(
+            resources,
+            &mut storage,
+            step_scope.score_director(),
+            stream_context,
+        );
 
         let (search, repair) = find_best_improving_move(
             &mut cursor,

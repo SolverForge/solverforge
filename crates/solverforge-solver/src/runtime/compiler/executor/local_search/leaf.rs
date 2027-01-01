@@ -13,6 +13,7 @@ use crate::builder::selector::GroupedScalarSelector;
 use crate::builder::CandidateMetricId;
 
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
+use crate::heuristic::selector::list_kernel::{GroupStores, GroupWriters};
 use crate::heuristic::selector::move_selector::{
     CandidateId, CandidatePosition, MoveStreamContext,
 };
@@ -40,7 +41,13 @@ use super::r#move::RuntimeNeighborhoodMove;
 pub(crate) struct ProviderExecutionState {
     reason_arena: ProviderReasonArena,
     conflict_repair: ConflictRepairCounts,
+    standalone: StepSnapshots,
+}
+
+#[derive(Default)]
+pub(crate) struct StepSnapshots {
     pillars: SnapshotStore<PillarGroups<usize>>,
+    groups: GroupStores,
 }
 
 /// The owned handoff for a standalone compiled neighborhood.
@@ -66,6 +73,7 @@ pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
     reason_arena: &'a mut ProviderReasonArena,
     conflict_repair: &'a mut ConflictRepairCounts,
     pub(super) pillars: SnapshotWriter<'a, PillarGroups<usize>>,
+    pub(super) groups: GroupWriters<'a>,
     declarations: RepairDeclarations<'a>,
 }
 

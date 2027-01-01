@@ -58,7 +58,7 @@ fn group_change_borrows_spilled_positions_and_restores_mixed_sources() {
     assert!(sources.spilled());
     let source_origin = sources.as_ptr();
     let coordinates = GroupChangeCoordinates {
-        sources,
+        sources: &sources,
         destination_entity: 1,
         destination_positions: positions,
     };

@@ -16,6 +16,8 @@ pub(crate) trait StepMoves<S: PlanningSolution, Tag> {
 }
 
 pub(crate) trait StepSource<S: PlanningSolution, Tag, R>: StepMoves<S, Tag> {
+    /// Dropped after commit or interruption, even on the final step.
+    type Storage: Default;
     type Resources<'step>: CursorResources
     where
         Self: 'step,
@@ -34,6 +36,7 @@ pub(crate) trait StepSource<S: PlanningSolution, Tag, R>: StepMoves<S, Tag> {
     fn open_step<'step, D: Director<S>>(
         &'step mut self,
         resources: &'step mut R,
+        _: &'step mut Self::Storage,
         director: &D,
         context: MoveStreamContext,
     ) -> (Self::Cursor<'step>, Self::View<'step>);
@@ -52,6 +55,7 @@ where
     M: Move<S>,
     T: MoveCursorSource<S, M, Resources = R>,
 {
+    type Storage = ();
     type Resources<'step>
         = R
     where
@@ -77,6 +81,7 @@ where
     fn open_step<'step, D: Director<S>>(
         &'step mut self,
         resources: &'step mut R,
+        _: &'step mut Self::Storage,
         director: &D,
         context: MoveStreamContext,
     ) -> (Self::Cursor<'step>, Self::View<'step>) {

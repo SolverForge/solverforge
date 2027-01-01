@@ -26,7 +26,7 @@ mod swap;
 
 pub(crate) use swap::{
     group_swap_candidate_trace_identity, group_swap_do_move, group_swap_is_doable,
-    group_swap_tabu_signature, group_swap_undo_move, GroupSwapView,
+    group_swap_tabu_signature, group_swap_undo_move,
 };
 
 /// `(entity, position)` of every member of a group, in declared order.
@@ -34,9 +34,9 @@ pub(crate) type MemberCoordinates = SmallVec<[(usize, usize); 4]>;
 
 /// One group relocated to joint positions of a destination list.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GroupChangeCoordinates {
+pub(crate) struct GroupChangeCoordinates<'a> {
     /// Where every member sits before the move, in declared order.
-    pub(crate) sources: MemberCoordinates,
+    pub(crate) sources: &'a [(usize, usize)],
     pub(crate) destination_entity: usize,
     /// The members' final positions in the destination list, increasing in
     /// declared order.
@@ -45,13 +45,13 @@ pub(crate) struct GroupChangeCoordinates {
 
 /// Two equally sized groups exchanging their member slots.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GroupSwapCoordinates {
+pub(crate) struct GroupSwapCoordinates<'a> {
     pub(crate) first_entity: usize,
     /// Positions of the first group's members, in declared order.
-    pub(crate) first_positions: JointPositions,
+    pub(crate) first_positions: &'a [usize],
     pub(crate) second_entity: usize,
     /// Positions of the second group's members, in declared order.
-    pub(crate) second_positions: JointPositions,
+    pub(crate) second_positions: &'a [usize],
 }
 
 /// Borrowed coordinates for one group relocation in declared member order.
@@ -62,10 +62,10 @@ pub(crate) struct GroupChangeView<'a> {
     pub(crate) destination_positions: &'a [usize],
 }
 
-impl GroupChangeCoordinates {
+impl GroupChangeCoordinates<'_> {
     pub(crate) fn view(&self) -> GroupChangeView<'_> {
         GroupChangeView {
-            sources: &self.sources,
+            sources: self.sources,
             destination_entity: self.destination_entity,
             destination_positions: &self.destination_positions,
         }

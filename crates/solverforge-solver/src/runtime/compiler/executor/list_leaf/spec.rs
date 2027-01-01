@@ -160,11 +160,11 @@ pub(crate) enum RuntimeListRecipe<'a, S, V, DM, IDM> {
     },
     GroupChange {
         access: RuntimeListMoveAccess<'a, S, V, DM, IDM>,
-        coordinates: GroupChangeCoordinates,
+        coordinates: GroupChangeCoordinates<'a>,
     },
     GroupSwap {
         access: RuntimeListMoveAccess<'a, S, V, DM, IDM>,
-        coordinates: GroupSwapCoordinates,
+        coordinates: GroupSwapCoordinates<'a>,
     },
     Repartition {
         access: RuntimeListMoveAccess<'a, S, V, DM, IDM>,

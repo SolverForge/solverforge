@@ -7,10 +7,10 @@ use solverforge_core::score::Score;
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
 use crate::heuristic::r#move::k_opt_reconnection::KOptReconnection;
 use crate::heuristic::selector::list_kernel::{
-    ChangeCursor, ContiguousRuinCursor, GroupChangeCursor, GroupSwapCursor, KOptCursor,
-    NearbyChangeCursor, NearbyKOptCursor, NearbySwapCursor, PermuteCursor, PrecedenceCursor,
-    ReverseCursor, RuinCursor, SublistChangeCursor, SublistSwapCursor, SwapCursor,
-    DYNAMIC_CHANGE_SALTS, STATIC_CHANGE_SALTS, STATIC_NEARBY_CHANGE_ENTITY_SALT,
+    ChangeCursor, ContiguousRuinCursor, GroupChangeCursor, GroupSwapCursor, GroupWriters,
+    KOptCursor, NearbyChangeCursor, NearbyKOptCursor, NearbySwapCursor, PermuteCursor,
+    PrecedenceCursor, ReverseCursor, RuinCursor, SublistChangeCursor, SublistSwapCursor,
+    SwapCursor, DYNAMIC_CHANGE_SALTS, STATIC_CHANGE_SALTS, STATIC_NEARBY_CHANGE_ENTITY_SALT,
     STATIC_NEARBY_CHANGE_SOURCE_SALT, STATIC_NEARBY_SWAP_ENTITY_SALT,
     STATIC_NEARBY_SWAP_SOURCE_SALT, STATIC_REVERSE_ENTITY_SALT, STATIC_SUBLIST_CHANGE_SALTS,
     STATIC_SUBLIST_SWAP_ENTITY_SALT, STATIC_SWAP_SALTS,
@@ -89,8 +89,8 @@ where
             RuntimeRuinProbe<'a, S, V, DM, IDM>,
         >,
     ),
-    GroupChange(GroupChangeCursor<S, RuntimeListEmitter<'a, S, V, DM, IDM>>),
-    GroupSwap(GroupSwapCursor<S, RuntimeListEmitter<'a, S, V, DM, IDM>>),
+    GroupChange(GroupChangeCursor<'a, S, RuntimeListEmitter<'a, S, V, DM, IDM>>),
+    GroupSwap(GroupSwapCursor<'a, S, RuntimeListEmitter<'a, S, V, DM, IDM>>),
     Empty,
 }
 
@@ -107,12 +107,13 @@ where
         solution: &S,
         work: &mut W,
         timing: impl FnOnce(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
+        writers: &mut GroupWriters<'a>,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         // Keep unobserved discovery in the same concrete dispatch as sizing.
         match self {
             Self::Precedence(cursor) => cursor.pull_with_timing(work, timing),
-            Self::GroupChange(cursor) => cursor.pull(work),
-            Self::GroupSwap(cursor) => cursor.pull(work),
+            Self::GroupChange(cursor) => cursor.pull(work, writers),
+            Self::GroupSwap(cursor) => cursor.pull(work, writers),
             Self::Ruin(cursor) if W::CAN_STOP || work.meter().is_some() => {
                 cursor.pull(solution, work)
             }
@@ -129,7 +130,7 @@ where
     DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    /// The kernel's candidate store, `None` for an empty slot.
+    /// Only slots supporting retained discovery have a candidate store.
     pub(super) fn store_mut(
         &mut self,
     ) -> Option<&mut CandidateStore<S, RuntimeListMove<'a, S, V, DM, IDM>>> {
@@ -149,9 +150,7 @@ where
             Self::GroupRuin(cursor) => Some(&mut cursor.store),
             Self::ContiguousRuin(cursor) => Some(&mut cursor.store),
             Self::ContiguousGroupRuin(cursor) => Some(&mut cursor.store),
-            Self::GroupChange(cursor) => Some(&mut cursor.store),
-            Self::GroupSwap(cursor) => Some(&mut cursor.store),
-            Self::Empty => None,
+            Self::GroupChange(_) | Self::GroupSwap(_) | Self::Empty => None,
         }
     }
 }
@@ -182,8 +181,9 @@ where
             Self::GroupRuin(cursor) => cursor.next_owned_candidate(solution),
             Self::ContiguousRuin(cursor) => cursor.next_owned_candidate(solution),
             Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),
-            Self::GroupChange(cursor) => cursor.next_owned_candidate(solution),
-            Self::GroupSwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::GroupChange(_) | Self::GroupSwap(_) => {
+                unreachable!("group candidates require a pull with group writers")
+            }
             Self::Empty => None,
         }
     }
@@ -205,8 +205,9 @@ where
             Self::GroupRuin(cursor) => cursor.next_candidate(solution),
             Self::ContiguousRuin(cursor) => cursor.next_candidate(solution),
             Self::ContiguousGroupRuin(cursor) => cursor.next_candidate(solution),
-            Self::GroupChange(cursor) => cursor.next_candidate(solution),
-            Self::GroupSwap(cursor) => cursor.next_candidate(solution),
+            Self::GroupChange(_) | Self::GroupSwap(_) => {
+                unreachable!("group candidates require a pull with group writers")
+            }
             Self::Empty => None,
         }
     }
@@ -231,8 +232,9 @@ where
             Self::GroupRuin(cursor) => cursor.candidate(id),
             Self::ContiguousRuin(cursor) => cursor.candidate(id),
             Self::ContiguousGroupRuin(cursor) => cursor.candidate(id),
-            Self::GroupChange(cursor) => cursor.candidate(id),
-            Self::GroupSwap(cursor) => cursor.candidate(id),
+            Self::GroupChange(_) | Self::GroupSwap(_) => {
+                unreachable!("group candidates require a pull with group writers")
+            }
             Self::Empty => None,
         }
     }
@@ -254,8 +256,9 @@ where
             Self::GroupRuin(cursor) => cursor.take_candidate(id),
             Self::ContiguousRuin(cursor) => cursor.take_candidate(id),
             Self::ContiguousGroupRuin(cursor) => cursor.take_candidate(id),
-            Self::GroupChange(cursor) => cursor.take_candidate(id),
-            Self::GroupSwap(cursor) => cursor.take_candidate(id),
+            Self::GroupChange(_) | Self::GroupSwap(_) => {
+                unreachable!("group candidates require a pull with group writers")
+            }
             Self::Empty => panic!("empty runtime list slot has no candidate to take"),
         }
     }
@@ -277,8 +280,9 @@ where
             Self::GroupRuin(cursor) => cursor.release_candidate(id),
             Self::ContiguousRuin(cursor) => cursor.release_candidate(id),
             Self::ContiguousGroupRuin(cursor) => cursor.release_candidate(id),
-            Self::GroupChange(cursor) => cursor.release_candidate(id),
-            Self::GroupSwap(cursor) => cursor.release_candidate(id),
+            Self::GroupChange(_) | Self::GroupSwap(_) => {
+                unreachable!("group candidates require a pull with group writers")
+            }
             Self::Empty => false,
         }
     }

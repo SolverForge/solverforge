@@ -35,6 +35,7 @@ where
         = ProviderPhase<'step, S, V, DM, IDM>
     where
         'phase: 'step;
+    type Storage = super::leaf::StepSnapshots;
     type Resources<'step>
         = ProviderPhase<'step, S, V, DM, IDM>
     where
@@ -53,10 +54,11 @@ where
     fn open_step<'step, D: Director<S>>(
         &'step mut self,
         resources: &'step mut ProviderPhase<'phase, S, V, DM, IDM>,
+        storage: &'step mut Self::Storage,
         director: &D,
         context: MoveStreamContext,
     ) -> (Self::Cursor<'step>, Self::Resources<'step>) {
-        let mut step = resources.reborrow();
+        let mut step = resources.reborrow(storage);
         let cursor = self.open_cursor_with_resources(&mut step, director, context);
         (cursor, step)
     }

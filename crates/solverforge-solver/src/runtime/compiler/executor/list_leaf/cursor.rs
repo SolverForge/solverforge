@@ -16,6 +16,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::heuristic::selector::decorator::VecUnionMoveCursor;
+use crate::heuristic::selector::list_kernel::GroupWriters;
 use crate::heuristic::selector::move_selector::{
     CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
 };
@@ -430,7 +431,7 @@ where
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        self.pull_with_timing(solution, work, |_| None)
+        self.pull_with_timing(solution, work, |_| None, &mut GroupWriters::empty())
     }
 
     pub(crate) fn pull_with_timing<'d>(
@@ -438,10 +439,12 @@ where
         solution: &S,
         work: &mut impl crate::stats::choice::Observe,
         timing: impl Fn(usize) -> Option<solverforge_scoring::PrecedenceTiming<'d>>,
+        writers: &mut GroupWriters<'a>,
     ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
         self.prepare(solution, work)?;
-        self.inner
-            .pull_slot(work, |slot, work| slot.pull(solution, work, &timing))
+        self.inner.pull_slot(work, |slot, work| {
+            slot.pull(solution, work, &timing, writers)
+        })
     }
 }
 

@@ -21,8 +21,10 @@ use crate::builder::context::{
 };
 #[cfg(test)]
 use crate::builder::RuntimeScalarSlot;
+use crate::heuristic::selector::move_selector::MoveStreamContext;
+#[cfg(test)]
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
+    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor,
 };
 use crate::heuristic::selector::seed::scoped_seed;
 
@@ -156,6 +158,7 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
             ),
         };
         RuntimeScalarNeighborhoodCursor {
+            #[cfg(test)]
             store: CandidateStore::new(),
             state,
         }
@@ -192,7 +195,7 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
                 let solution = director.working_solution();
                 let mut cursor = self.open_cursor(director);
                 let mut count = 0;
-                while cursor.next_owned_candidate(solution).is_some() {
+                while cursor.pull_move(solution, &mut ()).is_some() {
                     count += 1;
                 }
                 count
@@ -248,12 +251,15 @@ impl fmt::Debug for ScalarNeighborhoodStreamState {
     }
 }
 
-/// Cursor-owned candidate storage and one family state machine.
+/// One family state machine feeding the composed candidate store.
 pub(crate) struct RuntimeScalarNeighborhoodCursor<'a, S>
 where
     S: PlanningSolution,
     S::Score: Score,
 {
+    // Only standalone selector tests retain moves here. The compiled leaf
+    // transfers each move directly into its outer candidate store.
+    #[cfg(test)]
     store: CandidateStore<S, RuntimeScalarMove<'a, S>>,
     state: RuntimeScalarCursorState<'a, S>,
 }
@@ -396,6 +402,7 @@ where
     }
 }
 
+#[cfg(test)]
 impl<'a, S> MoveCursor<S, RuntimeScalarMove<'a, S>> for RuntimeScalarNeighborhoodCursor<'a, S>
 where
     S: PlanningSolution,

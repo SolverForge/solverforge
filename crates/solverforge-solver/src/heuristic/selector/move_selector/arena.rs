@@ -3,12 +3,15 @@ where
     S: PlanningSolution,
     M: Move<S>,
 {
+    // IDs never restart when the live set drains. A single streamed move
+    // is always at slot zero and needs no position table.
+    first_id: usize,
     positions: Vec<CandidatePosition>,
     live: Vec<M>,
     _phantom: PhantomData<fn() -> S>,
 }
 
-/// Two independent indexes share one allocation. Every issued ID maps to a
+/// While candidates overlap, each ID relative to first_id maps to a
 /// live position (or usize::MAX after removal). Only the live prefix needs
 /// the reverse mapping for swap removal. Keep both out of the move payload.
 pub(crate) struct CandidatePosition {
@@ -23,6 +26,7 @@ where
 {
     pub(crate) fn new() -> Self {
         Self {
+            first_id: 0,
             positions: Vec::new(),
             live: Vec::new(),
             _phantom: PhantomData,
@@ -34,6 +38,7 @@ where
     pub(crate) fn reset(&mut self) {
         self.positions.clear();
         self.live.clear();
+        self.first_id = 0;
     }
 
     /// A store whose candidate-ID table reuses `positions`' capacity, so a
@@ -41,6 +46,7 @@ where
     pub(crate) fn with_position_pool(mut positions: Vec<CandidatePosition>) -> Self {
         positions.clear();
         Self {
+            first_id: 0,
             positions,
             live: Vec::new(),
             _phantom: PhantomData,
@@ -56,22 +62,48 @@ where
 
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
+            first_id: 0,
             positions: Vec::with_capacity(capacity),
             live: Vec::with_capacity(capacity),
             _phantom: PhantomData,
         }
     }
 
+    #[inline]
     pub(crate) fn push(&mut self, mov: M) -> CandidateId {
-        let id = CandidateId::new(self.positions.len());
+        let id = if self.live.is_empty() {
+            CandidateId::new(self.first_id)
+        } else {
+            self.index_overlap()
+        };
+        self.live.push(mov);
+        id
+    }
+
+    fn index_overlap(&mut self) -> CandidateId {
+        if self.positions.is_empty() {
+            self.positions.push(CandidatePosition {
+                position: 0,
+                id_at_position: CandidateId::new(self.first_id),
+            });
+        }
+        let id = CandidateId::new(self.first_id + self.positions.len());
         let position = self.live.len();
         self.positions.push(CandidatePosition {
             position,
             id_at_position: id,
         });
         self.positions[position].id_at_position = id;
-        self.live.push(mov);
         id
+    }
+
+    fn position(&self, id: CandidateId) -> Option<usize> {
+        let offset = id.index().checked_sub(self.first_id)?;
+        if self.positions.is_empty() {
+            return (offset == 0 && !self.live.is_empty()).then_some(0);
+        }
+        let position = self.positions.get(offset)?.position;
+        (position < self.live.len()).then_some(position)
     }
 
     #[cfg(test)]
@@ -85,27 +117,29 @@ where
     }
 
     pub(crate) fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let position = self.positions.get(id.index())?.position;
+        let position = self.position(id)?;
         self.live.get(position).map(MoveCandidateRef::Borrowed)
     }
 
     pub(crate) fn get_mut(&mut self, id: CandidateId) -> Option<&mut M> {
-        let position = self.positions.get(id.index())?.position;
+        let position = self.position(id)?;
         self.live.get_mut(position)
     }
 
     fn unlink(&mut self, id: CandidateId) -> Option<usize> {
-        let entry = self.positions.get_mut(id.index())?;
-        let position = std::mem::replace(&mut entry.position, usize::MAX);
-        if position >= self.live.len() {
-            return None;
+        let position = self.position(id)?;
+        if self.live.len() == 1 {
+            self.first_id = self.len();
+            self.positions.clear();
+            return Some(position);
         }
+        self.positions[id.index() - self.first_id].position = usize::MAX;
         debug_assert_eq!(self.positions[position].id_at_position, id);
         let last = self.live.len() - 1;
         if position != last {
             let moved = self.positions[last].id_at_position;
             self.positions[position].id_at_position = moved;
-            self.positions[moved.index()].position = position;
+            self.positions[moved.index() - self.first_id].position = position;
         }
         Some(position)
     }
@@ -131,7 +165,7 @@ where
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.positions.len()
+        self.first_id + self.positions.len().max(self.live.len())
     }
 }
 

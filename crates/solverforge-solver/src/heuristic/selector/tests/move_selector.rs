@@ -156,6 +156,35 @@ fn candidate_store_releases_payloads_without_reusing_stable_ids() {
 }
 
 #[test]
+fn streamed_ids_need_no_table_and_never_alias_later_overlaps() {
+    let drops = Arc::new(AtomicUsize::new(0));
+    let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
+    let next = || StoredMove(Arc::clone(&drops));
+    for i in 0..4096 {
+        let id = store.push(next());
+        assert_eq!(id.index(), i);
+        assert!(store.release_candidate(id));
+        assert!(store.candidate(id).is_none());
+    }
+    assert_eq!(store.take_position_pool().capacity(), 0);
+    for _ in 0..3 {
+        let first = store.push(next());
+        let second = store.push(next());
+        let third = store.push(next());
+        assert!(store.release_candidate(first));
+        assert!(store.get_mut(third).is_some());
+        drop(store.take_candidate(second));
+        assert!(store.release_candidate(third));
+        let fresh = store.push(next());
+        assert_eq!(fresh.index(), third.index() + 1);
+        assert!(!store.release_candidate(first));
+        assert!(store.candidate(third).is_none());
+        assert!(store.release_candidate(fresh));
+    }
+    assert_eq!(drops.load(Ordering::SeqCst), store.len());
+}
+
+#[test]
 fn candidate_store_tracks_displaced_ids_across_repeated_holes() {
     let mut store = CandidateStore::<TaskSolution, StoredMove>::new();
     let mut issued = Vec::new();

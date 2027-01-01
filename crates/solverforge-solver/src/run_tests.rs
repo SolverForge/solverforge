@@ -201,6 +201,10 @@ fn test_constraints(_solution: &TestSolution) -> ScoreFromSolutionConstraints {
 
 #[test]
 fn zero_variable_run_builds_the_normal_graph_and_search_declaration() {
+    run_zero_variable_solver();
+}
+
+fn run_zero_variable_solver() {
     let declarations = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&declarations);
     let result = try_run_solver_with_config_and_search(
@@ -435,4 +439,52 @@ fn qualified_solver_trace_preserves_exact_attestation_without_upgrading_normal_t
         trace.provenance_status().qualification,
         CandidateTraceQualificationStatus::Qualified,
     );
+}
+
+#[test]
+fn solve_end_reports_feasibility() {
+    use std::sync::atomic::AtomicBool;
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
+
+    struct Capture(Arc<AtomicBool>);
+
+    impl Subscriber for Capture {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut end = false;
+            let mut feasible = None;
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| match field.name()
+                {
+                    "event" => end = format!("{value:?}") == "\"solve_end\"",
+                    "feasible" => feasible = Some(format!("{value:?}")),
+                    _ => {}
+                },
+            );
+            if end {
+                assert_eq!(feasible.as_deref(), Some("true"));
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    let seen = Arc::new(AtomicBool::new(false));
+    tracing::subscriber::with_default(Capture(Arc::clone(&seen)), || {
+        tracing::callsite::rebuild_interest_cache();
+        run_zero_variable_solver();
+    });
+    assert!(seen.load(Ordering::SeqCst));
 }

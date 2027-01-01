@@ -86,3 +86,28 @@ fn repair_allowances_stop_locally_and_charge_only_granted_work() {
     assert_eq!((parent.record.edits, parent.record.scores), (640, 512));
     assert!(parent.poll());
 }
+
+#[test]
+fn sampled_windows_borrow_sorted_owners_unless_the_subset_wraps() {
+    let plan = super::GroupRuinPlan {
+        removed: (0..8).map(|p| (0, p)).collect(),
+        unit_ends: (1..=8).collect(),
+        bounds: JointBounds::default(),
+        regional: false,
+        eliminate: true,
+        widen: false,
+        chain: false,
+        skip_empty_destinations: false,
+    };
+    let owners = [1, 3, 5, 7, 9, 11, 13, 15];
+    let mut scratch = smallvec::SmallVec::new();
+    let (all, limit) = super::owner_window(&plan, &owners[..5], &[20; 5], 3, &mut scratch);
+    assert!(std::ptr::eq(all, &owners[..5]));
+    assert_eq!(limit, Some(2));
+    let (subset, limit) = super::owner_window(&plan, &owners, &[20; 8], 2, &mut scratch);
+    assert!(std::ptr::eq(subset, &owners[2..]));
+    assert_eq!(limit, Some(2));
+    let (wrapped, limit) = super::owner_window(&plan, &owners, &[20; 8], 5, &mut scratch);
+    assert_eq!(wrapped, &[1, 3, 5, 11, 13, 15]);
+    assert_eq!(limit, Some(2));
+}

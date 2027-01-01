@@ -198,6 +198,11 @@ fn orders(units: usize) -> &'static [&'static [usize]] {
     }
 }
 
+enum Closure<'a> {
+    Contiguous(usize),
+    Joint(&'a [usize]),
+}
+
 struct Search<'a, Sc> {
     order: &'static [usize],
     won_on_path: bool,
@@ -283,18 +288,17 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             } else {
                 None
             };
-            let contiguous;
-            let positions = if let Some(start) = reserved {
-                contiguous = (start..start + width).collect::<SmallVec<[usize; 4]>>();
-                contiguous.as_slice()
+            if let Some(start) = reserved {
+                covered |= start == vacancy;
+                trail.push(access, d, owner, unit.start, start..start + width);
             } else {
-                placements.next().expect("counted intermediate placement")
-            };
-            covered |= positions.iter().copied().eq(vacancy..vacancy + width);
+                let positions = placements.next().expect("counted intermediate placement");
+                covered |= positions.iter().copied().eq(vacancy..vacancy + width);
+                trail.push(access, d, owner, unit.start, positions.iter().copied());
+            }
             let share = self.remaining.div_ceil(count - rank);
             let reserve = self.remaining - share;
             self.remaining = share;
-            trail.push(access, d, owner, unit.start, positions.iter().copied());
             let more = self.visit(access, d, control, trail, depth + 1);
             trail.rewind(access, d, mark);
             // Only a local quota may end this branch without stopping its
@@ -345,11 +349,18 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                     pos == self.plan.removed[self.unit(i + 1).start].1
                 })
             });
-        let mut score = |d: &mut D, control: &mut C, owner, positions: &[usize]| {
+        let mut score = |d: &mut D, control: &mut C, owner, placement: Closure<'_>| {
             if !control.edit() {
                 return false;
             }
-            trail.push(access, d, owner, unit.start, positions.iter().copied());
+            match placement {
+                Closure::Contiguous(start) => {
+                    trail.push(access, d, owner, unit.start, start..start + width);
+                }
+                Closure::Joint(positions) => {
+                    trail.push(access, d, owner, unit.start, positions.iter().copied());
+                }
+            }
             let allowed = control.score();
             if allowed {
                 let score = d.calculate_score();
@@ -373,7 +384,6 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         // A single long route can consume every closure. Give each legal
         // destination a contiguous insertion at both ends before its interior.
         let mut interiors: SmallVec<[(usize, usize); 8]> = SmallVec::new();
-        let mut positions = SmallVec::<[usize; 4]>::new();
         if exchange && quota > 0 {
             // Keep at least half the branch budget for open transfers.
             let len = access.list_len(d.working_solution(), source);
@@ -383,15 +393,14 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                 .filter(|&p| p != gap || pivot != displaced_gap)
                 .take(quota)
             {
-                if !score(d, control, source, &[pos]) {
+                if !score(d, control, source, Closure::Contiguous(pos)) {
                     return false;
                 }
             }
         }
         if rotate {
             let start = gap.min(access.list_len(d.working_solution(), source));
-            positions.extend(start..start + width);
-            if !score(d, control, source, &positions) {
+            if !score(d, control, source, Closure::Contiguous(start)) {
                 return false;
             }
             if self.no_spare {
@@ -415,9 +424,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             let len = access.list_len(d.working_solution(), owner);
             self.next_terminal = owner + 1;
             for start in [0, len] {
-                positions.clear();
-                positions.extend(start..start + width);
-                if !score(d, control, owner, &positions) {
+                if !score(d, control, owner, Closure::Contiguous(start)) {
                     return false;
                 }
                 if len == 0 {
@@ -437,7 +444,7 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                 if positions[0] == len {
                     break;
                 }
-                if !score(d, control, owner, positions) {
+                if !score(d, control, owner, Closure::Joint(positions)) {
                     return false;
                 }
             }

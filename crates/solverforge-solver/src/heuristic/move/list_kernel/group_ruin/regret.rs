@@ -9,16 +9,17 @@ const MAX_SCORES: usize = 512;
 
 // Reserve room for all subsequent singleton regret
 // rounds and descent before spending the allowance on the first stop.
-fn owner_window(
+fn owner_window<'a>(
     plan: &GroupRuinPlan,
-    owners: &[usize],
+    owners: &'a [usize],
     lengths: &[usize],
     placed: usize,
-) -> (SmallVec<[usize; 16]>, Option<usize>) {
-    let mut window = SmallVec::new();
+    window: &'a mut SmallVec<[usize; 16]>,
+) -> (&'a [usize], Option<usize>) {
+    window.clear();
     let n = plan.removed.len();
     if n != plan.unit_ends.len() || owners.is_empty() {
-        return (window, None);
+        return (owners, None);
     }
     let probes = n.saturating_mul(n + 1) / 2;
     let mut gaps = if n == 1 {
@@ -27,11 +28,11 @@ fn owner_window(
         (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
     };
     if lengths.iter().map(|&len| len + 1).sum::<usize>() <= gaps {
-        return (window, None);
+        return (owners, None);
     }
     // Reserve endpoints before sampling interiors, even when each route
     // fits individually. Short routes return their unused share.
-    let start = owners.partition_point(|&e| e < plan.removed[0].0) + placed;
+    let start = (owners.partition_point(|&e| e < plan.removed[0].0) + placed) % owners.len();
     let count = owners.len().min((gaps / 2).max(1));
     window.extend((0..count).map(|offset| (start + offset) % owners.len()));
     window.sort_unstable_by_key(|&i| lengths[i]);
@@ -44,7 +45,15 @@ fn owner_window(
         }
         gaps -= lengths[i] + 1;
     }
-    for i in &mut window {
+    // Rank by length, but probe in owner order. Only a wrapped subset
+    // needs a separate contiguous slice of owner IDs.
+    if count == owners.len() {
+        return (owners, limit);
+    }
+    if start + count <= owners.len() {
+        return (&owners[start..start + count], limit);
+    }
+    for i in window.iter_mut() {
         *i = owners[*i];
     }
     window.sort_unstable();
@@ -68,13 +77,14 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     if lengths.len() != owners.len() {
         return None;
     }
-    let (window, sample) = owner_window(
+    let mut window = SmallVec::new();
+    let (targets, sample) = owner_window(
         plan,
         owners,
         &lengths,
         values.iter().filter(|v| v.is_none()).count(),
+        &mut window,
     );
-    let targets = if window.is_empty() { owners } else { &window };
     let mut winner = None;
     let mut rank = None;
     for unit in plan.units() {

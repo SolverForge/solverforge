@@ -72,14 +72,16 @@ where
 
     /// Lends the window buffers to one step; return them with
     /// `restore_window_buffers`.
-    pub(crate) fn take_window_buffers(&mut self) -> (Vec<WindowSlot>, WindowResults<S::Score>) {
+    pub(in crate::phase::localsearch) fn take_window_buffers(
+        &mut self,
+    ) -> (Vec<WindowSlot>, WindowResults<S::Score>) {
         (
             std::mem::take(&mut self.window_slots),
             std::mem::take(&mut self.window_results),
         )
     }
 
-    pub(crate) fn restore_window_buffers(
+    pub(in crate::phase::localsearch) fn restore_window_buffers(
         &mut self,
         mut slots: Vec<WindowSlot>,
         mut results: WindowResults<S::Score>,

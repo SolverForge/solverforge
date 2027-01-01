@@ -159,6 +159,87 @@ fn queue_keeps_only_reachable_ranks_but_prices_the_entire_domain() {
 }
 
 #[test]
+fn compiled_value_queue_charges_the_rejected_late_minimum_before_the_first_source_tie() {
+    use crate::__bench::CompiledRuntimeRunner;
+    use crate::builder::SearchContext;
+    use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
+    use crate::test_utils::Queen;
+    use crate::{Phase, SolverScope};
+    use solverforge_config::{ConstructionObligation, PhaseConfig, SolverConfig};
+    use solverforge_core::score::SoftScore;
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+    use std::cell::Cell;
+
+    const ROWS: [usize; 4] = [3, 0, 1, 2];
+    thread_local! {
+        static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+    for (limit, expected) in [(1, None), (2, Some(3))] {
+        KEYS.set(0);
+        let mut slot = queen_row().with_construction_value_order_key(|_, _, _, row| {
+            assert_eq!(row, ROWS[KEYS.get()]);
+            KEYS.set(KEYS.get() + 1);
+            Some(i64::from(row != 2))
+        });
+        slot.allows_unassigned = true;
+        slot.value_source = ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &ROWS,
+        };
+        let model: crate::RuntimeModel<NQueensSolution, usize, Meter, Meter> =
+            crate::RuntimeModel::new(vec![crate::VariableSlot::Scalar(slot)]);
+        let context = SearchContext::new(create_nqueens_descriptor(), model, Some(7)).unwrap();
+        let mut config = SolverConfig {
+            random_seed: Some(7),
+            phases: vec![PhaseConfig::ConstructionHeuristic(
+                ConstructionHeuristicConfig {
+                    construction_heuristic_type:
+                        ConstructionHeuristicType::AllocateToValueFromQueue,
+                    construction_obligation: ConstructionObligation::PreserveUnassigned,
+                    value_candidate_limit: None,
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        };
+        let mut runner = CompiledRuntimeRunner::compile(&mut config, context).unwrap();
+        // Row 2 ranks first but loses to leaving the queen unassigned. All ties improve.
+        let cost = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "row cost"),
+            ImpactType::Penalty,
+            source(
+                (|s: &NQueensSolution| s.queens.as_slice()) as fn(&NQueensSolution) -> &[Queen],
+                ChangeSource::Descriptor(0),
+            ),
+            |_: &NQueensSolution, _: &Queen| true,
+            |queen: &Queen| match queen.row {
+                None => SoftScore::of(1),
+                Some(2) => SoftScore::of(2),
+                Some(_) => SoftScore::of(0),
+            },
+            false,
+        );
+        let director = ScoreDirector::with_descriptor(
+            NQueensSolution::uninitialized(1),
+            (cost,),
+            create_nqueens_descriptor(),
+            |s, _| s.queens.len(),
+        );
+        let mut scope = SolverScope::new(director).with_seed(7);
+        scope.start_solving();
+        scope.inphase_move_count_limit = Some(limit);
+        runner.solve(&mut scope);
+
+        assert_eq!(KEYS.get(), ROWS.len());
+        assert_eq!(scope.stats().moves_generated(), limit);
+        assert_eq!(scope.stats().moves_evaluated(), limit);
+        assert_eq!(scope.stats().moves_applied(), u64::from(expected.is_some()));
+        assert_eq!(scope.working_solution().queens[0].row, expected);
+    }
+}
+
+#[test]
 fn descriptor_winners_borrow_frozen_slots_after_recycling() {
     let slot = || crate::VariableSlot::Scalar(queen_row());
     let model: crate::RuntimeModel<NQueensSolution, usize, (), ()> =

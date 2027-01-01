@@ -1,6 +1,9 @@
 //! Per-occurrence direct credit. Only consumed turns survive the step.
 const ONE: u128 = 1 << 16;
 mod debt;
+#[cfg(test)]
+#[path = "tests/ownership.rs"]
+mod ownership;
 const TURN: i128 = 1 << 32;
 const LIMIT: u128 = 1 << 47;
 
@@ -80,7 +83,13 @@ impl Traversal {
         debt::center(&mut self.turns, order, self.total as i128 * TURN);
     }
 
-    fn next(&mut self, order: &[usize], weights: Shares<'_>) -> Option<usize> {
+    #[inline]
+    fn next(
+        &mut self,
+        order: &[usize],
+        weights: Shares<'_>,
+        origin: Option<&Self>,
+    ) -> Option<usize> {
         let overdue = 4 * order.len() as u64;
         if self.total == 0 {
             return None;
@@ -89,12 +98,15 @@ impl Traversal {
         let mut key = (0, i128::MIN);
         for &i in order {
             let t = &mut self.turns[i];
-            if !t.live {
+            let prior = origin.map_or(&*t, |source| &source.turns[i]);
+            if !prior.live {
                 continue;
             }
-            t.debt += weights.increment(i);
-            let score = if t.age >= overdue {
-                (t.age, 0)
+            let age = prior.age;
+            t.debt = prior.debt + weights.increment(i);
+            t.live = true;
+            let score = if age >= overdue {
+                (age, 0)
             } else {
                 (0, t.debt)
             };
@@ -102,7 +114,7 @@ impl Traversal {
                 best = Some(i);
                 key = score;
             }
-            t.age += 1;
+            t.age = age + 1;
         }
         let i = best?;
         self.turns[i].age = 0;
@@ -139,12 +151,17 @@ pub(crate) struct Productivity {
     attempts: u128,
     committed: Traversal,
     tentative: Traversal,
+    first_reservation: bool,
     pub(crate) shifts: u64,
     pub(crate) failures: u64,
     damaged: bool,
 }
 
 impl Productivity {
+    pub(crate) fn equal(count: usize, offset: usize) -> Self {
+        Self::from_schedule(super::UnionWeights::Equal(count), offset, 1)
+    }
+    #[cfg(test)]
     pub(crate) fn new(base: Vec<u64>, offset: usize, stride: usize) -> Self {
         Self::from_schedule(super::UnionWeights::Owned(base), offset, stride)
     }
@@ -179,7 +196,12 @@ impl Productivity {
             lanes: initial.iter().map(|_| Lane::default()).collect(),
             attempts: 0,
             committed: Traversal::new(initial),
-            tentative: Traversal::new(initial),
+            tentative: Traversal {
+                turns: vec![Turn::default(); initial.len()],
+                total: initial.total(),
+                needs_restart: false,
+            },
+            first_reservation: true,
             schedule: Schedule::new(base),
             shifts: 0,
             failures: 0,
@@ -191,7 +213,11 @@ impl Productivity {
         &self.order
     }
     pub(crate) fn reserve(&mut self) -> Option<usize> {
-        self.tentative.next(&self.order, self.schedule.active())
+        // The first draw writes the advanced state directly. Disabled lanes
+        // never enter the order; restart restores every enabled lane.
+        let origin = std::mem::take(&mut self.first_reservation).then_some(&self.committed);
+        self.tentative
+            .next(&self.order, self.schedule.active(), origin)
     }
     pub(crate) fn exhausted(&mut self, i: usize) {
         self.tentative.turns[i].live = false;
@@ -207,14 +233,14 @@ impl Productivity {
     pub(crate) fn next_consumed(&mut self) -> usize {
         let actual = self
             .committed
-            .next(&self.order, self.schedule.active())
+            .next(&self.order, self.schedule.active(), None)
             .expect("a consumed turn must be live");
         if let Some(c) = &mut self.comparison {
             c.attempts += 1;
             if c.active {
                 let other = c
                     .frozen
-                    .next(&self.order, self.schedule.previous())
+                    .next(&self.order, self.schedule.previous(), None)
                     .expect("matching prefixes have identical live lanes");
                 if actual != other {
                     let weights = self.schedule.active();
@@ -265,7 +291,7 @@ impl Productivity {
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
             c.frozen.restart(self.schedule.previous(), &self.order);
         }
-        self.tentative.turns.copy_from_slice(&self.committed.turns);
+        self.first_reservation = true;
         self.tentative.total = self.committed.total;
     }
     pub(crate) fn observe(&mut self, i: usize, attempts: u64, cost: u128) {
@@ -344,14 +370,7 @@ impl Productivity {
                     ..Comparison::default()
                 })
             });
-            if !c.complete {
-                c.frozen.turns.clear();
-                c.frozen.turns.extend_from_slice(&self.committed.turns);
-                c.frozen.total = self.committed.total;
-                c.frozen.needs_restart = self.committed.needs_restart;
-                c.updated_after = c.attempts;
-                c.active = true;
-            }
+            c.active = !c.complete;
         }
         self.schedule.stage();
         if self.damaged || self.update().is_none() {
@@ -365,7 +384,14 @@ impl Productivity {
             self.failures += 1;
             self.damaged = false;
         } else if let Some(c) = &mut self.comparison {
-            c.active &= self.schedule.changed();
+            c.active = c.active && self.schedule.changed();
+            if c.active && trace {
+                c.frozen.turns.clear();
+                c.frozen.turns.extend_from_slice(&self.committed.turns);
+                c.frozen.total = self.committed.total;
+                c.frozen.needs_restart = self.committed.needs_restart;
+                c.updated_after = c.attempts;
+            }
         }
         self.attempts = 0;
         true

@@ -156,6 +156,75 @@ impl<const FIRST: usize> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for 
     }
 }
 
+fn trace_header() -> CandidateTraceHeader {
+    CandidateTraceHeader::new(
+        "adaptive turns".to_string(),
+        CandidateTraceExecutionPolicy::known("test.turns", std::iter::empty::<(String, String)>()),
+        CandidateTracePhasePlan::opaque("test.turns"),
+        None,
+    )
+}
+
+#[test]
+fn cancellation_after_trial_publication_overrides_a_legal_move_limit_commit() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+    use super::super::EvaluatorPool;
+    use crate::phase::localsearch::phase::solve_local_search_with_evaluator;
+
+    static STOP: AtomicBool = AtomicBool::new(false);
+    // Keep the publication hook on the installing thread. The move limit
+    // reserves one slot, but the committed edit must also reach the replica.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(|| {
+            for cancel in [false, true] {
+                let descriptor = create_nqueens_descriptor();
+                let solution = NQueensSolution::uninitialized(1);
+                let mut scope = SolverScope::new(forkable_director!(solution, &descriptor))
+                    .with_seed(7)
+                    .with_terminate(Some(&STOP));
+                scope.inphase_move_count_limit = Some(1);
+                scope.enable_candidate_trace(trace_header(), 2);
+                scope.start_solving();
+                let mut pool = EvaluatorPool::new(2);
+                if cancel {
+                    AFTER_OUTPUT.set(Some(|index| {
+                        assert_eq!(index, 0);
+                        STOP.store(true, SeqCst);
+                    }));
+                }
+                solve_local_search_with_evaluator(
+                    &mut Source::<SERIAL> { scan_suffix: false },
+                    &mut (),
+                    &mut HillClimbingAcceptor::new(),
+                    &mut AcceptedCountForager::new(1, false),
+                    Some(1),
+                    &mut pool,
+                    &mut scope,
+                );
+                assert_eq!(STOP.load(SeqCst), cancel);
+                let commits = u64::from(!cancel);
+                let stats = scope.stats();
+                assert_eq!(stats.moves_evaluated(), 1);
+                assert_eq!(stats.moves_applied(), commits);
+                let trace = stats.snapshot().candidate_trace.unwrap();
+                let report = &trace.choices[0];
+                assert_eq!(report.commits, commits);
+                let lanes = &report.nodes[0];
+                let winner = lanes.iter().find(|lane| lane.accepted == 1).unwrap();
+                assert_eq!(winner.committed, commits);
+                assert_eq!(winner.direct_gain, 4 * u128::from(commits));
+                assert_eq!(pool.replicas().count(), 1);
+                for d in std::iter::once(scope.score_director()).chain(pool.replicas()) {
+                    assert_eq!(d.working_solution().queens[0].row, (!cancel).then_some(0));
+                }
+            }
+        });
+}
+
 type Outcome = (WorkReport, TurnTrace, Vec<Option<i64>>);
 
 fn run<const FIRST: usize>(scan_suffix: bool) -> Outcome {
@@ -163,18 +232,7 @@ fn run<const FIRST: usize>(scan_suffix: bool) -> Outcome {
     // Every assignment improves on an unassigned queen, including the unseen suffix.
     let solution = NQueensSolution::uninitialized(2 * STEPS);
     let mut scope = SolverScope::new(forkable_director!(solution, &descriptor)).with_seed(7);
-    scope.enable_candidate_trace(
-        CandidateTraceHeader::new(
-            "adaptive turns".to_string(),
-            CandidateTraceExecutionPolicy::known(
-                "test.turns",
-                std::iter::empty::<(String, String)>(),
-            ),
-            CandidateTracePhasePlan::opaque("test.turns"),
-            None,
-        ),
-        2 * STEPS,
-    );
+    scope.enable_candidate_trace(trace_header(), 2 * STEPS);
     scope.start_solving();
     TURN_TRACE.set(Some(TurnTrace::default()));
     solve_local_search_with_resources(

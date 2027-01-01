@@ -15,9 +15,9 @@ use solverforge_scoring::{Director, IncrementalUniConstraint, ScoreDirector};
 
 use super::super::EvaluatorPool;
 use crate::heuristic::r#move::list_kernel::{
-    replay_placements, ruin_do_move, ruin_is_doable, ruin_left_solution_unchanged,
-    ruin_tabu_signature, ruin_trial, ruin_undo_move, RecreateDestinations, RepairBudget,
-    RuinSources, RuinUndo, StaticListRuinAccess,
+    ruin_do_move, ruin_is_doable, ruin_left_solution_unchanged, ruin_tabu_signature, ruin_trial,
+    ruin_undo_move, RecreateDestinations, RepairBudget, RuinSources, RuinUndo,
+    StaticListRuinAccess,
 };
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::move_selector::{
@@ -207,10 +207,8 @@ impl ResourceMoveCursor<Plan, Repair, ()> for Cursor {
     fn replay<D: Director<Plan>>(m: &Repair, steps: &RuinUndo, d: &mut D) {
         assert!(COMMIT.load(SeqCst));
         assert_eq!(steps.as_ptr() as usize, WINNER_STORAGE.load(SeqCst));
-        let (owner, positions) = m.0.iter().next().unwrap();
-        assert_eq!(positions.len(), 9);
-        let removed: [_; 9] = std::array::from_fn(|i| (owner, positions[i]));
-        replay_placements(&ACCESS, &removed, &[], steps, d);
+        assert_eq!(m.0.position_count(), 9);
+        m.0.replay(&ACCESS, steps, d);
     }
     fn next_candidate_with_resources<D: Director<Plan>>(
         &mut self,

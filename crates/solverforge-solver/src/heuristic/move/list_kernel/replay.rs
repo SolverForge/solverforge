@@ -1,8 +1,34 @@
 //! Replay the exact insertions of a retained trial on its original revision.
-use super::{ListRuinAccess, RuinUndo};
+use super::{ListRuinAccess, RuinSources, RuinUndo};
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
+
+impl RuinSources {
+    pub(crate) fn replay<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
+        &self,
+        access: &A,
+        placements: &RuinUndo,
+        director: &mut D,
+    ) {
+        assert_eq!(self.position_count(), placements.len());
+        let descriptor = access.descriptor_index();
+        let mut values: SmallVec<[Option<A::Element>; 8]> =
+            (0..placements.len()).map(|_| None).collect();
+        let mut first = 0;
+        // As in ruin_trial, remove backwards but retain the forward source index.
+        for (owner, positions) in self {
+            director.before_variable_changed(descriptor, owner);
+            for (offset, &position) in positions.iter().enumerate().rev() {
+                values[first + offset] =
+                    Some(access.list_remove(director.working_solution_mut(), owner, position));
+            }
+            director.after_variable_changed(descriptor, owner);
+            first += positions.len();
+        }
+        insert_members(access, &[], placements, director, &mut values);
+    }
+}
 
 pub(crate) fn replay_placements<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     access: &A,

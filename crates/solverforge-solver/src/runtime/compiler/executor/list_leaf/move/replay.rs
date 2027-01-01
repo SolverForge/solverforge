@@ -1,7 +1,6 @@
 use super::*;
 use crate::heuristic::r#move::list_kernel::TrialAdvance;
 use crate::heuristic::r#move::list_kernel::{replay_placements, RuinUndo};
-use smallvec::SmallVec;
 
 impl<S: PlanningSolution + Clone + Send + Sync + 'static> TrialAdvance<S, false>
     for super::super::move_access::DynamicRuinAccess<'_, S>
@@ -97,20 +96,11 @@ where
         match &self.recipe {
             RuntimeListRecipe::Ruin {
                 access, sources, ..
-            } => {
-                let removed: SmallVec<[_; 8]> = sources
-                    .iter()
-                    .flat_map(|(owner, indices)| indices.iter().map(move |&i| (owner, i)))
-                    .collect();
-                ruin_move!(
-                    *access,
-                    replay_placements,
-                    &removed,
-                    &[],
-                    placements,
-                    director
-                );
-            }
+            } => match access.view() {
+                MoveAccessRef::Static(a) => sources.replay(a, placements, director),
+                MoveAccessRef::Generated(a) => sources.replay(a, placements, director),
+                MoveAccessRef::Dynamic(a) => sources.replay(&a, placements, director),
+            },
             RuntimeListRecipe::GroupRuin { access, plan } => {
                 ruin_move!(
                     *access,

@@ -290,13 +290,9 @@ fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
 fn adaptive_family_order_preserves_unique_finite_edits() {
     let (binding, plan) = fixture("assignment");
     let mut expected = FastSet::default();
+    let options =
+        ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 5);
     for adaptive in [false, true] {
-        let options = ScalarAssignmentMoveOptions::for_selector(
-            ScalarGroupLimits::new(),
-            None,
-            usize::MAX,
-            5,
-        );
         let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
         let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
         work.learn_family = adaptive;
@@ -309,16 +305,6 @@ fn adaptive_family_order_preserves_unique_finite_edits() {
             let Some(mov) = candidate else { break };
             assert!(edits.insert(normalized_move_key(&mov)));
         }
-        let lanes = &work.report.nodes[0][1..];
-        let duplicates = lanes.iter().map(|l| l.duplicate).sum::<u64>();
-        assert!(duplicates > 0);
-        assert_eq!(
-            lanes
-                .iter()
-                .map(|l| l.attempts - l.failed - l.duplicate)
-                .sum::<u64>(),
-            edits.len() as u64
-        );
         if adaptive {
             assert_eq!(edits, expected);
         } else {
@@ -330,6 +316,7 @@ fn adaptive_family_order_preserves_unique_finite_edits() {
 #[test]
 fn duplicate_is_charged_once_to_its_proposing_slot() {
     use solverforge_core::fast_hash::FastMap;
+    use Trial::{Reject, Retain};
     let (binding, plan) = fixture("shared");
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 5);
@@ -341,36 +328,51 @@ fn duplicate_is_charged_once_to_its_proposing_slot() {
         let origin = isolated.family_slots[i].family as usize;
         while let Some(m) = isolated.next_slot_move(&binding, &plan, i, &mut || false, &mut ()) {
             raw[origin] += 1;
-            sources
-                .entry(normalized_move_key(&m))
-                .or_default()
-                .push(origin);
+            let key = normalized_move_key(&m);
+            sources.entry(key).or_default().push(origin);
         }
     }
-    assert!(sources
-        .values()
-        .any(|ids| ids.iter().any(|id| *id != ids[0])));
     for adaptive in [false, true] {
         let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
         let mut w = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
         w.learn_family = adaptive;
         w.protect_effects = adaptive;
         let mut unique = [0u64; FAMILY_COUNT];
+        let mut winner = None;
         loop {
             let start = w.report.consumed.len();
             let candidate = cursor.pull_family(&binding, &plan, &mut || false, &mut w);
             w.attempt(0, 0, candidate.is_some(), false);
-            w.consume(0, Trial::Unscored);
-            let Some(m) = candidate else { break };
+            let Some(m) = candidate else {
+                w.consume(0, Trial::Unscored);
+                break;
+            };
+            // Retain the first shared edit through every later duplicate and failed pull.
+            let ids = &sources[&normalized_move_key(&m)];
+            let retain = winner.is_none() && ids.iter().any(|id| *id != ids[0]);
+            w.trial(0, m.edits().len() as u128, true);
+            w.consume(0, if retain { Retain(0) } else { Reject });
             let mut origins = w.report.consumed[start..]
                 .iter()
                 .filter(|e| e.1 != 0 && e.3);
             let lane = origins.next().unwrap().1 - 1;
             assert!(origins.next().is_none());
-            assert!(sources[&normalized_move_key(&m)].contains(&lane));
+            assert!(ids.contains(&lane));
+            if retain {
+                winner = Some(lane);
+            }
             unique[lane] += 1;
         }
+        let winner = winner.expect("two distinct slots must propose the same edit");
+        assert_eq!(unique.iter().sum::<u64>(), sources.len() as u64);
+        assert!(w.report.nodes[0][1..].iter().any(|c| c.duplicate > 0));
+        w.commit(0, None, |_, _, c| c.direct_gain += 4);
         for (i, c) in w.report.nodes[0][1..].iter().enumerate() {
+            assert_eq!(c.evaluated, unique[i]);
+            assert_eq!(c.work.scores, u128::from(unique[i]));
+            assert_eq!(c.work.undos, c.work.scores);
+            assert_eq!(c.committed, u64::from(i == winner));
+            assert_eq!(c.direct_gain, 4 * u128::from(i == winner));
             assert_eq!(c.duplicate, raw[i] - unique[i], "family {i}");
             assert_eq!(c.attempts, raw[i] + 1);
             assert_eq!(c.failed, 1);

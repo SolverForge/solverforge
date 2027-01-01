@@ -115,6 +115,68 @@ fn truncated_trace_still_reports_search_outcomes() {
 }
 
 #[test]
+fn repeated_search_starts_with_fresh_shares_after_a_learned_redirect() {
+    const CONFIG: &str = r#"
+random_seed = 7
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 1
+[[phases]]
+type = "construction_heuristic"
+construction_heuristic_type = "list_cheapest_insertion"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 20
+[phases.acceptor]
+type = "simulated_annealing"
+level_temperatures = [1.0, 1000.0]
+[phases.forager]
+type = "first_accepted"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 1
+[phases.acceptor]
+type = "simulated_annealing"
+level_temperatures = [1.0, 1000.0]
+[phases.forager]
+type = "first_accepted"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_swap_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+"#;
+    let (_, detail, _) = completed_with_detail(CONFIG);
+    let trace = detail.unwrap();
+    let lanes = |search| {
+        trace
+            .search_choices()
+            .filter(move |r| r.search == search && r.final_share.is_some())
+    };
+    assert!(lanes(0).any(|r| r.redirect.is_some()));
+    assert!(lanes(0).any(|r| {
+        let (weight, total) = r.final_share.unwrap();
+        u128::from(weight) * 2 != total
+    }));
+    assert_eq!(lanes(1).count(), 2);
+    assert_eq!(lanes(1).map(|r| r.commits).sum::<u64>(), 1);
+    for row in lanes(1) {
+        assert!(row.redirect.is_none());
+        let (weight, total) = row.final_share.unwrap();
+        assert_eq!(u128::from(weight) * 2, total);
+    }
+}
+
+#[test]
 fn manager_jobs_do_not_share_history() {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
     let start = || {

@@ -4,6 +4,7 @@ use super::super::{
 use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::scalar_neighborhood::tests::{scalar_director, slot};
+use crate::heuristic::selector::snapshots::SnapshotStore;
 
 #[test]
 fn pillar_draws_preserve_the_first_rows_distinct_domain() {
@@ -41,7 +42,7 @@ fn pillar_draws_preserve_the_first_rows_distinct_domain() {
 }
 
 #[test]
-fn pillar_change_final_destination_owns_the_original_group() {
+fn pillar_change_all_destinations_borrow_the_original_group() {
     let mut director = scalar_director(vec![Some(0), Some(1), Some(0), Some(1)], vec![0, 1, 2]);
     let leaf = ScalarNeighborhoodLeaf::from_spec(
         ScalarNeighborhoodSpec::PillarChange {
@@ -54,6 +55,8 @@ fn pillar_change_final_destination_owns_the_original_group() {
     )
     .unwrap();
     assert_eq!(leaf.view().size(&director), 4);
+    let mut store = SnapshotStore::default();
+    let mut snapshots = store.writer();
     let mut cursor = leaf.view().open_cursor(&director);
     let solution = director.working_solution();
     cursor
@@ -63,16 +66,33 @@ fn pillar_change_final_destination_owns_the_original_group() {
     let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
         unreachable!()
     };
-    let original = change.inputs.get(0).1.as_ptr();
-    let first = cursor.pull_move(solution, &mut ()).unwrap();
-    let winner = cursor.pull_move(solution, &mut ()).unwrap();
+    let original = change.inputs.table().get(0).1.as_ptr();
+    let second = change.inputs.table().get(1).1.as_ptr();
+    let first = cursor
+        .pull_draw(solution, &mut (), &mut snapshots)
+        .unwrap()
+        .1
+        .unwrap();
+    assert_eq!(first.entity_indices().as_ptr(), original);
+    let winner = cursor
+        .pull_draw(solution, &mut (), &mut snapshots)
+        .unwrap()
+        .1
+        .unwrap();
     assert_eq!(first.entity_indices(), &[0, 2]);
     assert_eq!(winner.entity_indices().as_ptr(), original);
     for _ in 0..2 {
-        let next = cursor.pull_move(solution, &mut ()).unwrap();
+        let next = cursor
+            .pull_draw(solution, &mut (), &mut snapshots)
+            .unwrap()
+            .1
+            .unwrap();
         assert_eq!(next.entity_indices(), &[1, 3]);
+        assert_eq!(next.entity_indices().as_ptr(), second);
     }
-    assert!(cursor.pull_move(solution, &mut ()).is_none());
+    assert!(cursor
+        .pull_draw(solution, &mut (), &mut snapshots)
+        .is_none());
     drop(cursor);
     let undo = first.do_move(&mut director);
     first.undo_move(&mut director, undo);
@@ -117,20 +137,45 @@ fn pillar_swap_sizing_matches_compatible_pair_order() {
         None,
     )
     .unwrap();
-    let expected = [[0, 3, 1, 4], [0, 3, 2, 5], [1, 4, 2, 5]];
+    let expected = [(0, 1), (0, 2), (1, 2)];
     assert_eq!(leaf.view().size(&director), expected.len());
+    let mut store = SnapshotStore::default();
+    let mut snapshots = store.writer();
     let mut cursor = leaf.view().open_cursor(&director);
     let solution = director.working_solution();
-    for pair in expected {
-        let mov = cursor.pull_move(solution, &mut ()).unwrap();
-        assert_eq!(mov.entity_indices(), pair);
+    cursor
+        .state
+        .prepare(solution, &mut Scan::new(&mut ()))
+        .unwrap();
+    let RuntimeScalarCursorState::PillarSwap(swap) = &cursor.state else {
+        unreachable!()
+    };
+    let original = [0, 1, 2].map(|i| swap.groups.table().get(i).1.as_ptr());
+    let moves = expected.map(|_| {
+        cursor
+            .pull_draw(solution, &mut (), &mut snapshots)
+            .unwrap()
+            .1
+            .unwrap()
+    });
+    assert!(cursor
+        .pull_draw(solution, &mut (), &mut snapshots)
+        .is_none());
+    drop(cursor);
+    for (mov, (i, j)) in moves.into_iter().zip(expected) {
         assert!(mov.is_doable(&director));
+        let super::RuntimeScalarRecipe::PillarSwap { left, right, .. } = mov.into_recipe() else {
+            unreachable!()
+        };
+        assert_eq!(left, &[i, i + 3]);
+        assert_eq!(right, &[j, j + 3]);
+        assert_eq!(left.as_ptr(), original[i]);
+        assert_eq!(right.as_ptr(), original[j]);
     }
-    assert!(cursor.pull_move(solution, &mut ()).is_none());
 }
 
 #[test]
-fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
+fn capped_windows_borrow_original_rows_for_every_seeded_destination() {
     use solverforge_config::SelectionOrder::{Original, Random, Shuffled};
     let director = scalar_director(vec![Some(0); 4], vec![0, 1, 2]);
     let solution = director.working_solution();
@@ -148,6 +193,8 @@ fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
     assert_eq!(leaf.view().size(&director), 2 * windows.len());
     for order in [Original, Random, Shuffled] {
         let context = super::MoveStreamContext::new(4, 17, None).with_selection_order(order);
+        let mut store = SnapshotStore::default();
+        let mut snapshots = store.writer();
         let mut cursor = leaf.view().open_cursor_with_context(&director, context);
         cursor
             .state
@@ -156,7 +203,8 @@ fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
         let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
             unreachable!()
         };
-        let original = change.inputs.get(0).1.as_ptr();
+        let originals: [_; 5] =
+            std::array::from_fn(|rank| change.inputs.table().get(rank).1.as_ptr());
         let identity = change.identity;
         for (rank, rows) in windows.iter().enumerate() {
             let mut values = vec![1, 2];
@@ -166,13 +214,14 @@ fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
                     ^ identity
                     ^ (rank as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
             );
-            for (draw, expected) in values.into_iter().enumerate() {
-                let mov = cursor.pull_move(solution, &mut ()).unwrap();
+            for expected in values {
+                let mov = cursor
+                    .pull_draw(solution, &mut (), &mut snapshots)
+                    .unwrap()
+                    .1
+                    .unwrap();
                 assert_eq!(mov.entity_indices(), *rows);
-                assert_eq!(
-                    mov.entity_indices().as_ptr() == original,
-                    rank + 1 == windows.len() && draw == 1
-                );
+                assert_eq!(mov.entity_indices().as_ptr(), originals[rank]);
                 let super::RuntimeScalarRecipe::PillarChange { to_value, .. } = mov.into_recipe()
                 else {
                     unreachable!()
@@ -180,6 +229,8 @@ fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
                 assert_eq!(to_value, Some(expected));
             }
         }
-        assert!(cursor.pull_move(solution, &mut ()).is_none());
+        assert!(cursor
+            .pull_draw(solution, &mut (), &mut snapshots)
+            .is_none());
     }
 }

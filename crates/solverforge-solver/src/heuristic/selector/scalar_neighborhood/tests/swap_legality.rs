@@ -384,15 +384,34 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
         unreachable!()
     };
     let slot = ScalarSlotRef::Static(&native);
-    let indices = vec![6, 3, 5, 2];
-    let ptr = indices.as_ptr();
+    let left = [6];
+    let right = [3, 5, 2];
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot,
-        entity_indices: indices,
-        split: 1,
+        left: &left,
+        right: &right,
     });
-    assert_eq!(mov.entity_indices(), &[6, 3, 5, 2]);
-    assert_eq!(mov.entity_indices().as_ptr(), ptr);
+    assert!(std::ptr::eq(mov.entity_indices(), &left[..]));
+    assert!(std::ptr::eq(mov.entity_slices().1, &right[..]));
+    let mut visited = Vec::new();
+    mov.for_each_affected_entity(&mut |entity| visited.push(entity.entity_index));
+    assert_eq!(visited, [6, 3, 5, 2]);
+    assert_eq!(
+        mov.candidate_trace_identity(),
+        Some(crate::stats::CandidateTraceIdentity::logical_move(
+            mov.descriptor_index(),
+            mov.variable_name(),
+            "scalar_pillar_swap",
+            [6, usize::MAX, 3, 5, 2],
+        ))
+    );
+    let change = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarChange {
+        slot,
+        entity_indices: &right,
+        to_value: Some(1),
+    });
+    assert!(std::ptr::eq(change.entity_indices(), &right[..]));
+    assert!(change.entity_slices().1.is_empty());
     let swap = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::Swap {
         slot,
         entity_indices: [7, 1],

@@ -13,7 +13,6 @@ use rand::rngs::SmallRng;
 use rand::SeedableRng;
 
 use solverforge_core::domain::PlanningSolution;
-use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::builder::context::{
@@ -25,7 +24,9 @@ use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 #[cfg(test)]
 use crate::heuristic::selector::move_selector::{CandidateStore, MoveCandidateRef, MoveCursor};
+use crate::heuristic::selector::pillar_support::PillarGroups;
 use crate::heuristic::selector::seed::scoped_seed;
+use crate::heuristic::selector::snapshots::SnapshotWriter;
 
 use super::r#move::RuntimeScalarMove;
 #[cfg(test)]
@@ -128,7 +129,6 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
     ) -> RuntimeScalarNeighborhoodCursor<'a, S>
     where
         D: Director<S>,
-        S::Score: Score,
     {
         let solution = director.working_solution();
         let state = match *self.spec {
@@ -207,7 +207,9 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
                     RuntimeScalarCursorState::PillarSwap(cursor) => {
                         std::iter::from_fn(|| cursor.next_pair(solution, &mut scan)).count()
                     }
-                    state => std::iter::from_fn(|| state.next_recipe(solution, &mut scan)).count(),
+                    state => {
+                        std::iter::from_fn(|| state.next_basic_recipe(solution, &mut scan)).count()
+                    }
                 }
             }
         }
@@ -262,11 +264,7 @@ impl fmt::Debug for ScalarNeighborhoodStreamState {
 }
 
 /// One family state machine feeding the composed candidate store.
-pub(crate) struct RuntimeScalarNeighborhoodCursor<'a, S>
-where
-    S: PlanningSolution,
-    S::Score: Score,
-{
+pub(crate) struct RuntimeScalarNeighborhoodCursor<'a, S: PlanningSolution> {
     // Only standalone selector tests retain moves here. The compiled leaf
     // transfers each move directly into its outer candidate store.
     #[cfg(test)]
@@ -370,16 +368,28 @@ where
         &mut self,
         solution: &S,
         scan: &mut Scan<impl Observe>,
+        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         self.prepare(solution, scan)?;
+        match self {
+            Self::PillarChange(cursor) => cursor.next_recipe(solution, scan, snapshots),
+            Self::PillarSwap(cursor) => cursor.next_recipe(solution, scan, snapshots),
+            state => state.next_basic_recipe(solution, scan),
+        }
+    }
+
+    fn next_basic_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
         match self {
             Self::Pending(..) => unreachable!(),
             Self::Change(cursor) => cursor.next_recipe(solution, scan),
             Self::Swap(cursor) => cursor.next_recipe(solution, scan),
             Self::NearbyChange(cursor) => cursor.next_recipe(solution, scan),
             Self::NearbySwap(cursor) => cursor.next_recipe(solution, scan),
-            Self::PillarChange(cursor) => cursor.next_recipe(solution, scan),
-            Self::PillarSwap(cursor) => cursor.next_recipe(solution, scan),
+            Self::PillarChange(_) | Self::PillarSwap(_) => unreachable!(),
             Self::RuinRecreate(_) => unreachable!("ruin draws use the sampled source store"),
         }
     }
@@ -388,7 +398,6 @@ where
 impl<'a, S> RuntimeScalarNeighborhoodCursor<'a, S>
 where
     S: PlanningSolution,
-    S::Score: Score,
 {
     pub(crate) fn reclaim_stream(&mut self, state: &mut ScalarNeighborhoodStreamState) {
         if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
@@ -403,6 +412,7 @@ where
         &mut self,
         solution: &S,
         work: &mut W,
+        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
     ) -> Option<(Option<CandidateId>, Option<RuntimeScalarMove<'a, S>>)> {
         if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
             cursor.prepare(work)?;
@@ -412,9 +422,11 @@ where
         // Discovery wrappers around () share sizing's dispatch. A non-stopping
         // observer can still charge probes; keep it on the metered path.
         let recipe = if !W::CAN_STOP && work.meter().is_none() {
-            self.state.next_recipe(solution, &mut Scan::new(&mut ()))
+            self.state
+                .next_recipe(solution, &mut Scan::new(&mut ()), snapshots)
         } else {
-            self.state.next_recipe(solution, &mut Scan::new(work))
+            self.state
+                .next_recipe(solution, &mut Scan::new(work), snapshots)
         };
         Some((None, Some(RuntimeScalarMove::from_recipe(recipe?))))
     }
@@ -425,7 +437,7 @@ where
         solution: &S,
         work: &mut W,
     ) -> Option<RuntimeScalarMove<'a, S>> {
-        let (draw, mov) = self.pull_draw(solution, work)?;
+        let (draw, mov) = self.pull_draw(solution, work, &mut SnapshotWriter::empty())?;
         assert!(draw.is_none(), "random ruin requires draw IDs");
         mov
     }
@@ -435,10 +447,9 @@ where
 impl<'a, S> MoveCursor<S, RuntimeScalarMove<'a, S>> for RuntimeScalarNeighborhoodCursor<'a, S>
 where
     S: PlanningSolution,
-    S::Score: Score,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        let (draw, mov) = self.pull_draw(solution, &mut ())?;
+        let (draw, mov) = self.pull_draw(solution, &mut (), &mut SnapshotWriter::empty())?;
         if let Some(mov) = mov {
             let stored = self.store.push(mov);
             if let Some(id) = draw {

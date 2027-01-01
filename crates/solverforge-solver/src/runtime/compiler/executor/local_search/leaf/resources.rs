@@ -7,7 +7,13 @@ use super::{ProviderExecutionState, ProviderPhase};
 
 impl<S, V, DM, IDM> ProviderPhase<'_, S, V, DM, IDM> {
     pub(crate) fn reborrow(&mut self) -> ProviderPhase<'_, S, V, DM, IDM> {
-        self.state.bind(self.providers, self.declarations)
+        ProviderPhase {
+            providers: self.providers,
+            declarations: self.declarations,
+            reason_arena: self.reason_arena,
+            conflict_repair: self.conflict_repair,
+            pillars: self.pillars.reborrow(),
+        }
     }
 }
 
@@ -19,7 +25,9 @@ impl ProviderExecutionState {
     ) -> ProviderPhase<'a, S, V, DM, IDM> {
         ProviderPhase {
             providers,
-            state: self,
+            reason_arena: &mut self.reason_arena,
+            conflict_repair: &mut self.conflict_repair,
+            pillars: self.pillars.writer(),
             declarations,
         }
     }
@@ -27,6 +35,6 @@ impl ProviderExecutionState {
 
 impl<S, V, DM: Sync, IDM: Sync> CursorResources for ProviderPhase<'_, S, V, DM, IDM> {
     fn flush_step_telemetry(&mut self, stats: &mut PhaseStats) {
-        self.state.conflict_repair.flush_into(stats);
+        self.conflict_repair.flush_into(stats);
     }
 }

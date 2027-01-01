@@ -10,6 +10,7 @@ use crate::heuristic::selector::scalar_neighborhood::{
     tests::{scalar_director, slot, Plan},
     ScalarNeighborhoodLeaf,
 };
+use crate::heuristic::selector::snapshots::SnapshotWriter;
 use crate::stats::choice::{Cost, Observe};
 use solverforge_config::{RecreateHeuristicType, SelectionOrder};
 
@@ -223,10 +224,11 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
             }
             control.stop = None;
             use crate::heuristic::r#move::Move;
+            let mut snapshots = SnapshotWriter::empty();
             let mut sources = Vec::new();
             for rows in expected {
                 let (draw, mov) = cursor
-                    .pull_draw(director.working_solution(), &mut control)
+                    .pull_draw(director.working_solution(), &mut control, &mut snapshots)
                     .unwrap();
                 if let Some(mov) = mov {
                     let id = super::CandidateId::new(sources.len());
@@ -242,7 +244,7 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
                 assert_eq!(sources[index].entity_indices(), rows);
             }
             assert!(cursor
-                .pull_draw(director.working_solution(), &mut control)
+                .pull_draw(director.working_solution(), &mut control, &mut snapshots)
                 .is_none());
             cursor.reclaim_stream(&mut state);
             let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &state else {

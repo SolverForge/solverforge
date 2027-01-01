@@ -17,9 +17,11 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidatePosition, MoveStreamContext,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
+use crate::heuristic::selector::pillar_support::PillarGroups;
 use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
 };
+use crate::heuristic::selector::snapshots::{SnapshotStore, SnapshotWriter};
 use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
 use crate::runtime::compiler::{
     default_local_search::DefaultLocalSearchPlan, graph::CompiledProviderPlan, RepairDeclarations,
@@ -38,6 +40,7 @@ use super::r#move::RuntimeNeighborhoodMove;
 pub(crate) struct ProviderExecutionState {
     reason_arena: ProviderReasonArena,
     conflict_repair: ConflictRepairCounts,
+    pillars: SnapshotStore<PillarGroups<usize>>,
 }
 
 /// The owned handoff for a standalone compiled neighborhood.
@@ -60,7 +63,9 @@ impl<S, V, DM: Sync, IDM: Sync> crate::builder::selector::types::ResourceFamily
 /// A phase lends frozen slots to moves independently of mutable pull state.
 pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
     providers: &'a ProviderStorage<S, V, DM, IDM>,
-    state: &'a mut ProviderExecutionState,
+    reason_arena: &'a mut ProviderReasonArena,
+    conflict_repair: &'a mut ConflictRepairCounts,
+    pub(super) pillars: SnapshotWriter<'a, PillarGroups<usize>>,
     declarations: RepairDeclarations<'a>,
 }
 
@@ -462,8 +467,8 @@ where
         cursor.next_candidate(
             solution,
             resources.providers,
-            &mut resources.state.reason_arena,
-            &mut resources.state.conflict_repair,
+            resources.reason_arena,
+            resources.conflict_repair,
             work,
         )
     }

@@ -35,6 +35,10 @@ pub(crate) trait SequentialMoveCarrier<S>: Move<S> + Sized
 where
     S: PlanningSolution,
 {
+    fn entity_parts(&self) -> (&[usize], &[usize]) {
+        (self.entity_indices(), &[])
+    }
+
     fn interval(&self) -> Option<&crate::heuristic::r#move::CompoundScalarMove<'_, S>> {
         None
     }

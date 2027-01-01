@@ -36,6 +36,7 @@ pub(crate) mod precedence_route;
 pub(crate) mod rng_advance;
 pub(crate) mod scalar_neighborhood;
 pub(crate) mod seed;
+pub(crate) mod snapshots;
 #[cfg(test)]
 pub(crate) mod sublist_change;
 mod sublist_support;

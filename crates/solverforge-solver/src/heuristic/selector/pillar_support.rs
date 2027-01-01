@@ -11,7 +11,8 @@ struct WindowRun {
     end: usize,
 }
 
-pub(super) struct PillarGroups<V> {
+#[derive(Default)]
+pub(crate) struct PillarGroups<V> {
     pillars: Vec<Pillar<V>>,
     runs: Vec<WindowRun>,
 }
@@ -21,9 +22,9 @@ impl<V> PillarGroups<V> {
         self.runs.last().map_or(self.pillars.len(), |run| run.end)
     }
 
-    fn locate(&self, rank: usize) -> (usize, Range<usize>, bool) {
+    fn locate(&self, rank: usize) -> (usize, Range<usize>) {
         if self.runs.is_empty() {
-            return (rank, 0..self.pillars[rank].rows.len(), true);
+            return (rank, 0..self.pillars[rank].rows.len());
         }
         let i = self.runs.partition_point(|run| run.end <= rank);
         let run = &self.runs[i];
@@ -32,31 +33,13 @@ impl<V> PillarGroups<V> {
         } else {
             rank - self.runs[i - 1].end
         };
-        let last = rank + 1 == run.end
-            && self
-                .runs
-                .get(i + 1)
-                .is_none_or(|next| next.pillar != run.pillar);
-        (run.pillar, start..start + run.width, last)
+        (run.pillar, start..start + run.width)
     }
 
     pub(super) fn get(&self, rank: usize) -> (&V, &[usize]) {
-        let (index, range, _) = self.locate(rank);
+        let (index, range) = self.locate(rank);
         let pillar = &self.pillars[index];
         (&pillar.shared_value, &pillar.rows[range])
-    }
-
-    /// Change visits ranks in order. Only its last window's final destination
-    /// can take the row buffer; a capped final window is a suffix.
-    pub(super) fn change_rows(&mut self, rank: usize, final_destination: bool) -> Vec<usize> {
-        let (index, range, last) = self.locate(rank);
-        let rows = &mut self.pillars[index].rows;
-        if final_destination && last {
-            rows.drain(..range.start);
-            std::mem::take(rows)
-        } else {
-            rows[range].to_vec()
-        }
     }
 }
 

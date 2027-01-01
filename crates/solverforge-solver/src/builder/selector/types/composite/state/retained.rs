@@ -180,10 +180,13 @@ where
         };
         Handle::Pair(arena.products.insert(Product { pair, count }, 1))
     }
-    pub(in super::super) fn entities(&self, h: Handle) -> &[usize] {
+    pub(in super::super) fn entity_parts(&self, h: Handle) -> (&[usize], &[usize]) {
         match h {
-            Handle::Leaf(i) => self.retained.moves.get(i).unwrap().entity_indices(),
-            Handle::Pair(i) => &self.retained.products.get(i).unwrap().pair.entity_indices,
+            Handle::Leaf(i) => self.retained.moves.get(i).unwrap().entity_parts(),
+            Handle::Pair(i) => (
+                &self.retained.products.get(i).unwrap().pair.entity_indices,
+                &[],
+            ),
         }
     }
     #[inline]

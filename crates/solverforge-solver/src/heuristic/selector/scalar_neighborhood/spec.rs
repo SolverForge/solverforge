@@ -160,8 +160,8 @@ impl ScalarNeighborhoodSpec {
     }
 }
 
-/// One selected scalar recipe. Only the frozen slot is borrowed; the recipe
-/// owns its coordinates and can outlive the cursor that emitted it.
+/// Scalar recipes borrow the frozen slot and, for pillars, the selected
+/// windows of grouped entity indices. Other recipes own their coordinates.
 #[derive(Debug)]
 pub(crate) enum RuntimeScalarRecipe<'a, S> {
     Change {
@@ -175,13 +175,13 @@ pub(crate) enum RuntimeScalarRecipe<'a, S> {
     },
     PillarChange {
         slot: ScalarSlotRef<'a, S>,
-        entity_indices: Vec<usize>,
+        entity_indices: &'a [usize],
         to_value: Option<usize>,
     },
     PillarSwap {
         slot: ScalarSlotRef<'a, S>,
-        entity_indices: Vec<usize>,
-        split: usize,
+        left: &'a [usize],
+        right: &'a [usize],
     },
     RuinRecreate {
         slot: ScalarSlotRef<'a, S>,

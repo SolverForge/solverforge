@@ -14,19 +14,23 @@ use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 
 use super::spec::RuntimeScalarRecipe;
 
-/// Owned scalar move from the one typed/dynamic scalar leaf kernel.
+/// Scalar move from the one typed/dynamic scalar leaf kernel.
 pub(crate) struct RuntimeScalarMove<'a, S> {
     recipe: RuntimeScalarRecipe<'a, S>,
 }
 
 impl<S> std::fmt::Debug for RuntimeScalarMove<'_, S> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RuntimeScalarMove")
+        let (primary, secondary) = self.entity_slices();
+        let mut debug = formatter.debug_struct("RuntimeScalarMove");
+        debug
             .field("family", &recipe_family(&self.recipe))
             .field("slot", &self.slot().id())
-            .field("entity_indices", &recipe_entity_indices(&self.recipe))
-            .finish()
+            .field("entity_indices", &primary);
+        if !secondary.is_empty() {
+            debug.field("right", &secondary);
+        }
+        debug.finish()
     }
 }
 
@@ -43,17 +47,21 @@ impl<'a, S> RuntimeScalarMove<'a, S> {
     pub(crate) fn slot(&self) -> &ScalarSlotRef<'_, S> {
         recipe_slot(&self.recipe)
     }
+
+    /// Primary coordinates followed by the second pillar for a pillar swap.
+    pub(crate) fn entity_slices(&self) -> (&[usize], &[usize]) {
+        self.recipe.entity_slices()
+    }
 }
 
 impl<S> RuntimeScalarRecipe<'_, S> {
     fn entity_slices(&self) -> (&[usize], &[usize]) {
         match self {
-            Self::PillarSwap {
-                entity_indices,
-                split,
-                ..
-            } => entity_indices.split_at(*split),
-            _ => (recipe_entity_indices(self), &[]),
+            Self::Change { entity_index, .. } => (std::slice::from_ref(entity_index), &[]),
+            Self::Swap { entity_indices, .. } => (entity_indices, &[]),
+            Self::PillarChange { entity_indices, .. } => (entity_indices, &[]),
+            Self::PillarSwap { left, right, .. } => (left, right),
+            Self::RuinRecreate { entity_indices, .. } => (entity_indices, &[]),
         }
     }
 }
@@ -90,7 +98,7 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        recipe_entity_indices(&self.recipe)
+        self.entity_slices().0
     }
 
     fn variable_name(&self) -> &str {
@@ -151,7 +159,7 @@ where
                     .chain(std::iter::once(CandidateTraceCoordinate::from(*to_value))),
             ),
             RuntimeScalarRecipe::PillarSwap { .. } => {
-                let (left, right) = self.recipe.entity_slices();
+                let (left, right) = self.entity_slices();
                 CandidateTraceIdentity::logical_move(
                     slot.descriptor_index(),
                     slot.variable_name(),
@@ -181,7 +189,7 @@ where
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
         let descriptor_index = self.descriptor_index();
         let variable_name = self.variable_name();
-        let (left, right) = self.recipe.entity_slices();
+        let (left, right) = self.entity_slices();
         for &entity_index in left.iter().chain(right) {
             visitor(MoveAffectedEntity {
                 descriptor_index,
@@ -211,16 +219,5 @@ fn recipe_family<S>(recipe: &RuntimeScalarRecipe<'_, S>) -> &'static str {
         RuntimeScalarRecipe::PillarChange { .. } => "pillar_change",
         RuntimeScalarRecipe::PillarSwap { .. } => "pillar_swap",
         RuntimeScalarRecipe::RuinRecreate { .. } => "ruin_recreate",
-    }
-}
-
-// Keep sampled order. Only unordered metadata such as swap tabu keys canonicalizes it.
-fn recipe_entity_indices<'r, S>(recipe: &'r RuntimeScalarRecipe<'_, S>) -> &'r [usize] {
-    match recipe {
-        RuntimeScalarRecipe::Change { entity_index, .. } => std::slice::from_ref(entity_index),
-        RuntimeScalarRecipe::Swap { entity_indices, .. } => entity_indices,
-        RuntimeScalarRecipe::PillarChange { entity_indices, .. }
-        | RuntimeScalarRecipe::PillarSwap { entity_indices, .. }
-        | RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } => entity_indices,
     }
 }

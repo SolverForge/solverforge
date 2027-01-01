@@ -54,12 +54,12 @@ fn scalar_swap_reads_each_value_once_and_undo_only_writes() {
 #[test]
 fn spilled_pillar_journal_restores_distinct_values_in_recipe_order() {
     let native = tracked_slot();
-    let indices = vec![8, 3, 5, 2, 6, 1, 7, 4, 0];
-    let original = indices.as_ptr();
+    let indices = [8, 3, 5, 2, 6, 1, 7, 4, 0];
+    let (left, right) = indices.split_at(3);
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot: ScalarSlotRef::Static(&native),
-        entity_indices: indices,
-        split: 3,
+        left,
+        right,
     });
     let mut director = scalar_director((0..9).map(Some).collect(), vec![]);
     let undo = mov.do_move(&mut director);
@@ -67,20 +67,18 @@ fn spilled_pillar_journal_restores_distinct_values_in_recipe_order() {
         unreachable!()
     };
     assert!(values.spilled());
-    assert!(values
-        .iter()
-        .copied()
-        .eq(mov.entity_indices().iter().copied().map(Some)));
-    assert_eq!(READS.take(), mov.entity_indices());
-    assert_eq!(WRITES.take(), mov.entity_indices());
+    assert!(values.iter().copied().eq(indices.iter().copied().map(Some)));
+    assert_eq!(READS.take(), indices);
+    assert_eq!(WRITES.take(), indices);
     assert_eq!(
         director.working_solution().values,
         [8, 8, 8, 2, 8, 2, 8, 8, 2].map(Some)
     );
     mov.undo_move(&mut director, undo);
     assert!(READS.take().is_empty());
-    assert_eq!(WRITES.take(), mov.entity_indices());
-    assert_eq!(mov.entity_indices().as_ptr(), original);
+    assert_eq!(WRITES.take(), indices);
+    assert!(std::ptr::eq(mov.entity_slices().0, left));
+    assert!(std::ptr::eq(mov.entity_slices().1, right));
     assert!(director
         .working_solution()
         .values

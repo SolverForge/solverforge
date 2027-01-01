@@ -18,6 +18,18 @@ fn product(
 }
 
 #[test]
+fn split_pillars_keep_first_seen_order_across_nested_products() {
+    use super::super::cartesian::combined_entity_indices;
+
+    let left = combined_entity_indices((&[4, 2], &[0, 7]), (&[7, 3], &[4, 5]));
+    let right = combined_entity_indices((&[2], &[6]), (&[1], &[6, 8]));
+    assert_eq!(left.as_slice(), &[4, 2, 0, 7, 3, 5]);
+    assert_eq!(right.as_slice(), &[2, 6, 1, 8]);
+    let nested = combined_entity_indices((&left, &[]), (&right, &[]));
+    assert_eq!(nested.as_slice(), &[4, 2, 0, 7, 3, 5, 6, 1, 8]);
+}
+
+#[test]
 fn skipped_legs_share_one_preview_and_terminal_pulls_cost_work() {
     let mut graph = Graph::new();
     let left = leaf(&mut graph, 0, vec![0, 1]);

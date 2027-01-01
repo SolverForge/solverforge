@@ -115,7 +115,7 @@ where
         let store = &mut self.store;
         match &mut self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
-                let (draw, mov) = cursor.pull_draw(solution, work)?;
+                let (draw, mov) = cursor.pull_draw(solution, work, &mut resources.pillars)?;
                 if let Some(mov) = mov {
                     let stored = store.push(RuntimeNeighborhoodMove::Scalar(mov));
                     let Some(id) = draw else { return Some(stored) };

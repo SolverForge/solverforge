@@ -68,7 +68,7 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::metadata::compose_sequential_tabu_signature;
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
-use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{CandidateId, MoveCandidateRef, MoveStreamContext};
 
 use super::state::{Handle, Pair, SelectorCompositionCursor};
 use super::{CompositionNodeId, SequentialMoveCarrier, StatefulComposedFlat};
@@ -185,11 +185,14 @@ impl SelectorCompositionCartesianCursor {
                             if !right.is_doable_with_working_preview(director) {
                                 None
                             } else {
+                                let parts: (&[usize], &[usize]) = match &right {
+                                    MoveCandidateRef::Borrowed(mov) => mov.entity_parts(),
+                                    MoveCandidateRef::Sequential(pair) => {
+                                        (pair.entity_indices(), &[])
+                                    }
+                                };
                                 Some((
-                                    combined_entity_indices(
-                                        arena.entities(left),
-                                        right.entity_indices(),
-                                    ),
+                                    combined_entity_indices(arena.entity_parts(left), parts),
                                     active.left_signature.as_ref().map(|left_signature| {
                                         compose_sequential_tabu_signature(
                                             "cartesian_product",
@@ -211,7 +214,8 @@ impl SelectorCompositionCartesianCursor {
                 // One applied prefix per inspection, even on exhaustion or
                 // interruption. Skipped right candidates share that preview.
                 if let Some(cost) = scan.meter() {
-                    cost.endpoints += arena.entities(left).len() as u128;
+                    let (primary, secondary) = arena.entity_parts(left);
+                    cost.endpoints += (primary.len() + secondary.len()) as u128;
                     cost.undos += 1;
                 }
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {
@@ -260,9 +264,12 @@ impl SelectorCompositionCartesianCursor {
         }
     }
 }
-fn combined_entity_indices(left: &[usize], right: &[usize]) -> SmallVec<[usize; 8]> {
+pub(super) fn combined_entity_indices(
+    left: (&[usize], &[usize]),
+    right: (&[usize], &[usize]),
+) -> SmallVec<[usize; 8]> {
     let mut entity_indices = SmallVec::<[usize; 8]>::new();
-    for &entity_index in left.iter().chain(right.iter()) {
+    for &entity_index in left.0.iter().chain(left.1).chain(right.0).chain(right.1) {
         if !entity_indices.contains(&entity_index) {
             entity_indices.push(entity_index);
         }

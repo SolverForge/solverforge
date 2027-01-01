@@ -7,6 +7,13 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn entity_parts(&self) -> (&[usize], &[usize]) {
+        match self {
+            Self::Scalar(mov) => mov.entity_slices(),
+            _ => (self.entity_indices(), &[]),
+        }
+    }
+
     fn interval(&self) -> Option<&CompoundScalarMove<'_, S>> {
         match self {
             Self::Grouped(mov) if mov.prefix_ends().is_some() => Some(mov),

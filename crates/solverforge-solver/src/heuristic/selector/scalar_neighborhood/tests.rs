@@ -208,7 +208,8 @@ fn director(plan: Plan) -> ScoreDirector<Plan, ()> {
 fn scalar_cursor_open_and_enumeration_never_copy_the_solution_or_retain_access() {
     use super::ScalarNeighborhoodLeaf;
     use crate::builder::RuntimeScalarSlot;
-    use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+    use crate::heuristic::selector::move_selector::MoveStreamContext;
+    use crate::heuristic::selector::snapshots::SnapshotStore;
     use solverforge_config::RecreateHeuristicType;
 
     let director = director(Plan {
@@ -263,8 +264,13 @@ fn scalar_cursor_open_and_enumeration_never_copy_the_solution_or_retain_access()
         );
         assert_eq!(Arc::strong_count(&access), baseline, "{spec:?} cursor open");
         let mut moves = Vec::new();
-        while let Some(candidate) = cursor.next_owned_candidate(director.working_solution()) {
-            moves.push(candidate);
+        let mut snapshots = SnapshotStore::default();
+        let mut writer = snapshots.writer();
+        while let Some((draw, candidate)) =
+            cursor.pull_draw(director.working_solution(), &mut (), &mut writer)
+        {
+            assert!(draw.is_none());
+            moves.push(candidate.expect("ordinary draw"));
             assert_eq!(
                 Arc::strong_count(&access),
                 baseline,

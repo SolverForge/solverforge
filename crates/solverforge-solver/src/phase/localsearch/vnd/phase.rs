@@ -19,14 +19,15 @@ use crate::phase::localsearch::evaluation::{
     account_trial, pull_candidate, record_evaluated_move, trial_on_demand, CandidateEvaluation,
 };
 use crate::phase::localsearch::forager::reservoir_pick;
+use crate::phase::localsearch::step_source::StepSource;
 use crate::phase::localsearch::vnd::telemetry::{candidate_selector_label, VndProgress};
-use crate::phase::localsearch::vnd::VndSource;
 use crate::phase::localsearch::CursorResources;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepScope};
 use crate::stats::{
     format_duration, whole_units_per_second, CandidateTraceDisposition, CandidateTracePullToken,
     CandidateTraceSource,
 };
+use std::borrow::BorrowMut;
 
 /// Borrows the active neighborhood and shared resources through winner replay,
 /// returning both before the next neighborhood opens.
@@ -44,7 +45,7 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, Tag, Source, R>(
     S: PlanningSolution,
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
-    Source: VndSource<S, Tag, R>,
+    Source: StepSource<S, Tag, R>,
 {
     let phase_name = "Variable Neighborhood Descent";
     let mut phase_scope = PhaseScope::with_phase_type(solver_scope, 0, phase_name);
@@ -91,13 +92,15 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, Tag, Source, R>(
 
         let (search, repair) = find_best_improving_move(
             &mut cursor,
-            &mut step_resources,
+            step_resources.borrow_mut(),
             &mut step_scope,
             &current_score,
             &mut progress,
             TieBreak::new(score_tie_break, step_seed),
         );
-        step_resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
+        step_resources
+            .borrow_mut()
+            .flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
         match search {
             MoveSearchResult::Found(
                 selected_index,

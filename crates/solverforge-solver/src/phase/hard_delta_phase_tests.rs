@@ -27,7 +27,7 @@ fn vnd_accepts_required_repair_that_improves_later_hard_level() {
     })];
     let mut resources = ();
 
-    solve_vnd_with_resources::<_, _, _, BendableRepairMove, _, _>(
+    solve_vnd_with_resources(
         &mut neighborhoods,
         &mut resources,
         None,

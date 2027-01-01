@@ -9,6 +9,7 @@ mod evaluation;
 pub(crate) mod forager;
 mod parallel;
 pub(crate) mod phase;
+pub(crate) mod step_source;
 pub(crate) mod vnd;
 
 pub(crate) use acceptor::TabuSearchPolicy;

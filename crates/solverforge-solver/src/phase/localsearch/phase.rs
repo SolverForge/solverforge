@@ -18,6 +18,8 @@ use crate::phase::Phase;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope};
 use crate::stats::{format_duration, whole_units_per_second, CandidateTracePullToken};
 
+use super::step_source::StepSource;
+
 mod adaptive;
 mod candidates;
 mod decision;
@@ -251,9 +253,9 @@ where
 /// windows across a fixed number of evaluator replicas, or the `auto` loop
 /// that picks one of the two per step.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
+pub(crate) fn solve_local_search_with_resources<S, D, BestCb, Tag, R, Source, A, Fo>(
     move_source: &mut Source,
-    resources: &mut Source::Resources,
+    resources: &mut R,
     acceptor: &mut A,
     forager: &mut Fo,
     step_limit: Option<u64>,
@@ -263,10 +265,9 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    M: Move<S>,
-    Source: MoveCursorSource<S, M> + Debug + Send,
+    Source: StepSource<S, Tag, R>,
     A: Acceptor<S>,
-    Fo: LocalSearchForager<S, M>,
+    Fo: for<'a> LocalSearchForager<S, Source::Move<'a>>,
 {
     match policy {
         EvaluationPolicy::Sequential => run_local_search(
@@ -303,9 +304,9 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
 pub(crate) use run_local_search as solve_local_search_with_evaluator;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
+pub(crate) fn run_local_search<S, D, BestCb, Tag, R, Source, A, Fo, E>(
     move_source: &mut Source,
-    resources: &mut Source::Resources,
+    resources: &mut R,
     acceptor: &mut A,
     forager: &mut Fo,
     step_limit: Option<u64>,
@@ -315,16 +316,15 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    M: Move<S>,
-    Source: MoveCursorSource<S, M> + Debug + Send,
+    Source: StepSource<S, Tag, R>,
     A: Acceptor<S>,
-    Fo: LocalSearchForager<S, M>,
-    E: StepEvaluator<S, D, M>,
+    Fo: for<'a> LocalSearchForager<S, Source::Move<'a>>,
+    E: for<'a> StepEvaluator<S, D, Source::Move<'a>>,
 {
-    let adaptive = move_source.adaptive_search();
+    let adaptive = move_source.adaptive();
     if adaptive || solver_scope.stats().tracing_choices() {
         let mut work = feedback::History::for_search(
-            move_source.choice_layout(),
+            move_source.layout(),
             super::parallel::MAX_PARALLEL_EVALUATION_WINDOW,
             adaptive,
         );
@@ -360,9 +360,9 @@ pub(crate) fn run_local_search<S, D, BestCb, M, Source, A, Fo, E>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
+fn run_observed<S, D, BestCb, Tag, R, Source, A, Fo, E>(
     move_source: &mut Source,
-    resources: &mut Source::Resources,
+    resources: &mut R,
     acceptor: &mut A,
     forager: &mut Fo,
     step_limit: Option<u64>,
@@ -373,11 +373,10 @@ fn run_observed<S, D, BestCb, M, Source, A, Fo, E>(
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    M: Move<S>,
-    Source: MoveCursorSource<S, M> + Debug + Send,
+    Source: StepSource<S, Tag, R>,
     A: Acceptor<S>,
-    Fo: LocalSearchForager<S, M>,
-    E: StepEvaluator<S, D, M>,
+    Fo: for<'a> LocalSearchForager<S, Source::Move<'a>>,
+    E: for<'a> StepEvaluator<S, D, Source::Move<'a>>,
 {
     let mut phase_scope = PhaseScope::with_phase_type(solver_scope, 0, "Local Search");
     let phase_index = phase_scope.phase_index();

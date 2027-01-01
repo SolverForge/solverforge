@@ -107,13 +107,12 @@ where
                         omitted.insert(state.with_policy(*policy, true))
                     }
                 };
-                let mut source = selector.borrowed_source();
-                if default_acceptor && source.adaptive_search() {
+                if default_acceptor && selector.borrowed_source().adaptive_search() {
                     acceptor.enable_adaptive_history();
                 }
                 solver_scope.with_phase_termination(phase_termination, None, |solver_scope| {
                     solve_local_search_with_resources(
-                        &mut source,
+                        selector,
                         resources,
                         &mut acceptor,
                         &mut forager,

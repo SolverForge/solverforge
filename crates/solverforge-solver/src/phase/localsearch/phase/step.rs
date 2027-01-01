@@ -7,6 +7,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
+use super::StepSource;
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::move_selector::{
     MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
@@ -15,9 +16,10 @@ use crate::phase::control::{
     settle_search_interrupt, should_interrupt_after_step, should_interrupt_before_candidate,
     StepInterrupt,
 };
-use crate::phase::localsearch::{Acceptor, CursorResources, LocalSearchForager, MoveCursorSource};
+use crate::phase::localsearch::{Acceptor, CursorResources, LocalSearchForager};
 use crate::scope::{PendingControl, PhaseScope, ProgressCallback, StepScope};
 use crate::stats::{AppliedMoveTelemetry, CandidateTraceDisposition};
+use std::borrow::BorrowMut;
 
 use super::candidates::CandidateLoopState;
 use super::evaluator::StepEvaluator;
@@ -30,9 +32,9 @@ pub(super) enum StepOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn execute_step<S, M, Source, A, Fo, D, BestCb, E>(
+pub(super) fn execute_step<S, Tag, R, Source, A, Fo, D, BestCb, E>(
     move_source: &mut Source,
-    resources: &mut Source::Resources,
+    resources: &mut R,
     acceptor: &mut A,
     forager: &mut Fo,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
@@ -42,13 +44,12 @@ pub(super) fn execute_step<S, M, Source, A, Fo, D, BestCb, E>(
 ) -> StepOutcome
 where
     S: PlanningSolution,
-    Source: MoveCursorSource<S, M>,
-    M: Move<S>,
+    Source: StepSource<S, Tag, R>,
     A: Acceptor<S>,
-    Fo: LocalSearchForager<S, M>,
+    Fo: for<'a> LocalSearchForager<S, Source::Move<'a>>,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    E: StepEvaluator<S, D, M>,
+    E: for<'a> StepEvaluator<S, D, Source::Move<'a>>,
 {
     work.begin_step(*last_step_score);
     let mut step_scope = StepScope::new(phase_scope);
@@ -95,8 +96,9 @@ where
     {
         stream_context.bias = crate::heuristic::selector::move_selector::SearchBias::Ordinary;
     }
-    let mut cursor =
-        move_source.open_cursor(resources, step_scope.score_director(), stream_context);
+    let (mut cursor, mut view) =
+        move_source.open_step(resources, step_scope.score_director(), stream_context);
+    let resources = view.borrow_mut();
     step_scope
         .phase_scope_mut()
         .record_generation_time(generation_started.elapsed());

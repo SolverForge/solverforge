@@ -5,12 +5,25 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::phase::localsearch::vnd::VndSource;
+use crate::phase::localsearch::{
+    step_source::{StepMoves, StepSource},
+    MoveCursorSource,
+};
 
 use super::r#move::RuntimeNeighborhoodMove;
 use super::{ProviderPhase, RuntimeNeighborhoodCursor, RuntimeNeighborhoodState};
 
-impl<'phase, S, V, DM, IDM> VndSource<S, (), ProviderPhase<'phase, S, V, DM, IDM>>
+impl<S, V, DM, IDM> StepMoves<S, ()> for RuntimeNeighborhoodState<S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + Debug + 'static,
+    DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+    IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
+{
+    type Move<'step> = RuntimeNeighborhoodMove<'step, S, V, DM, IDM>;
+}
+
+impl<'phase, S, V, DM, IDM> StepSource<S, (), ProviderPhase<'phase, S, V, DM, IDM>>
     for RuntimeNeighborhoodState<S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -18,8 +31,8 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S> + 'static,
 {
-    type Move<'step>
-        = RuntimeNeighborhoodMove<'step, S, V, DM, IDM>
+    type View<'step>
+        = ProviderPhase<'step, S, V, DM, IDM>
     where
         'phase: 'step;
     type Resources<'step>
@@ -31,6 +44,12 @@ where
     where
         'phase: 'step;
 
+    fn adaptive(&mut self) -> bool {
+        self.borrowed_source().adaptive_search()
+    }
+    fn layout(&mut self) -> Vec<Vec<usize>> {
+        self.borrowed_source().choice_layout()
+    }
     fn open_step<'step, D: Director<S>>(
         &'step mut self,
         resources: &'step mut ProviderPhase<'phase, S, V, DM, IDM>,

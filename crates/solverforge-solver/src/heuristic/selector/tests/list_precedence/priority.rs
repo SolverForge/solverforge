@@ -134,6 +134,88 @@ fn two_equal_critical_paths_remain_visible() {
         assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
     }
 }
+
+#[test]
+fn noncritical_path_becomes_critical() {
+    check_critical_swaps(12);
+}
+
+#[test]
+fn zero_duration_boundary() {
+    check_critical_swaps(13);
+}
+
+fn check_critical_swaps(other: usize) {
+    // The first chain shortens from 13 to 12. On the second chain the
+    // zero-duration task can pass 6 but cannot pass its fixed predecessor 4.
+    let tasks = [1, 1, 1, 10, 3, 0, other - 3, 2, 5]
+        .into_iter()
+        .enumerate()
+        .map(|(i, duration)| Task {
+            duration,
+            next: match i {
+                0 => Some(2),
+                2 => Some(3),
+                4 => Some(5),
+                _ => None,
+            },
+        })
+        .collect();
+    let routes = vec![vec![0, 1, 2], vec![3], vec![4, 5, 6], vec![7, 8]];
+    let mut d = scored(create_director(tasks, routes));
+    let check = |d: &mut ScoreDirector<Plan, (ListPrecedenceMakespanConstraint<Plan>,)>,
+                 span: usize,
+                 zero_start: i64| {
+        assert_eq!(makespan(d.working_solution()), Some(span));
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
+        let timing = d.precedence_timing(0).unwrap();
+        assert_eq!(timing.makespan, span as i64);
+        assert_eq!(&timing.earliest[4..], &[0, zero_start, 3, 0, 2]);
+        assert_eq!(d.working_solution().machines[3].tasks, [7, 8]);
+    };
+    let second_chain_swaps = |moves: &[ListMoveUnion<Plan, usize>]| {
+        moves
+            .iter()
+            .filter_map(|m| match m {
+                ListMoveUnion::ListSwap(s) if s.first_entity_index() == 2 => {
+                    Some((s.first_position(), s.second_position()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    check(&mut d, 13, 3);
+    let before = order(&d, true);
+    let expected = if other == 13 { vec![(1, 2)] } else { vec![] };
+    assert_eq!(second_chain_swaps(&before), expected);
+    let shorten = before
+        .iter()
+        .find(|m| {
+            matches!(m, ListMoveUnion::ListSwap(s) if s.first_entity_index() == 0
+                && s.first_position() == 1 && s.second_position() == 2)
+        })
+        .unwrap();
+    let undo = shorten.do_move(&mut d);
+    assert_eq!(d.working_solution().machines[0].tasks, [0, 2, 1]);
+    check(&mut d, other, 3);
+    let after = order(&d, true);
+    assert_eq!(second_chain_swaps(&after), [(1, 2)]);
+    let swap = after
+        .iter()
+        .find(|m| matches!(m, ListMoveUnion::ListSwap(s) if s.first_entity_index() == 2))
+        .unwrap();
+    let inner = swap.do_move(&mut d);
+    assert_eq!(d.working_solution().machines[2].tasks, [4, 6, 5]);
+    check(&mut d, other, other as i64);
+    swap.undo_move(&mut d, inner);
+    assert_eq!(d.working_solution().machines[2].tasks, [4, 5, 6]);
+    check(&mut d, other, 3);
+    shorten.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().machines[0].tasks, [0, 1, 2]);
+    check(&mut d, 13, 3);
+    assert_eq!(second_chain_swaps(&order(&d, true)), expected);
+}
+
 #[test]
 fn cycle_rejected_before_commit() {
     let d = create_director(

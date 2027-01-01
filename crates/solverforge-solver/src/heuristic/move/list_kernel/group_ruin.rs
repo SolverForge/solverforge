@@ -195,6 +195,8 @@ where
                 .unwrap_or(OwnerRestriction::Unrestricted);
             targets.clear();
             lengths.clear();
+            let mut starts = 0u64;
+            let mut longest = 0;
             let skip_empty = plan.skip_empty_destinations && !access.has_owner_binding();
             for destination in (0..entity_count).take_while(|_| control.poll()) {
                 let len = access.list_len(score_director.working_solution(), destination);
@@ -207,6 +209,8 @@ where
                     )
                     && !(skip_empty && len == 0)
                 {
+                    starts = starts.saturating_add((len as u64).saturating_add(1));
+                    longest = longest.max(len);
                     targets.push(destination);
                 }
             }
@@ -214,17 +218,26 @@ where
                 restore_unplaced(access, plan, &placements, &mut values, score_director);
                 return RuinUndo::new();
             }
-            let search = probe(
-                access,
-                plan,
-                score_director,
-                control,
-                &mut values[unit.start..unit.end],
-                &gaps,
-                &targets,
-                None,
-                |entity| lengths[entity],
-            );
+            // The first member chooses a start; each later member skips at
+            // most the configured gap or the whole original list. Ranking
+            // and expansion visit disjoint placements. Gap exclusions cost
+            // an attempt even though they never request a score.
+            let gap = plan.bounds.max_member_gap().unwrap_or(longest).min(longest);
+            let choices = (gap as u64).saturating_add(1);
+            let attempts = starts.saturating_mul(choices.saturating_pow((unit.len() - 1) as u32));
+            let search = control.with_edits(attempts, |control| {
+                probe(
+                    access,
+                    plan,
+                    score_director,
+                    control,
+                    &mut values[unit.start..unit.end],
+                    &gaps,
+                    &targets,
+                    None,
+                    |entity| lengths[entity],
+                )
+            });
             let JointSearch::Done {
                 best: Some(choice), ..
             } = search

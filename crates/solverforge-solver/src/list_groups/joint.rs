@@ -318,6 +318,14 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
             retain_owner(&mut ranked, max_owners, score, rank);
         }
     }
+    // With no gaps the ranking pass already visited every placement.
+    // Re-enumerating them would never enter the interruptible evaluator.
+    if bounds.max_member_gap() == Some(0) {
+        return JointSearch::Done {
+            best: tracker.best,
+            second: tracker.second,
+        };
+    }
     ranked.sort_unstable_by_key(|&(_, rank)| rank);
     for (_, rank) in ranked {
         let entity = owners[rank];

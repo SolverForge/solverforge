@@ -169,3 +169,41 @@ fn interrupted_member_writes_restore_the_exact_prefix_across_owners() {
         }
     }
 }
+
+#[test]
+fn ordinary_joint_windows_charge_excluded_gaps_without_scoring_them() {
+    use super::Control;
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    let (access, mut plan) = fixture();
+    plan.chain = false;
+    plan.bounds = JointBounds::from_config(std::num::NonZeroU8::new(1), None);
+    let original = [(0..8).collect::<Vec<_>>(), vec![8, 9, 20], vec![30]];
+    let mut d = ScoreDirector::simple(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+        |_, _| 3,
+    );
+    // Five starts, then thirteen starts of which seven split the first unit.
+    // Add one source removal and two final insertions.
+    for limit in [0, 1, 19, 20, 21] {
+        let mut budget = RepairBudget::new(&|| false, Some(11));
+        let undo = budget.with_edits(limit, |control| {
+            group_ruin_trial(&access, &plan, &[0, 1], &mut d, control)
+        });
+        assert_eq!(budget.record.edits, limit);
+        assert_eq!(budget.interrupted, limit < 21);
+        if limit < 21 {
+            assert!(undo.is_empty());
+        } else {
+            assert_eq!(budget.record.scores, 11);
+            assert_eq!(undo.len(), 10);
+            group_ruin_undo_move(&access, &plan, &undo, &mut d);
+        }
+        assert_eq!(d.working_solution().routes, original);
+    }
+}

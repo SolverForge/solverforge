@@ -423,3 +423,40 @@ fn sampled_gaps_score_actual_coordinates_and_retain_the_runner_up() {
     assert_eq!(choice.positions.as_slice(), &[201]);
     assert_eq!(second, Some(150));
 }
+
+#[test]
+fn contiguous_only_shortlist_never_reopens_a_ranked_owner() {
+    let mut reads = [0; 3];
+    let mut attempts = 0;
+    let one = std::num::NonZeroU8::new(1);
+    let result = search_eligible_placement(
+        &[0, 1, 2],
+        3,
+        |owner| {
+            reads[owner] += 1;
+            4
+        },
+        JointBounds::from_config(one, one),
+        None,
+        |owner, positions, ranking| {
+            assert!(ranking);
+            attempts += 1;
+            if owner == 1 {
+                Placement::RankOnly(99)
+            } else {
+                Placement::Scored(10 * owner + positions[0])
+            }
+        },
+    );
+    let JointSearch::Done {
+        best: Some(choice),
+        second,
+    } = result
+    else {
+        panic!()
+    };
+    assert_eq!(reads, [1; 3]);
+    assert_eq!(attempts, 15);
+    assert_eq!((choice.entity, choice.score, second), (2, 24, Some(23)));
+    assert_eq!(choice.positions.as_slice(), &[4, 5, 6]);
+}

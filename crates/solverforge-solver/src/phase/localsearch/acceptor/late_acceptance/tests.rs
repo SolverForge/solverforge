@@ -124,6 +124,92 @@ fn step_budget_control_only_vetoes_widening_without_a_full_lag_left() {
 }
 
 #[test]
+fn cancelled_trial_and_rejection_only_step_use_different_history_clocks() {
+    use crate::heuristic::selector::move_selector::ChangeMoveSelector;
+    use crate::phase::localsearch::{
+        resolve_evaluation_policy, solve_local_search_with_resources, FirstAcceptedForager,
+        SelectorCursorSource,
+    };
+    use crate::scope::SolverScope;
+    use crate::test_utils::{
+        create_nqueens_descriptor, get_queen_row, set_queen_row, NQueensSolution, Queen,
+    };
+    use solverforge_config::MoveThreadCount;
+    use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::{IncrementalUniConstraint, ScoreDirector};
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    let mut a = LateAcceptanceAcceptor::<NQueensSolution>::new(8);
+    a.enable_adaptive_history();
+    for (row, trials, cancelled) in [(1, vec![-1], true), (2, vec![3, 4], false)] {
+        CANCEL.store(false, SeqCst);
+        let penalty = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "Distance"),
+            ImpactType::Penalty,
+            source(
+                (|p: &NQueensSolution| p.queens.as_slice()) as fn(&NQueensSolution) -> &[Queen],
+                ChangeSource::Descriptor(0),
+            ),
+            |_: &NQueensSolution, _: &Queen| true,
+            |q: &Queen| SoftScore::of(q.row.unwrap().abs()),
+            false,
+        );
+        let director = ScoreDirector::with_descriptor(
+            NQueensSolution::with_rows(&[row]),
+            (penalty,),
+            create_nqueens_descriptor(),
+            |p, _| p.queens.len(),
+        );
+        let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+        scope.start_solving();
+        let selector = ChangeMoveSelector::simple(
+            get_queen_row,
+            |p, i, v, value| {
+                // Cancel on undo, after the neutral trial has been scored.
+                if p.queens[i].row == Some(-1) {
+                    CANCEL.store(true, SeqCst);
+                }
+                set_queen_row(p, i, v, value);
+            },
+            0,
+            0,
+            "row",
+            trials,
+        );
+        solve_local_search_with_resources(
+            &mut SelectorCursorSource::new(selector),
+            &mut (),
+            &mut a,
+            &mut FirstAcceptedForager::new(),
+            Some(1),
+            resolve_evaluation_policy(&MoveThreadCount::None),
+            &mut scope,
+        );
+        assert_eq!(CANCEL.load(SeqCst), cancelled);
+        let stats = scope.stats();
+        assert_eq!(
+            (stats.moves_evaluated(), stats.moves_accepted()),
+            if cancelled { (1, 1) } else { (2, 0) }
+        );
+        assert_eq!(scope.stats().moves_applied(), 0);
+        assert_eq!(scope.working_solution().queens[0].row, Some(row));
+        assert_eq!(a.current_index, usize::from(!cancelled));
+        let baseline = SoftScore::of(-row);
+        assert!(a.score_history.iter().all(|s| *s == Some(baseline)));
+        assert_eq!(a.lag, 8);
+        // This selector has no scheduler windows. Close the sample explicitly.
+        a.search_window(false);
+        assert_eq!(a.lag, if cancelled { 6 } else { 10 });
+        if cancelled {
+            // A leaked neutral would dilute the next phase's two rejections.
+            assert!(a.is_accepted(&baseline, &baseline, None));
+        }
+    }
+}
+
+#[test]
 fn changing_lag_reads_actual_steps_across_wraps_and_restarts() {
     for nominal in 1usize..=17 {
         let mut a = LateAcceptanceAcceptor::<Plan>::new(nominal);

@@ -107,13 +107,18 @@ pub(crate) fn intersect_legal_values_for_pillar(
     let Some((&first, rest)) = entities.split_first() else {
         return;
     };
-    scratch.clear();
-    visit_values(first, scratch);
-    for &value in scratch.iter() {
-        if !intersection.contains(&value) {
-            intersection.push(value);
+    // The first row owns the canonical order. Compact its domain in place;
+    // only subsequent rows need independent storage for the membership test.
+    visit_values(first, intersection);
+    let mut unique = 0;
+    for i in 0..intersection.len() {
+        let value = intersection[i];
+        if !intersection[..unique].contains(&value) {
+            intersection[unique] = value;
+            unique += 1;
         }
     }
+    intersection.truncate(unique);
 
     for &entity in rest {
         scratch.clear();

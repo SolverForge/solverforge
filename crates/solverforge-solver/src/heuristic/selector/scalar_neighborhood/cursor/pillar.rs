@@ -50,9 +50,8 @@ where
 
 /// Streams pillar-change inputs. The first pull collects the pure group
 /// snapshot and fixes the seeded input order; a reached input visits its
-/// legal values into reusable scratch at entry, shuffles them with the same
-/// salt schedule, and yields owned recipes. Enumerated inputs, values, and
-/// orders are identical to the historical eager collection.
+/// legal values into reusable scratch at entry and indexes the original
+/// intersection by seeded draw without permuting or copying it.
 pub(super) struct PillarChangeCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
     inputs: PillarGroups<usize>,
@@ -148,26 +147,26 @@ where
                     return None;
                 }
                 self.current_values.retain(|value| value != shared_value);
-                let offset = self.input_offset;
-                self.context.apply_selection_order(
-                    &mut self.current_values,
-                    0x5CA1_A2C0_711A_0002
-                        ^ self.identity
-                        ^ (offset as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-                );
                 if self.current_values.is_empty() {
                     self.input_offset += 1;
                     continue;
                 }
             }
-            let Some(&value) = self.current_values.get(self.value_offset) else {
+            if self.value_offset == self.current_values.len() {
                 self.input_offset += 1;
                 self.value_offset = 0;
                 self.current_values.clear();
                 continue;
-            };
+            }
+            let index = self.context.selection_index(
+                self.value_offset,
+                self.current_values.len(),
+                0x5CA1_A2C0_711A_0002
+                    ^ self.identity
+                    ^ (self.input_offset as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            );
             self.value_offset += 1;
-            return Some(value);
+            return Some(self.current_values[index]);
         }
         None
     }

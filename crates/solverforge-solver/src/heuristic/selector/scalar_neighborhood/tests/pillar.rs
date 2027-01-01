@@ -6,6 +6,41 @@ use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::scalar_neighborhood::tests::{scalar_director, slot};
 
 #[test]
+fn pillar_draws_preserve_the_first_rows_distinct_domain() {
+    use solverforge_config::SelectionOrder::{Original, Random, Shuffled};
+    let director = scalar_director(vec![Some(0); 3], vec![3, 0, 5, 3, 1, 5, 2, 4]);
+    let solution = director.working_solution();
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::PillarChange {
+            minimum_sub_pillar_size: 0,
+            maximum_sub_pillar_size: 0,
+            value_candidate_limit: None,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        None,
+    )
+    .unwrap();
+    for order in [Original, Random, Shuffled] {
+        let context = super::MoveStreamContext::new(4, 17, None).with_selection_order(order);
+        let mut cursor = leaf.view().open_cursor_with_context(&director, context);
+        let mut work = ();
+        let mut scan = Scan::new(&mut work);
+        cursor.state.prepare(solution, &mut scan).unwrap();
+        let RuntimeScalarCursorState::PillarChange(change) = &mut cursor.state else {
+            unreachable!()
+        };
+        let canonical = [3, 5, 1, 2, 4];
+        let mut expected = canonical;
+        context.apply_selection_order(&mut expected, 0x5CA1_A2C0_711A_0002 ^ change.identity);
+        for value in expected {
+            assert_eq!(change.next_value(solution, &mut scan), Some(value));
+            assert_eq!(change.current_values, canonical);
+        }
+        assert_eq!(change.next_value(solution, &mut scan), None);
+    }
+}
+
+#[test]
 fn pillar_change_final_destination_owns_the_original_group() {
     let mut director = scalar_director(vec![Some(0), Some(1), Some(0), Some(1)], vec![0, 1, 2]);
     let leaf = ScalarNeighborhoodLeaf::from_spec(

@@ -2,6 +2,9 @@ use super::*;
 use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
 use crate::stats::choice::{Ledger, Trial};
 
+#[path = "controls.rs"]
+mod controls;
+
 struct StopAfter(usize);
 impl crate::stats::choice::Observe for StopAfter {
     fn stopped(&mut self) -> bool {
@@ -303,13 +306,9 @@ fn adaptive_family_order_preserves_unique_finite_edits() {
             assert!(edits.insert(normalized_move_key(&mov)));
         }
     };
-    let ring = drain(Ledger::new(vec![vec![FAMILY_COUNT]], 1));
-    for learn in [false, true] {
-        let (_, work) = first_edits(&binding, &plan, true, learn);
-        let policy = work.policies[1].as_ref().unwrap();
-        assert_eq!(policy.shares().min() != policy.shares().max(), learn);
-        assert_eq!(drain(work), ring);
-    }
+    let [ring, fixed, learned] = controls::traversals(&binding, &plan).map(drain);
+    assert_eq!(fixed, ring);
+    assert_eq!(learned, ring);
 }
 
 #[test]
@@ -320,7 +319,7 @@ fn duplicate_is_charged_once_to_its_proposing_slot() {
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 5);
     // Independently enumerate each source before the stream deduplicates it.
-    let mut sources = FastMap::<AssignmentMoveKey, Vec<usize>>::default();
+    let mut sources = FastMap::<AssignmentMoveKey, Vec<(usize, u64)>>::default();
     let mut raw = [0u64; FAMILY_COUNT];
     let mut isolated = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
     for i in 0..isolated.family_slots.len() {
@@ -328,14 +327,12 @@ fn duplicate_is_charged_once_to_its_proposing_slot() {
         while let Some(m) = isolated.next_slot_move(&binding, &plan, i, &mut || false, &mut ()) {
             raw[origin] += 1;
             let key = normalized_move_key(&m);
-            sources.entry(key).or_default().push(origin);
+            sources.entry(key).or_default().push((origin, raw[origin]));
         }
     }
-    for adaptive in [false, true] {
+    for mut w in controls::traversals(&binding, &plan) {
+        w.start_step();
         let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
-        let mut w = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
-        w.learn_family = adaptive;
-        w.protect_effects = adaptive;
         let mut unique = [0u64; FAMILY_COUNT];
         let mut winner = None;
         loop {
@@ -348,7 +345,7 @@ fn duplicate_is_charged_once_to_its_proposing_slot() {
             };
             // Retain the first shared edit through every later duplicate and failed pull.
             let ids = &sources[&normalized_move_key(&m)];
-            let retain = winner.is_none() && ids.iter().any(|id| *id != ids[0]);
+            let retain = winner.is_none() && ids.iter().any(|id| id.0 != ids[0].0);
             w.trial(0, m.edits().len() as u128, true);
             w.consume(0, if retain { Retain(0) } else { Reject });
             let mut origins = w.report.consumed[start..]
@@ -356,7 +353,7 @@ fn duplicate_is_charged_once_to_its_proposing_slot() {
                 .filter(|e| e.1 != 0 && e.3);
             let lane = origins.next().unwrap().1 - 1;
             assert!(origins.next().is_none());
-            assert!(ids.contains(&lane));
+            assert!(ids.contains(&(lane, w.report.nodes[0][lane + 1].attempts)));
             if retain {
                 winner = Some(lane);
             }

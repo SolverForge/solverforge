@@ -21,12 +21,28 @@ fn entity_class<S>(slot: &ScalarSlotRef<'_, S>) -> &'static str {
     }
 }
 
-trait ProviderEditAccess {
+trait ProviderEditAccess<S> {
+    fn matches_slot(&self, slot: &ScalarSlotRef<'_, S>) -> bool;
+    fn unknown_slot(self) -> ProviderResolutionError;
     fn entity_index(&self) -> usize;
     fn to_value(&self) -> Option<usize>;
 }
 
-impl ProviderEditAccess for RawProviderEdit {
+impl<S> ProviderEditAccess<S> for RawProviderEdit {
+    fn matches_slot(&self, slot: &ScalarSlotRef<'_, S>) -> bool {
+        self.entity_class
+            .as_deref()
+            .is_none_or(|entity| entity == entity_class(slot))
+            && self.variable_name.as_ref() == slot.variable_name()
+    }
+
+    fn unknown_slot(self) -> ProviderResolutionError {
+        ProviderResolutionError::UnknownSlot {
+            entity_class: self.entity_class,
+            variable_name: self.variable_name,
+        }
+    }
+
     fn entity_index(&self) -> usize {
         self.entity_index
     }
@@ -36,7 +52,19 @@ impl ProviderEditAccess for RawProviderEdit {
     }
 }
 
-impl<S> ProviderEditAccess for ScalarEdit<S> {
+impl<S> ProviderEditAccess<S> for ScalarEdit<S> {
+    fn matches_slot(&self, slot: &ScalarSlotRef<'_, S>) -> bool {
+        slot.descriptor_index() == self.descriptor_index()
+            && slot.variable_name() == self.variable_name()
+    }
+
+    fn unknown_slot(self) -> ProviderResolutionError {
+        ProviderResolutionError::UnknownSlot {
+            entity_class: None,
+            variable_name: Arc::from(self.variable_name()),
+        }
+    }
+
     fn entity_index(&self) -> usize {
         self.entity_index()
     }
@@ -96,13 +124,12 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
     fn resolve_index(
         &self,
         allowed: &[RuntimeScalarSlotId],
-        matches: impl Fn(&ScalarSlotRef<'_, S>) -> bool,
-        unknown: impl FnOnce() -> ProviderResolutionError,
+        edit: impl ProviderEditAccess<S>,
     ) -> Result<usize, ProviderResolutionError> {
         let mut first = None;
         for &index in &self.registry.resolver().indexes {
             let slot = self.slot(index);
-            if !matches(&slot) {
+            if !edit.matches_slot(&slot) {
                 continue;
             }
             if allowed.iter().any(|id| {
@@ -113,49 +140,11 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
             }
             first.get_or_insert(index);
         }
-        let id = self.slot(first.ok_or_else(unknown)?).id();
+        let id = self.slot(first.ok_or_else(|| edit.unknown_slot())?).id();
         Err(ProviderResolutionError::SlotOutsideSelector {
             entity_class: id.entity_class.into(),
             variable_name: id.variable_name.into(),
         })
-    }
-
-    fn resolve_raw_index(
-        &self,
-        edit: &RawProviderEdit,
-        allowed: &[RuntimeScalarSlotId],
-    ) -> Result<usize, ProviderResolutionError> {
-        self.resolve_index(
-            allowed,
-            |slot| {
-                edit.entity_class
-                    .as_deref()
-                    .is_none_or(|entity| entity == entity_class(slot))
-                    && edit.variable_name.as_ref() == slot.variable_name()
-            },
-            || ProviderResolutionError::UnknownSlot {
-                entity_class: edit.entity_class.clone(),
-                variable_name: Arc::clone(&edit.variable_name),
-            },
-        )
-    }
-
-    fn resolve_static_index(
-        &self,
-        edit: &ScalarEdit<S>,
-        allowed: &[RuntimeScalarSlotId],
-    ) -> Result<usize, ProviderResolutionError> {
-        self.resolve_index(
-            allowed,
-            |slot| {
-                slot.descriptor_index() == edit.descriptor_index()
-                    && slot.variable_name() == edit.variable_name()
-            },
-            || ProviderResolutionError::UnknownSlot {
-                entity_class: None,
-                variable_name: Arc::from(edit.variable_name()),
-            },
-        )
     }
 
     #[cfg(test)]
@@ -199,7 +188,6 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                     candidate.edits,
                 )
             },
-            |resolver, edit, allowed| resolver.resolve_raw_index(edit, allowed),
         )
     }
 
@@ -223,7 +211,6 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                     candidate.into_edits(),
                 )
             },
-            |resolver, edit, allowed| resolver.resolve_static_index(edit, allowed),
         )
     }
 
@@ -247,12 +234,10 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                     candidate.into_edits(),
                 )
             },
-            |resolver, edit, allowed| resolver.resolve_static_index(edit, allowed),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn normalize_candidates<'a, C, E, Split, Resolve>(
+    fn normalize_candidates<'a, C, E, Split>(
         &'a self,
         solution: &S,
         candidates: Vec<C>,
@@ -260,12 +245,10 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
         mut split: Split,
-        mut resolve: Resolve,
     ) -> Result<(), ProviderResolutionError>
     where
-        E: ProviderEditAccess,
+        E: ProviderEditAccess<S>,
         Split: FnMut(C) -> (ProviderCandidateReason, Vec<E>),
-        Resolve: FnMut(&Self, &E, &[RuntimeScalarSlotId]) -> Result<usize, ProviderResolutionError>,
     {
         for candidate in candidates {
             let (reason, candidate_edits) = split(candidate);
@@ -277,7 +260,9 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
             let mut seen_targets = HashSet::new();
             let mut duplicate_target = false;
             for edit in candidate_edits {
-                let slot_index = resolve(self, &edit, allowed_slots)?;
+                let entity_index = edit.entity_index();
+                let to_value = edit.to_value();
+                let slot_index = self.resolve_index(allowed_slots, edit)?;
                 let slot = self.slot(slot_index);
                 // Resolve every edit to its frozen numeric target before
                 // duplicate testing. Raw host aliases can therefore never
@@ -285,13 +270,11 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                 if !seen_targets.insert((
                     slot.descriptor_index(),
                     slot.variable_index(),
-                    edit.entity_index(),
+                    entity_index,
                 )) {
                     duplicate_target = true;
                     break;
                 }
-                let entity_index = edit.entity_index();
-                let to_value = edit.to_value();
                 if entity_index >= slot.entity_count(solution) {
                     let id = slot.id();
                     return Err(ProviderResolutionError::EntityIndexOutOfBounds {

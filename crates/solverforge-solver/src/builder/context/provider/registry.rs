@@ -94,7 +94,7 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
                 ));
             }
             previous_group_schema_index = Some(group.declared_index);
-            if !group_names.insert(Arc::clone(&group.group_name)) {
+            if !group_names.insert(group.group_name.as_ref()) {
                 return Err(format!(
                     "runtime provider registry declares callback group `{}` more than once",
                     group.group_name

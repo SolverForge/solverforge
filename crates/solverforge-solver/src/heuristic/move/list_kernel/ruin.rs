@@ -216,7 +216,7 @@ pub(super) fn placements_restore_sources(
 
 /// Undo in reverse insertion order: each position is valid again as soon
 /// as later insertions are gone. No intermediate list in a run is scored.
-fn retract_placements<S, A, D>(
+pub(super) fn retract_placements<S, A, D>(
     access: &A,
     placements: &RuinUndo,
     director: &mut D,

@@ -162,6 +162,74 @@ fn members_that_disagree_about_their_group_are_rejected() {
 }
 
 #[test]
+fn a_spilled_joint_winner_keeps_the_best_coordinates_and_runner_up() {
+    let mut scored = 0;
+    let result = search_joint_placement(
+        &[0, 1],
+        8,
+        |_| 2,
+        JointBounds::default(),
+        |_, _| {
+            scored += 1;
+            Some(scored)
+        },
+    );
+    let JointSearch::Done {
+        best: Some(best),
+        second,
+    } = result
+    else {
+        panic!("expected a completed joint placement");
+    };
+    assert_eq!(best.entity, 1);
+    assert_eq!(best.positions.as_slice(), &[2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(best.score, scored);
+    assert_eq!(second, Some(scored - 1));
+}
+
+#[test]
+fn full_inline_shortlist_never_spills_on_replacement() {
+    let mut ranked = smallvec::SmallVec::new();
+    for rank in 0..1024 {
+        joint::retain_owner(&mut ranked, 16, rank, rank);
+        assert!(!ranked.spilled());
+        assert_eq!(ranked.len(), (rank + 1).min(16));
+        assert_eq!(ranked[0], (rank, rank));
+    }
+}
+
+#[test]
+fn shortlisted_owners_match_full_ranking_with_ties_and_exclusions() {
+    let owners: Vec<_> = (0..100).rev().collect();
+    for limit in [1, 4, 16, 17, 64, 99] {
+        let mut visited = Vec::new();
+        let result = search_eligible_placement(
+            &owners,
+            2,
+            |_| 1,
+            JointBounds::from_config(None, std::num::NonZeroU8::new(limit)),
+            None,
+            |owner, pos| {
+                if pos == [0, 2] {
+                    visited.push(owner);
+                }
+                if owner % 7 == 0 {
+                    Placement::Excluded
+                } else {
+                    Placement::Scored(owner % 11)
+                }
+            },
+        );
+        assert!(matches!(result, JointSearch::Done { .. }));
+        let mut ranked: Vec<_> = owners.iter().copied().filter(|v| v % 7 != 0).collect();
+        ranked.sort_by_key(|owner| std::cmp::Reverse(owner % 11));
+        ranked.truncate(usize::from(limit));
+        ranked.sort_unstable_by_key(|owner| std::cmp::Reverse(*owner));
+        assert_eq!(visited, ranked);
+    }
+}
+
+#[test]
 fn excluded_placements_neither_stop_nor_enter_regret() {
     for shortlist in [None, std::num::NonZeroU8::new(1)] {
         let result = search_eligible_placement(

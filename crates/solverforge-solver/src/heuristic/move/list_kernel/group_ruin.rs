@@ -16,9 +16,7 @@ use crate::list_groups::{JointBounds, JointSearch};
 use crate::list_placement::OwnerRestriction;
 use crate::stats::CandidateTraceIdentity;
 
-use super::ruin::{
-    final_positions_after_ordered_insertions, placements_restore_sources, restore_values,
-};
+use super::ruin::{placements_restore_sources, restore_values, retract_placements};
 use super::{ListMoveAccess, ListRuinAccess, RuinUndo};
 
 /// The elements one group ruin removes, grouped into recreate units.
@@ -109,17 +107,19 @@ where
 {
     let descriptor_index = access.descriptor_index();
     let entity_count = access.entity_count(score_director.working_solution());
-    let restrictions: SmallVec<[OwnerRestriction; 8]> = plan
-        .units()
-        .map(|unit| {
+    // A chain indexes restrictions by link. Other unbound plans do not
+    // need a row for every unit just to store Unrestricted.
+    let mut restrictions = SmallVec::<[OwnerRestriction; 8]>::new();
+    if plan.chain || access.has_owner_binding() {
+        restrictions.extend(plan.units().map(|unit| {
             unit_restriction(
                 access,
                 score_director.working_solution(),
                 entity_count,
                 &plan.removed[unit],
             )
-        })
-        .collect();
+        }));
+    }
 
     if BOUNDED
         && (plan.regional || plan.eliminate)
@@ -163,6 +163,8 @@ where
     };
     let mut placements = RuinUndo::new();
     let mut gaps = joint::PlacedGaps::default();
+    let mut targets = SmallVec::<[usize; 16]>::new();
+    let mut lengths = SmallVec::<[usize; 16]>::new();
     for (unit_index, unit) in plan.units().enumerate() {
         let (unit, choice) = if BOUNDED {
             let Some(chosen) = regret::choose(
@@ -179,25 +181,28 @@ where
             };
             chosen
         } else {
-            let owners: SmallVec<[usize; 16]> = (0..entity_count)
-                .take_while(|_| control.poll())
-                .filter(|&destination| {
-                    restrictions[unit_index].allows(destination)
-                        && !crate::pinning::entity_is_pinned(
-                            score_director,
-                            descriptor_index,
-                            destination,
-                        )
-                        && !(plan.skip_empty_destinations
-                            && !access.has_owner_binding()
-                            && access.list_len(score_director.working_solution(), destination) == 0)
-                })
-                .collect();
-            let lens: SmallVec<[usize; 16]> = (0..entity_count)
-                .take_while(|_| control.poll())
-                .map(|entity| access.list_len(score_director.working_solution(), entity))
-                .collect();
-            if !control.poll() {
+            let restriction = restrictions
+                .get(unit_index)
+                .copied()
+                .unwrap_or(OwnerRestriction::Unrestricted);
+            targets.clear();
+            lengths.clear();
+            let skip_empty = plan.skip_empty_destinations && !access.has_owner_binding();
+            for destination in (0..entity_count).take_while(|_| control.poll()) {
+                let len = access.list_len(score_director.working_solution(), destination);
+                lengths.push(len);
+                if restriction.allows(destination)
+                    && !crate::pinning::entity_is_pinned(
+                        score_director,
+                        descriptor_index,
+                        destination,
+                    )
+                    && !(skip_empty && len == 0)
+                {
+                    targets.push(destination);
+                }
+            }
+            if lengths.len() != entity_count || !control.poll() {
                 restore_unplaced(access, plan, &placements, &mut values, score_director);
                 return RuinUndo::new();
             }
@@ -208,9 +213,9 @@ where
                 control,
                 &mut values[unit.start..unit.end],
                 &gaps,
-                &owners,
+                &targets,
                 None,
-                |entity| lens[entity],
+                |entity| lengths[entity],
             );
             let JointSearch::Done {
                 best: Some(choice), ..
@@ -269,58 +274,28 @@ fn restore_unplaced<S, A, D>(
     access: &A,
     plan: &GroupRuinPlan,
     placements: &RuinUndo,
-    values: &mut SmallVec<[Option<A::Element>; 8]>,
+    values: &mut [Option<A::Element>],
     score_director: &mut D,
 ) where
     S: PlanningSolution,
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    take_back_placements(access, placements, values, score_director);
-    let restored = values
-        .iter_mut()
-        .enumerate()
-        .map(|(index, value)| {
-            let (entity, position) = plan.removed[index];
-            (
-                entity,
-                position,
-                value.take().expect("every removed element is held"),
-            )
-        })
-        .collect();
-    restore_values(access, restored, score_director);
-}
-
-fn take_back_placements<S, A, D>(
-    access: &A,
-    placements: &RuinUndo,
-    values: &mut SmallVec<[Option<A::Element>; 8]>,
-    score_director: &mut D,
-) where
-    S: PlanningSolution,
-    A: ListRuinAccess<S>,
-    D: Director<S>,
-{
-    let descriptor_index = access.descriptor_index();
-    let mut current_positions = final_positions_after_ordered_insertions(placements);
-    for i in (0..placements.len()).rev() {
-        let (entity, _, removed_index) = placements[i];
-        let actual_position = current_positions[i];
-        score_director.before_variable_changed(descriptor_index, entity);
-        values[removed_index] = Some(access.list_remove(
-            score_director.working_solution_mut(),
-            entity,
-            actual_position,
-        ));
-        score_director.after_variable_changed(descriptor_index, entity);
-        for j in 0..i {
-            let (other_entity, _, _) = placements[j];
-            if other_entity == entity && current_positions[j] > actual_position {
-                current_positions[j] -= 1;
-            }
+    // Each reverse removal sees its insertion coordinate again. Collect
+    // both placed and pending values directly into one source-ordered undo.
+    let mut restored = SmallVec::with_capacity(plan.removed.len());
+    let mut recover = |index: usize, value| {
+        let (owner, position) = plan.removed[index];
+        restored.push((owner, position, value));
+    };
+    retract_placements(access, placements, score_director, &mut recover);
+    for (index, pending) in values.iter_mut().enumerate() {
+        if let Some(value) = pending.take() {
+            recover(index, value);
         }
     }
+    assert_eq!(restored.len(), plan.removed.len());
+    restore_values(access, restored, score_director);
 }
 
 /// Whether a group ruin that returned `placements` put every removed member
@@ -349,9 +324,7 @@ pub(crate) fn group_ruin_undo_move<S, A, D>(
     if placements.is_empty() {
         return;
     }
-    let mut values: SmallVec<[Option<A::Element>; 8]> =
-        (0..plan.removed.len()).map(|_| None).collect();
-    restore_unplaced(access, plan, placements, &mut values, score_director);
+    restore_unplaced(access, plan, placements, &mut [], score_director);
 }
 
 pub(crate) fn group_ruin_tabu_signature<S, A, D>(

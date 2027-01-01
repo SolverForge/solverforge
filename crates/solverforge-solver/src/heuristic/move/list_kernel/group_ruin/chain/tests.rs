@@ -95,4 +95,10 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
         d.working_solution().routes,
         [vec![], vec![20, 0, 1, 2, 3, 4, 5, 6, 7], vec![8, 9, 30]]
     );
+
+    super::super::group_ruin_undo_move(&access, &plan, &undo, &mut d);
+    assert_eq!(
+        d.working_solution().routes,
+        [(0..8).collect::<Vec<_>>(), vec![8, 9, 20], vec![30]]
+    );
 }

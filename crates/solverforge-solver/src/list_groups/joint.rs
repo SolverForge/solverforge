@@ -145,16 +145,20 @@ struct Tracker<Sc> {
 
 impl<Sc: Copy + Ord> Tracker<Sc> {
     fn record(&mut self, entity: usize, positions: &[usize], score: Sc) {
-        match &self.best {
+        match &mut self.best {
             Some(best) if score <= best.score => {
                 if self.second.is_none_or(|second| score > second) {
                     self.second = Some(score);
                 }
             }
-            _ => {
-                if let Some(previous) = self.best.take() {
-                    self.second = Some(previous.score);
-                }
+            Some(best) => {
+                self.second = Some(best.score);
+                best.entity = entity;
+                best.score = score;
+                // The member count is fixed throughout a joint search.
+                best.positions.copy_from_slice(positions);
+            }
+            None => {
                 self.best = Some(JointChoice {
                     entity,
                     positions: SmallVec::from_slice(positions),
@@ -191,6 +195,25 @@ pub(crate) enum Placement<Sc> {
     Scored(Sc),
     Excluded,
     Stop,
+}
+
+// Owners arrive in declaration order. Insert after equal scores, so ties
+// never evict an earlier owner. Discard before inserting to stay within the
+// configured limit even when the last owner wins.
+pub(super) fn retain_owner<Sc: Ord>(
+    ranked: &mut SmallVec<[(Sc, usize); 16]>,
+    limit: usize,
+    score: Sc,
+    rank: usize,
+) {
+    let at = ranked.partition_point(|(other, _)| *other >= score);
+    if at == limit {
+        return;
+    }
+    if ranked.len() == limit {
+        ranked.pop();
+    }
+    ranked.insert(at, (score, rank));
 }
 
 /// Excluded positions participate in neither owner ranking nor regret.
@@ -260,12 +283,10 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
             }
         }
         if let Some(score) = owner_best {
-            ranked.push((score, rank));
+            retain_owner(&mut ranked, max_owners, score, rank);
         }
     }
-    ranked.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
-    ranked.truncate(max_owners);
-    ranked.sort_by_key(|&(_, rank)| rank);
+    ranked.sort_unstable_by_key(|&(_, rank)| rank);
     for (_, rank) in ranked {
         let entity = owners[rank];
         let mut placements =

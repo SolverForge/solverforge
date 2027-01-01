@@ -1,3 +1,5 @@
+mod comparison;
+
 use super::*;
 use crate::heuristic::r#move::list_kernel::RepairBudget;
 use solverforge_core::{score::SoftScore, ConstraintRef, ImpactType};

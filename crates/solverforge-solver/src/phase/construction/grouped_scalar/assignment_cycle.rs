@@ -7,6 +7,9 @@ use super::move_build::move_from_window;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 
+#[cfg(test)]
+mod tests;
+
 // Position keys describe ordering, not symmetry. On guided turns visit
 // mixed positions first, then replay only skipped coordinates in order.
 // Keep no candidate buffer and check legality just once per coordinate.
@@ -244,10 +247,17 @@ impl CycleWindowCursor {
                     break;
                 }
                 let window = &entities[self.start..self.start + self.len];
-                if !window
-                    .iter()
-                    .any(|entity_index| state.is_required(*entity_index))
-                {
+                let mut required = false;
+                for &entity in window {
+                    if stop_scan.poll() {
+                        return None;
+                    }
+                    if state.is_required(entity) {
+                        required = true;
+                        break;
+                    }
+                }
+                if !required {
                     self.len += 1;
                     self.variant = 0;
                     continue;
@@ -304,10 +314,13 @@ fn ejection_reinsert_edits<'a, S>(
 where
     S: PlanningSolution,
 {
-    let mut edits = window
-        .iter()
-        .map(|entity| group.target().compound_edit(*entity, None))
-        .collect::<Vec<_>>();
+    let mut edits = Vec::with_capacity(window.len());
+    for &entity in window {
+        if stop_scan.poll() {
+            return None;
+        }
+        edits.push(group.target().compound_edit(entity, None));
+    }
     let mut values = Vec::new();
     for offset in 0..window.len() {
         if stop_scan.poll() {
@@ -350,6 +363,19 @@ where
             }
         }
     }
-    edits.retain(|edit| state.current_value(edit.entity_index) != edit.to_value);
+    let mut kept = 0;
+    for index in 0..edits.len() {
+        if stop_scan.poll() {
+            return None;
+        }
+        let edit = &edits[index];
+        if state.current_value(edit.entity_index) != edit.to_value {
+            if kept != index {
+                edits.swap(kept, index);
+            }
+            kept += 1;
+        }
+    }
+    edits.truncate(kept);
     Some(edits)
 }

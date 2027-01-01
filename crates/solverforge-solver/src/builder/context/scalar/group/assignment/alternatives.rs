@@ -1,12 +1,20 @@
 use super::super::super::variable::CandidateValues;
 use super::ScalarAssignmentBinding;
 use crate::phase::control::GENERATION_POLL_INTERVAL;
+use smallvec::SmallVec;
 use std::{cmp::Reverse, collections::BinaryHeap, ops::Range};
+
+const INLINE: usize = 4;
+const _: () = assert!(INLINE < GENERATION_POLL_INTERVAL);
 
 // A path may succeed on its first alternative. Stream numeric ranges and
 // order other domains incrementally, without an uninterruptible final sort.
 pub(crate) enum Alternatives {
     Range(Range<usize>),
+    Inline {
+        values: [usize; INLINE],
+        remaining: usize,
+    },
     Numeric(BinaryHeap<Reverse<usize>>),
     Ranked(BinaryHeap<Reverse<(Option<i64>, usize)>>),
 }
@@ -17,6 +25,10 @@ impl Iterator for Alternatives {
     fn next(&mut self) -> Option<usize> {
         match self {
             Self::Range(range) => range.next(),
+            Self::Inline { values, remaining } => {
+                *remaining = remaining.checked_sub(1)?;
+                Some(values[*remaining])
+            }
             Self::Numeric(heap) => heap.pop().map(|Reverse(value)| value),
             Self::Ranked(heap) => heap.pop().map(|Reverse((_, value))| value),
         }
@@ -25,8 +37,22 @@ impl Iterator for Alternatives {
 
 fn rank<T: Ord>(
     values: impl ExactSizeIterator<Item = T>,
+    project: impl Fn(T) -> usize,
+    spill: impl FnOnce(BinaryHeap<Reverse<T>>) -> Alternatives,
     mut stopped: impl FnMut() -> bool,
-) -> Option<BinaryHeap<Reverse<T>>> {
+) -> Option<Alternatives> {
+    if values.len() <= INLINE {
+        // Keep keys only while sorting, not across recursive displacements.
+        let mut ranked: SmallVec<[Reverse<T>; INLINE]> = values.map(Reverse).collect();
+        debug_assert!(!ranked.spilled());
+        ranked.sort_unstable();
+        let remaining = ranked.len();
+        let mut values = [0; INLINE];
+        for (slot, Reverse(item)) in values.iter_mut().zip(ranked) {
+            *slot = project(item);
+        }
+        return Some(Alternatives::Inline { values, remaining });
+    }
     let mut heap = BinaryHeap::with_capacity(values.len().min(GENERATION_POLL_INTERVAL));
     for (index, value) in values.enumerate() {
         if (index + 1).is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
@@ -34,7 +60,7 @@ fn rank<T: Ord>(
         }
         heap.push(Reverse(value));
     }
-    Some(heap)
+    Some(spill(heap))
 }
 
 impl<S> ScalarAssignmentBinding<S> {
@@ -89,18 +115,43 @@ impl<S> ScalarAssignmentBinding<S> {
         source: CandidateValues<'_>,
         stopped: impl FnMut() -> bool,
     ) -> Option<Alternatives> {
-        let key = |value| (self.value_order_key(solution, row, value), value);
-        Some(match (source, self.numeric_order()) {
-            (CandidateValues::Range(range), true) => Alternatives::Range(range),
-            (CandidateValues::Slice(values), true) => {
-                Alternatives::Numeric(rank(values.iter().copied(), stopped)?)
-            }
-            (CandidateValues::Range(range), false) => {
-                Alternatives::Ranked(rank(range.map(key), stopped)?)
-            }
-            (CandidateValues::Slice(values), false) => {
-                Alternatives::Ranked(rank(values.iter().copied().map(key), stopped)?)
-            }
-        })
+        Alternatives::ordered(
+            source,
+            self.numeric_order(),
+            |value| self.value_order_key(solution, row, value),
+            stopped,
+        )
     }
 }
+
+impl Alternatives {
+    fn ordered(
+        source: CandidateValues<'_>,
+        numeric: bool,
+        mut key: impl FnMut(usize) -> Option<i64>,
+        stopped: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        let keyed = |value| (key(value), value);
+        match (source, numeric) {
+            (CandidateValues::Range(range), true) => Some(Self::Range(range)),
+            (CandidateValues::Slice(values), true) => rank(
+                values.iter().copied(),
+                std::convert::identity,
+                Self::Numeric,
+                stopped,
+            ),
+            (CandidateValues::Range(range), false) => {
+                rank(range.map(keyed), |(_, v)| v, Self::Ranked, stopped)
+            }
+            (CandidateValues::Slice(values), false) => rank(
+                values.iter().copied().map(keyed),
+                |(_, v)| v,
+                Self::Ranked,
+                stopped,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

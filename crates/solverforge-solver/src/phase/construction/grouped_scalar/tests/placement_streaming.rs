@@ -125,22 +125,26 @@ fn candidate_placements_own_one_slot_list_and_preserve_explicit_keys_and_order()
     use crate::planning::ScalarCandidate;
 
     let mut group = candidate_group();
-    group.kind = ScalarGroupBindingKind::Candidates {
-        candidate_provider: |_, _| {
-            let target = ScalarTarget::from_descriptor_index(0, "worker");
-            let pair = |a, b, order, value| {
-                ScalarCandidate::new("pair", vec![target.set(a, Some(0)), target.set(b, Some(1))])
-                    .with_construction_entity_order_key(order)
-                    .with_construction_value_order_key(value)
-            };
-            vec![
-                pair(3, 1, 2, 7),
-                pair(0, 2, 3, 5).with_construction_slot_key(41),
-                pair(1, 3, 2, 4),
-                pair(3, 1, 2, 3).with_construction_slot_key(41),
-                pair(3, 1, 2, 1).with_construction_slot_key(42),
-            ]
-        },
+    let ScalarGroupBindingKind::Candidates {
+        candidate_provider, ..
+    } = &mut group.kind
+    else {
+        panic!()
+    };
+    *candidate_provider = |_, _| {
+        let target = ScalarTarget::from_descriptor_index(0, "worker");
+        let pair = |a, b, order, value| {
+            ScalarCandidate::new("pair", vec![target.set(a, Some(0)), target.set(b, Some(1))])
+                .with_construction_entity_order_key(order)
+                .with_construction_value_order_key(value)
+        };
+        vec![
+            pair(3, 1, 2, 7),
+            pair(0, 2, 3, 5).with_construction_slot_key(41),
+            pair(1, 3, 2, 4),
+            pair(3, 1, 2, 3).with_construction_slot_key(41),
+            pair(3, 1, 2, 1).with_construction_slot_key(42),
+        ]
     };
     let descriptor = descriptor();
     let bindings: Vec<_> = collect_bindings(&descriptor)
@@ -222,15 +226,17 @@ fn cancelled_group_scan_never_exposes_a_partial_batch() {
         }
     }
     let mut group = candidate_group();
-    group.kind = ScalarGroupBindingKind::Candidates {
-        candidate_provider: |_, _| {
-            let target = ScalarTarget::from_descriptor_index(0, "worker");
-            (0..4)
-                .map(|i| {
-                    crate::planning::ScalarCandidate::new("batch", vec![target.set(i, Some(i))])
-                })
-                .collect()
-        },
+    let ScalarGroupBindingKind::Candidates {
+        candidate_provider, ..
+    } = &mut group.kind
+    else {
+        panic!()
+    };
+    *candidate_provider = |_, _| {
+        let target = ScalarTarget::from_descriptor_index(0, "worker");
+        (0..4)
+            .map(|i| crate::planning::ScalarCandidate::new("batch", vec![target.set(i, Some(i))]))
+            .collect()
     };
     let groups = std::slice::from_ref(&group);
     let selector = GroupedScalarSelector::new(0, None, None, false);
@@ -274,9 +280,9 @@ fn grouped_trial_undo_and_winner_borrow_the_dynamic_member_slot() {
     member.canonicalize_dynamic_slot(slot()).unwrap();
     let group = ScalarGroupBinding {
         group_name: "dynamic",
-        members: vec![member],
         limits: ScalarGroupLimits::new(),
         kind: ScalarGroupBindingKind::Candidates {
+            members: vec![member],
             candidate_provider: |_, _| {
                 let target = ScalarTarget::from_descriptor_index(0, "value");
                 vec![crate::planning::ScalarCandidate::new(
@@ -286,7 +292,7 @@ fn grouped_trial_undo_and_winner_borrow_the_dynamic_member_slot() {
             },
         },
     };
-    let original = std::ptr::from_ref(group.members[0].dynamic_slot());
+    let original = std::ptr::from_ref(group.members()[0].dynamic_slot());
     let groups = std::slice::from_ref(&group);
     let selector = GroupedScalarSelector::new(0, None, None, false);
     let mut director = scalar_director(vec![Some(0), Some(1)], vec![0, 1]);

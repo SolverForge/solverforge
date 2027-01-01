@@ -287,8 +287,8 @@ pub(super) fn scalar_group_provider_slots<S, V, DM, IDM>(
 where
     S: PlanningSolution + 'static,
 {
-    let mut slots = Vec::with_capacity(group.members.len());
-    for member in &group.members {
+    let mut slots = Vec::with_capacity(group.members().len());
+    for member in group.members() {
         let slot = model
             .variables()
             .iter()

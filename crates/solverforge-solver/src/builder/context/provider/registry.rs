@@ -209,7 +209,10 @@ impl<S: 'static> RuntimeProviderRegistry<S> {
         self.static_groups.clear();
         self.static_repairs.clear();
         for (declared_index, group) in scalar_groups.iter().enumerate() {
-            let ScalarGroupBindingKind::Candidates { candidate_provider } = &group.kind else {
+            let ScalarGroupBindingKind::Candidates {
+                candidate_provider, ..
+            } = &group.kind
+            else {
                 continue;
             };
             self.static_groups.push(StaticScalarGroupProviderBinding {

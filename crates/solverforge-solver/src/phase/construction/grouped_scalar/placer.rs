@@ -135,7 +135,9 @@ where
         ShouldStop: FnMut() -> bool,
     {
         match &self.placer.group.kind {
-            ScalarGroupBindingKind::Candidates { candidate_provider } => {
+            ScalarGroupBindingKind::Candidates {
+                candidate_provider, ..
+            } => {
                 let seeds = self.candidate_seeds.get_or_insert_with(|| {
                     self.placer.candidate_placement_seeds(
                         score_director,

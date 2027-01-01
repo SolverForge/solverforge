@@ -147,7 +147,7 @@ fn assignment_members_borrow_the_inline_target() {
             .resolve_dynamic_descriptor_indexes(&descriptor)
             .unwrap();
     let group = &model.scalar_groups()[0];
-    assert!(group.members.is_empty());
+    assert_eq!(group.members().len(), 1);
     let assignment = group.assignment().unwrap();
     assert!(std::ptr::eq(&group.members()[0], assignment.target()));
     let bindings = crate::descriptor::collect_bindings(&descriptor);

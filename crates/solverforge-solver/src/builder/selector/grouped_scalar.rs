@@ -208,7 +208,9 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                         .is_some_and(|w| w.protect_effects && w.learn_family);
                 self.assignment_cursor = Some(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::with_pooled_state(options, state).with_interval_prefixes(prefixes));
             }
-            crate::builder::ScalarGroupBindingKind::Candidates { candidate_provider } => {
+            crate::builder::ScalarGroupBindingKind::Candidates {
+                candidate_provider, ..
+            } => {
                 if work.stopped() {
                     return;
                 }

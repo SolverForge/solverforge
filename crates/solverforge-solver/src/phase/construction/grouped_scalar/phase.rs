@@ -180,7 +180,7 @@ where
     if let Some(assignment) = group.assignment() {
         return assignment.unassigned_count(solution) > 0;
     }
-    group.members.iter().any(|member| {
+    group.members().iter().any(|member| {
         (0..member.entity_count(solution))
             .any(|entity_index| member.current_value(solution, entity_index).is_none())
     })

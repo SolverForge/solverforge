@@ -18,8 +18,6 @@ pub(crate) use member::ScalarGroupMemberBinding;
 pub struct ScalarGroupBinding<S> {
     /// Name of the group.
     pub group_name: &'static str,
-    // Candidate groups own their members here; assignments own their single target inline.
-    pub(crate) members: Vec<ScalarGroupMemberBinding<S>>,
     pub(crate) kind: ScalarGroupBindingKind<S>,
     /// Limits declared on the group.
     pub limits: ScalarGroupLimits,
@@ -30,6 +28,7 @@ pub struct ScalarGroupBinding<S> {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ScalarGroupBindingKind<S> {
     Candidates {
+        members: Vec<ScalarGroupMemberBinding<S>>,
         candidate_provider: ScalarCandidateProvider<S>,
     },
     Assignment(ScalarAssignmentBinding<S>),
@@ -38,7 +37,11 @@ pub(crate) enum ScalarGroupBindingKind<S> {
 impl<S> Clone for ScalarGroupBindingKind<S> {
     fn clone(&self) -> Self {
         match self {
-            Self::Candidates { candidate_provider } => Self::Candidates {
+            Self::Candidates {
+                candidate_provider,
+                members,
+            } => Self::Candidates {
+                members: members.clone(),
                 candidate_provider: *candidate_provider,
             },
             Self::Assignment(assignment) => Self::Assignment(assignment.clone()),
@@ -76,24 +79,20 @@ impl<S> ScalarGroupBinding<S> {
             ScalarGroupMemberBinding::from_scalar_slot(slot)
         });
 
-        let (members, kind) = match group.kind() {
-            ScalarGroupKind::Assignment(declaration) => (
-                Vec::new(),
-                ScalarGroupBindingKind::Assignment(ScalarAssignmentBinding::bind(
-                    group.group_name(),
-                    members,
-                    declaration,
-                )),
+        let kind = match group.kind() {
+            ScalarGroupKind::Assignment(declaration) => ScalarGroupBindingKind::Assignment(
+                ScalarAssignmentBinding::bind(group.group_name(), members, declaration),
             ),
-            ScalarGroupKind::Candidates { candidate_provider } => (
-                members.collect(),
-                ScalarGroupBindingKind::Candidates { candidate_provider },
-            ),
+            ScalarGroupKind::Candidates { candidate_provider } => {
+                ScalarGroupBindingKind::Candidates {
+                    members: members.collect(),
+                    candidate_provider,
+                }
+            }
         };
 
         Self {
             group_name: group.group_name(),
-            members,
             kind,
             limits: group.limits(),
         }
@@ -111,7 +110,6 @@ impl<S> ScalarGroupBinding<S> {
         let assignment = ScalarAssignmentBinding::dynamic(group_name, member, metadata);
         Self {
             group_name,
-            members: Vec::new(),
             kind: ScalarGroupBindingKind::Assignment(assignment),
             limits,
         }
@@ -120,7 +118,7 @@ impl<S> ScalarGroupBinding<S> {
     pub(crate) fn members(&self) -> &[ScalarGroupMemberBinding<S>] {
         match &self.kind {
             ScalarGroupBindingKind::Assignment(binding) => std::slice::from_ref(binding.target()),
-            ScalarGroupBindingKind::Candidates { .. } => &self.members,
+            ScalarGroupBindingKind::Candidates { members, .. } => members,
         }
     }
 
@@ -129,7 +127,7 @@ impl<S> ScalarGroupBinding<S> {
             ScalarGroupBindingKind::Assignment(binding) => {
                 std::slice::from_mut(binding.target_mut())
             }
-            ScalarGroupBindingKind::Candidates { .. } => &mut self.members,
+            ScalarGroupBindingKind::Candidates { members, .. } => members,
         }
     }
 
@@ -190,7 +188,6 @@ impl<S> Clone for ScalarGroupBinding<S> {
     fn clone(&self) -> Self {
         Self {
             group_name: self.group_name,
-            members: self.members.clone(),
             kind: self.kind.clone(),
             limits: self.limits,
         }

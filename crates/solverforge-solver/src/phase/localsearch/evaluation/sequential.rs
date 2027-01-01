@@ -84,10 +84,10 @@ impl<S: PlanningSolution, D: Director<S>, M: Move<S>> SequentialView<S, D>
     }
 }
 
-impl<S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> SequentialView<S, D>
-    for ProductView<'_, S, M>
+impl<'v, S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> SequentialView<S, D>
+    for ProductView<'v, S, M>
 {
-    type Leaf = M;
+    type Leaf = crate::builder::selector::types::Resolved<'v, S, M>;
     type SideUndo = M::Undo;
 
     fn changes_pinned(&self, director: &D) -> bool {
@@ -102,7 +102,7 @@ impl<S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> Sequentia
         &self,
         side: usize,
         director: &mut D,
-        check: impl FnMut(&M, &mut D) -> bool,
+        check: impl FnMut(&Self::Leaf, &mut D) -> bool,
     ) -> bool {
         self.check_side_with(side, director, check)
     }
@@ -111,7 +111,7 @@ impl<S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> Sequentia
         &self,
         side: usize,
         director: &mut D,
-        apply: impl FnMut(&M, &mut D) -> Option<M::Undo>,
+        apply: impl FnMut(&Self::Leaf, &mut D) -> Option<M::Undo>,
     ) -> M::Undo {
         self.apply_side(side, director, apply)
     }
@@ -121,7 +121,7 @@ impl<S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> Sequentia
         side: usize,
         director: &mut D,
         undo: M::Undo,
-        last: impl FnOnce(&M, &mut D, M::Undo),
+        last: impl FnOnce(&Self::Leaf, &mut D, M::Undo),
     ) {
         self.undo_side(side, director, undo, last)
     }

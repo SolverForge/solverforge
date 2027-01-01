@@ -20,5 +20,5 @@ pub(crate) use adapter::{
 };
 pub(crate) use cursor::ScalarNeighborhoodStreamState;
 pub(crate) use cursor::{RuntimeScalarNeighborhoodCursor, ScalarNeighborhoodLeaf};
-pub(crate) use r#move::RuntimeScalarMove;
+pub(crate) use r#move::{RuntimeScalarMove, RuntimeScalarMoveUndo};
 pub(crate) use spec::ScalarNeighborhoodKind;

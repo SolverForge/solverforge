@@ -15,12 +15,14 @@ use crate::heuristic::selector::move_selector::{
 use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
+mod resolved;
+pub(crate) use resolved::Resolved;
 mod retained;
 mod union;
 mod view;
 use retained::Retained;
-pub(crate) use retained::RetainedTree;
 pub(super) use retained::{Handle, Pair};
+pub(crate) use retained::{OpeningPool, RetainedTree};
 use union::SelectorCompositionUnionCursor;
 pub(crate) use view::CompositionView;
 
@@ -319,7 +321,13 @@ where
             if let Some(w) = work.ledger() {
                 w.node = node_id.index();
             }
-            return cursor.pull_observed(director, resources, work);
+            if !work.preview {
+                return cursor.pull_observed(director, resources, work);
+            }
+            Flat::exchange_pillars(resources, &mut self.retained.pillars, Some(node_id.index()));
+            let id = cursor.pull_observed(director, resources, work);
+            Flat::exchange_pillars(resources, &mut self.retained.pillars, None);
+            return id;
         }
         let node = node_id.index();
         match self.nodes[node]
@@ -394,7 +402,7 @@ where
                 if let Some(index) = m.retained_index() {
                     return self.view(Handle::Leaf(index));
                 }
-                Some(CompositionView::Borrowed(m))
+                self.retained.resolve(m).map(CompositionView::Borrowed)
             }
             CursorNode::Limited { child, .. } => self.candidate_at(*child, id),
             CursorNode::Union(cursor) => {

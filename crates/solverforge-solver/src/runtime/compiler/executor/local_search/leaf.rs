@@ -422,6 +422,14 @@ where
         )
     }
 
+    fn exchange_pillars(
+        resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
+        pool: &mut Option<Box<crate::builder::selector::types::OpeningPool<PillarRows<usize>>>>,
+        flat: Option<usize>,
+    ) {
+        resources.pillars.exchange(pool, flat);
+    }
+
     fn retain(
         cursor: &mut Self::Cursor,
         id: CandidateId,

@@ -65,9 +65,13 @@ where
                 .inner
                 .candidate(candidate_id)
                 .expect("discovered metric candidate must remain valid");
-            let identity = candidate
-                .candidate_trace_identity()
-                .expect("compiled runtime candidate must expose a logical identity");
+            let identity = match candidate {
+                RuntimeNeighborhoodMove::Scalar(m) if m.opening_id().is_some() => m
+                    .resolve_pillar(resources.pillars.get(m.opening_id().unwrap()))
+                    .candidate_trace_identity(),
+                _ => candidate.candidate_trace_identity(),
+            }
+            .expect("compiled runtime candidate must expose a logical identity");
             // The enclosing choice pays for the complete scan on first use,
             // including candidates that receive zero probability.
             if let Some(cost) = work.meter() {

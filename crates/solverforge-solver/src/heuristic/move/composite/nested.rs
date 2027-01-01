@@ -1,5 +1,5 @@
 use super::*;
-use crate::builder::selector::types::{RetainedTree, SequentialMoveCarrier};
+use crate::builder::selector::types::{Resolved, RetainedTree, SequentialMoveCarrier};
 
 impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'a, S, M> {
     fn branch(&self, i: usize) -> Option<RetainedTree<'a, M>> {
@@ -16,24 +16,27 @@ impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'a, S, M>
         &self,
         i: usize,
         d: &mut D,
-        mut check: impl FnMut(&M, &mut D) -> bool,
+        mut check: impl FnMut(&Resolved<'a, S, M>, &mut D) -> bool,
     ) -> bool {
         let Some(side) = self.branch(i) else {
-            return check([self.first(), self.second()][i], d);
+            return check(&self.leaf(i), d);
         };
         let mark = d.snapshot_score_state();
         let last = side.count() - 1;
         let mut trail = Vec::with_capacity(last);
         let ok = side
             .visit(&mut |m| {
-                check(m, d).then_some(())?;
+                let m = side.resolve::<S>(m);
+                check(&m, d).then_some(())?;
                 if trail.len() < last {
                     trail.push(m.do_move(d));
                 }
                 Some(())
             })
             .is_some();
-        side.reverse_prefix(trail.len(), &mut |m| m.undo_move(d, trail.pop().unwrap()));
+        side.reverse_prefix(trail.len(), &mut |m| {
+            side.resolve::<S>(m).undo_move(d, trail.pop().unwrap())
+        });
         d.restore_score_state(mark);
         ok
     }
@@ -41,14 +44,14 @@ impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'a, S, M>
         &self,
         i: usize,
         d: &mut D,
-        mut apply: impl FnMut(&M, &mut D) -> Option<M::Undo>,
+        mut apply: impl FnMut(&Resolved<'a, S, M>, &mut D) -> Option<M::Undo>,
     ) -> M::Undo {
         let Some(side) = self.branch(i) else {
-            return apply([self.first(), self.second()][i], d).expect("single leaf trial");
+            return apply(&self.leaf(i), d).expect("single leaf trial");
         };
         let mut trail = Vec::with_capacity(side.count());
         let _ = side.visit(&mut |m| {
-            trail.push(apply(m, d)?);
+            trail.push(apply(&side.resolve::<S>(m), d)?);
             Some(())
         });
         M::pack_trail(trail)
@@ -58,17 +61,18 @@ impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'a, S, M>
         i: usize,
         d: &mut D,
         u: M::Undo,
-        last: impl FnOnce(&M, &mut D, M::Undo),
+        last: impl FnOnce(&Resolved<'a, S, M>, &mut D, M::Undo),
     ) {
         let Some(side) = self.branch(i) else {
-            return last([self.first(), self.second()][i], d, u);
+            return last(&self.leaf(i), d, u);
         };
         let mut trail = M::unpack_trail(u);
         let mut terminal = (trail.len() == side.count()).then_some(last);
         side.reverse_prefix(trail.len(), &mut |m| {
+            let m = side.resolve::<S>(m);
             let u = trail.pop().unwrap();
             if let Some(last) = terminal.take() {
-                last(m, d, u);
+                last(&m, d, u);
             } else {
                 m.undo_move(d, u);
             }
@@ -76,13 +80,13 @@ impl<'a, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'a, S, M>
     }
     pub(crate) fn apply_before_last<D: Director<S>>(&self, d: &mut D) {
         if !self.is_nested() {
-            self.first().do_move(d);
+            self.leaf(0).do_move(d);
             return;
         }
         let mut remaining = self.tree.count() - 1;
         let _ = self.tree.visit(&mut |m| {
             remaining = remaining.checked_sub(1)?;
-            m.do_move(d);
+            self.tree.resolve::<S>(m).do_move(d);
             Some(())
         });
     }

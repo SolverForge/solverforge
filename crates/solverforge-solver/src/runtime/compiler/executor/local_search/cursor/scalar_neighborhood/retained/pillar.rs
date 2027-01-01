@@ -1,12 +1,14 @@
 use super::*;
 
+fn pointers((left, right): (&[usize], &[usize])) -> [*const usize; 2] {
+    assert!(left.len() >= 2 && right.len() >= 2);
+    [left.as_ptr(), right.as_ptr()]
+}
 fn rows(mov: &RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>) -> [*const usize; 2] {
     let RuntimeNeighborhoodMove::Scalar(swap) = mov else {
         panic!("expected a pillar swap")
     };
-    let (left, right) = swap.entity_slices();
-    assert!(left.len() >= 2 && right.len() >= 2);
-    [left.as_ptr(), right.as_ptr()]
+    pointers(swap.entity_slices())
 }
 
 fn change_then_swap() -> RuntimeNeighborhoodState<Plan, usize, Meter, Meter> {
@@ -59,7 +61,7 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
     let CompositionView::Sequential(pair) = cursor.candidate(first).unwrap() else {
         panic!()
     };
-    let original = rows(pair.second());
+    let original = pointers(pair.leaf(1).entity_parts());
     // Each row has two alternative values. Each preview opens exactly one
     // swap: the two non-singleton pillars, even when a row moves to 2.
     for _ in 1..initial.len() * 2 {
@@ -69,7 +71,10 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
         let CompositionView::Sequential(pair) = cursor.candidate(next).unwrap() else {
             panic!()
         };
-        for (a, b) in original.into_iter().zip(rows(pair.second())) {
+        for (a, b) in original
+            .into_iter()
+            .zip(pointers(pair.leaf(1).entity_parts()))
+        {
             assert_ne!(a, b);
         }
         assert!(cursor.release_candidate(next));
@@ -79,12 +84,14 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
         .next_candidate_with_resources(&mut director, &mut resources)
         .is_none());
     assert_eq!(values(&director), initial);
+    assert_eq!(cursor.pillar_high_water(), 0);
     let trial = cursor.candidate(first).unwrap();
     let undo = trial.do_move(&mut director);
     // Row zero joins the ones before the two pillars exchange values.
     let changed = [0, 1, 1, 0, 0, 0].map(Some);
     assert_eq!(values(&director), changed);
     trial.undo_move(&mut director, undo);
+    drop(trial);
     assert_eq!(values(&director), initial);
     let winner = cursor.take_candidate(first);
     drop(cursor);
@@ -123,7 +130,7 @@ fn retained_pillar_swaps_share_rows_and_release_siblings_independently() {
         let CompositionView::Sequential(pair) = candidate else {
             panic!("expected a change followed by a pillar swap")
         };
-        rows(pair.second())
+        pointers(pair.leaf(1).entity_parts())
     };
     let mut retained = None;
     // Every change leaves three pillars, drawn as AB, AC, BC in first-row order.
@@ -156,6 +163,7 @@ fn retained_pillar_swaps_share_rows_and_release_siblings_independently() {
         .next_candidate_with_resources(&mut director, &mut resources)
         .is_none());
     assert_eq!(values(&director), initial);
+    assert_eq!(cursor.pillar_high_water(), 2);
     let (id, original) = retained.unwrap();
     let trial = cursor.candidate(id).unwrap();
     let undo = trial.do_move(&mut director);
@@ -163,6 +171,7 @@ fn retained_pillar_swaps_share_rows_and_release_siblings_independently() {
     let changed = [2, 0, 0, 2, 2, 2, 1, 1, 1].map(Some);
     assert_eq!(values(&director), changed);
     trial.undo_move(&mut director, undo);
+    drop(trial);
     assert_eq!(values(&director), initial);
     let winner = cursor.take_candidate(id);
     drop(cursor);

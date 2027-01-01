@@ -1,4 +1,6 @@
 use super::*;
+use crate::heuristic::selector::pillar_support::PillarRows;
+use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMoveUndo;
 impl<'a, S, V, DM, IDM> SequentialMoveCarrier<S> for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -7,6 +9,33 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn pillar_id(&self) -> Option<usize> {
+        match self {
+            Self::Scalar(m) => m.opening_id(),
+            _ => None,
+        }
+    }
+    fn pillar<'v>(&'v self, opening: &'v PillarRows<usize>) -> RuntimeScalarMove<'v, S> {
+        let Self::Scalar(m) = self else {
+            unreachable!()
+        };
+        m.resolve_pillar(opening)
+    }
+    fn own_pillar(self, opening: PillarRows<usize>) -> Self {
+        let Self::Scalar(m) = self else {
+            unreachable!()
+        };
+        Self::Scalar(m.into_owned_pillar(opening))
+    }
+    fn pack_scalar(u: RuntimeScalarMoveUndo) -> Self::Undo {
+        RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Scalar(u))
+    }
+    fn unpack_scalar(u: Self::Undo) -> RuntimeScalarMoveUndo {
+        let RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::Scalar(u)) = u else {
+            unreachable!()
+        };
+        u
+    }
     fn entity_parts(&self) -> (&[usize], &[usize]) {
         match self {
             Self::Scalar(mov) => mov.entity_slices(),

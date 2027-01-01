@@ -17,7 +17,7 @@ fn storage(
     candidate: CompositionView<'_, Plan, RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>>,
 ) -> *const usize {
     let mov = match candidate {
-        CompositionView::Borrowed(mov) => mov,
+        CompositionView::Borrowed(mov) => mov.direct(),
         CompositionView::Sequential(pair) => pair.second(),
     };
     let RuntimeNeighborhoodMove::Scalar(ruin) = mov else {
@@ -112,6 +112,7 @@ fn random_ruin_draws_share_one_buffer_through_release_and_cartesian_retention() 
         let undo = trial.do_move(&mut director);
         assert_eq!(values(&director), [Some(0); 3]);
         trial.undo_move(&mut director, undo);
+        drop(trial);
         assert_eq!(values(&director), [Some(2); 3]);
         let winner = cursor.take_candidate(retained);
         assert!(cursor.candidate(retained).is_none());

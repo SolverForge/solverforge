@@ -4,11 +4,12 @@ use super::*;
 use crate::heuristic::r#move::{
     composite::ProductView, Move, MoveTabuSignature, SequentialCompositeMove,
 };
+use crate::heuristic::selector::pillar_support::PillarRows;
 use smallvec::SmallVec;
 
 mod opening;
 mod slab;
-use opening::OpeningPool;
+pub(crate) use opening::OpeningPool;
 use slab::Slab;
 
 #[derive(Clone, Copy)]
@@ -32,13 +33,24 @@ struct Product {
 pub(super) struct Retained<M> {
     products: Slab<Product>,
     moves: OpeningPool<M>,
+    pub(super) pillars: Option<Box<OpeningPool<PillarRows<usize>>>>,
     selected: bool,
 }
 impl<M> Retained<M> {
+    pub(super) fn resolve<'v, S: PlanningSolution>(&'v self, m: &'v M) -> Option<Resolved<'v, S, M>>
+    where
+        M: SequentialMoveCarrier<S>,
+    {
+        Some(match m.pillar_id() {
+            Some(id) => Resolved::Pillar(m.pillar(self.pillars.as_ref()?.get(id)?)),
+            None => Resolved::Direct(m),
+        })
+    }
     pub(super) fn new() -> Self {
         Self {
             products: Slab::new(),
             moves: OpeningPool::new(),
+            pillars: None,
             selected: false,
         }
     }
@@ -68,6 +80,10 @@ where
                     arena.moves.share(i);
                     return Handle::Leaf(i);
                 }
+                if let Some(id) = mov.pillar_id() {
+                    debug_assert!(!pin);
+                    arena.pillars.as_mut().unwrap().share(id);
+                }
                 Handle::Leaf(arena.moves.insert(mov, pin.then_some(flat)))
             }
             CursorNode::Limited { child, .. } => {
@@ -83,6 +99,9 @@ where
     }
     pub(super) fn unpin(&mut self, flat: usize) {
         self.retained.moves.close(flat);
+        if let Some(pool) = &mut self.retained.pillars {
+            pool.close(flat);
+        }
     }
     pub(in super::super) fn pair(&mut self, mut pair: Pair) -> Handle {
         let arena = &mut self.retained;
@@ -118,25 +137,45 @@ where
         }
     }
 
-    pub(in super::super) fn entity_parts(&self, h: Handle) -> (&[usize], &[usize]) {
+    pub(in super::super) fn with_parts<R>(
+        &self,
+        h: Handle,
+        f: impl FnOnce((&[usize], &[usize])) -> R,
+    ) -> R {
         match h {
-            Handle::Leaf(i) => self.retained.moves.get(i).unwrap().entity_parts(),
-            Handle::Pair(i) => (
+            Handle::Leaf(i) => f(self
+                .retained
+                .resolve::<S>(self.retained.moves.get(i).unwrap())
+                .unwrap()
+                .entity_parts()),
+            Handle::Pair(i) => f((
                 &self.retained.products.get(i).unwrap().pair.entity_indices,
                 &[],
-            ),
+            )),
         }
     }
     #[inline]
+    #[cfg(test)]
+    pub(crate) fn pillar_high_water(&self) -> usize {
+        self.retained.pillars.as_ref().map_or(0, |p| p.high_water())
+    }
     pub(in super::super) fn view(&self, h: Handle) -> Option<CompositionView<'_, S, M>> {
         let product = match h {
-            Handle::Leaf(i) => return Some(CompositionView::Borrowed(self.retained.moves.get(i)?)),
+            Handle::Leaf(i) => {
+                return self
+                    .retained
+                    .resolve(self.retained.moves.get(i)?)
+                    .map(CompositionView::Borrowed)
+            }
             Handle::Pair(i) => self.retained.products.get(i)?,
         };
         let tree = RetainedTree {
             arena: &self.retained,
             root: h,
         };
+        if self.retained.selected {
+            tree.visit(&mut |m| self.retained.resolve::<S>(m).map(|_| ()))?;
+        }
         let pair = &product.pair;
         let (first, last, name) = match (pair.left, pair.right) {
             (Handle::Leaf(l), Handle::Leaf(r)) => {
@@ -169,7 +208,11 @@ where
     pub(in super::super) fn release_handle(&mut self, h: Handle) {
         match h {
             Handle::Leaf(i) => {
+                let id = self.retained.moves.get(i).and_then(M::pillar_id);
                 self.retained.moves.release(i);
+                if let Some(id) = id.filter(|_| self.retained.moves.get(i).is_none()) {
+                    self.retained.pillars.as_mut().unwrap().release(id);
+                }
             }
             Handle::Pair(i) => {
                 if let Some((left, right)) = self
@@ -185,7 +228,13 @@ where
     }
     fn own(&mut self, h: Handle) -> M {
         match h {
-            Handle::Leaf(i) => self.retained.moves.take(i),
+            Handle::Leaf(i) => {
+                let m = self.retained.moves.take(i);
+                match m.pillar_id() {
+                    Some(id) => m.own_pillar(self.retained.pillars.as_mut().unwrap().take(id)),
+                    None => m,
+                }
+            }
             Handle::Pair(i) => {
                 let p = self.retained.products.take(i).pair;
                 let left = self.own(p.left);
@@ -206,7 +255,7 @@ where
     }
     fn commit<D: Director<S>>(&mut self, h: Handle, d: &mut D) {
         match h {
-            Handle::Leaf(i) => self.retained.moves.take(i).apply_owned(d),
+            Handle::Leaf(_) => self.own(h).apply_owned(d),
             Handle::Pair(i) => {
                 let p = self.retained.products.take(i).pair;
                 self.commit(p.left, d);
@@ -331,9 +380,15 @@ pub(crate) struct RetainedTree<'a, M> {
     root: Handle,
 }
 impl<'a, M> RetainedTree<'a, M> {
+    pub(crate) fn resolve<S: PlanningSolution>(&self, m: &'a M) -> Resolved<'a, S, M>
+    where
+        M: SequentialMoveCarrier<S>,
+    {
+        self.arena.resolve(m).expect("live product opening")
+    }
     fn endpoints<S: PlanningSolution>(&self) -> Option<(&'a M, &'a M, &'a str)>
     where
-        M: Move<S>,
+        M: SequentialMoveCarrier<S>,
     {
         let mut first = None;
         let mut last = None;
@@ -405,10 +460,12 @@ impl<'a, M> RetainedTree<'a, M> {
         &self,
     ) -> Option<crate::stats::CandidateTraceIdentity>
     where
-        M: Move<S>,
+        M: SequentialMoveCarrier<S>,
     {
         match self.root {
-            Handle::Leaf(i) => self.arena.moves.get(i)?.candidate_trace_identity(),
+            Handle::Leaf(i) => self
+                .resolve::<S>(self.arena.moves.get(i)?)
+                .candidate_trace_identity(),
             Handle::Pair(i) => {
                 let [left, right] = self.children(i)?;
                 Some(crate::stats::CandidateTraceIdentity::composite(

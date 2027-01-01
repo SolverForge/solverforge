@@ -410,11 +410,7 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     );
     let change = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarChange {
         slot,
-        entity_indices: ChangeRows::Shared {
-            opening: &opening,
-            pillar: 1,
-            range: 0..3,
-        },
+        entity_indices: ChangeRows::shared(&opening, 1, 0..3),
         to_value: 1,
     });
     assert_eq!(change.entity_indices().as_ptr(), origins[1]);

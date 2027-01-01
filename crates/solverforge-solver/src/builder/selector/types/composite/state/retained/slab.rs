@@ -16,6 +16,10 @@ impl<T> Slab<T> {
             free: None,
         }
     }
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.slots.len()
+    }
     pub(super) fn next_slot(&self) -> usize {
         self.free.unwrap_or(self.slots.len())
     }

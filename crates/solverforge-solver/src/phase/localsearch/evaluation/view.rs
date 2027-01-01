@@ -1,7 +1,7 @@
 //! A trial borrows cursor storage only until the next mutation. The selected
 //! move can instead live for the whole step, including replica replay.
 use super::*;
-use crate::builder::selector::types::{CompositionView, SequentialMoveCarrier};
+use crate::builder::selector::types::{CompositionView, Resolved, SequentialMoveCarrier};
 
 /// A resource cursor's short-lived execution view, independent of winner storage.
 pub trait TrialView<'v, S: PlanningSolution, M: Move<S> + 'v>: Move<S> {
@@ -100,19 +100,19 @@ impl<'v, S: PlanningSolution, M: SequentialMoveCarrier<S> + 'v> TrialView<'v, S,
     for CompositionView<'v, S, M>
 {
     fn from_winner(mov: &'v M) -> Self {
-        Self::Borrowed(mov)
+        Self::Borrowed(Resolved::Direct(mov))
     }
 
     fn into_leaf(self) -> &'v M {
         match self {
-            Self::Borrowed(mov) => mov,
+            Self::Borrowed(mov) => mov.direct(),
             Self::Sequential(_) => unreachable!("flat selector returned a product"),
         }
     }
 
     fn terminal(&self) -> &M {
         match self {
-            Self::Borrowed(mov) => mov,
+            Self::Borrowed(mov) => mov.direct(),
             Self::Sequential(pair) => pair.second(),
         }
     }
@@ -131,15 +131,15 @@ impl<'v, S: PlanningSolution, M: SequentialMoveCarrier<S> + 'v> TrialView<'v, S,
     ) -> TrialOutcome<S::Score> {
         match self {
             Self::Borrowed(mov) => {
-                interval::leaf_trial::<S, D, M, C, R, F>(mov, director, reference, budget)
+                interval::leaf_trial::<S, D, M, C, R, F>(mov.direct(), director, reference, budget)
             }
             Self::Sequential(pair) => sequential::sequential_trial(
                 pair,
                 director,
                 reference,
-                C::trial_doable,
-                C::trial,
-                C::undo_trial,
+                Resolved::check,
+                Resolved::trial,
+                Resolved::rollback,
                 budget,
             ),
         }

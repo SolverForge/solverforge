@@ -400,6 +400,11 @@ where
     M: SequentialMoveCarrier<S>,
     Flat: StatefulComposedFlat<'a, S, M, FlatState, Resources>,
 {
+    #[cfg(test)]
+    pub(crate) fn pillar_high_water(&self) -> usize {
+        self.inner().pillar_high_water()
+    }
+
     fn inner(&self) -> &SelectorCompositionCursor<'a, S, M, Flat, FlatState, Resources> {
         self.cursor
             .as_ref()

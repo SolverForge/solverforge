@@ -370,7 +370,6 @@ fn shared_windows_survive_cursor_close_and_a_second_opening() {
 
 #[test]
 fn swap_windows_retain_the_resolved_opening_after_cursor_close() {
-    use super::{RuntimeScalarRecipe, SwapRows};
     let director = scalar_director([0, 1, 0, 1, 0, 1].map(Some).into(), vec![0, 1]);
     let solution = director.working_solution();
     let leaf = ScalarNeighborhoodLeaf::from_spec(
@@ -398,24 +397,16 @@ fn swap_windows_retain_the_resolved_opening_after_cursor_close() {
         moves.push(mov);
     }
     drop(cursor);
-    let mut shared = None;
     let mut moves = moves.into_iter();
     for i in 0..6 {
         for j in i + 1..6 {
             let mov = moves.next().unwrap();
             let (left, right) = mov.entity_slices();
             assert_eq!([left.as_ptr(), right.as_ptr()], [original[i], original[j]]);
-            let RuntimeScalarRecipe::PillarSwap {
-                rows: SwapRows::Shared(opening, windows),
-                ..
-            } = mov.into_recipe()
-            else {
-                unreachable!()
-            };
-            assert!(std::ptr::eq(*shared.get_or_insert(opening), opening));
-            for (window, rank) in windows.iter().zip([i, j]) {
-                assert_eq!(window.range(2), [0..2, 1..3, 0..3][rank % 3]);
-            }
+            assert_eq!(
+                [left.len(), right.len()],
+                [i, j].map(|rank| [2, 2, 3][rank % 3])
+            );
         }
     }
     assert!(moves.next().is_none());
@@ -429,5 +420,79 @@ fn swap_window_preserves_large_offsets_and_widths() {
     for (start, width) in [(boundary + 7, minimum), (7, minimum + 19)] {
         let window = SwapWindow::new(0, start..start + width, minimum);
         assert_eq!(window.range(minimum), start..start + width);
+    }
+}
+
+#[test]
+fn indexed_pillar_draws_resolve_original_rows_across_pool_exchanges() {
+    use super::{MoveStreamContext, PillarChangeCursor, PillarSwapCursor, RuntimeScalarRecipe};
+    let director = scalar_director([0, 1, 2, 0, 1, 2, 0, 1, 2].map(Some).into(), vec![0, 1, 2]);
+    let solution = director.working_solution();
+    let dynamic = slot();
+    let slot = super::ScalarSlotRef::Dynamic(&dynamic);
+    let mut work = ();
+    let mut scan = Scan::new(&mut work);
+    let mut writer = super::SnapshotWriter::empty();
+    let mut pool = None;
+    for (min, max, n) in [(0, 0, 3), (2, 3, 9)] {
+        let context = MoveStreamContext::default();
+        let mut change =
+            PillarChangeCursor::new(slot, solution, context, min, max, None, &mut scan).unwrap();
+        let mut swap = PillarSwapCursor::new(slot, solution, context, min, max, &mut scan).unwrap();
+        let origin = |rows: &[usize]| (rows.as_ptr(), rows.len());
+        let changes: [_; 9] = std::array::from_fn(|i| origin(change.inputs.get(i % n).1));
+        let swaps: [_; 9] = std::array::from_fn(|i| origin(swap.groups.get(i % n).1));
+        let mut retained_change = None;
+        let mut retained_swap = None;
+        let mut change_id = None;
+        let mut swap_id = None;
+        for i in 0..n {
+            writer.exchange(&mut pool, Some(min));
+            for _ in 0..2 {
+                let Some(RuntimeScalarRecipe::PillarChange { entity_indices, .. }) =
+                    change.next_recipe(solution, &mut scan, &mut writer)
+                else {
+                    panic!("expected change")
+                };
+                let id = entity_indices.opening_id().unwrap();
+                assert_eq!(*change_id.get_or_insert(id), id);
+                let resolved = entity_indices.resolve(writer.get(id));
+                assert_eq!(resolved.opening_id(), None);
+                assert_eq!(origin(&resolved), changes[i]);
+                if i == 1 {
+                    retained_change = Some(entity_indices);
+                }
+            }
+            writer.exchange(&mut pool, None);
+            writer.exchange(&mut pool, Some(min + 1));
+            for &right_origin in &swaps[i + 1..n] {
+                let Some(RuntimeScalarRecipe::PillarSwap { rows, .. }) =
+                    swap.next_recipe(solution, &mut scan, &mut writer)
+                else {
+                    panic!("expected swap")
+                };
+                let id = rows.opening_id().unwrap();
+                assert_eq!(*swap_id.get_or_insert(id), id);
+                assert_ne!(change_id, swap_id);
+                let resolved = rows.resolve(writer.get(id));
+                assert_eq!(resolved.opening_id(), None);
+                let (left, right) = resolved.slices();
+                assert_eq!((origin(left), origin(right)), (swaps[i], right_origin));
+                if i == 1 {
+                    retained_swap = Some(rows);
+                }
+            }
+            writer.exchange(&mut pool, None);
+        }
+        let arena = pool.as_mut().unwrap();
+        let change = retained_change
+            .unwrap()
+            .into_owned(arena.take(change_id.unwrap()));
+        assert_eq!(origin(&change), changes[1]);
+        let swap = retained_swap
+            .unwrap()
+            .into_owned(arena.take(swap_id.unwrap()));
+        let (left, right) = swap.slices();
+        assert_eq!((origin(left), origin(right)), (swaps[1], swaps[n - 1]));
     }
 }

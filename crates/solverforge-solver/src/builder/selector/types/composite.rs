@@ -15,6 +15,9 @@ use solverforge_scoring::Director;
 use crate::heuristic::r#move::{Move, SequentialCompositeMove};
 use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
 
+use crate::heuristic::selector::pillar_support::PillarRows;
+use crate::heuristic::selector::scalar_neighborhood::{RuntimeScalarMove, RuntimeScalarMoveUndo};
+
 mod cartesian;
 mod execution;
 mod state;
@@ -25,7 +28,9 @@ mod tests;
 pub(crate) use execution::{
     ResourceFamily, SelectorCompositionBorrowedCursor, SelectorCompositionState,
 };
-pub(crate) use state::{CompositionView, RetainedTree, SelectorCompositionCursor};
+pub(crate) use state::{
+    CompositionView, OpeningPool, Resolved, RetainedTree, SelectorCompositionCursor,
+};
 
 /// A move carrier that can own a selected Cartesian pair.
 ///
@@ -72,6 +77,22 @@ where
     }
     fn replay<D: Director<S>>(&self, _steps: &RuinUndo, _director: &mut D) {
         unreachable!("carrier has no retained repair")
+    }
+
+    fn pillar_id(&self) -> Option<usize> {
+        None
+    }
+    fn pillar<'v>(&'v self, _: &'v PillarRows<usize>) -> RuntimeScalarMove<'v, S> {
+        unreachable!()
+    }
+    fn own_pillar(self, _: PillarRows<usize>) -> Self {
+        unreachable!()
+    }
+    fn pack_scalar(_: RuntimeScalarMoveUndo) -> Self::Undo {
+        unreachable!()
+    }
+    fn unpack_scalar(_: Self::Undo) -> RuntimeScalarMoveUndo {
+        unreachable!()
     }
 
     fn retained_index(&self) -> Option<usize> {
@@ -128,6 +149,13 @@ where
         score_director: &D,
         context: MoveStreamContext,
     ) -> Self::Cursor;
+
+    fn exchange_pillars(
+        _: &mut Resources,
+        _: &mut Option<Box<OpeningPool<PillarRows<usize>>>>,
+        _: Option<usize>,
+    ) {
+    }
 
     /// Move a flat source into the indexed product. A true flag pins it for later draws.
     fn retain(

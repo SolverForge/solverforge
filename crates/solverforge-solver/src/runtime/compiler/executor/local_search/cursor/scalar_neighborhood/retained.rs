@@ -98,6 +98,7 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
     };
     assert_eq!(values(&director), [Some(1), Some(2)]);
     trial.undo_move(&mut director, undo);
+    drop(trial);
     assert_eq!(values(&director), [Some(0); 2]);
     let winner = cursor.take_candidate(first);
     assert!(cursor.candidate(first).is_none());
@@ -214,6 +215,7 @@ fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
     let undo = trial.do_move(&mut director);
     assert_eq!(values(&director), [Some(0), Some(2)]);
     trial.undo_move(&mut director, undo);
+    drop(trial);
     assert_eq!(values(&director), [Some(0); 2]);
     let winner = cursor.take_candidate(ids[1]);
     assert!(cursor.candidate(ids[1]).is_none());
@@ -259,8 +261,9 @@ fn retained_callback_flat_releases_first_before_borrowing_second() {
     let first = cursor
         .next_candidate_with_resources(&mut director, &mut resources)
         .unwrap();
-    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
-        cursor.candidate(first)
+    let Some(CompositionView::Borrowed(crate::builder::selector::types::Resolved::Direct(
+        RuntimeNeighborhoodMove::Provider(m),
+    ))) = cursor.candidate(first)
     else {
         unreachable!()
     };
@@ -271,8 +274,9 @@ fn retained_callback_flat_releases_first_before_borrowing_second() {
         .next_candidate_with_resources(&mut director, &mut resources)
         .unwrap();
     assert_ne!(first, second);
-    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
-        cursor.candidate(second)
+    let Some(CompositionView::Borrowed(crate::builder::selector::types::Resolved::Direct(
+        RuntimeNeighborhoodMove::Provider(m),
+    ))) = cursor.candidate(second)
     else {
         unreachable!()
     };

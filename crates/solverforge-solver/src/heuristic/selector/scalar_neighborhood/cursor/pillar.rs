@@ -105,14 +105,14 @@ where
         scan: &mut Scan<impl Observe>,
         snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
-        let value = self.next_value(solution, scan)?;
+        let value = self.next_value_with(solution, scan, Some(snapshots))?;
         let exclusive = if self.current_values.len() == 1 {
             self.inputs.take_full_pillar(self.input_offset)
         } else {
             None
         };
         let entity_indices = match exclusive {
-            Some(rows) => ChangeRows::Exclusive(rows),
+            Some(rows) => ChangeRows::exclusive(rows),
             None => self.inputs.freeze_change(snapshots, self.input_offset),
         };
         Some(RuntimeScalarRecipe::PillarChange {
@@ -127,7 +127,16 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<usize> {
-        let inputs = &self.inputs;
+        self.next_value_with(solution, scan, None)
+    }
+
+    fn next_value_with(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+        snapshots: Option<&SnapshotWriter<'a, PillarRows<usize>>>,
+    ) -> Option<usize> {
+        let inputs = self.inputs.view(snapshots);
         while self.input_offset < inputs.len() {
             if self.value_offset == 0 && self.current_values.is_empty() {
                 let (shared_value, rows) = inputs.get(self.input_offset);
@@ -240,9 +249,9 @@ where
         scan: &mut Scan<impl Observe>,
         snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
-        let (left_offset, right_offset) = self.next_pair(solution, scan)?;
+        let (left_offset, right_offset) = self.next_pair_with(solution, scan, Some(snapshots))?;
         let rows = match self.groups.take_only_pair() {
-            Some(rows) => SwapRows::Exclusive(rows),
+            Some(rows) => SwapRows::exclusive(rows),
             None => self
                 .groups
                 .freeze_swap(snapshots, [left_offset, right_offset]),
@@ -258,7 +267,16 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<(usize, usize)> {
-        let groups = &self.groups;
+        self.next_pair_with(solution, scan, None)
+    }
+
+    fn next_pair_with(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+        snapshots: Option<&SnapshotWriter<'a, PillarRows<usize>>>,
+    ) -> Option<(usize, usize)> {
+        let groups = self.groups.view(snapshots);
         while self.grid_offset < self.pair_count {
             scan.probe()?;
             let rank = self

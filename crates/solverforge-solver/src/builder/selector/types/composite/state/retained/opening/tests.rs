@@ -1,6 +1,33 @@
 use super::OpeningPool;
 
 #[test]
+fn closing_without_a_draw_recycles_the_opening() {
+    let mut pool = OpeningPool::new();
+    let id = pool.open(10, 7);
+    assert_eq!(pool.get(id), Some(&10));
+    pool.close(7);
+    assert_eq!(pool.get(id), None);
+    assert_eq!(pool.open(20, 7), id);
+    assert_eq!(pool.high_water(), 1);
+}
+
+#[test]
+fn last_draw_releases_a_closed_opening() {
+    let mut pool = OpeningPool::new();
+    let id = pool.open(10, 7);
+    pool.share(id);
+    pool.close(7);
+    let next = pool.open(20, 7);
+    assert_ne!(next, id);
+    assert_eq!(pool.get(id), Some(&10));
+    pool.release(id);
+    assert_eq!(pool.get(id), None);
+    assert_eq!(pool.get(next), Some(&20));
+    assert_eq!(pool.open(30, 2), id);
+    assert_eq!(pool.high_water(), 2);
+}
+
+#[test]
 fn interleaved_cursors_release_only_their_own_pins() {
     let mut pool = OpeningPool::new();
     pool.close(7);

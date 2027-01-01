@@ -223,6 +223,7 @@ impl SelectorCompositionCartesianCursor {
                 };
                 let score_state = director.snapshot_score_state();
                 let undo = prefix.do_move(director);
+                drop(prefix);
                 let inspected = (|| {
                     if scan.stopped() {
                         return None;
@@ -258,7 +259,9 @@ impl SelectorCompositionCartesianCursor {
                                     }
                                 };
                                 Some((
-                                    combined_entity_indices(arena.entity_parts(left), parts),
+                                    arena.with_parts(left, |lhs| {
+                                        combined_entity_indices(lhs, parts)
+                                    }),
                                     self.context.requires_move_signatures().then(|| {
                                         let left_signature = arena
                                             .prefix_signature(left, active.leaf_signature.as_ref())
@@ -283,8 +286,7 @@ impl SelectorCompositionCartesianCursor {
                 // One applied prefix per inspection, even on exhaustion or
                 // interruption. Skipped right candidates share that preview.
                 if let Some(cost) = scan.meter() {
-                    let (primary, secondary) = arena.entity_parts(left);
-                    cost.endpoints += (primary.len() + secondary.len()) as u128;
+                    cost.endpoints += arena.with_parts(left, |(a, b)| (a.len() + b.len()) as u128);
                     cost.undos += 1;
                 }
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {

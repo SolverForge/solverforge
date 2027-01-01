@@ -10,6 +10,7 @@ use smallvec::SmallVec;
 
 use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::r#move::{Move, MoveAffectedEntity, MoveTabuSignature};
+use crate::heuristic::selector::pillar_support::PillarRows;
 use crate::stats::{CandidateTraceCoordinate, CandidateTraceIdentity};
 
 use super::spec::RuntimeScalarRecipe;
@@ -46,6 +47,57 @@ impl<'a, S> RuntimeScalarMove<'a, S> {
 
     pub(crate) fn slot(&self) -> &ScalarSlotRef<'_, S> {
         recipe_slot(&self.recipe)
+    }
+
+    pub(crate) fn opening_id(&self) -> Option<usize> {
+        match &self.recipe {
+            RuntimeScalarRecipe::PillarChange { entity_indices, .. } => entity_indices.opening_id(),
+            RuntimeScalarRecipe::PillarSwap { rows, .. } => rows.opening_id(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the indexed pillar coordinates for one trial.
+    pub(crate) fn resolve_pillar<'v>(
+        &'v self,
+        opening: &'v PillarRows<usize>,
+    ) -> RuntimeScalarMove<'v, S> {
+        RuntimeScalarMove::from_recipe(match &self.recipe {
+            RuntimeScalarRecipe::PillarChange {
+                slot,
+                entity_indices,
+                to_value,
+            } => RuntimeScalarRecipe::PillarChange {
+                slot: *slot,
+                entity_indices: entity_indices.resolve(opening),
+                to_value: *to_value,
+            },
+            RuntimeScalarRecipe::PillarSwap { slot, rows } => RuntimeScalarRecipe::PillarSwap {
+                slot: *slot,
+                rows: rows.resolve(opening),
+            },
+            _ => unreachable!("only indexed pillars have an opening"),
+        })
+    }
+
+    /// Transfer the opening to the selected pillar without copying its rows.
+    pub(crate) fn into_owned_pillar(self, opening: PillarRows<usize>) -> Self {
+        Self::from_recipe(match self.recipe {
+            RuntimeScalarRecipe::PillarChange {
+                slot,
+                entity_indices,
+                to_value,
+            } => RuntimeScalarRecipe::PillarChange {
+                slot,
+                entity_indices: entity_indices.into_owned(opening),
+                to_value,
+            },
+            RuntimeScalarRecipe::PillarSwap { slot, rows } => RuntimeScalarRecipe::PillarSwap {
+                slot,
+                rows: rows.into_owned(opening),
+            },
+            _ => unreachable!("only indexed pillars have an opening"),
+        })
     }
 
     /// Primary coordinates followed by the second pillar for a pillar swap.

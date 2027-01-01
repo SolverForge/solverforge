@@ -253,8 +253,9 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     assert!(cursor
         .next_candidate_with_resources(&mut director, &mut resources)
         .is_none());
-    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Scalar(mov))) =
-        cursor.candidate(second)
+    let Some(CompositionView::Borrowed(crate::builder::selector::types::Resolved::Direct(
+        RuntimeNeighborhoodMove::Scalar(mov),
+    ))) = cursor.candidate(second)
     else {
         panic!()
     };
@@ -263,6 +264,7 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     let trial = cursor.candidate(first).unwrap();
     let undo = trial.do_move(&mut director);
     trial.undo_move(&mut director, undo);
+    drop(trial);
     let winner = cursor.take_candidate(first);
     drop(cursor);
     let RuntimeNeighborhoodMove::Scalar(mov) = &winner else {

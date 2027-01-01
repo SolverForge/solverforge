@@ -1,6 +1,6 @@
 //! A compiled product borrows its endpoints and metadata alongside the retained tree.
 use super::*;
-use crate::builder::selector::types::{RetainedTree, SequentialMoveCarrier};
+use crate::builder::selector::types::{Resolved, RetainedTree, SequentialMoveCarrier};
 
 pub(crate) struct ProductView<'v, S: PlanningSolution, M: SequentialMoveCarrier<S>> {
     endpoints: SequentialCompositeMoveRef<'v, S, M>,
@@ -35,6 +35,14 @@ impl<'v, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'v, S, M>
         self.endpoints.second()
     }
 
+    pub(crate) fn leaf(&self, i: usize) -> Resolved<'v, S, M> {
+        self.tree.resolve([self.first(), self.second()][i])
+    }
+    fn direct_pair(&self) -> bool {
+        !self.is_nested()
+            && self.first().pillar_id().is_none()
+            && self.second().pillar_id().is_none()
+    }
     pub(crate) fn is_nested(&self) -> bool {
         self.tree.count() > 2
     }
@@ -61,7 +69,7 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     type Undo = (M::Undo, M::Undo);
 
     fn is_doable<D: Director<S>>(&self, d: &D) -> bool {
-        if !self.is_nested() {
+        if self.direct_pair() {
             return self.endpoints.is_doable(d);
         }
         let mut preview = SequentialPreviewDirector::from_director(d);
@@ -69,7 +77,7 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     }
 
     fn is_doable_with_working_preview<D: Director<S>>(&self, d: &mut D) -> bool {
-        if !self.is_nested() {
+        if self.direct_pair() {
             return self.endpoints.is_doable_with_working_preview(d);
         }
         let mark = d.snapshot_score_state();
@@ -84,7 +92,7 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     }
 
     fn do_move<D: Director<S>>(&self, d: &mut D) -> Self::Undo {
-        if !self.is_nested() {
+        if self.direct_pair() {
             return self.endpoints.do_move(d);
         }
         let mut apply = |i| self.apply_side(i, d, |m, d| Some(m.do_move(d)));
@@ -92,7 +100,7 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     }
 
     fn undo_move<D: Director<S>>(&self, d: &mut D, u: Self::Undo) {
-        if !self.is_nested() {
+        if self.direct_pair() {
             return self.endpoints.undo_move(d, u);
         }
         self.undo_side(1, d, u.1, |m, d, u| m.undo_move(d, u));
@@ -132,7 +140,7 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     }
 
     fn candidate_trace_identity(&self) -> Option<CandidateTraceIdentity> {
-        if self.is_nested() {
+        if !self.direct_pair() {
             self.tree.identity::<S>()
         } else {
             self.endpoints.candidate_trace_identity()
@@ -140,12 +148,12 @@ impl<S: PlanningSolution, M: SequentialMoveCarrier<S>> Move<S> for ProductView<'
     }
 
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
-        if !self.is_nested() {
+        if self.direct_pair() {
             return self.endpoints.for_each_affected_entity(visitor);
         }
         self.tree
             .visit(&mut |m| {
-                m.for_each_affected_entity(visitor);
+                self.tree.resolve::<S>(m).for_each_affected_entity(visitor);
                 Some(())
             })
             .expect("live nested candidate");

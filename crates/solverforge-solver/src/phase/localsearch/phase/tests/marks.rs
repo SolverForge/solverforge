@@ -216,7 +216,7 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
     let right = join(join(leaf(1, 5), leaf(0, 6)), leaf(1, 7));
     let pair =
         SequentialCompositeMoveRef::from_parts(&left, &right, 0, &[0, 1, 2], "nested", None, false);
-    check_interruptions(&pair, director());
+    check_interruptions(&pair, director(), |m| m);
 }
 
 #[test]
@@ -279,12 +279,16 @@ fn indexed_subtrees_stop_between_leaves_and_restore_the_next_trial() {
     else {
         panic!("expected a product")
     };
-    check_interruptions(&pair, director());
+    check_interruptions(&pair, director(), |m| m.direct());
 }
 
-fn check_interruptions<D: Director<Allocation>>(
-    pair: &impl crate::phase::localsearch::evaluation::SequentialView<Allocation, D, Leaf = Carrier>,
+fn check_interruptions<
+    D: Director<Allocation>,
+    L: Move<Allocation, Undo = <Carrier as Move<Allocation>>::Undo>,
+>(
+    pair: &impl crate::phase::localsearch::evaluation::SequentialView<Allocation, D, Leaf = L>,
     mut d: D,
+    raw: impl Fn(&L) -> &Carrier,
 ) {
     let baseline = d.calculate_score();
     for boundary in 1..=12 {
@@ -299,8 +303,8 @@ fn check_interruptions<D: Director<Allocation>>(
             &mut d,
             baseline,
             |m, d, _| m.is_doable_with_working_preview(d),
-            Carrier::trial,
-            Carrier::undo_trial,
+            |m, d, b| raw(m).trial(d, b),
+            |m, d, u, r| raw(m).undo_trial(d, u, r),
             &mut budget,
         );
         assert_eq!(d.working_solution().rows, [Some(1); 3]);

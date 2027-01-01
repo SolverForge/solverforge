@@ -208,6 +208,24 @@ fn one_shot_cancellation_stops_at_the_same_probe() {
 }
 
 #[test]
+fn rollback_drains_distinct_cuts_after_overlapping_insertions() {
+    let mut rows: Rows = smallvec::smallvec![(0..5).collect(), (5..9).collect()];
+    let mut best = Checkpoint::new();
+    let mut trial = Trial::default();
+    trial.cut(&mut best, 1, &mut rows[1], 0, 4);
+    trial.cut(&mut best, 0, &mut rows[0], 1, 2);
+    assert_eq!(&trial.removed[..], &[5, 6, 7, 8, 1, 2]);
+    for index in [4, 2, 0] {
+        rows[0].insert(1, trial.removed[index]);
+        trial.inserted(&mut best, 0, 1, &rows[0]);
+    }
+    trial.rollback(&mut rows);
+    assert!(trial.removed.is_empty());
+    assert_eq!(&rows[0][..], &[0, 1, 2, 3, 4]);
+    assert_eq!(&rows[1][..], &[5, 6, 7, 8]);
+}
+
+#[test]
 fn full_retirement_and_partial_repair_restore_inline() {
     let mut rows: Rows = (0..FANOUT).map(|_| Row::new()).collect();
     let mut best = Checkpoint::new();

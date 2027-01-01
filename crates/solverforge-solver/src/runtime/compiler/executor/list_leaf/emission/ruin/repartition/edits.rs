@@ -83,8 +83,8 @@ impl Trial {
             rows[i as usize].remove(pos as usize);
         }
         while let Some((i, start, offset)) = self.cuts.pop() {
-            rows[i as usize].insert_from_slice(start as usize, &self.removed[offset as usize..]);
-            self.removed.truncate(offset as usize);
+            // Undo cuts last-first, keeping each drained run in source order.
+            rows[i as usize].insert_many(start as usize, self.removed.drain(offset as usize..));
         }
     }
 }

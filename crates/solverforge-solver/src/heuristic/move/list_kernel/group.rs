@@ -33,11 +33,51 @@ pub(crate) use swap::{
 /// `(entity, position)` of every member of a group, in declared order.
 pub(crate) type MemberCoordinates = SmallVec<[(usize, usize); 4]>;
 
+/// One complete group, in declared member order.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GroupSnapshot {
+    pub(crate) members: MemberCoordinates,
+    pub(crate) restriction: OwnerRestriction,
+}
+
+/// Identify the group independently of where its opening is stored.
+#[derive(Debug)]
+pub(crate) struct GroupChangeSource<'a> {
+    opening: &'a Vec<GroupSnapshot>,
+    group: usize,
+}
+
+impl<'a> GroupChangeSource<'a> {
+    pub(crate) fn new(opening: &'a Vec<GroupSnapshot>, group: usize) -> Self {
+        Self { opening, group }
+    }
+
+    pub(crate) fn members(&self) -> &'a [(usize, usize)] {
+        &self.opening[self.group].members
+    }
+}
+
+impl PartialEq for GroupChangeSource<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.members() == other.members()
+    }
+}
+
+impl Eq for GroupChangeSource<'_> {}
+
+impl std::ops::Deref for GroupChangeSource<'_> {
+    type Target = [(usize, usize)];
+
+    fn deref(&self) -> &Self::Target {
+        self.members()
+    }
+}
+
 /// One group relocated to joint positions of a destination list.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupChangeCoordinates<'a> {
     /// Where every member sits before the move, in declared order.
-    pub(crate) sources: &'a [(usize, usize)],
+    pub(crate) sources: GroupChangeSource<'a>,
     pub(crate) destination_entity: usize,
     /// The members' final positions in the destination list, increasing in
     /// declared order.
@@ -45,19 +85,19 @@ pub(crate) struct GroupChangeCoordinates<'a> {
 }
 
 /// Two equally sized groups exchanging their member slots.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct GroupSwapCoordinates<'a> {
-    pub(crate) first_entity: usize,
-    pub(crate) second_entity: usize,
-    positions: SwapPositions<'a>,
+    first: usize,
+    second: usize,
+    opening: SwapOpening<'a>,
 }
 
-type SwapOpening = Vec<Option<(usize, JointPositions, OwnerRestriction)>>;
+type SwapTable = Vec<Option<(usize, JointPositions, OwnerRestriction)>>;
 
-#[derive(Debug, PartialEq, Eq)]
-enum SwapPositions<'a> {
-    Shared(&'a JointPositions, &'a JointPositions),
-    Exclusive(SwapOpening),
+#[derive(Debug)]
+enum SwapOpening<'a> {
+    Shared(&'a SwapTable),
+    Exclusive(SwapTable),
 }
 
 /// Borrowed coordinates for one group relocation in declared member order.
@@ -71,7 +111,7 @@ pub(crate) struct GroupChangeView<'a> {
 impl GroupChangeCoordinates<'_> {
     pub(crate) fn view(&self) -> GroupChangeView<'_> {
         GroupChangeView {
-            sources: self.sources,
+            sources: self.sources.members(),
             destination_entity: self.destination_entity,
             destination_positions: &self.destination_positions,
         }

@@ -3,6 +3,7 @@
 use smallvec::smallvec;
 
 use crate::list_groups::JointPositions;
+use crate::list_placement::OwnerRestriction;
 
 use super::{GroupSwapCoordinates, Side};
 
@@ -15,7 +16,15 @@ const _: () = assert!(
 fn swap_view_borrows_both_groups_in_declared_order() {
     let first: JointPositions = smallvec![4, 0, 2, 6, 8];
     let second: JointPositions = smallvec![3, 5, 1, 7, 9];
-    let coordinates = GroupSwapCoordinates::shared(1, &first, 0, &second);
+    let table = vec![
+        None,
+        Some((1, first, OwnerRestriction::Unrestricted)),
+        None,
+        Some((0, second, OwnerRestriction::Unrestricted)),
+    ];
+    let first = &table[1].as_ref().unwrap().1;
+    let second = &table[3].as_ref().unwrap().1;
+    let coordinates = GroupSwapCoordinates::shared(&table, 1, 3);
     let view = coordinates.view();
     assert_eq!((view.first_entity, view.second_entity), (1, 0));
     assert!(std::ptr::eq(view.first_positions, first.as_slice()));

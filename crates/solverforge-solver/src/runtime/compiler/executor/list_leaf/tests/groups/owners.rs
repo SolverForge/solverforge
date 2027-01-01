@@ -82,6 +82,7 @@ fn every_relocation_borrows_original_spilled_sources_after_cursor_drop() {
         let RuntimeListRecipe::GroupChange { coordinates, .. } = candidate.recipe() else {
             panic!("expected a group relocation");
         };
+        let coordinates = coordinates.view();
         assert_eq!(coordinates.sources.as_ptr(), original);
         assert!(coordinates
             .sources

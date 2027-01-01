@@ -12,7 +12,7 @@ use crate::stats::CandidateTraceIdentity;
 use super::super::{ListChangeAccess, ListMoveAccess};
 use super::{
     entities_are_free, entity_tokens, notify_after, notify_before, value_tokens,
-    GroupSwapCoordinates, JointPositions, SwapOpening, SwapPositions,
+    GroupSwapCoordinates, SwapOpening, SwapTable,
 };
 
 #[cfg(test)]
@@ -27,44 +27,44 @@ pub(crate) struct GroupSwapView<'a> {
     pub(crate) second_positions: &'a [usize],
 }
 
+impl PartialEq for GroupSwapCoordinates<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.view() == other.view()
+    }
+}
+
+impl Eq for GroupSwapCoordinates<'_> {}
+
 impl<'a> GroupSwapCoordinates<'a> {
-    pub(crate) fn shared(
-        first_entity: usize,
-        first: &'a JointPositions,
-        second_entity: usize,
-        second: &'a JointPositions,
-    ) -> Self {
+    pub(crate) fn shared(table: &'a SwapTable, first: usize, second: usize) -> Self {
         Self {
-            first_entity,
-            second_entity,
-            positions: SwapPositions::Shared(first, second),
+            first,
+            second,
+            opening: SwapOpening::Shared(table),
         }
     }
 
-    pub(crate) fn exclusive(pair: SwapOpening) -> Self {
-        let [Some((first, _, _)), Some((second, _, _))] = pair.as_slice() else {
-            unreachable!("only a complete pair can leave the cursor")
-        };
+    pub(crate) fn exclusive(pair: SwapTable) -> Self {
+        debug_assert!(matches!(pair.as_slice(), [Some(_), Some(_)]));
         Self {
-            first_entity: *first,
-            second_entity: *second,
-            positions: SwapPositions::Exclusive(pair),
+            first: 0,
+            second: 1,
+            opening: SwapOpening::Exclusive(pair),
         }
     }
 
     pub(crate) fn view(&self) -> GroupSwapView<'_> {
-        let (first_positions, second_positions) = match &self.positions {
-            SwapPositions::Shared(first, second) => (*first, *second),
-            SwapPositions::Exclusive(pair) => (
-                &pair[0].as_ref().expect("first group").1,
-                &pair[1].as_ref().expect("second group").1,
-            ),
+        let table = match &self.opening {
+            SwapOpening::Shared(table) => *table,
+            SwapOpening::Exclusive(pair) => pair,
         };
+        let (first, left, _) = table[self.first].as_ref().expect("eligible first group");
+        let (second, right, _) = table[self.second].as_ref().expect("eligible second group");
         GroupSwapView {
-            first_entity: self.first_entity,
-            first_positions,
-            second_entity: self.second_entity,
-            second_positions,
+            first_entity: *first,
+            first_positions: left,
+            second_entity: *second,
+            second_positions: right,
         }
     }
 }

@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::r#move::list_kernel::{
-    GroupChangeCoordinates, GroupSwapCoordinates, MemberCoordinates,
+    GroupChangeCoordinates, GroupChangeSource, GroupSwapCoordinates,
 };
 use crate::heuristic::selector::list_support::ordered_index;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
@@ -86,14 +86,7 @@ impl GroupWriters<'_> {
     }
 }
 
-/// One fully assigned group as the group cursors see it.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GroupSnapshot {
-    /// `(entity, position)` of every member, in declared order.
-    pub(crate) members: MemberCoordinates,
-    /// The owners every member allows.
-    pub(crate) restriction: OwnerRestriction,
-}
+pub(crate) use crate::heuristic::r#move::list_kernel::GroupSnapshot;
 
 /// Owner, declared member positions and permitted destinations.
 type SwapSnapshot = (usize, JointPositions, OwnerRestriction);
@@ -267,7 +260,7 @@ where
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
         let (group, destination_entity) = self.next_placement(work)?;
-        let sources = &self.groups.freeze(&mut writers.changes)[group].members;
+        let sources = GroupChangeSource::new(self.groups.freeze(&mut writers.changes), group);
         let stream = &self.current.as_ref().expect("active placement").2;
         let destination_positions = stream.positions().collect();
         Some(self.emitter.emit_group_change(GroupChangeCoordinates {
@@ -408,9 +401,7 @@ where
             }
         }
         let groups = self.groups.freeze(&mut writers.swaps);
-        let (a, left, _) = groups[first].as_ref().expect("eligible first group");
-        let (b, right, _) = groups[second].as_ref().expect("eligible second group");
-        let pair = GroupSwapCoordinates::shared(*a, left, *b, right);
+        let pair = GroupSwapCoordinates::shared(groups, first, second);
         Some(self.emitter.emit_group_swap(pair))
     }
 

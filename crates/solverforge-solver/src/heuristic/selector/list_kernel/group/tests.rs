@@ -206,7 +206,8 @@ fn swap_cancellation_stops_snapshot_chunks_and_preserves_unprobed_pair() {
     assert!(cursor.pull(&mut work, &mut writers).is_none());
     assert!(matches!(cursor.groups, SnapshotTable::Local(_)));
     assert_eq!(work.cost.probes, 1);
-    let view = cursor.pull(&mut work, &mut writers).unwrap();
+    let pair = cursor.pull(&mut work, &mut writers).unwrap();
+    let view = pair.view();
     assert_eq!((view.first_entity, view.second_entity), (0, 1));
     assert_eq!(work.cost.probes, 2);
     assert_eq!(cursor.remaining_count(), 2);

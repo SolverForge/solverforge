@@ -126,6 +126,7 @@ pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
                 .chain([coordinates.destination_entity]),
         ),
         RuntimeListRecipe::GroupSwap { coordinates, .. } => {
+            let coordinates = coordinates.view();
             RecipeOwners::pair(coordinates.first_entity, coordinates.second_entity)
         }
         // The boxed repartition owns the exact slice, even for a malformed plan.

@@ -38,10 +38,11 @@ fn random_relocations_reuse_the_same_sources_on_repeated_draws() {
                 let RuntimeListRecipe::GroupChange { coordinates, .. } = candidate.recipe() else {
                     panic!("expected a group relocation");
                 };
-                assert_eq!(coordinates.sources.len(), 2);
-                let index = coordinates.sources[0].1 / 2;
-                let original = *sources[index].get_or_insert(coordinates.sources);
-                assert!(std::ptr::eq(original, coordinates.sources));
+                let members = coordinates.view().sources;
+                assert_eq!(members.len(), 2);
+                let index = members[0].1 / 2;
+                let original = *sources[index].get_or_insert(members.as_ptr());
+                assert_eq!(original, members.as_ptr());
                 seen[index] += 1;
                 assert!(candidate.is_doable(&director));
                 let undo = candidate.do_move(&mut director);

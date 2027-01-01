@@ -57,8 +57,12 @@ fn group_change_borrows_spilled_positions_and_restores_mixed_sources() {
     let sources: MemberCoordinates = smallvec![(1, 3), (0, 1), (1, 0), (0, 3), (1, 2)];
     assert!(sources.spilled());
     let source_origin = sources.as_ptr();
+    let groups = vec![GroupSnapshot {
+        members: sources,
+        restriction: OwnerRestriction::Unrestricted,
+    }];
     let coordinates = GroupChangeCoordinates {
-        sources: &sources,
+        sources: GroupChangeSource::new(&groups, 0),
         destination_entity: 1,
         destination_positions: positions,
     };

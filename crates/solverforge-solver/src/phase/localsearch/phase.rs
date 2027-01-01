@@ -9,7 +9,9 @@ use solverforge_scoring::Director;
 use tracing::info;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{CandidateId, MoveCandidateRef};
+use crate::heuristic::selector::move_selector::CandidateId;
+#[cfg(test)]
+use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::localsearch::parallel::{EvaluationPolicy, EvaluatorPool};
 use crate::phase::localsearch::{
     Acceptor, LocalSearchForager, MoveCursorSource, SelectorCursorSource,
@@ -153,7 +155,7 @@ where
     _phantom: PhantomData<fn() -> (S, M)>,
 }
 
-fn candidate_selector_label<S, M>(mov: &MoveCandidateRef<'_, S, M>) -> String
+pub(super) fn candidate_selector_label<S, M>(mov: &M) -> String
 where
     S: PlanningSolution,
     M: Move<S>,
@@ -165,12 +167,10 @@ where
     let mut label = None;
     mov.for_each_affected_entity(&mut |affected| {
         if label.is_none() {
-            label = Some(affected.variable_name.to_string());
+            label = Some(format!("{}:{move_label}", affected.variable_name));
         }
     });
-    label
-        .map(|variable| format!("{variable}:{move_label}"))
-        .unwrap_or_else(|| format!("move:{move_label}"))
+    label.unwrap_or_else(|| format!("move:{move_label}"))
 }
 
 impl<S, M, Source, A, Fo> LocalSearchPhase<S, M, Source, A, Fo>

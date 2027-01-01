@@ -19,8 +19,9 @@ use crate::phase::localsearch::evaluation::{
     account_trial, pull_candidate, record_evaluated_move, trial_on_demand, CandidateEvaluation,
 };
 use crate::phase::localsearch::forager::reservoir_pick;
+use crate::phase::localsearch::phase::candidate_selector_label;
 use crate::phase::localsearch::step_source::StepSource;
-use crate::phase::localsearch::vnd::telemetry::{candidate_selector_label, VndProgress};
+use crate::phase::localsearch::vnd::telemetry::VndProgress;
 use crate::phase::localsearch::CursorResources;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepScope};
 use crate::stats::{

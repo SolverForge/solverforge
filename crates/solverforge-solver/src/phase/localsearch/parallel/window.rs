@@ -6,8 +6,6 @@ use rayon::prelude::*;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
-use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::localsearch::evaluation::TrialOutcome;
 
 use super::pool::{EvaluatorPool, TrialOutputs};
@@ -18,31 +16,25 @@ use super::pool::{EvaluatorPool, TrialOutputs};
 /// stack, so dispatch allocates nothing. Slots are handed out through one atomic
 /// counter, and results land at their slot index, so which evaluator ran a slot
 /// never affects the outcome.
-pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
+pub(crate) fn evaluate_window<S, D, T, F: Fn() -> bool + Sync>(
     stop: &F,
     reference_score: S::Score,
-    candidates: &[MoveCandidateRef<'_, S, M>],
+    candidates: &[T],
     main_director: &mut D,
     evaluators: &mut EvaluatorPool<S, D>,
     results: &mut super::pool::WindowResults<S::Score>,
-    apply: impl Fn(
-            &MoveCandidateRef<'_, S, M>,
-            &mut D,
-            S::Score,
-            &mut RepairBudget<'_, F>,
-        ) -> TrialOutcome<S::Score>
-        + Sync,
+    apply: impl Fn(&T, &mut D, S::Score, &mut RepairBudget<'_, F>) -> TrialOutcome<S::Score> + Sync,
 ) where
     S: PlanningSolution,
     D: Director<S>,
-    M: Move<S>,
+    T: Sync,
 {
     let next = AtomicUsize::new(0);
     let (main_outputs, replicas) = evaluators.parts_mut();
     main_outputs.clear();
     rayon::join(
         || {
-            drain_window(
+            drain_window::<S, D, T, F>(
                 stop,
                 reference_score,
                 candidates,
@@ -55,7 +47,7 @@ pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
         || {
             replicas.par_iter_mut().for_each(|replica| {
                 replica.outputs.clear();
-                drain_window(
+                drain_window::<S, D, T, F>(
                     stop,
                     reference_score,
                     candidates,
@@ -80,24 +72,18 @@ pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drain_window<S, D, M, F: Fn() -> bool + Sync>(
+fn drain_window<S, D, T, F: Fn() -> bool + Sync>(
     stop: &F,
     reference_score: S::Score,
-    candidates: &[MoveCandidateRef<'_, S, M>],
-    apply: &(impl Fn(
-        &MoveCandidateRef<'_, S, M>,
-        &mut D,
-        S::Score,
-        &mut RepairBudget<'_, F>,
-    ) -> TrialOutcome<S::Score>
-          + Sync),
+    candidates: &[T],
+    apply: &(impl Fn(&T, &mut D, S::Score, &mut RepairBudget<'_, F>) -> TrialOutcome<S::Score> + Sync),
     next: &AtomicUsize,
     director: &mut D,
     outputs: &mut TrialOutputs<S::Score>,
 ) where
     S: PlanningSolution,
     D: Director<S>,
-    M: Move<S>,
+    T: Sync,
 {
     loop {
         let index = next.fetch_add(1, Ordering::Relaxed);

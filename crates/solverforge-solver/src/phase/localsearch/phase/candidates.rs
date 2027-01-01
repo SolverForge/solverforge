@@ -217,7 +217,7 @@ where
                         super::decision::interrupted_work(*scored, *applied)
                     }
                 };
-                super::decision::account_work(w, index, candidate, record, reason);
+                super::decision::account_work::<S, _>(w, index, candidate, record, reason);
             }
         }
         // The borrowed candidates end here; consumption releases them.

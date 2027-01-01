@@ -96,12 +96,12 @@ where
 /// Feeds one trial result through accounting, the acceptor and the forager,
 /// and returns the ID to release after the candidate borrow ends.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo>(
-    mov: MoveCandidateRef<'_, S, M>,
+pub(super) fn consume_candidate<S, D, BestCb, M, A, Fo, View>(
+    mov: View,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     slot: &WindowSlot,
     evaluate: impl FnOnce(
-        &MoveCandidateRef<'_, S, M>,
+        &View,
         &mut StepScope<'_, '_, '_, S, D, BestCb>,
     ) -> (
         CandidateEvaluation<S::Score>,
@@ -124,6 +124,7 @@ where
     M: Move<S>,
     A: Acceptor<S>,
     Fo: LocalSearchForager<S, M>,
+    View: Move<S>,
 {
     let candidate_id = slot.id;
     let selector_index = slot.selector_index;
@@ -150,7 +151,7 @@ where
             }
             _ => None,
         };
-        account_work(w, index, &mov, &record, reason);
+        account_work::<S, _>(w, index, &mov, &record, reason);
     }
     let move_score = match evaluation {
         CandidateEvaluation::Interrupted { .. } => {
@@ -402,10 +403,10 @@ fn record_rejected_trace<S, D, BestCb>(
         phase_scope.record_candidate_trace_disposition(token, disposition);
     }
 }
-pub(super) fn account_work<S: PlanningSolution, M: Move<S>>(
+pub(super) fn account_work<S: PlanningSolution, View: Move<S>>(
     ledger: &mut crate::stats::choice::Ledger,
     index: usize,
-    mov: &MoveCandidateRef<'_, S, M>,
+    mov: &View,
     record: &crate::heuristic::r#move::list_kernel::RepairRecord,
     reason: Option<crate::phase::localsearch::evaluation::Discard>,
 ) {

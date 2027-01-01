@@ -24,6 +24,8 @@ fn one_pool_evaluates_moves_borrowing_each_steps_children() {
     use crate::heuristic::r#move::SequentialCompositeMoveRef;
     use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};
 
+    struct PairView<'a>(&'a SequentialCompositeMoveRef<'a, NQueensSolution, QueenMove>);
+
     let descriptor = create_nqueens_descriptor();
     let mut scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
     scope.start_solving();
@@ -48,11 +50,11 @@ fn one_pool_evaluates_moves_borrowing_each_steps_children() {
         evaluate_window(
             &|| false,
             baseline,
-            &[MoveCandidateRef::Borrowed(&pair)],
+            &[PairView(&pair)],
             scope.score_director_mut(),
             &mut pool,
             &mut results,
-            |mov, d, score, _| run_trial(mov, d, score),
+            |view, d, score, _| run_trial(&MoveCandidateRef::Borrowed(view.0), d, score),
         );
         let mut expected = starting_solution();
         expected.queens[0].row = Some(row);

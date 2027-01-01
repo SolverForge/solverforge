@@ -321,7 +321,7 @@ where
 /// outcome, in the order the sequential evaluation loop has always used.
 #[inline]
 pub(crate) fn account_trial<S, D, ProgressCb, M>(
-    mov: &MoveCandidateRef<'_, S, M>,
+    mov: &M,
     step_scope: &mut StepScope<'_, '_, '_, S, D, ProgressCb>,
     reference_score: S::Score,
     selector_index: Option<usize>,
@@ -457,7 +457,7 @@ pub(crate) fn record_evaluated_elapsed<S, D, ProgressCb>(
 /// improving branch pays for the label check.
 #[inline]
 fn record_conflict_repair_hard_improving<S, D, ProgressCb, M>(
-    mov: &MoveCandidateRef<'_, S, M>,
+    mov: &M,
     step_scope: &mut StepScope<'_, '_, '_, S, D, ProgressCb>,
 ) where
     S: PlanningSolution,

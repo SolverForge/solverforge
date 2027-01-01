@@ -199,6 +199,65 @@ fn a_zero_fixed_union_weight_disables_its_child() {
 }
 
 #[test]
+fn candidate_count_stays_static_and_only_live_nested_choices_enable_adaptation() {
+    use solverforge_config::{SearchPolicy, UnionMoveSelectorConfig, UnionWeighting};
+
+    let compile_count = |solver, phase, second_weight| {
+        let selector = MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+            weighting: Some(UnionWeighting::CandidateCount),
+            selectors: vec![
+                MoveSelectorConfig::ListChangeMoveSelector(ListChangeMoveConfig::default()),
+                fixed_union(vec![1, second_weight]),
+            ],
+            ..Default::default()
+        });
+        let config = SolverConfig {
+            search_policy: solver,
+            phases: vec![PhaseConfig::LocalSearch(LocalSearchConfig {
+                search_policy: phase,
+                move_selector: Some(selector),
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let context = SearchContext::new(
+            descriptor(),
+            model(PrecedenceShape::Absent),
+            config.resolved_random_seed(),
+        )
+        .unwrap();
+        compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+    };
+    let adaptive = Some(SearchPolicy::Adaptive);
+    compile_count(None, None, 0).expect("static candidate counts remain legal");
+    for (solver, phase, path) in [
+        (adaptive, None, "search_policy"),
+        (None, adaptive, "phases[0].search_policy"),
+    ] {
+        let error = compile_count(solver, phase, 0).expect_err("no effective choice");
+        assert_eq!(error.path, path);
+        assert!(matches!(
+            error.kind,
+            RuntimeCompileErrorKind::LocalSearchShape { message } if message.contains("static")
+        ));
+
+        let graph = compile_count(solver, phase, 1).unwrap();
+        let CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
+            resolved_policy,
+            selector: CompiledAcceptorForagerSelector::Explicit(selector),
+        }) = &graph.phases[0]
+        else {
+            panic!("expected a compiled union")
+        };
+        assert_eq!(*resolved_policy, adaptive);
+        assert_eq!(
+            selector.eligibility_facts().report(),
+            "root=candidate_count;root[1]=eligible"
+        );
+    }
+}
+
+#[test]
 fn fixed_union_weights_that_are_all_zero_are_rejected() {
     let error = compile(PrecedenceShape::Absent, fixed_union(vec![0, 0]))
         .expect_err("a union without a live child is rejected");

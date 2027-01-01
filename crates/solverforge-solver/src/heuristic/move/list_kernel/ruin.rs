@@ -73,55 +73,67 @@ pub(super) fn final_positions_after_ordered_insertions(
     current_positions
 }
 
-pub(crate) fn ruin_is_doable<S, A, D>(access: &A, sources: &RuinSources, score_director: &D) -> bool
+pub(crate) fn ruin_is_doable<S, A, D>(
+    access: &A,
+    sources: &RuinSources,
+    score_director: &D,
+    control: &mut impl super::Control,
+) -> bool
 where
     S: PlanningSolution,
     A: ListRuinAccess<S>,
     D: Director<S>,
 {
-    if sources.is_empty() || sources.iter().all(|(_, indices)| indices.is_empty()) {
+    if sources.position_count() == 0 {
         return false;
     }
     let solution = score_director.working_solution();
-    if sources.iter().any(|(entity, _)| {
-        crate::pinning::entity_is_pinned(score_director, access.descriptor_index(), entity)
-    }) {
-        return false;
-    }
     let entity_count = access.entity_count(solution);
-    if !access.has_owner_binding() {
-        return (0..entity_count).any(|destination| {
-            !crate::pinning::entity_is_pinned(
-                score_director,
-                access.descriptor_index(),
-                destination,
-            )
-        }) && sources.iter().all(|(entity, indices)| {
-            let len = access.list_len(solution, entity);
-            indices.iter().all(|&index| index < len)
-        });
+    let descriptor = access.descriptor_index();
+    for (entity, _) in sources {
+        if !control.poll()
+            || entity >= entity_count
+            || crate::pinning::entity_is_pinned(score_director, descriptor, entity)
+        {
+            return false;
+        }
     }
-
-    sources.iter().all(|(entity, indices)| {
+    let bound = access.has_owner_binding();
+    for (entity, indices) in sources {
+        if !control.poll() {
+            return false;
+        }
         let len = access.list_len(solution, entity);
-        indices.iter().all(|&index| {
-            if index >= len {
+        if !bound {
+            // Every source is already a legal unpinned destination.
+            if indices
+                .chunks(64)
+                .any(|chunk| !control.poll() || chunk.iter().any(|&i| i >= len))
+            {
+                return false;
+            }
+            continue;
+        }
+        for &index in indices {
+            if !control.poll() || index >= len {
                 return false;
             }
             let Some(element) = access.list_get(solution, entity, index) else {
                 return false;
             };
             let restriction = access.owner_restriction(solution, entity_count, &element);
-            (0..entity_count).any(|destination| {
-                restriction.allows(destination)
-                    && !crate::pinning::entity_is_pinned(
-                        score_director,
-                        access.descriptor_index(),
-                        destination,
-                    )
-            })
-        })
-    })
+            // The source is unpinned. Only a different fixed owner needs a pin check.
+            if !control.poll()
+                || (!restriction.allows(entity)
+                    && !restriction.candidates(entity_count).any(|destination| {
+                        !crate::pinning::entity_is_pinned(score_director, descriptor, destination)
+                    }))
+            {
+                return false;
+            }
+        }
+    }
+    control.poll()
 }
 
 pub(crate) fn ruin_do_move<S, A, D, const NATIVE: bool>(

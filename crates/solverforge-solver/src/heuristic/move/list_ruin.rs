@@ -186,7 +186,7 @@ where
     type Undo = RuinUndo;
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
-        ruin_is_doable(&self.access, &self.sources, score_director)
+        ruin_is_doable(&self.access, &self.sources, score_director, &mut ())
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {

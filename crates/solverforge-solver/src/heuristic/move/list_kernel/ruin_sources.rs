@@ -40,10 +40,6 @@ impl RuinSources {
         self.entities.len()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.entities.is_empty()
-    }
-
     /// The number of removed positions over every entity.
     pub(crate) fn position_count(&self) -> usize {
         self.positions.len()

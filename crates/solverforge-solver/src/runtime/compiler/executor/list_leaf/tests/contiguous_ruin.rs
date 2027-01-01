@@ -260,3 +260,35 @@ fn contiguous_removal_can_refill_the_source_but_elimination_cannot() {
         assert_eq!(d.calculate_score(), score);
     }
 }
+
+#[test]
+fn plain_ruin_stops_in_owner_validation_before_the_next_member() {
+    use crate::heuristic::r#move::list_kernel::RepairBudget;
+    use std::cell::Cell;
+    thread_local! { static READS: Cell<usize> = const { Cell::new(0) }; }
+    let slot = native_slot().with_element_owner_fn(Some(|_, _| {
+        READS.set(READS.get() + 1);
+        None
+    }));
+    let fixture = contiguous(4, Some(1), Slot::from_static(slot, 0));
+    let d = director(initial_plan());
+    let mut cursor = fixture.selector.open_cursor_with_stream_state(
+        &mut fixture.selector.new_stream_state(),
+        &fixture.providers,
+        &d,
+        MoveStreamContext::default(),
+    );
+    let candidate = cursor.next_owned_candidate(d.working_solution()).unwrap();
+    assert!(matches!(candidate.recipe(), RuntimeListRecipe::Ruin { .. }));
+    READS.set(0);
+    let stop = || READS.get() == 2;
+    let mut budget = RepairBudget::new(&stop, None);
+    assert!(!candidate.check_legality(&d, &mut budget));
+    assert!(budget.interrupted);
+    assert_eq!(READS.get(), 2);
+    assert_eq!((budget.record.edits, budget.record.scores), (0, 0));
+    READS.set(0);
+    assert!(candidate.is_doable(&d));
+    assert_eq!(READS.get(), 4);
+    assert_eq!(d.working_solution().routes, initial_plan().routes);
+}

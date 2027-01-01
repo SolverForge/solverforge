@@ -56,7 +56,7 @@ where
             } => k_opt_is_doable(access, cuts, reconnection, *entity, score_director),
             RuntimeListRecipe::Ruin {
                 access, sources, ..
-            } => ruin_move!(*access, ruin_is_doable, sources, score_director),
+            } => ruin_move!(*access, ruin_is_doable, sources, score_director, control),
             RuntimeListRecipe::MultiSwap {
                 access,
                 coordinates,

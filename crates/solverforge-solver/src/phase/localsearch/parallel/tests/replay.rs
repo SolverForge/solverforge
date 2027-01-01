@@ -128,7 +128,7 @@ struct Repair(RuinSources);
 impl Move<Plan> for Repair {
     type Undo = RuinUndo;
     fn is_doable<D: Director<Plan>>(&self, d: &D) -> bool {
-        ruin_is_doable(&ACCESS, &self.0, d)
+        ruin_is_doable(&ACCESS, &self.0, d, &mut ())
     }
     fn do_move<D: Director<Plan>>(&self, d: &mut D) -> RuinUndo {
         ruin_do_move(&ACCESS, &self.0, false, &RecreateDestinations::ALL, d)

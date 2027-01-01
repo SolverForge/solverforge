@@ -17,7 +17,8 @@ struct Lane {
     raw: u128,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 struct Turn {
     debt: i128,
     age: u64,
@@ -44,43 +45,6 @@ impl Traversal {
             total: weights.total(),
             needs_restart: false,
         }
-    }
-
-    fn rebase(&mut self, weights: Shares<'_>, order: &[usize], restore: bool) {
-        self.needs_restart = !restore;
-        let old = self.total;
-        self.total = if restore {
-            weights.total()
-        } else {
-            self.turns
-                .iter()
-                .zip(weights.iter())
-                .filter(|(t, _)| t.live)
-                .map(|(_, w)| u128::from(w))
-                .sum()
-        };
-        for (i, t) in self.turns.iter_mut().enumerate() {
-            let returning = !t.live;
-            if restore {
-                t.live = weights.weight(i) != 0;
-            }
-            t.debt = if returning || !t.live || old == 0 {
-                0
-            } else {
-                debt::project(t.debt, old, self.total)
-            };
-        }
-        self.center(order);
-    }
-
-    fn restart(&mut self, weights: Shares<'_>, order: &[usize]) {
-        if self.needs_restart {
-            self.rebase(weights, order, true);
-        }
-    }
-
-    fn center(&mut self, order: &[usize]) {
-        debt::center(&mut self.turns, order, self.total as i128 * TURN);
     }
 
     #[inline]
@@ -197,7 +161,7 @@ impl Productivity {
             attempts: 0,
             committed: Traversal::new(initial),
             tentative: Traversal {
-                turns: vec![Turn::default(); initial.len()],
+                turns: (0..initial.len()).map(|_| Turn::default()).collect(),
                 total: initial.total(),
                 needs_restart: false,
             },
@@ -237,7 +201,7 @@ impl Productivity {
             .expect("a consumed turn must be live");
         if let Some(c) = &mut self.comparison {
             c.attempts += 1;
-            if c.active {
+            if c.active && !c.frozen.turns.is_empty() {
                 let other = c
                     .frozen
                     .next(&self.order, self.schedule.previous(), None)
@@ -263,7 +227,11 @@ impl Productivity {
         actual
     }
     pub(crate) fn drop_consumed(&mut self, i: usize) {
-        if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
+        if let Some(c) = self
+            .comparison
+            .as_mut()
+            .filter(|c| c.active && !c.frozen.turns.is_empty())
+        {
             c.frozen.turns[i].live = false;
             c.frozen
                 .rebase(self.schedule.previous(), &self.order, false);
@@ -286,11 +254,17 @@ impl Productivity {
                 );
             }
         });
-        self.committed.needs_restart |= self.schedule.restart();
-        self.committed.restart(self.schedule.current(), &self.order);
+        let mut changed = self.schedule.restart();
         if let Some(c) = self.comparison.as_mut().filter(|c| c.active) {
+            if c.frozen.turns.is_empty() {
+                self.committed
+                    .fork(&mut c.frozen, self.schedule.current(), &self.order);
+                changed = false;
+            }
             c.frozen.restart(self.schedule.previous(), &self.order);
         }
+        self.committed.needs_restart |= changed;
+        self.committed.restart(self.schedule.current(), &self.order);
         self.first_reservation = true;
         self.tentative.total = self.committed.total;
     }
@@ -386,10 +360,8 @@ impl Productivity {
         } else if let Some(c) = &mut self.comparison {
             c.active = c.active && self.schedule.changed();
             if c.active && trace {
+                // Both schedules still use committed turns until restart.
                 c.frozen.turns.clear();
-                c.frozen.turns.extend_from_slice(&self.committed.turns);
-                c.frozen.total = self.committed.total;
-                c.frozen.needs_restart = self.committed.needs_restart;
                 c.updated_after = c.attempts;
             }
         }

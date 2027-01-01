@@ -1103,9 +1103,10 @@ Runtime helpers:
   without it. `ListVariableSlot` carries the same fields and builders.
   Clarke-Wright additionally requires `savings_node_fn`, set by
   `with_savings_node_fn(fn(&V) -> usize)`, to project a borrowed element to
-  its route node. Generated slots supply the index directly. Its
-  construction order and precedence duration callbacks borrow the element
-  (`&V`). The precedence-successor and element-group hooks likewise take
+  its route node. Generated slots supply the index directly.
+  `with_construction_element_order_key` takes `Option<fn(&S, &V) -> i64>`;
+  the duration argument of `with_precedence_hooks` takes
+  `Option<fn(&S, &V) -> usize>`. The precedence-successor and element-group hooks likewise take
   `fn(&S, &V, &mut Vec<V>)` and share one private field, read
   through `precedence_successors_fn()` and `element_group_fn()`; they are set
   with `with_precedence_hooks(...)` and `with_element_group_fn(...)`, which

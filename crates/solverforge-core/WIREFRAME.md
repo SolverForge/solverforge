@@ -113,7 +113,7 @@ Additionally, `pub mod constraint`, `pub mod constraint_weights`, `pub mod domai
 | `has_lexicographic_levels` | `fn has_lexicographic_levels() -> bool` | Defaults to false. Built-in scores guarantee that the first unequal indexed level determines comparison, allowing per-level adaptive credit. |
 | `to_level_numbers` | `fn to_level_numbers(&self) -> Vec<i64>` | Defaulted allocating vector view, high-priority first |
 | `from_level_numbers` | `fn from_level_numbers(levels: &[i64]) -> Self` | Panics on wrong count |
-| `multiply` | `fn multiply(&self, multiplicand: f64) -> Self` | Scalar multiply, rounded; panics for a non-finite factor or a level outside `i64` |
+| `multiply` | `fn multiply(&self, multiplicand: f64) -> Self` | Built-in scores round the exact product of each integer level and the supplied `f64` once, with ties away from zero; panics for a non-finite factor or a rounded level outside `i64` |
 | `divide` | `fn divide(&self, divisor: f64) -> Self` | Scalar divide, rounded; panics for a zero or non-finite divisor or a level outside `i64` |
 | `scale` | `fn scale(&self, factor: i64) -> Self` | Required exact integer multiply of every level; panics on `i64` overflow in every profile |
 | `abs` | `fn abs(&self) -> Self` | Absolute value; panics for an `i64::MIN` level |

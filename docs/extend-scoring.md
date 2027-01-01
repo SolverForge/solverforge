@@ -20,9 +20,12 @@ its insertion. Use the cuts during that call to update indexes. Other owners'
 shadows may still be pending. Return score deltas through the ordinary insert
 notifications so weighting and overflow checks apply once.
 
-`precedence_timing` borrows the first available enabled acyclic schedule for a
-list descriptor. Match node durations and directed successors before using its
-earliest starts. A descriptor alone does not identify a precedence model.
+`ScoreDirector` asks the constraint set for the first enabled constraint that
+can supply `PrecedenceTiming` for the list descriptor. The stock list precedence
+constraint returns `None` while edits are pending, nodes are absent or the graph
+has a cycle. Before reusing `earliest` or `makespan` from `precedence_timing`,
+match the node durations and directed successors, including both fixed and list
+edges. A descriptor alone does not identify a precedence model.
 
 Implement `append_penalized_rows` only when a penalty identifies an editable source row. Append indices local to the requested descriptor, never retained storage IDs. When `subset` is supplied, inspect only those rows; a row whose penalty disappeared must contribute nothing. Return the number of source rows inspected. Leave the default for group-only evidence. Use `append_penalized_sequences` for complete sequence groups only. `SequenceMember` carries a descriptor-local row and the original collector point; `group_start` is the group’s offset in the output buffer, never a persistent ID. The director clears the caller’s buffer and removes duplicates in `penalized_rows`; search reads it at committed boundaries.
 

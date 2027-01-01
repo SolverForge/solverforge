@@ -443,7 +443,7 @@ pub use stream::{
 
 ### Sequence group evidence
 
-`PrecedenceTiming` borrows node durations, successors, earliest starts and makespan from initialized acyclic scoring state. The director and individual constraints expose `precedence_timing`; `precedence_timing_all` selects the first available enabled result in a constraint set.
+`PrecedenceTiming<'a>` borrows `durations: &'a [i64]`, `successors: &'a [Vec<usize>]` (fixed and list edges) and `earliest: &'a [i64]` by node. It carries `makespan: i64` by value. Like `ListSplice`, it is exported at the crate root and under `director`.
 
 `ListSplice` records `owner`, original `start`, `removed` and `inserted` counts for a list replacement. It is exported at the crate root and under `director`.
 
@@ -474,7 +474,7 @@ retained weights of enabled penalties independently of rewards.
 | `constraint_metadata` | `fn constraint_metadata(&self) -> Vec<ConstraintMetadata<'_>>` | Borrowed constraint metadata views known to this director |
 | `constraint_is_hard` | `fn constraint_is_hard(&self, constraint_ref: &ConstraintRef) -> Option<bool>` | Exact identity helper derived from `constraint_metadata()` |
 | `is_incremental` | `fn is_incremental(&self) -> bool` | Default: false |
-| `prepare_list_splices` | `fn prepare_list_splices(&mut self, solution: &S, descriptor: usize, splices: &[ListSplice])` | Stage position changes before the owner inserts |
+| `precedence_timing` | `fn precedence_timing(&self, descriptor: usize) -> Option<PrecedenceTiming<'_>>` | Borrow the first available enabled acyclic schedule; default `None` |
 | `append_penalized_sequences` | `fn append_penalized_sequences(&self, descriptor: usize, members: &mut Vec<SequenceMember>) -> usize` | Append complete penalized groups from retained state. |
 | `append_penalized_rows` | `fn append_penalized_rows(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, rows: &mut Vec<usize>) -> usize` | Append only directly attributable penalty rows. Unsupported and aggregate matches add none. |
 | `edit_coupling` | `fn edit_coupling(&self, descriptor_index: usize, list: ListField<S>) -> EditCoupling` | How the score couples list edits to different entities of the class on the working solution; cold path. Default: `Coupled`; `ScoreDirector` asks its constraint set |
@@ -502,6 +502,8 @@ Implementing it by hand is a supported extension point; the contract an implemen
 | `evaluate` | `fn evaluate(&self, solution: &S) -> Sc` | Full recalculation; reads no retained state |
 | `match_count` | `fn match_count(&self, solution: &S) -> usize` | Number of matches |
 | `initialize` | `fn initialize(&mut self, solution: &S) -> Sc` | Builds retained state; returns the same score as `evaluate` |
+| `precedence_timing` | `fn precedence_timing(&self, descriptor: usize) -> Option<PrecedenceTiming<'_>>` | Borrow this constraint's acyclic schedule; default `None` |
+| `prepare_list_splices` | `fn prepare_list_splices(&mut self, solution: &S, descriptor: usize, splices: &[ListSplice])` | Stage simultaneous edits after the first owner's shadow update and before its insertion; default no-op |
 | `on_insert` | `fn on_insert(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc` | After a change: the score the entity's matches now add |
 | `on_retract` | `fn on_retract(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc` | Before a change: the negation of the score the entity's matches contribute |
 | `reset` | `fn reset(&mut self)` | Clear incremental state |
@@ -521,6 +523,7 @@ Implementing it by hand is a supported extension point; the contract an implemen
 
 | Method | Signature | Note |
 |--------|-----------|------|
+| `precedence_timing_all` | `fn precedence_timing_all(&self, descriptor: usize, weights: Option<&[u32]>) -> Option<PrecedenceTiming<'_>>` | First available timing in structural order, skipping disabled constraints; default `None` |
 | `prepare_list_splices_all` | `fn prepare_list_splices_all(&mut self, solution: &S, descriptor: usize, splices: &[ListSplice])` | Forward the same list changes to every constraint |
 | `append_penalized_sequences_all` | `fn append_penalized_sequences_all(&self, descriptor: usize, weights: Option<&[u32]>, members: &mut Vec<SequenceMember>) -> usize` | Query grouped penalties in structural multiplier order. |
 | `append_penalized_rows_all` | `fn append_penalized_rows_all(&self, solution: &S, descriptor: usize, subset: Option<&[usize]>, weights: Option<&[u32]>, rows: &mut Vec<usize>) -> usize` | Forward source attribution in structural weight order, skipping disabled slots. |

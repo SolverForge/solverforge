@@ -185,6 +185,8 @@ Internal module responsibilities:
   scoring/selectors. Optional `element_group_fn = "path"` declares a
   `fn(&Solution, element, &mut Vec<usize>)` hook appending an element's group
   members in order; it cannot be combined with the precedence hooks.
+  These model hooks receive the element index as `usize` by value. Generated
+  adapters accept `&usize` from the runtime slot and pass the index to the hook.
 - `#[planning_pin]` — boolean field preserving an entity's input genuine variables during solving. Pinned required scalars must already be assigned; optional unassigned scalars may stay unassigned. A pinned list owner retains its input list.
 - `#[inverse_relation_shadow_variable(source_variable_name = "field")]` — inverse relation shadow
 - `#[index_shadow_variable(source_variable_name = "field")]` — list index shadow
@@ -212,7 +214,7 @@ runtime scalar surface is candidate-index based.
 - `#[planning_entity_collection]` — `Vec<Entity>` field containing planning entities
 - `#[planning_list_element_collection(owner = "field")]` — `Vec<usize>` field containing all elements for the named list owner; optional when the solution has a matching `#[planning_entity_collection]` or `#[problem_fact_collection]` field whose name matches the entity list variable's `element_collection`
 - `#[problem_fact_collection]` — `Vec<Fact>` field containing problem facts
-- `#[planning_score]` — `Option<Score>` field (required)
+- `#[planning_score]` — required `Option<Score>` field. The generated `score()` copies the option by value using the `Copy` bound on `Score`.
 - `#[constraint_weights]` — optional single `ConstraintWeights` field carrying runtime per-constraint multipliers; a second such field or any other field type is a compile error
 - `#[value_range_provider]` — value range source
 

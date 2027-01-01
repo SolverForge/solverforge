@@ -51,8 +51,8 @@ callback explicitly declares a narrow impact, assume it depends on all of `S`.
 When wiring a `ListVariableSlot` directly, borrow the element in construction
 order, precedence duration, successor and group callbacks. The solver retains
 the original payload until placement. Append related values to the supplied
-output vector in declaration order. The generated `planning_model!` callbacks
-continue to receive the element index by value.
+output vector in declaration order. With `planning_model!`, the generated
+adapter borrows the index and passes it to your hook as `usize` by value.
 
 For Clarke-Wright, attach `with_savings_node_fn(|node| *node)` to a manual
 index slot. For other payloads, return the node used by the distance and route

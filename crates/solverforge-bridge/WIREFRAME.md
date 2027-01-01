@@ -190,6 +190,9 @@ hashing compare the levels only, and `zero()`, `from_level_numbers(...)`, and
 the arithmetic never read a family, so scores computed on any thread agree.
 Arithmetic follows the core overflow contract: `Add`, `Sub`, `Neg`, `abs`,
 `scale`, `multiply` and `divide` panic instead of wrapping or saturating.
+`multiply` and `divide` use the same per-level rounding as `HardMediumSoftScore`:
+nearest integer, with exact halves away from zero. Multiplying by `1.0` preserves
+every stored level, including `i64::MAX`.
 Under `HardSoftDecimal` the text form is `HardSoftDecimalScore`'s: `Display`
 prints it exactly and `parse` reads decimal literals with
 `HardSoftDecimalScore::parse_level`, rejecting `NaN`, infinities, exponents,

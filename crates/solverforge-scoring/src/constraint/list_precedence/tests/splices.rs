@@ -220,6 +220,33 @@ fn two_owner_transfer_nets_internal_arcs_and_preserves_pending_routes() {
 }
 
 #[test]
+fn open_donor_arcs_are_not_probed_or_retimed_at_splice_insert() {
+    let mut p = long_plan(32);
+    p.routes.push(Route { tasks: vec![] });
+    for task in &mut p.tasks[..32] {
+        task.duration = 0;
+    }
+    let mut c = measured();
+    let mut score = c.initialize(&p);
+    for (src, dst) in [(0, 2), (2, 0), (0, 2)] {
+        c.on_retract(&p, src, 0);
+        c.on_retract(&p, dst, 0);
+        p.routes.swap(src, dst);
+        c.prepare_list_splices(&p, 0, &[cut(dst, 0, 0, 32)]);
+        score = score + c.on_insert(&p, dst, 0);
+        let state = c.state.as_ref().unwrap();
+        assert_eq!(state.probe_visits, 0);
+        assert!(state.scratch_queue.is_empty());
+        assert!(state.scratch_route_change.is_empty());
+        let rebuilt = c.build_state(&p);
+        assert_eq!(score, rebuilt.score);
+        assert!(c.precedence_timing(0).is_none());
+        assert_eq!(c.on_insert(&p, src, 0), HardSoftScore::ZERO);
+        assert_eq!(c.precedence_timing(0).unwrap().earliest, rebuilt.earliest);
+    }
+}
+
+#[test]
 fn timing_stays_unavailable_until_flushed_owner_returns() {
     let mut d = ScoreDirector::new(plan(vec![vec![0], vec![1]]), (constraint(),));
     let initial = d.calculate_score();

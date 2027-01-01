@@ -45,10 +45,23 @@ impl ListPrecedenceState {
         solution: &S,
         access: ListPrecedenceAccess<S>,
     ) {
+        self.begin_diff();
+        self.record_pending_retractions(inserted_owner, solution, access);
+        if !self.scratch_assignment_keys.is_empty() {
+            self.apply_counts(change);
+            self.defer_removed_edges(change);
+        }
+    }
+
+    fn record_pending_retractions<S>(
+        &mut self,
+        inserted_owner: OwnerId,
+        solution: &S,
+        access: ListPrecedenceAccess<S>,
+    ) {
         for index in 0..self.pending_retractions.len() {
             let owner = self.pending_retractions[index];
             if std::mem::take(&mut self.pending_retracted[owner]) && owner != inserted_owner {
-                self.begin_diff();
                 let mut slots = std::mem::take(&mut self.owner_elements[owner]);
                 self.record_range(solution, access, owner, &slots, 0..slots.len(), false);
                 slots.clear();
@@ -56,8 +69,6 @@ impl ListPrecedenceState {
                 if !std::mem::replace(&mut self.absent[owner], true) {
                     self.absent_count += 1;
                 }
-                self.apply_counts(change);
-                self.defer_removed_edges(change);
             }
         }
         self.pending_retractions.clear();
@@ -77,8 +88,10 @@ impl ListPrecedenceState {
             self.pending_retracted[cut.owner] = false;
             self.batch_applied[cut.owner] = cut.owner != first;
         }
-        self.flush_pending_retractions(change, first, solution, access);
         self.begin_diff();
+        // An open owner can donate an intact segment to this batch. Count its
+        // departure in the same diff so surviving arcs never leave the graph.
+        self.record_pending_retractions(first, solution, access);
         for group in cuts.chunk_by(|a, b| a.owner == b.owner) {
             let owner = group[0].owner;
             if self.absent[owner] {

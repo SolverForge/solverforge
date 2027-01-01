@@ -1,3 +1,6 @@
+#[path = "guidance_pressure.rs"]
+mod pressure;
+
 use super::*;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::phase::construction::grouped_scalar::FAMILY_COUNT;

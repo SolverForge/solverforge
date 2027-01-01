@@ -68,7 +68,7 @@ impl ScalarAssignmentState {
         for (index, value) in values.drain(..).enumerate() {
             super::super::assignment_candidate::check_chunk(index, stop)?;
             self.target_keys.push((
-                self.target_sequence_neighbor_count(group, solution, entity_index, value),
+                self.target_sequence_pressure(group, solution, entity_index, value),
                 support.get(&value).copied().unwrap_or(usize::MAX),
                 self.assigned_count(value),
                 index,
@@ -170,7 +170,7 @@ impl ScalarAssignmentState {
         Some(len)
     }
 
-    fn target_sequence_neighbor_count<S>(
+    fn target_sequence_pressure<S>(
         &self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
@@ -178,11 +178,22 @@ impl ScalarAssignmentState {
         value: usize,
     ) -> usize {
         let Some(sequence_key) = group.sequence_key(solution, entity_index, value) else {
-            return 0;
+            return 1;
         };
-        adjacent_sequences(sequence_key)
+        let neighbors = adjacent_sequences(sequence_key)
             .filter(|sequence| self.sequence_has_value(value, *sequence))
-            .count()
+            .count();
+        // Joining two nominated runs closes a gap. Adding another member at
+        // an occupied point does not. Keep ordinary pressure order otherwise.
+        if self.guide_penalties
+            && self.sequence_target == Some(value)
+            && neighbors == 2
+            && !self.sequence_has_value(value, sequence_key)
+        {
+            0
+        } else {
+            1 + neighbors
+        }
     }
 
     fn sequence_has_value(&self, value: usize, sequence_key: usize) -> bool {

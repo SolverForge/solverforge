@@ -14,6 +14,8 @@ use solverforge_config::{MoveThreadCount, SolverConfig};
 use solverforge_scoring::{Director, ScoreDirector};
 use std::sync::Mutex;
 
+mod lifetime;
+
 #[derive(Debug)]
 struct Routes;
 impl SolutionPartitioner<ListPlan> for Routes {

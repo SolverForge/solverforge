@@ -261,6 +261,91 @@ fn director_reads_only_active_groups_after_replacement_and_undo() {
 }
 
 #[test]
+fn fact_change_rekeys_committed_contributors_without_reassignment() {
+    use solverforge_core::domain::PlanningSolution;
+
+    #[derive(Clone)]
+    struct Schedule {
+        delayed_line: usize,
+        jobs: [Work; 4],
+    }
+    impl PlanningSolution for Schedule {
+        type Score = SoftScore;
+        fn score(&self) -> Option<SoftScore> {
+            None
+        }
+        fn set_score(&mut self, _: Option<SoftScore>) {}
+        fn update_all_shadows(&mut self) {
+            for job in &mut self.jobs[2..] {
+                job.demand = if job.bucket == self.delayed_line {
+                    9
+                } else {
+                    6
+                };
+            }
+        }
+    }
+    let stream = || {
+        ConstraintFactory::<Schedule, SoftScore>::new().for_each(source(
+            (|s: &Schedule| s.jobs.as_slice()) as fn(&Schedule) -> &[Work],
+            ChangeSource::Descriptor(0),
+        ))
+    };
+    let late = stream()
+        .filter(|job: &Work| job.demand > 6)
+        .penalize(SoftScore::of(1))
+        .named("late job");
+    let gaps = stream()
+        .project(MoveOnlyWorkEntryProjection)
+        .group_by(
+            |e: &MoveOnlyEntry| e.bucket,
+            indexed_presence(|e: &MoveOnlyEntry| e.delta),
+        )
+        .penalize(|_: &usize, points: &IndexedPresence| {
+            SoftScore::of(i64::from(points.runs().len() > 1))
+        })
+        .named("line gap");
+    let schedule = Schedule {
+        delayed_line: 0,
+        jobs: [0, 1, 0, 1].map(|bucket| Work {
+            bucket,
+            demand: 5,
+            enabled: true,
+        }),
+    };
+    let mut director = ScoreDirector::new(schedule, (late, gaps));
+    let mut rows = Vec::new();
+    let mut members = Vec::new();
+    // Same assignments, row count and score. Only the fact and its derived
+    // coordinates change. A group handle is not either source row.
+    for line in [0, 1, 0] {
+        director.working_solution_mut().delayed_line = line;
+        director.reset();
+        assert_eq!(director.penalized_rows(0, None, &mut rows), 0);
+        assert_eq!(director.penalized_sequences(0, &mut members), 0);
+        assert!(rows.is_empty() && members.is_empty());
+        assert_eq!(director.calculate_score(), SoftScore::of(-2));
+        assert_eq!(director.penalized_rows(0, None, &mut rows), 4);
+        assert_eq!(rows, [line + 2]);
+        assert_eq!(director.penalized_sequences(0, &mut members), 3);
+        assert_eq!(members, [member(0, line, 5), member(0, line + 2, 9)]);
+        let analyses = director.constraint_analyses();
+        assert_eq!(analyses.len(), 2);
+        for (analysis, expected) in analyses.iter().zip([&rows[..], &[line, line + 2][..]]) {
+            assert_eq!(analysis.matches.len(), 1);
+            let entities = &analysis.matches[0].justification.entities;
+            assert_eq!(entities.len(), expected.len());
+            for (entity, &row) in entities.iter().zip(expected) {
+                assert_eq!(
+                    entity.display,
+                    format!("{:?}", director.working_solution().jobs[row])
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn projected_replacements_interleave_dense_swaps_while_slots_are_disabled() {
     let mut constraint = ConstraintFactory::<Plan, SoftScore>::new()
         .for_each(source(

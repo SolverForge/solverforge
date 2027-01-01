@@ -16,6 +16,7 @@ use solverforge_scoring::ScoreDirector;
 
 use crate::heuristic::selector::MoveSelector;
 
+mod apply;
 mod coverage;
 mod swap_legality;
 

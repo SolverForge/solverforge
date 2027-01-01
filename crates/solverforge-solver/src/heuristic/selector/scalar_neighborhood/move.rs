@@ -45,13 +45,12 @@ impl<'a, S> RuntimeScalarMove<'a, S> {
     }
 }
 
-/// Undo state remains entirely owned by the selected candidate. Short edit
-/// sets stay inline; only genuinely long undo journals spill to the heap.
-#[derive(Clone, Debug)]
+/// Original values in recipe order. The move retains the entity indices.
+#[derive(Debug)]
 pub(crate) enum RuntimeScalarMoveUndo {
     Change(Option<usize>),
-    Swap(Option<usize>, Option<usize>),
-    Many(SmallVec<[(usize, Option<usize>); 8]>),
+    Swap([Option<usize>; 2]),
+    Many(SmallVec<[Option<usize>; 8]>),
 }
 
 impl<S> Move<S> for RuntimeScalarMove<'_, S>

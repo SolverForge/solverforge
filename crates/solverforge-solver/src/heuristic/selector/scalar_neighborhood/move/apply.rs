@@ -9,7 +9,7 @@ use solverforge_scoring::Director;
 use crate::builder::context::scalar_access::ScalarSlotRef;
 
 use super::super::spec::RuntimeScalarRecipe;
-use super::{recipe_slot, RuntimeScalarMoveUndo};
+use super::{recipe_entity_indices, recipe_slot, RuntimeScalarMoveUndo};
 
 pub(super) fn is_doable<S>(recipe: &RuntimeScalarRecipe<'_, S>, solution: &S) -> bool
 where
@@ -107,53 +107,44 @@ where
             slot,
             entity_index,
             to_value,
-        } => RuntimeScalarMoveUndo::Change(apply_one(slot, director, *entity_index, *to_value)),
+        } => {
+            let old = slot.current_value(director.working_solution(), *entity_index);
+            apply_one(slot, director, *entity_index, *to_value);
+            RuntimeScalarMoveUndo::Change(old)
+        }
         RuntimeScalarRecipe::Swap {
             slot,
-            entity_indices: [left_entity_index, right_entity_index],
+            entity_indices,
         } => {
-            let left = slot.current_value(director.working_solution(), *left_entity_index);
-            let right = slot.current_value(director.working_solution(), *right_entity_index);
-            apply_many(
-                slot,
-                director,
-                [(*left_entity_index, right), (*right_entity_index, left)],
-            );
-            RuntimeScalarMoveUndo::Swap(left, right)
+            let solution = director.working_solution();
+            let old = [
+                slot.current_value(solution, entity_indices[0]),
+                slot.current_value(solution, entity_indices[1]),
+            ];
+            apply_many(slot, director, entity_indices, |i| old[1 - i]);
+            RuntimeScalarMoveUndo::Swap(old)
         }
         RuntimeScalarRecipe::PillarChange {
             slot,
             entity_indices,
             to_value,
-        } => RuntimeScalarMoveUndo::Many(apply_many(
-            slot,
-            director,
-            entity_indices
-                .iter()
-                .copied()
-                .map(|entity| (entity, *to_value)),
-        )),
+        } => {
+            let old = old_values(slot, director.working_solution(), entity_indices);
+            apply_many(slot, director, entity_indices, |_| *to_value);
+            RuntimeScalarMoveUndo::Many(old)
+        }
         RuntimeScalarRecipe::PillarSwap {
             slot,
             entity_indices,
             split,
         } => {
-            let (left_indices, right_indices) = entity_indices.split_at(*split);
-            let left = left_indices
-                .first()
-                .and_then(|&entity| slot.current_value(director.working_solution(), entity));
-            let right = right_indices
-                .first()
-                .and_then(|&entity| slot.current_value(director.working_solution(), entity));
-            RuntimeScalarMoveUndo::Many(apply_many(
-                slot,
-                director,
-                left_indices
-                    .iter()
-                    .copied()
-                    .map(|entity| (entity, right))
-                    .chain(right_indices.iter().copied().map(|entity| (entity, left))),
-            ))
+            let old = old_values(slot, director.working_solution(), entity_indices);
+            let (left, right) = old.split_at(*split);
+            apply_many(slot, director, entity_indices, |i| {
+                let other = if i < *split { right } else { left };
+                other.first().copied().flatten()
+            });
+            RuntimeScalarMoveUndo::Many(old)
         }
         RuntimeScalarRecipe::RuinRecreate {
             slot,
@@ -191,23 +182,23 @@ pub(super) fn undo_move<S, D>(
             },
             RuntimeScalarMoveUndo::Change(old),
         ) => {
-            let _ = apply_one(slot, director, *entity_index, old);
+            apply_one(slot, director, *entity_index, old);
         }
         (
             RuntimeScalarRecipe::Swap {
                 slot,
-                entity_indices: [left_entity_index, right_entity_index],
+                entity_indices,
             },
-            RuntimeScalarMoveUndo::Swap(left, right),
+            RuntimeScalarMoveUndo::Swap(old),
         ) => {
-            let _ = apply_many(
-                slot,
-                director,
-                [(*left_entity_index, left), (*right_entity_index, right)],
-            );
+            apply_many(slot, director, entity_indices, |i| old[i]);
         }
-        (_, RuntimeScalarMoveUndo::Many(old_values)) => {
-            let _ = apply_many(recipe_slot(recipe), director, old_values);
+        (_, RuntimeScalarMoveUndo::Many(old)) => {
+            if !old.is_empty() {
+                let indices = recipe_entity_indices(recipe);
+                debug_assert_eq!(indices.len(), old.len());
+                apply_many(recipe_slot(recipe), director, indices, |i| old[i]);
+            }
         }
         _ => panic!("runtime scalar move undo shape must match recipe"),
     }
@@ -286,55 +277,49 @@ fn has_recreate_candidate<S>(
     found
 }
 
-pub(super) fn apply_one<S, D>(
+fn apply_one<S, D>(
     slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
     entity_index: usize,
     value: Option<usize>,
-) -> Option<usize>
-where
+) where
     S: PlanningSolution,
     D: Director<S>,
 {
-    let old = slot.current_value(director.working_solution(), entity_index);
     director.before_variable_changed(slot.descriptor_index(), entity_index);
     slot.set_value(director.working_solution_mut(), entity_index, value);
     director.after_variable_changed(slot.descriptor_index(), entity_index);
-    old
 }
 
-fn apply_many<S, D, I>(
+fn old_values<S>(
+    slot: &ScalarSlotRef<'_, S>,
+    solution: &S,
+    entity_indices: &[usize],
+) -> SmallVec<[Option<usize>; 8]> {
+    entity_indices
+        .iter()
+        .map(|&entity| slot.current_value(solution, entity))
+        .collect()
+}
+
+fn apply_many<S, D>(
     slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
-    edits: I,
-) -> SmallVec<[(usize, Option<usize>); 8]>
-where
+    entity_indices: &[usize],
+    value_at: impl Fn(usize) -> Option<usize>,
+) where
     S: PlanningSolution,
     D: Director<S>,
-    I: IntoIterator<Item = (usize, Option<usize>)>,
 {
-    let edits = edits
-        .into_iter()
-        .collect::<SmallVec<[(usize, Option<usize>); 8]>>();
-    let old = edits
-        .iter()
-        .map(|(entity, _)| {
-            (
-                *entity,
-                slot.current_value(director.working_solution(), *entity),
-            )
-        })
-        .collect::<SmallVec<[(usize, Option<usize>); 8]>>();
-    for (entity, _) in &edits {
-        director.before_variable_changed(slot.descriptor_index(), *entity);
+    for &entity in entity_indices {
+        director.before_variable_changed(slot.descriptor_index(), entity);
     }
-    for (entity, value) in edits {
-        slot.set_value(director.working_solution_mut(), entity, value);
+    for (i, &entity) in entity_indices.iter().enumerate() {
+        slot.set_value(director.working_solution_mut(), entity, value_at(i));
     }
-    for (entity, _) in &old {
-        director.after_variable_changed(slot.descriptor_index(), *entity);
+    for &entity in entity_indices {
+        director.after_variable_changed(slot.descriptor_index(), entity);
     }
-    old
 }
 
 fn run_ruin_recreate<S, D>(
@@ -343,15 +328,16 @@ fn run_ruin_recreate<S, D>(
     entity_indices: &[usize],
     value_candidate_limit: Option<usize>,
     recreate_heuristic_type: RecreateHeuristicType,
-) -> SmallVec<[(usize, Option<usize>); 8]>
+) -> SmallVec<[Option<usize>; 8]>
 where
     S: PlanningSolution,
     S::Score: Score,
     D: Director<S>,
 {
-    let mut undo = SmallVec::<[(usize, Option<usize>); 8]>::with_capacity(entity_indices.len());
+    let mut undo = SmallVec::<[Option<usize>; 8]>::with_capacity(entity_indices.len());
     for &entity in entity_indices {
-        undo.push((entity, apply_one(slot, director, entity, None)));
+        undo.push(slot.current_value(director.working_solution(), entity));
+        apply_one(slot, director, entity, None);
     }
     for &entity in entity_indices {
         if slot
@@ -369,7 +355,7 @@ where
             }
         };
         if let Some(value) = selected {
-            let _ = apply_one(slot, director, entity, Some(value));
+            apply_one(slot, director, entity, Some(value));
         }
     }
     undo

@@ -248,6 +248,8 @@ where
 
     fn choice_layout(&self) -> Vec<Vec<usize>> {
         use super::SelectorCompositionNode::*;
+        #[cfg(test)]
+        crate::stats::choice::Ledger::record_choice_layout();
         self.selector
             .nodes
             .iter()

@@ -385,7 +385,8 @@ fn disabled_path_has_no_learning_storage() {
             }
             scope.start_solving();
             runner.solve(&mut scope);
-            let (histories, policies, slots) = Ledger::take_feedback_storage();
+            let (layouts, histories, policies, slots) = Ledger::take_feedback_storage();
+            assert_eq!(layouts, usize::from(adaptive || trace));
             assert_eq!(slots != 0, adaptive);
             assert_eq!(histories, usize::from(adaptive || trace));
             assert_eq!(policies, usize::from(adaptive));

@@ -5,6 +5,7 @@ use solverforge_core::score::{Score, ScoreLevel};
 
 #[cfg(test)]
 thread_local! {
+    static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HISTORIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static POLICY_CAPACITY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LIVE_POLICIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -12,8 +13,13 @@ thread_local! {
 
 #[cfg(test)]
 impl Ledger {
-    pub(crate) fn take_feedback_storage() -> (usize, usize, usize) {
+    pub(crate) fn record_choice_layout() {
+        LAYOUTS.set(LAYOUTS.get() + 1);
+    }
+
+    pub(crate) fn take_feedback_storage() -> (usize, usize, usize, usize) {
         (
+            LAYOUTS.take(),
             HISTORIES.take(),
             LIVE_POLICIES.take(),
             POLICY_CAPACITY.take(),

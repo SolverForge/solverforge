@@ -177,11 +177,7 @@ fn generate_scalar_runtime_setup(
                             <#solution_name as ::solverforge::__internal::PlanningModelSupport>::attach_runtime_scalar_hooks(
                                 __solverforge_slot,
                             );
-                        __solverforge_variables.push(
-                            ::solverforge::__internal::VariableSlot::Scalar(
-                                __solverforge_slot,
-                            )
-                        );
+                        __solverforge_scalar_slots.push(__solverforge_slot);
                     }
                 }
             }
@@ -189,7 +185,7 @@ fn generate_scalar_runtime_setup(
         .collect();
 
     quote! {
-        let mut __solverforge_variables = ::std::vec::Vec::new();
+        let mut __solverforge_scalar_slots = ::std::vec::Vec::new();
         let __solverforge_scalar_provider_fields: &[&str] = &[
             #(#provider_names),*
         ];

@@ -63,11 +63,11 @@ impl<S> ScalarGroupBinding<S> {
                 let variable_name = target.variable_name();
                 let slot = scalar_slots
                     .iter()
-                    .copied()
                     .find(|slot| {
                         slot.descriptor_index == descriptor_index
                             && slot.variable_name == variable_name
                     })
+                    .copied()
                     .unwrap_or_else(|| {
                         panic!(
                             "scalar group `{}` targets unknown scalar variable `{}` on descriptor {}",

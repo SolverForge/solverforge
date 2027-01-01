@@ -112,6 +112,80 @@ fn stagnation_moves_a_repaired_segment_to_an_untouched_destination() {
 }
 
 #[test]
+fn widened_gain_requeues_each_boundary_once_without_rescanning_empty_owners() {
+    use super::super::support::slot_with_lengths;
+    use crate::heuristic::r#move::list_kernel::{group_ruin_trial, GroupRuinPlan};
+    use std::cell::Cell;
+
+    const EMPTY: usize = 64;
+    thread_local! {
+        static READS: Cell<[usize; EMPTY]> = const { Cell::new([0; EMPTY]) };
+    }
+    let mut initial = initial_plan();
+    initial.elements.truncate(4);
+    initial.routes = vec![vec![0, 1], vec![2]];
+    initial.routes.resize_with(2 + EMPTY, Vec::new);
+    initial.routes.push(vec![3]);
+    let slot: Slot = Slot::from_static(
+        slot_with_lengths(|p, e| {
+            if (2..2 + EMPTY).contains(&e) {
+                let mut reads = READS.get();
+                reads[e - 2] += 1;
+                READS.set(reads);
+            }
+            p.routes[e].len()
+        }),
+        0,
+    );
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "segment handoff"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, _: &Vec<usize>| true,
+        |r: &Vec<usize>| {
+            SoftScore::of(match r.as_slice() {
+                [] | [2] | [3] | [1, 0, 3] => 0,
+                [0, 2] | [1, 0, 2] => 1,
+                [1, 2] => 2,
+                [2, 1] => 3,
+                _ => 10,
+            })
+        },
+        false,
+    );
+    let plan = GroupRuinPlan {
+        removed: [(0, 0), (0, 1)].into_iter().collect(),
+        unit_ends: (1..=2).collect(),
+        bounds: Default::default(),
+        regional: false,
+        eliminate: true,
+        widen: true,
+        chain: false,
+        skip_empty_destinations: true,
+    };
+    let mut d = ScoreDirector::new(initial, (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-10));
+    let mut budget = RepairBudget::new(&|| false, None);
+    READS.set([0; EMPTY]);
+    let steps = group_ruin_trial(&slot.access(), &plan, &[], &mut d, &mut budget);
+    assert_eq!(READS.get(), [1; EMPTY]);
+    assert_eq!(steps.as_slice(), &[(2 + EMPTY, 0, 0), (2 + EMPTY, 0, 1)]);
+    assert_eq!(d.working_solution().routes[2 + EMPTY], [1, 0, 3]);
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+
+    // Regret places [1, 0, 2]. After a losing swap, the intact transfer wins
+    // while 0 is still pending. Reopen 1 but do not enqueue a second 0.
+    let regret = 2 * 4 + 5;
+    let through_gain = 1 + 2; // repaired baseline, swap, transfer
+    let head = 1 + 4 + 2 + 1 + 2; // swap, cross pair/single, local pair/single
+    let suffix = 2 + 2; // cross and local singleton gaps
+    assert_eq!(budget.record.scores, regret + through_gain + head + suffix);
+}
+
+#[test]
 fn a_long_destination_cannot_starve_the_next_repaired_boundary() {
     use crate::heuristic::selector::move_selector::SearchBias;
     let mut initial = initial_plan();

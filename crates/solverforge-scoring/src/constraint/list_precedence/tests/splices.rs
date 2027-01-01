@@ -120,6 +120,53 @@ fn local_splice_propagates_only_until_a_dominating_predecessor() {
 }
 
 #[test]
+fn consecutive_zero_duration_swaps_change_critical_rows_without_retiming() {
+    // Read the remaining work from the borrowed rows, not the route.
+    fn remaining(t: &crate::PrecedenceTiming<'_>, node: usize) -> i64 {
+        t.durations[node]
+            + t.successors[node]
+                .iter()
+                .map(|&next| remaining(t, next))
+                .max()
+                .unwrap_or(0)
+    }
+
+    let mut p = long_plan(3);
+    for task in &mut p.tasks[..4] {
+        task.duration = 0;
+    }
+    // Both 2 and 3 release 4 at time zero. Only the prefix through 2 on
+    // the first machine shares the five-unit tail on the second machine.
+    p.tasks[2].next = Some(4);
+    p.tasks[4].duration = 2;
+    p.tasks[5].duration = 3;
+    let mut d = ScoreDirector::new(p, (owner_constraint(),));
+    let score = HardSoftScore::of(0, -5);
+    assert_eq!(d.calculate_score(), score);
+
+    let check = |timing: crate::PrecedenceTiming<'_>, expected: [i64; 3]| {
+        assert_eq!(timing.makespan, 5);
+        assert_eq!(timing.earliest, &[0, 0, 0, 0, 0, 2]);
+        assert_eq!(timing.successors[3], [4]);
+        assert_eq!(timing.successors[4], [5]);
+        assert_eq!([0, 1, 2].map(|node| remaining(&timing, node)), expected);
+    };
+    check(d.precedence_timing(0).unwrap(), [5, 5, 5]);
+    for (pos, expected) in [
+        (1, [5, 0, 5]),
+        (0, [0, 0, 5]),
+        (1, [0, 0, 5]),
+        (0, [0, 5, 5]),
+    ] {
+        d.before_variable_changed(0, 0);
+        d.working_solution_mut().routes[0].tasks.swap(pos, pos + 1);
+        d.after_list_splices(0, &[cut(0, pos, 2, 2)]);
+        assert_eq!(d.calculate_score(), score);
+        check(d.precedence_timing(0).unwrap(), expected);
+    }
+}
+
+#[test]
 fn cycle_creation_and_recovery() {
     let mut d = ScoreDirector::new(plan(vec![vec![0, 1]]), (measured(),));
     let initial = d.calculate_score();

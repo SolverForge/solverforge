@@ -1,6 +1,8 @@
 use super::*;
 use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
 
+mod rank_pruning;
+
 fn scored(
     d: ScoreDirector<Plan, ()>,
 ) -> ScoreDirector<Plan, (ListPrecedenceMakespanConstraint<Plan>,)> {

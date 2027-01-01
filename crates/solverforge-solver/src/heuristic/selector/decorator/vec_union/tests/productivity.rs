@@ -366,6 +366,9 @@ fn precision_witness_drives_the_seeded_scheduler() {
             active.activate(0, &mut work);
             let policy = work.policies[0].as_mut().unwrap();
             assert_eq!(policy.owned_base().as_ptr(), original);
+            let mut equal = scheduler(vec![1, 1]);
+            let first = equal.next_child(2, |_| Some(CandidateId::new(0))).unwrap();
+            assert_eq!(policy.reserve(), Some(first.0), "seed {seed}");
             for (winner, gain) in [(side, 1), (side ^ 1, 4)] {
                 for lane in 0..2 {
                     policy.observe(lane, 8, 24);
@@ -376,6 +379,9 @@ fn precision_witness_drives_the_seeded_scheduler() {
             let mut floor = vec![98304; 2];
             floor[side] = 32768;
             let mut floored = scheduler(floor);
+            let mut exact = vec![91022; 2];
+            exact[side] = 40050;
+            let mut reference = scheduler(exact);
             let mut counts = [0; 2];
             work.start_step();
             for i in 0..16 {
@@ -383,6 +389,9 @@ fn precision_witness_drives_the_seeded_scheduler() {
                     .next_observed(2, 0, &mut work, |_, _| Some(CandidateId::new(i)))
                     .unwrap();
                 work.consume(0, Trial::Reject);
+                let id = CandidateId::new(i);
+                let expected = reference.next_child(2, |_| Some(id)).unwrap();
+                assert_eq!(a, expected.0, "seed {seed}, orientation {side}, turn {i}");
                 let (b, _) = floored
                     .next_child(2, |_| Some(CandidateId::new(i)))
                     .unwrap();

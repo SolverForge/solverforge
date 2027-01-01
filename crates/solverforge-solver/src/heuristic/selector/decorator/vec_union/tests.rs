@@ -7,6 +7,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use super::*;
+#[path = "tests/arithmetic.rs"]
+mod arithmetic;
 #[path = "tests/discovery.rs"]
 mod discovery;
 #[path = "tests/productivity.rs"]

@@ -22,7 +22,7 @@ use crate::stats::CandidateTracePullToken;
 
 use super::{ConstructionGroupSlotId, ConstructionSlotId};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ConstructionTarget {
     scalar_slots: Vec<ConstructionSlotId>,
     group_slot: Option<ConstructionGroupSlotId>,

@@ -11,17 +11,13 @@ fn commit_selection<S, D, BestCb, M, C>(
     M: Move<S>,
     C: MoveCursor<S, M>,
 {
-    let completion_target = match selection {
-        ConstructionChoice::KeepCurrent => placement.construction_target().clone(),
-        ConstructionChoice::Select(idx) => placement.construction_target_for_move(idx).clone(),
-    };
     let selected_score = match selection {
         ConstructionChoice::KeepCurrent => None,
         ConstructionChoice::Select(idx) => placement.candidate_score(idx),
     };
 
-    match selection {
-        ConstructionChoice::KeepCurrent => {}
+    let completion_target = match selection {
+        ConstructionChoice::KeepCurrent => placement.construction_target(),
         ConstructionChoice::Select(idx) => {
             if let Some(token) = placement.candidate_trace_token(idx) {
                 step_scope.phase_scope_mut().record_candidate_trace_disposition(
@@ -39,13 +35,16 @@ fn commit_selection<S, D, BestCb, M, C>(
                 );
             }
             step_scope.phase_scope_mut().record_move_applied();
-            if !completion_target.is_empty() {
+            // Candidate targets live in a separate table through placement close.
+            let target = placement.construction_target_for_move(idx);
+            if !target.is_empty() {
                 step_scope
                     .phase_scope_mut()
                     .record_construction_slot_assigned();
             }
+            target
         }
-    }
+    };
 
     if let Some(score) = selected_score {
         step_scope.set_step_score(score);
@@ -71,7 +70,7 @@ fn commit_selection<S, D, BestCb, M, C>(
                 ConstructionObligation::AssignWhenCandidateExists
             ));
     if should_mark_completion && !completion_target.is_empty() {
-        mark_completed_target(step_scope, &completion_target);
+        mark_completed_target(step_scope, completion_target);
         if matches!(selection, ConstructionChoice::KeepCurrent) {
             if keep_current_allowed(placement.keep_current_legal(), construction_obligation) {
                 step_scope
@@ -138,7 +137,7 @@ fn mark_completed_target<S, D, BestCb>(
         step_scope
             .phase_scope_mut()
             .solver_scope_mut()
-            .mark_group_slot_completed(group_slot.clone());
+            .mark_group_slot_completed(*group_slot);
     }
     for slot_id in target.scalar_slots().iter().copied() {
         step_scope

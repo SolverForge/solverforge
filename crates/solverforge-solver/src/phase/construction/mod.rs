@@ -33,10 +33,7 @@ pub(crate) use runtime_slots::{
     RuntimeScalarCandidateCursor, RuntimeScalarConstructionCursor, RuntimeScalarConstructionMove,
     RuntimeScalarConstructionPlacer, ScalarConstructionSchedule, ScalarOrMixedSlotOrder,
 };
-pub(crate) use slot::{
-    ConstructionGroupSlotId, ConstructionGroupSlotKey, ConstructionListElementId,
-    ConstructionSlotId,
-};
+pub(crate) use slot::{ConstructionGroupSlotId, ConstructionListElementId, ConstructionSlotId};
 pub(crate) use telemetry::{
     record_construction_candidate, report_construction_progress_if_due, run_construction_phase,
     PendingConstructionMoveTelemetry,

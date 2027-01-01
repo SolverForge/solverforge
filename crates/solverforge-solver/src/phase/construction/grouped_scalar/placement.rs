@@ -4,9 +4,7 @@ use solverforge_core::fast_hash::FastSet;
 use crate::builder::context::{ScalarCandidate, ScalarGroupBinding};
 use crate::descriptor::ResolvedVariableBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
-use crate::phase::construction::{
-    ConstructionGroupSlotId, ConstructionGroupSlotKey, ConstructionSlotId, ConstructionTarget,
-};
+use crate::phase::construction::{ConstructionGroupSlotId, ConstructionSlotId};
 
 pub(super) fn scalar_slots_for_candidate<S>(
     group: &ScalarGroupBinding<S>,
@@ -58,26 +56,11 @@ where
     ))
 }
 
-pub(super) fn group_slot_id<S>(
-    group_index: usize,
-    candidate: &ScalarCandidate<S>,
-    scalar_slots: &[ConstructionSlotId],
-) -> ConstructionGroupSlotId {
-    let key = candidate
-        .construction_slot_key()
-        .map(ConstructionGroupSlotKey::Explicit)
-        .unwrap_or_else(|| ConstructionGroupSlotKey::Targets(scalar_slots.to_vec()));
-    ConstructionGroupSlotId::new(group_index, key)
-}
-
 pub(super) fn assignment_group_slot(
     group_index: usize,
     entity_index: usize,
 ) -> ConstructionGroupSlotId {
-    ConstructionGroupSlotId::new(
-        group_index,
-        ConstructionGroupSlotKey::Explicit(entity_index),
-    )
+    ConstructionGroupSlotId::new(group_index, entity_index)
 }
 
 pub(super) fn principal_assignment_edit<'m, 'a, S>(
@@ -87,10 +70,6 @@ pub(super) fn principal_assignment_edit<'m, 'a, S>(
     mov.edits()
         .iter()
         .find(|edit| edit.entity_index == entity_index && edit.to_value.is_some())
-}
-
-pub(super) fn assignment_move_target(group_slot: &ConstructionGroupSlotId) -> ConstructionTarget {
-    ConstructionTarget::new().with_group_slot(group_slot.clone())
 }
 
 pub(crate) fn scalar_group_move_strength<S>(mov: &CompoundScalarMove<'_, S>, _solution: &S) -> i64

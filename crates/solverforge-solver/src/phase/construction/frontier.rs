@@ -58,7 +58,7 @@ impl ConstructionFrontier {
         slot_id: ConstructionGroupSlotId,
         solution_revision: u64,
     ) {
-        // A commit invalidates all prior group completions, including target lists.
+        // A commit invalidates all prior group completions, including disjoint placements sharing a key.
         if self.group_revision != solution_revision {
             self.completed_groups.clear();
             self.group_revision = solution_revision;

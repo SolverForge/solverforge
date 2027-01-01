@@ -1,26 +1,18 @@
-use super::super::ConstructionGroupSlotKey;
 use super::*;
 
 #[test]
 fn group_frontier_keeps_only_the_current_revision() {
     let mut frontier = ConstructionFrontier::new();
-    let explicit =
-        |group, row| ConstructionGroupSlotId::new(group, ConstructionGroupSlotKey::Explicit(row));
-    let targets = || {
-        ConstructionGroupSlotId::new(
-            0,
-            ConstructionGroupSlotKey::Targets(vec![ConstructionSlotId::new(0, 0)]),
-        )
-    };
+    let explicit = ConstructionGroupSlotId::new;
     frontier.mark_group_completed(explicit(0, 0), 1);
     assert!(!frontier.is_group_completed(&explicit(1, 0), 1));
-    assert!(!frontier.is_group_completed(&targets(), 1));
-    frontier.mark_group_completed(targets(), 1);
+    assert!(!frontier.is_group_completed(&explicit(0, 1), 1));
+    frontier.mark_group_completed(explicit(0, 1), 1);
     frontier.mark_group_completed(explicit(1, 0), 1);
     assert!(frontier.is_group_completed(&explicit(0, 0), 1));
-    assert!(frontier.is_group_completed(&targets(), 1));
+    assert!(frontier.is_group_completed(&explicit(0, 1), 1));
     assert!(frontier.is_group_completed(&explicit(1, 0), 1));
-    assert!(!frontier.is_group_completed(&targets(), 2));
+    assert!(!frontier.is_group_completed(&explicit(0, 1), 2));
     for revision in 2..=512 {
         frontier.mark_group_completed(explicit(0, revision as usize), revision);
     }

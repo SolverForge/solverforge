@@ -4,7 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_stream::ScalarAssignmentMoveCursor;
 use super::move_build::compound_move_for_prevalidated_group_candidate;
-use super::placement::{assignment_group_slot, assignment_move_target, principal_assignment_edit};
+use super::placement::{assignment_group_slot, principal_assignment_edit};
 use super::placer_resume::{
     completed_assignment_slots, AssignmentProbe, PlacementPools, ResumableAssignment,
 };
@@ -26,7 +26,7 @@ where
     pub(super) sequence: usize,
     pub(super) entity_ref: EntityReference,
     pub(super) candidates: Vec<ScalarCandidate<S>>,
-    pub(super) group_slot: ConstructionGroupSlotId,
+    pub(super) group_slot: Option<ConstructionGroupSlotId>,
     pub(super) scalar_slots: Vec<ConstructionSlotId>,
     pub(super) keep_current_legal: bool,
     pub(super) entity_order_key: Option<i64>,
@@ -279,9 +279,12 @@ where
             // candidate list transfers by ownership, no handout copy.
             ScalarGroupCandidateCursor::candidates(group, seed.candidates),
         )
-        .with_group_slot(seed.group_slot)
         .with_scalar_slots(seed.scalar_slots)
         .with_keep_current_legal(seed.keep_current_legal);
+        let placement = match seed.group_slot {
+            Some(slot) => placement.with_group_slot(slot),
+            None => placement,
+        };
         if !is_completed(&placement) {
             return Some(placement);
         }
@@ -337,7 +340,6 @@ where
             return None;
         };
         let group_slot = assignment_group_slot(generator.group_index, entity_index);
-        let scalar_slots = target.scalar_slots().to_vec();
         let allows_unassigned = generator.assignment.target.allows_unassigned;
         let placement = Placement::new(
             EntityReference::new(generator.assignment.target.descriptor_index, entity_index),
@@ -349,7 +351,6 @@ where
             ),
         )
         .with_group_slot(group_slot)
-        .with_scalar_slots(scalar_slots)
         .with_keep_current_legal(allows_unassigned)
         .with_candidate_target(ScalarGroupCandidateCursor::construction_target);
         if !is_completed(&placement) {
@@ -418,7 +419,7 @@ where
             });
         let mov = mov.with_construction_value_order_key(order_key);
         let group_slot = assignment_group_slot(generator.group_index, entity_index);
-        let target = assignment_move_target(&group_slot);
+        let target = ConstructionTarget::new().with_group_slot(group_slot);
         return Some((entity_index, mov, target));
     }
 }

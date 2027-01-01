@@ -21,20 +21,14 @@ impl ConstructionSlotId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum ConstructionGroupSlotKey {
-    Explicit(usize),
-    Targets(Vec<ConstructionSlotId>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ConstructionGroupSlotId {
     group_index: usize,
-    key: ConstructionGroupSlotKey,
+    key: usize,
 }
 
 impl ConstructionGroupSlotId {
-    pub(crate) fn new(group_index: usize, key: ConstructionGroupSlotKey) -> Self {
+    pub(crate) fn new(group_index: usize, key: usize) -> Self {
         Self { group_index, key }
     }
 }

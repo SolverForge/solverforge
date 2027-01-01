@@ -226,7 +226,7 @@ src/
 │   │   ├── placer.rs                    — EntityPlacer and EntityPlacerCursor traits, Placement, ConstructionTarget
 │   │   ├── placer/queued.rs             — Test-only QueuedEntityPlacer and its single-path streaming candidate cursor with bounded live-candidate storage
 │   │   ├── placer/tests.rs              — Tests
-│   │   ├── slot.rs                      — ConstructionSlotId, exact-keyed ConstructionGroupSlotId, ConstructionGroupSlotKey, and ConstructionListElementId for construction frontier tracking
+│   │   ├── slot.rs                      — ConstructionSlotId, explicit-key ConstructionGroupSlotId, and ConstructionListElementId for construction frontier tracking
 │   │   ├── runtime_slots.rs             — Canonical scalar/list/mixed runtime-slot construction root
 │   │   ├── runtime_slots/*.rs           — Global placement, move, and per-slot construction chunks
 │   │   ├── telemetry.rs                 — Shared construction lifecycle events, candidate counters, and bounded progress polling

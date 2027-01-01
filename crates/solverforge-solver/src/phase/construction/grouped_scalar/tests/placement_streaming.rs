@@ -119,6 +119,97 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
 }
 
 #[test]
+fn candidate_placements_own_one_slot_list_and_preserve_explicit_keys_and_order() {
+    use crate::heuristic::selector::move_selector::MoveCursor;
+    use crate::phase::construction::ConstructionGroupSlotId;
+    use crate::planning::ScalarCandidate;
+
+    let mut group = candidate_group();
+    group.kind = ScalarGroupBindingKind::Candidates {
+        candidate_provider: |_, _| {
+            let target = ScalarTarget::from_descriptor_index(0, "worker");
+            let pair = |a, b, order, value| {
+                ScalarCandidate::new("pair", vec![target.set(a, Some(0)), target.set(b, Some(1))])
+                    .with_construction_entity_order_key(order)
+                    .with_construction_value_order_key(value)
+            };
+            vec![
+                pair(3, 1, 2, 7),
+                pair(0, 2, 3, 5).with_construction_slot_key(41),
+                pair(1, 3, 2, 4),
+                pair(3, 1, 2, 3).with_construction_slot_key(41),
+                pair(3, 1, 2, 1).with_construction_slot_key(42),
+            ]
+        },
+    };
+    let descriptor = descriptor();
+    let bindings: Vec<_> = collect_bindings(&descriptor)
+        .into_iter()
+        .map(ResolvedVariableBinding::new)
+        .collect();
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None; 4],
+        candidates: vec![vec![]; 4],
+        pinned_assignment: None,
+    };
+    let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.assignments.len());
+    let placer = super::super::placer::ScalarGroupPlacer::new(
+        9,
+        &group,
+        &bindings,
+        ScalarGroupLimits::new(),
+        ConstructionHeuristicType::FirstFitDecreasing,
+        ConstructionObligation::AssignWhenCandidateExists,
+        false,
+    );
+    let mut cursor = placer.open_cursor(&director);
+    for (key, rows, values) in [
+        (Some(41), [0, 2], &[5][..]),
+        (None, [1, 3], &[7, 4][..]),
+        (Some(41), [1, 3], &[3][..]),
+        (Some(42), [1, 3], &[1][..]),
+    ] {
+        let mut storage = std::ptr::null();
+        let mut placement = cursor
+            .next_placement(
+                &director,
+                |probe| {
+                    storage = probe.construction_target().scalar_slots().as_ptr();
+                    false
+                },
+                || false,
+            )
+            .unwrap();
+        let target = placement.construction_target();
+        let expected = key.map(|k| ConstructionGroupSlotId::new(9, k));
+        assert_eq!(target.group_slot(), expected.as_ref());
+        assert_eq!(
+            target.scalar_slots(),
+            rows.map(|row| bindings[0].slot_id(row))
+        );
+        assert_eq!(target.scalar_slots().as_ptr(), storage);
+        let solution = director.working_solution();
+        for &value in values {
+            let id = placement.candidates_mut().next_candidate(solution).unwrap();
+            assert!(std::ptr::eq(
+                placement.construction_target_for_move(id),
+                placement.construction_target()
+            ));
+            let mov = placement.candidates_mut().take_candidate(id);
+            assert_eq!(mov.construction_value_order_key(), Some(value));
+        }
+        assert!(placement
+            .candidates_mut()
+            .next_candidate(solution)
+            .is_none());
+    }
+    assert!(cursor
+        .next_placement(&director, |_| false, || false)
+        .is_none());
+}
+
+#[test]
 fn cancelled_group_scan_never_exposes_a_partial_batch() {
     use crate::builder::selector::GroupedScalarSelector;
     use crate::heuristic::selector::move_selector::MoveCursor;

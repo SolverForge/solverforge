@@ -6,7 +6,7 @@ use solverforge_scoring::Director;
 
 use super::assignment_candidate::{remaining_required_count, ScalarAssignmentMoveOptions};
 use super::assignment_stream::ScalarAssignmentMoveCursor;
-use super::placement::{group_slot_id, scalar_slots_for_candidate};
+use super::placement::scalar_slots_for_candidate;
 use super::placer_resume::{AssignmentProbe, PlacementPools, ResumableAssignment};
 use super::placer_stream::{
     assignment_placement_move_limit, next_assignment_placement, next_candidate_placement,
@@ -18,7 +18,9 @@ use crate::builder::context::{
 use crate::descriptor::ResolvedVariableBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
 use crate::heuristic::selector::EntityReference;
-use crate::phase::construction::{EntityPlacer, EntityPlacerCursor, Placement};
+use crate::phase::construction::{
+    ConstructionGroupSlotId, EntityPlacer, EntityPlacerCursor, Placement,
+};
 
 pub(crate) type ScalarGroupPlacement<'a, S> =
     Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>;
@@ -284,7 +286,12 @@ where
             }) {
                 continue;
             }
-            let group_slot = group_slot_id(self.group_index, &candidate, &scalar_slots);
+            // The nonempty sorted slots already identify an implicit placement.
+            // Completion marks every slot and rejects even one overlap. Only an
+            // explicit key can link placements with disjoint targets.
+            let group_slot = candidate
+                .construction_slot_key()
+                .map(|key| ConstructionGroupSlotId::new(self.group_index, key));
             if let Some(existing) =
                 placements
                     .iter_mut()

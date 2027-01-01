@@ -3,9 +3,8 @@ use super::super::super::leaf::{
 };
 use super::super::super::lower::{RuntimeNeighborhoodComposition, RuntimeNeighborhoodState};
 use super::*;
-use crate::builder::selector::types::SelectorCompositionNode as Node;
+use crate::builder::selector::types::{CompositionView, SelectorCompositionNode as Node};
 
-use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::runtime::provider_cursor_tests::draws::{draws, pair_fixture};
 use std::sync::atomic::Ordering;
 
@@ -60,12 +59,12 @@ fn retained_callback_pair_borrows_one_sample_after_right_row_closes() {
         .unwrap();
     assert_ne!(first, second);
     assert_eq!(pulls.load(Ordering::SeqCst), 1);
-    let storage = |candidate: MoveCandidateRef<
+    let storage = |candidate: CompositionView<
         '_,
         Plan,
         RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>,
     >| {
-        let MoveCandidateRef::Sequential(pair) = candidate else {
+        let CompositionView::Sequential(pair) = candidate else {
             unreachable!()
         };
         let RuntimeNeighborhoodMove::Provider(draw) = pair.second() else {
@@ -175,7 +174,7 @@ fn retained_callback_left_prefix_survives_nested_rows_and_repeated_draws() {
     let mut storage = None;
     while let Some(id) = cursor.next_candidate_with_resources(&mut director, &mut resources) {
         assert_eq!(values(&director), [Some(0); 2]);
-        let MoveCandidateRef::Sequential(pair) = cursor.candidate(id).unwrap() else {
+        let CompositionView::Sequential(pair) = cursor.candidate(id).unwrap() else {
             unreachable!()
         };
         let RuntimeNeighborhoodMove::Provider(m) = pair.first() else {
@@ -260,7 +259,7 @@ fn retained_callback_flat_releases_first_before_borrowing_second() {
     let first = cursor
         .next_candidate_with_resources(&mut director, &mut resources)
         .unwrap();
-    let Some(MoveCandidateRef::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
+    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
         cursor.candidate(first)
     else {
         unreachable!()
@@ -272,7 +271,7 @@ fn retained_callback_flat_releases_first_before_borrowing_second() {
         .next_candidate_with_resources(&mut director, &mut resources)
         .unwrap();
     assert_ne!(first, second);
-    let Some(MoveCandidateRef::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
+    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Provider(m))) =
         cursor.candidate(second)
     else {
         unreachable!()

@@ -21,6 +21,8 @@ use super::entity::{EntitySelector, FromSolutionEntitySelector};
 use super::value_selector::{StaticValueSelector, ValueSelector};
 
 include!("move_selector/borrowed.rs");
+#[path = "move_selector/borrowed/candidate.rs"]
+mod candidate;
 include!("move_selector/unit_resource.rs");
 include!("move_selector/arena.rs");
 include!("move_selector/iter.rs");

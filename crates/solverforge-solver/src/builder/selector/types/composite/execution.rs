@@ -8,7 +8,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+    CandidateId, MoveStreamContext, ResourceMoveCursor,
 };
 use crate::phase::localsearch::{CursorResources, MoveCursorSource};
 
@@ -16,8 +16,8 @@ use super::state::{
     new_stream_state, open_cursor_with_owned_stream_state, SelectorCompositionStreamState,
 };
 use super::{
-    ComposedFlat, SelectorComposition, SelectorCompositionCursor, SequentialMoveCarrier,
-    StatefulComposedFlat,
+    ComposedFlat, CompositionView, SelectorComposition, SelectorCompositionCursor,
+    SequentialMoveCarrier, StatefulComposedFlat,
 };
 
 /// Maps a solve-owned resource to the view lent for a phase.
@@ -358,12 +358,12 @@ where
     }
 
     type View<'v>
-        = MoveCandidateRef<'v, S, M>
+        = CompositionView<'v, S, M>
     where
         Self: 'v,
         M: 'v;
 
-    fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
+    fn candidate(&self, index: CandidateId) -> Option<CompositionView<'_, S, M>> {
         self.inner().candidate(index)
     }
 

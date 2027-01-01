@@ -14,11 +14,11 @@ fn repeated_draws() -> MoveStreamContext {
 }
 
 fn storage(
-    candidate: MoveCandidateRef<'_, Plan, RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>>,
+    candidate: CompositionView<'_, Plan, RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>>,
 ) -> *const usize {
     let mov = match candidate {
-        MoveCandidateRef::Borrowed(mov) => mov,
-        MoveCandidateRef::Sequential(pair) => pair.second(),
+        CompositionView::Borrowed(mov) => mov,
+        CompositionView::Sequential(pair) => pair.second(),
     };
     let RuntimeNeighborhoodMove::Scalar(ruin) = mov else {
         panic!("expected a resolved scalar draw")

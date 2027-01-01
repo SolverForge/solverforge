@@ -1,8 +1,9 @@
 use super::*;
-use crate::heuristic::r#move::composite::with_applied_preview;
+use crate::builder::selector::types::SequentialMoveCarrier;
+use crate::heuristic::r#move::composite::{with_applied_preview, ProductView};
 use crate::heuristic::r#move::SequentialCompositeMoveRef;
 
-pub(super) trait SequentialView<S: PlanningSolution, D: Director<S>> {
+pub(in crate::phase::localsearch) trait SequentialView<S: PlanningSolution, D: Director<S>> {
     type Leaf: Move<S>;
     type SideUndo;
 
@@ -33,6 +34,58 @@ pub(super) trait SequentialView<S: PlanningSolution, D: Director<S>> {
 
 impl<S: PlanningSolution, D: Director<S>, M: Move<S>> SequentialView<S, D>
     for SequentialCompositeMoveRef<'_, S, M>
+{
+    type Leaf = M;
+    type SideUndo = M::Undo;
+
+    fn changes_pinned(&self, director: &D) -> bool {
+        move_changes_pinned(self, director)
+    }
+
+    fn many(&self, _: usize) -> bool {
+        false
+    }
+
+    fn check_side_with(
+        &self,
+        side: usize,
+        director: &mut D,
+        mut check: impl FnMut(&M, &mut D) -> bool,
+    ) -> bool {
+        check([self.first(), self.second()][side], director)
+    }
+
+    fn apply_side(
+        &self,
+        side: usize,
+        director: &mut D,
+        mut apply: impl FnMut(&M, &mut D) -> Option<M::Undo>,
+    ) -> M::Undo {
+        apply([self.first(), self.second()][side], director).expect("single leaf trial")
+    }
+
+    fn undo_side(
+        &self,
+        side: usize,
+        director: &mut D,
+        undo: M::Undo,
+        last: impl FnOnce(&M, &mut D, M::Undo),
+    ) {
+        last([self.first(), self.second()][side], director, undo)
+    }
+
+    fn unchanged(&self, left: &M::Undo, right: &M::Undo) -> bool {
+        self.first().left_solution_unchanged(left) && self.second().left_solution_unchanged(right)
+    }
+
+    fn reversed(&self, left: &M::Undo, right: &M::Undo, director: &D) -> bool {
+        self.first().left_lists_reversed(left, director)
+            && self.second().left_lists_reversed(right, director)
+    }
+}
+
+impl<S: PlanningSolution, D: Director<S>, M: SequentialMoveCarrier<S>> SequentialView<S, D>
+    for ProductView<'_, S, M>
 {
     type Leaf = M;
     type SideUndo = M::Undo;
@@ -87,7 +140,7 @@ impl<S: PlanningSolution, D: Director<S>, M: Move<S>> SequentialView<S, D>
 }
 
 #[inline]
-pub(super) fn sequential_trial<S, D, M, F>(
+pub(in crate::phase::localsearch) fn sequential_trial<S, D, M, F>(
     pair: &impl SequentialView<S, D, Leaf = M>,
     director: &mut D,
     reference: S::Score,

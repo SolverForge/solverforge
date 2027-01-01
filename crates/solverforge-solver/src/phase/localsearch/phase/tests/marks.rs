@@ -4,7 +4,7 @@ mod weights;
 
 use crate::builder::selector::types::SequentialMoveCarrier;
 use crate::heuristic::r#move::{
-    list_kernel::RepairBudget, SequentialCompositeMove, SequentialCompositeMoveRef,
+    list_kernel::RepairBudget, Move, SequentialCompositeMove, SequentialCompositeMoveRef,
 };
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
 use crate::phase::localsearch::evaluation::recorded_trial;
@@ -214,16 +214,9 @@ fn owned_subtrees_stop_between_leaves_and_restore_the_next_trial() {
     let leaf = |i, v| Carrier::Grouped(change(i, v));
     let left = join(leaf(0, 2), join(leaf(1, 3), leaf(0, 4)));
     let right = join(join(leaf(1, 5), leaf(0, 6)), leaf(1, 7));
-    let pair = MoveCandidateRef::Sequential(SequentialCompositeMoveRef::from_parts(
-        &left,
-        &right,
-        0,
-        &[0, 1, 2],
-        "nested",
-        None,
-        false,
-    ));
-    check_interruptions(&pair);
+    let pair =
+        SequentialCompositeMoveRef::from_parts(&left, &right, 0, &[0, 1, 2], "nested", None, false);
+    check_interruptions(&pair, director());
 }
 
 #[test]
@@ -281,11 +274,18 @@ fn indexed_subtrees_stop_between_leaves_and_restore_the_next_trial() {
     let id = cursor
         .next_candidate_with_resources(&mut d, &mut ())
         .unwrap();
-    check_interruptions(&cursor.candidate(id).unwrap());
+    let crate::builder::selector::types::CompositionView::Sequential(pair) =
+        cursor.candidate(id).unwrap()
+    else {
+        panic!("expected a product")
+    };
+    check_interruptions(&pair, director());
 }
 
-fn check_interruptions(pair: &MoveCandidateRef<'_, Allocation, Carrier>) {
-    let mut d = director();
+fn check_interruptions<D: Director<Allocation>>(
+    pair: &impl crate::phase::localsearch::evaluation::SequentialView<Allocation, D, Leaf = Carrier>,
+    mut d: D,
+) {
     let baseline = d.calculate_score();
     for boundary in 1..=12 {
         let polls = std::cell::Cell::new(0);
@@ -294,10 +294,11 @@ fn check_interruptions(pair: &MoveCandidateRef<'_, Allocation, Carrier>) {
             polls.get() == boundary
         };
         let mut budget = RepairBudget::new(&stop, None);
-        let outcome = recorded_trial(
+        let outcome = crate::phase::localsearch::evaluation::sequential_trial(
             pair,
             &mut d,
             baseline,
+            |m, d, _| m.is_doable_with_working_preview(d),
             Carrier::trial,
             Carrier::undo_trial,
             &mut budget,

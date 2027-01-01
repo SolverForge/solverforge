@@ -2,7 +2,7 @@
 //! each live pair adds one use. Only the selected root drains leaf storage.
 use super::*;
 use crate::heuristic::r#move::{
-    composite::Nested, Move, MoveTabuSignature, SequentialCompositeMove, SequentialCompositeMoveRef,
+    composite::ProductView, Move, MoveTabuSignature, SequentialCompositeMove,
 };
 use smallvec::SmallVec;
 
@@ -128,11 +128,9 @@ where
         }
     }
     #[inline]
-    pub(in super::super) fn view(&self, h: Handle) -> Option<MoveCandidateRef<'_, S, M>> {
+    pub(in super::super) fn view(&self, h: Handle) -> Option<CompositionView<'_, S, M>> {
         let product = match h {
-            Handle::Leaf(i) => {
-                return Some(MoveCandidateRef::Borrowed(self.retained.moves.get(i)?))
-            }
+            Handle::Leaf(i) => return Some(CompositionView::Borrowed(self.retained.moves.get(i)?)),
             Handle::Pair(i) => self.retained.products.get(i)?,
         };
         let tree = RetainedTree {
@@ -157,7 +155,7 @@ where
             }
             _ => tree.endpoints::<S>()?,
         };
-        let view = SequentialCompositeMoveRef::from_parts(
+        Some(CompositionView::Sequential(ProductView::from_parts(
             first,
             last,
             first.descriptor_index(),
@@ -165,12 +163,8 @@ where
             name,
             pair.tabu_signature.as_ref(),
             pair.hard,
-        );
-        Some(MoveCandidateRef::Sequential(if product.count == 2 {
-            view
-        } else {
-            view.with_nested(Nested::new(tree))
-        }))
+            tree,
+        )))
     }
     pub(in super::super) fn release_handle(&mut self, h: Handle) {
         match h {

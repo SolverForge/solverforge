@@ -56,7 +56,7 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
     let first = cursor
         .next_candidate_with_resources(&mut director, &mut resources)
         .unwrap();
-    let MoveCandidateRef::Sequential(pair) = cursor.candidate(first).unwrap() else {
+    let CompositionView::Sequential(pair) = cursor.candidate(first).unwrap() else {
         panic!()
     };
     let original = rows(pair.second());
@@ -66,7 +66,7 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
         let next = cursor
             .next_candidate_with_resources(&mut director, &mut resources)
             .unwrap();
-        let MoveCandidateRef::Sequential(pair) = cursor.candidate(next).unwrap() else {
+        let CompositionView::Sequential(pair) = cursor.candidate(next).unwrap() else {
             panic!()
         };
         for (a, b) in original.into_iter().zip(rows(pair.second())) {
@@ -115,12 +115,12 @@ fn retained_pillar_swaps_share_rows_and_release_siblings_independently() {
     let mut state = change_then_swap();
     let mut cursor =
         state.open_cursor_with_resources(&mut resources, &director, MoveStreamContext::default());
-    let storage = |candidate: MoveCandidateRef<
+    let storage = |candidate: CompositionView<
         '_,
         Plan,
         RuntimeNeighborhoodMove<'_, Plan, usize, Meter, Meter>,
     >| {
-        let MoveCandidateRef::Sequential(pair) = candidate else {
+        let CompositionView::Sequential(pair) = candidate else {
             panic!("expected a change followed by a pillar swap")
         };
         rows(pair.second())

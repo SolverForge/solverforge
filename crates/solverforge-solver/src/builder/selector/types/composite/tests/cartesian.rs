@@ -251,7 +251,7 @@ fn winner_transfers_preview_signature_without_draining_siblings() {
 
 #[test]
 fn nested_cartesian_unwinds_every_prefix_and_drains_only_the_winner() {
-    use crate::heuristic::selector::move_selector::MoveCandidateRef;
+    use crate::builder::selector::types::CompositionView;
     let mut graph = Graph::new();
     let [a, b, c, d, e, f, g, h] = std::array::from_fn(|i| {
         leaf(
@@ -281,7 +281,7 @@ fn nested_cartesian_unwinds_every_prefix_and_drains_only_the_winner() {
     let sibling = cursor
         .next_candidate_with_resources(&mut director, &mut ())
         .unwrap();
-    let MoveCandidateRef::Sequential(pair) = cursor.candidate(id).unwrap() else {
+    let CompositionView::Sequential(pair) = cursor.candidate(id).unwrap() else {
         panic!()
     };
     for (side, start, len) in [(0, 0, 3), (1, 3, 5)] {

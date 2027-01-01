@@ -140,9 +140,8 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
         CompiledRuntimeExecutor,
     };
     use crate::builder::context::scalar_access::ScalarSlotRef;
-    use crate::heuristic::selector::move_selector::{
-        MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
-    };
+    use crate::builder::selector::types::CompositionView;
+    use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
     use crate::heuristic::selector::scalar_neighborhood::tests::{
         descriptor, scalar_director, tracked_slot, Plan,
     };
@@ -254,7 +253,7 @@ fn provider_free_graph_borrows_original_scalar_slots_through_winner_replay() {
     assert!(cursor
         .next_candidate_with_resources(&mut director, &mut resources)
         .is_none());
-    let Some(MoveCandidateRef::Borrowed(RuntimeNeighborhoodMove::Scalar(mov))) =
+    let Some(CompositionView::Borrowed(RuntimeNeighborhoodMove::Scalar(mov))) =
         cursor.candidate(second)
     else {
         panic!()

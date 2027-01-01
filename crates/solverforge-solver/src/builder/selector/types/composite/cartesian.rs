@@ -68,10 +68,10 @@ use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::metadata::compose_sequential_tabu_signature;
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
-use crate::heuristic::selector::move_selector::{CandidateId, MoveCandidateRef, MoveStreamContext};
+use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 
 use super::state::{Handle, Pair, SelectorCompositionCursor};
-use super::{CompositionNodeId, SequentialMoveCarrier, StatefulComposedFlat};
+use super::{CompositionNodeId, CompositionView, SequentialMoveCarrier, StatefulComposedFlat};
 
 struct ActiveCartesianRow {
     left: Handle,
@@ -252,8 +252,8 @@ impl SelectorCompositionCartesianCursor {
                                 None
                             } else {
                                 let parts: (&[usize], &[usize]) = match &right {
-                                    MoveCandidateRef::Borrowed(mov) => mov.entity_parts(),
-                                    MoveCandidateRef::Sequential(pair) => {
+                                    CompositionView::Borrowed(mov) => mov.entity_parts(),
+                                    CompositionView::Sequential(pair) => {
                                         (pair.entity_indices(), &[])
                                     }
                                 };
@@ -318,7 +318,7 @@ impl SelectorCompositionCartesianCursor {
                 // a leaf needs a signature computed against this director.
                 let signature = (doable
                     && self.context.requires_move_signatures()
-                    && matches!(left, MoveCandidateRef::Borrowed(_)))
+                    && matches!(left, CompositionView::Borrowed(_)))
                 .then(|| left.tabu_signature(director).into_owned());
                 (doable, signature)
             };

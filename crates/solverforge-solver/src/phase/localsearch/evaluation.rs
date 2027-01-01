@@ -91,6 +91,8 @@ impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Ob
 
 mod interval;
 mod sequential;
+#[cfg(test)]
+pub(super) use sequential::{sequential_trial, SequentialView};
 mod view;
 pub(crate) use view::TrialView;
 

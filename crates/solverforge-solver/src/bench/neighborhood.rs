@@ -14,7 +14,7 @@ use crate::runtime::compiler::executor::local_search::{
     ProviderExecutionResources, ProviderPhase, RuntimeNeighborhoodCursor, RuntimeNeighborhoodState,
 };
 
-use super::CandidateVisitor;
+use super::{CandidateVisitor, MoveCandidateRef};
 
 /// One lowered local-search neighborhood with the solve-owned provider
 /// resources its cursors borrow.
@@ -109,7 +109,7 @@ where
     ) -> Option<Visitor::Output> {
         self.cursor
             .candidate(id)
-            .map(|candidate| visitor.visit(candidate))
+            .map(|candidate| visitor.visit(MoveCandidateRef::Borrowed(&candidate)))
     }
 
     /// Drops a live candidate; returns whether it was live.

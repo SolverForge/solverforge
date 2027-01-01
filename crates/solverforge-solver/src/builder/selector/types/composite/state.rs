@@ -10,17 +10,19 @@ use crate::heuristic::selector::decorator::{
     resolve_union_weights, union_child_context, LimitedCursorBudget, UnionScheduler,
 };
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+    CandidateId, MoveStreamContext, ResourceMoveCursor,
 };
 use crate::stats::choice::Observe;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 mod retained;
 mod union;
+mod view;
 use retained::Retained;
 pub(crate) use retained::RetainedTree;
 pub(super) use retained::{Handle, Pair};
 use union::SelectorCompositionUnionCursor;
+pub(crate) use view::CompositionView;
 
 /// Retained leaf states use declaration coordinates. Structural nodes own no
 /// duplicate state graph; their edges remain in the immutable declaration.
@@ -381,7 +383,7 @@ where
         &self,
         node: CompositionNodeId,
         id: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, M>> {
+    ) -> Option<CompositionView<'_, S, M>> {
         match self.nodes[node.index()].as_ref()? {
             CursorNode::Flat => {
                 use crate::phase::localsearch::TrialView;
@@ -392,7 +394,7 @@ where
                 if let Some(index) = m.retained_index() {
                     return self.view(Handle::Leaf(index));
                 }
-                Some(MoveCandidateRef::Borrowed(m))
+                Some(CompositionView::Borrowed(m))
             }
             CursorNode::Limited { child, .. } => self.candidate_at(*child, id),
             CursorNode::Union(cursor) => {
@@ -445,11 +447,11 @@ where
         )
     }
     type View<'v>
-        = MoveCandidateRef<'v, S, M>
+        = CompositionView<'v, S, M>
     where
         Self: 'v,
         M: 'v;
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
+    fn candidate(&self, id: CandidateId) -> Option<CompositionView<'_, S, M>> {
         self.candidate_at(self.selector.root(), id)
     }
     fn take_retained_signature(&mut self, id: CandidateId) -> Option<crate::MoveTabuSignature> {

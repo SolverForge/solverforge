@@ -164,14 +164,47 @@ fn pillar_swap_sizing_matches_compatible_pair_order() {
     drop(cursor);
     for (mov, (i, j)) in moves.into_iter().zip(expected) {
         assert!(mov.is_doable(&director));
-        let super::RuntimeScalarRecipe::PillarSwap { left, right, .. } = mov.into_recipe() else {
-            unreachable!()
-        };
+        let (left, right) = mov.entity_slices();
         assert_eq!(left, &[i, i + 3]);
         assert_eq!(right, &[j, j + 3]);
         assert_eq!(left.as_ptr(), original[i]);
         assert_eq!(right.as_ptr(), original[j]);
     }
+}
+
+#[test]
+fn sole_swap_transfers_both_buffers_without_step_storage() {
+    let director = scalar_director(vec![Some(0), Some(1), Some(0), Some(1)], vec![0, 1]);
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::PillarSwap {
+            minimum_sub_pillar_size: 0,
+            maximum_sub_pillar_size: 0,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        None,
+    )
+    .unwrap();
+    let mut cursor = leaf.view().open_cursor(&director);
+    let solution = director.working_solution();
+    cursor
+        .state
+        .prepare(solution, &mut Scan::new(&mut ()))
+        .unwrap();
+    let RuntimeScalarCursorState::PillarSwap(swap) = &cursor.state else {
+        unreachable!()
+    };
+    let original = [0, 1].map(|i| swap.groups.table().get(i).1.as_ptr());
+    // Any attempt to freeze this opening would fail with an unbound writer.
+    let mut writer = super::SnapshotWriter::empty();
+    let mov = cursor
+        .pull_draw(solution, &mut (), &mut writer)
+        .unwrap()
+        .1
+        .unwrap();
+    assert!(cursor.pull_draw(solution, &mut (), &mut writer).is_none());
+    drop(cursor);
+    let (left, right) = mov.entity_slices();
+    assert_eq!([left.as_ptr(), right.as_ptr()], original);
 }
 
 #[test]

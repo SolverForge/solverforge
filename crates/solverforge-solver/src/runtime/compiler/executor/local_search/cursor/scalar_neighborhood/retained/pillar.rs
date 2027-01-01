@@ -56,22 +56,30 @@ fn pillar_swap_winner_keeps_both_windows_after_its_preview_closes() {
         panic!()
     };
     let original = rows(pair.second());
-    // Each preview has just two non-singleton pillars and therefore one pair.
-    let next = cursor
-        .next_candidate_with_resources(&mut director, &mut resources)
-        .unwrap();
-    let MoveCandidateRef::Sequential(pair) = cursor.candidate(next).unwrap() else {
-        panic!()
-    };
-    for (a, b) in original.into_iter().zip(rows(pair.second())) {
-        assert_ne!(a, b);
+    // Each row has two alternative values. Each preview opens exactly one
+    // swap: the two non-singleton pillars, even when a row moves to 2.
+    for _ in 1..initial.len() * 2 {
+        let next = cursor
+            .next_candidate_with_resources(&mut director, &mut resources)
+            .unwrap();
+        let MoveCandidateRef::Sequential(pair) = cursor.candidate(next).unwrap() else {
+            panic!()
+        };
+        for (a, b) in original.into_iter().zip(rows(pair.second())) {
+            assert_ne!(a, b);
+        }
+        assert!(cursor.release_candidate(next));
+        assert!(cursor.candidate(next).is_none());
     }
-    assert!(cursor.release_candidate(next));
+    assert!(cursor
+        .next_candidate_with_resources(&mut director, &mut resources)
+        .is_none());
     assert_eq!(values(&director), initial);
     let trial = cursor.candidate(first).unwrap();
     let undo = trial.do_move(&mut director);
-    let changed = values(&director);
-    assert_ne!(changed, initial);
+    // Row zero joins the ones before the two pillars exchange values.
+    let changed = [0, 1, 1, 0, 0, 0].map(Some);
+    assert_eq!(values(&director), changed);
     trial.undo_move(&mut director, undo);
     assert_eq!(values(&director), initial);
     let winner = cursor.take_candidate(first);

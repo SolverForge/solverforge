@@ -388,8 +388,7 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     let right = [3, 5, 2];
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot,
-        left: &left,
-        right: &right,
+        rows: crate::heuristic::selector::pillar_support::SwapRows::Shared(&left, &right),
     });
     assert!(std::ptr::eq(mov.entity_indices(), &left[..]));
     assert!(std::ptr::eq(mov.entity_slices().1, &right[..]));

@@ -16,7 +16,10 @@ fn pillar_swap_merges_only_entity_tokens_not_the_canonical_pair() {
     let scope = MoveTabuScope::new(0, "value");
     let signature = |left: &[usize], right: &[usize]| {
         tabu_signature(
-            &RuntimeScalarRecipe::PillarSwap { slot, left, right },
+            &RuntimeScalarRecipe::PillarSwap {
+                slot,
+                rows: crate::heuristic::selector::pillar_support::SwapRows::Shared(left, right),
+            },
             &director,
         )
     };

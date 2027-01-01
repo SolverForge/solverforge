@@ -17,6 +17,35 @@ pub(crate) struct PillarGroups<V> {
     runs: Vec<WindowRun>,
 }
 
+/// A pair with no other draws can carry the original row buffers out of
+/// the cursor. Only overlapping draws need shared step storage.
+#[derive(Debug)]
+pub(crate) enum SwapRows<'a> {
+    Shared(&'a [usize], &'a [usize]),
+    Exclusive(ExclusiveRows),
+}
+
+#[derive(Debug)]
+pub(crate) struct ExclusiveRows(Vec<Pillar<usize>>);
+
+impl SwapRows<'_> {
+    pub(crate) fn slices(&self) -> (&[usize], &[usize]) {
+        match self {
+            Self::Shared(left, right) => (left, right),
+            Self::Exclusive(ExclusiveRows(rows)) => (&rows[0].rows, &rows[1].rows),
+        }
+    }
+}
+
+impl PillarGroups<usize> {
+    pub(super) fn take_only_pair(&mut self) -> Option<ExclusiveRows> {
+        if self.pillars.len() != 2 || !self.runs.is_empty() {
+            return None;
+        }
+        Some(ExclusiveRows(std::mem::take(&mut self.pillars)))
+    }
+}
+
 impl<V> PillarGroups<V> {
     pub(super) fn len(&self) -> usize {
         self.runs.last().map_or(self.pillars.len(), |run| run.end)

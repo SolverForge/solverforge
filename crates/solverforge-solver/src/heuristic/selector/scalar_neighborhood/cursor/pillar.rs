@@ -6,7 +6,7 @@ use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::pillar::SubPillarConfig;
 use crate::heuristic::selector::pillar_support::{
-    collect_pillar_groups, intersect_legal_values_for_pillar, PillarGroups,
+    collect_pillar_groups, intersect_legal_values_for_pillar, PillarGroups, SwapRows,
 };
 
 use super::super::spec::RuntimeScalarRecipe;
@@ -233,13 +233,20 @@ where
         snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let (left_offset, right_offset) = self.next_pair(solution, scan)?;
+        if let SnapshotTable::Local(groups) = &mut self.groups {
+            if let Some(rows) = groups.take_only_pair() {
+                return Some(RuntimeScalarRecipe::PillarSwap {
+                    slot: self.slot,
+                    rows: SwapRows::Exclusive(rows),
+                });
+            }
+        }
         let groups = self.groups.freeze(snapshots);
         let (_, left) = groups.get(left_offset);
         let (_, right) = groups.get(right_offset);
         Some(RuntimeScalarRecipe::PillarSwap {
             slot: self.slot,
-            left,
-            right,
+            rows: SwapRows::Shared(left, right),
         })
     }
 

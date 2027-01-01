@@ -58,8 +58,7 @@ fn spilled_pillar_journal_restores_distinct_values_in_recipe_order() {
     let (left, right) = indices.split_at(3);
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot: ScalarSlotRef::Static(&native),
-        left,
-        right,
+        rows: crate::heuristic::selector::pillar_support::SwapRows::Shared(left, right),
     });
     let mut director = scalar_director((0..9).map(Some).collect(), vec![]);
     let undo = mov.do_move(&mut director);

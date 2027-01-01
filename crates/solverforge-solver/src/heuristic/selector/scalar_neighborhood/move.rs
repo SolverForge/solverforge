@@ -60,7 +60,7 @@ impl<S> RuntimeScalarRecipe<'_, S> {
             Self::Change { entity_index, .. } => (std::slice::from_ref(entity_index), &[]),
             Self::Swap { entity_indices, .. } => (entity_indices, &[]),
             Self::PillarChange { entity_indices, .. } => (entity_indices, &[]),
-            Self::PillarSwap { left, right, .. } => (left, right),
+            Self::PillarSwap { rows, .. } => rows.slices(),
             Self::RuinRecreate { entity_indices, .. } => (entity_indices, &[]),
         }
     }

@@ -160,8 +160,7 @@ impl ScalarNeighborhoodSpec {
     }
 }
 
-/// Scalar recipes borrow the frozen slot and, for pillars, the selected
-/// windows of grouped entity indices. Other recipes own their coordinates.
+/// Scalar recipes borrow the frozen slot and share overlapping pillar windows.
 #[derive(Debug)]
 pub(crate) enum RuntimeScalarRecipe<'a, S> {
     Change {
@@ -180,8 +179,7 @@ pub(crate) enum RuntimeScalarRecipe<'a, S> {
     },
     PillarSwap {
         slot: ScalarSlotRef<'a, S>,
-        left: &'a [usize],
-        right: &'a [usize],
+        rows: crate::heuristic::selector::pillar_support::SwapRows<'a>,
     },
     RuinRecreate {
         slot: ScalarSlotRef<'a, S>,

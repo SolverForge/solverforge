@@ -8,8 +8,9 @@ use std::sync::Arc;
 use solverforge_config::{ConstructionHeuristicType, SolverConfig};
 use solverforge_core::domain::{
     DynamicListAccess, DynamicListAccessCapabilities, DynamicListMetadata,
-    DynamicListMetadataCapabilities, DynamicListVariableSlot, EntityClassId, EntityDescriptor,
-    PlanningSolution, SolutionDescriptor, VariableDescriptor, VariableId,
+    DynamicListMetadataCapabilities, DynamicListVariableSlot, EntityClassId,
+    EntityCollectionExtractor, EntityDescriptor, PlanningSolution, SolutionDescriptor,
+    VariableDescriptor, VariableId,
 };
 use solverforge_core::score::SoftScore;
 
@@ -23,6 +24,7 @@ use crate::builder::{ListVariableSlot, RuntimeModel, SearchContext, VariableSlot
 use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter;
 
 mod dynamic;
+mod nested_policy;
 use dynamic::{dynamic_model, dynamic_model_with_profile};
 
 mod selection;
@@ -53,6 +55,12 @@ fn descriptor() -> SolutionDescriptor {
     SolutionDescriptor::new("Plan", TypeId::of::<Plan>()).with_entity(
         EntityDescriptor::new("Vehicle", TypeId::of::<Vec<usize>>(), "vehicles")
             .with_logical_id(EntityClassId(0))
+            .with_extractor(Box::new(EntityCollectionExtractor::new(
+                "Vehicle",
+                "vehicles",
+                |plan: &Plan| &plan.routes,
+                |plan: &mut Plan| &mut plan.routes,
+            )))
             .with_variable(VariableDescriptor::list("visits").with_logical_id(VariableId(0))),
     )
 }

@@ -59,20 +59,24 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         lens,
         plan.bounds,
         sample,
-        |entity, positions| {
+        |entity, positions, ranking| {
             if !control.edit() {
                 return Placement::Stop;
             }
-            if plan
+            let crosses_gap = plan
                 .bounds
                 .max_member_gap()
-                .is_some_and(|gap| !gaps.allows(entity, positions, gap))
-            {
+                .is_some_and(|gap| !gaps.allows(entity, positions, gap));
+            // A contiguous probe can split a previous pair even if the best
+            // non-contiguous placement on this owner respects every gap.
+            if crosses_gap && !ranking {
                 return Placement::Excluded;
             }
-            trial
-                .score(access, entity, positions, score_director, control)
-                .map_or(Placement::Stop, Placement::Scored)
+            match trial.score(access, entity, positions, score_director, control) {
+                None => Placement::Stop,
+                Some(score) if crosses_gap => Placement::RankOnly(score),
+                Some(score) => Placement::Scored(score),
+            }
         },
     );
     trial.take_out(access, score_director);

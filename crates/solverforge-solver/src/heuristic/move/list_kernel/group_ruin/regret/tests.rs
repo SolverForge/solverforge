@@ -11,7 +11,7 @@ fn second_route_excludes_gaps_on_the_winning_route() {
             |_| 1,
             JointBounds::default(),
             None,
-            |entity, positions| {
+            |entity, positions, _| {
                 calls += 1;
                 Placement::Scored([[98, 99], [7, 5], [2, 3]][entity][positions[0]])
             },

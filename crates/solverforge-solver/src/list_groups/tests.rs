@@ -209,7 +209,7 @@ fn shortlisted_owners_match_full_ranking_with_ties_and_exclusions() {
             |_| 1,
             JointBounds::from_config(None, std::num::NonZeroU8::new(limit)),
             None,
-            |owner, pos| {
+            |owner, pos, _| {
                 if pos == [0, 2] {
                     visited.push(owner);
                 }
@@ -230,6 +230,35 @@ fn shortlisted_owners_match_full_ranking_with_ties_and_exclusions() {
 }
 
 #[test]
+fn a_split_pair_probe_can_rank_an_owner_but_never_win_or_set_regret() {
+    let result = search_eligible_placement(
+        &[0, 1],
+        2,
+        |_| 2,
+        JointBounds::from_config(None, std::num::NonZeroU8::new(1)),
+        None,
+        |owner, pos, ranking| {
+            assert_eq!(ranking, JointPlacements::is_contiguous(pos));
+            match (owner, pos) {
+                (0, [1, 2]) => Placement::RankOnly(100),
+                (0, [0, 3]) => Placement::Scored(9),
+                (1, _) => Placement::Scored(5),
+                _ => Placement::Scored(1),
+            }
+        },
+    );
+    let JointSearch::Done {
+        best: Some(best),
+        second,
+    } = result
+    else {
+        panic!()
+    };
+    assert_eq!((best.entity, best.score, second), (0, 9, Some(5)));
+    assert_eq!(best.positions.as_slice(), &[0, 3]);
+}
+
+#[test]
 fn excluded_placements_neither_stop_nor_enter_regret() {
     for shortlist in [None, std::num::NonZeroU8::new(1)] {
         let result = search_eligible_placement(
@@ -238,7 +267,7 @@ fn excluded_placements_neither_stop_nor_enter_regret() {
             |_| 2,
             JointBounds::from_config(None, shortlist),
             None,
-            |owner, pos| match (owner, pos) {
+            |owner, pos, _| match (owner, pos) {
                 (1, [1, 2]) => Placement::Scored(3),
                 (1, [0, 3]) => Placement::Scored(7),
                 _ => Placement::Excluded,
@@ -265,7 +294,7 @@ fn sampled_gaps_score_actual_coordinates_and_retain_the_runner_up() {
         |_| 201,
         JointBounds::default(),
         Some(5),
-        |owner, pos| {
+        |owner, pos, _| {
             assert_eq!(owner, 3);
             seen.push(pos[0]);
             Placement::Scored(pos[0])

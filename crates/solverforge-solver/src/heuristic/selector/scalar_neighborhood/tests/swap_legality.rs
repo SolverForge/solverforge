@@ -207,6 +207,27 @@ fn uniform_swap_keeps_unassigned_distinct_and_retries_the_interrupted_pair() {
 }
 
 #[test]
+fn native_swap_preserves_full_width_values_and_repeated_nulls() {
+    for source in [
+        ValueSource::Empty,
+        ValueSource::EntitySlice {
+            values_for_entity: candidate_suffix,
+        },
+    ] {
+        let plan = Plan {
+            values: vec![Some(usize::MAX), None, Some(0), Some(usize::MAX), None],
+            candidates: vec![0, usize::MAX, 0, usize::MAX, 0],
+            score: None,
+        };
+        let slot = static_slot(source, true);
+        let expected = expected_pairs(&slot, &plan);
+        let mut actual = swap_pairs(slot, plan);
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn counted_source_is_read_once_at_cursor_open() {
     COUNT_CALLS.with(|calls| calls.set(0));
     let slot = static_slot(

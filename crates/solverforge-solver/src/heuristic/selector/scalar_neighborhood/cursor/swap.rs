@@ -33,10 +33,34 @@ pub(super) struct SwapCursor<'a, S> {
 
 /// A uniform domain gives the same answer at every destination. Store that
 /// answer alongside the assignment tag without reserving a sentinel index.
+// Keep full-width indices (including usize::MAX) without a word of padding
+// per row. Read the packed index by value, never by reference.
+#[repr(C, packed)]
 struct SnapshotValue {
     index: usize,
-    assigned: bool,
-    accepted: bool,
+    flags: u8,
+}
+
+const _: () = assert!(size_of::<SnapshotValue>() == size_of::<usize>() + 1);
+
+impl SnapshotValue {
+    const ASSIGNED: u8 = 1;
+    const ACCEPTED: u8 = 2;
+
+    fn new(value: Option<usize>, accepted: bool) -> Self {
+        Self {
+            index: value.unwrap_or_default(),
+            flags: u8::from(value.is_some()) | (u8::from(accepted) << 1),
+        }
+    }
+
+    fn value(&self) -> Option<usize> {
+        (self.flags & Self::ASSIGNED != 0).then_some(self.index)
+    }
+
+    fn accepted(&self) -> bool {
+        self.flags & Self::ACCEPTED != 0
+    }
 }
 
 /// Value legality of a native slot, resolved once at cursor open.
@@ -101,11 +125,7 @@ where
                     Some(StaticSwapLegality::EntitySlice) | None => false,
                     Some(domain) => domain.uniform_accepts(value, slot.allows_unassigned()),
                 };
-                values.push(SnapshotValue {
-                    index: value.unwrap_or_default(),
-                    assigned: value.is_some(),
-                    accepted,
-                });
+                values.push(SnapshotValue::new(value, accepted));
             }
             Some(values)
         };
@@ -152,7 +172,8 @@ where
                 ))
             })
             .collect::<Option<Vec<_>>>()?;
-        order.sort_by_key(|(key, offset, _)| (*key, *offset));
+        // The offset breaks every tie; stable sorting would allocate scratch.
+        order.sort_unstable_by_key(|(key, offset, _)| (*key, *offset));
         Some(
             order
                 .into_iter()
@@ -174,10 +195,7 @@ where
 
     fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
         match &self.current_values {
-            Some(values) => {
-                let value = &values[entity_index];
-                value.assigned.then_some(value.index)
-            }
+            Some(values) => values[entity_index].value(),
             None => self.slot.current_value(solution, entity_index),
         }
     }
@@ -242,9 +260,11 @@ where
                 let legal = if let Some(values) = uniform_snapshot {
                     let left = scan.read(|| &values[left_entity_index])?;
                     let right = scan.read(|| &values[right_entity_index])?;
-                    (left.index != right.index || left.assigned != right.assigned)
-                        && scan.read(|| right.accepted)?
-                        && scan.read(|| left.accepted)?
+                    // Uniform legality is a function of the value, so equal
+                    // values always have identical flags.
+                    (left.index != right.index || left.flags != right.flags)
+                        && scan.read(|| right.accepted())?
+                        && scan.read(|| left.accepted())?
                 } else {
                     let left = scan.read(|| self.current_value(solution, left_entity_index))?;
                     let right = scan.read(|| self.current_value(solution, right_entity_index))?;

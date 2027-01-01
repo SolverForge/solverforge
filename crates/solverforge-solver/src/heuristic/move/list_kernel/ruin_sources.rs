@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 /// Positions to remove, grouped by entity: one flat position buffer and the
 /// end offset of each entity's run in it. A move holds this by value, so the
 /// layout stays flat instead of nesting one inline buffer per entity.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct RuinSources {
     /// `(entity, end offset in positions)` per source entity.
     entities: SmallVec<[(usize, usize); 4]>,

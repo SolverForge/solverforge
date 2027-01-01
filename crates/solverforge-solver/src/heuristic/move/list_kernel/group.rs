@@ -33,7 +33,7 @@ pub(crate) use swap::{
 pub(crate) type MemberCoordinates = SmallVec<[(usize, usize); 4]>;
 
 /// One group relocated to joint positions of a destination list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupChangeCoordinates {
     /// Where every member sits before the move, in declared order.
     pub(crate) sources: MemberCoordinates,
@@ -44,7 +44,7 @@ pub(crate) struct GroupChangeCoordinates {
 }
 
 /// Two equally sized groups exchanging their member slots.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupSwapCoordinates {
     pub(crate) first_entity: usize,
     /// Positions of the first group's members, in declared order.

@@ -20,7 +20,7 @@ use super::ruin::{placements_restore_sources, restore_values, retract_placements
 use super::{ListMoveAccess, ListRuinAccess, RuinUndo};
 
 /// The elements one group ruin removes, grouped into recreate units.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupRuinPlan {
     /// `(entity, position)` of every removed element: units one after
     /// another, each unit's members in declared order.

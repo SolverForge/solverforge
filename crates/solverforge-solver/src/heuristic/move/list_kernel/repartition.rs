@@ -9,7 +9,6 @@ use crate::heuristic::r#move::MoveTabuSignature;
 use crate::stats::CandidateTraceIdentity;
 
 #[derive(Debug)]
-#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Repartition {
     pub(crate) owners: SmallVec<[usize; 12]>,
     /// Cumulative ends in ascending owner order, including empty lists.

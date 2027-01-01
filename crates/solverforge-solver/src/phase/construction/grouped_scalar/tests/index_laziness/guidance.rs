@@ -344,6 +344,14 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     guided.sort();
     ordinary.sort();
     assert_eq!(ordinary, guided);
+    let [a, b, c] = [members[0], members[1], members[2]];
+    state.target_sequence(&mut [a, b, a]);
+    assert!(state.sequence_target.is_none());
+    let mut foreign = c;
+    foreign.row = 2;
+    foreign.point = 2;
+    state.target_sequence(&mut [a, b, foreign]);
+    assert!(state.sequence_target.is_none());
     state.target_sequence(&mut members[..1]);
     assert!(state.sequence_target.is_none());
     let mut repaired = [0; 2];

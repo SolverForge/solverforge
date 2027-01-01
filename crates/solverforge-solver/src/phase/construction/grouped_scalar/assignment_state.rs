@@ -35,7 +35,7 @@ pub(crate) struct ScalarAssignmentState {
     // Before the first repair open, capacity buckets use numeric membership.
     // Thereafter repair owns their order. An empty key list needs a rescan.
     conflict_keys: Option<Vec<usize>>,
-    assigned_by_value: FastMap<usize, Members>,
+    assigned_counts: FastMap<usize, usize>,
     assigned_by_sequence: FastMap<(usize, usize), Members>,
     pub(super) axes: Option<Box<super::assignment_value_index::SequenceAxes>>,
     /* Pooled scratch for the hot per-candidate feasibility path; each field
@@ -66,7 +66,7 @@ pub(super) struct PathScratch {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct AssignmentIndexSnapshot {
     occupancy: Vec<(usize, Vec<usize>)>,
-    assigned_by_value: Vec<(usize, Vec<usize>)>,
+    assigned_counts: Vec<(usize, usize)>,
     assigned_by_sequence: Vec<((usize, usize), Vec<usize>)>,
 }
 
@@ -91,12 +91,12 @@ impl ScalarAssignmentState {
             .map(|(key, entities)| (*key, entities.to_vec()))
             .collect::<Vec<_>>();
         occupancy.sort_by_key(|(key, _)| *key);
-        let mut assigned_by_value = self
-            .assigned_by_value
+        let mut assigned_counts = self
+            .assigned_counts
             .iter()
-            .map(|(key, entities)| (*key, entities.to_vec()))
+            .map(|(&value, &count)| (value, count))
             .collect::<Vec<_>>();
-        assigned_by_value.sort_by_key(|(key, _)| *key);
+        assigned_counts.sort_by_key(|(key, _)| *key);
         let mut assigned_by_sequence = self
             .assigned_by_sequence
             .iter()
@@ -105,7 +105,7 @@ impl ScalarAssignmentState {
         assigned_by_sequence.sort_by_key(|(key, _)| *key);
         AssignmentIndexSnapshot {
             occupancy,
-            assigned_by_value,
+            assigned_counts,
             assigned_by_sequence,
         }
     }
@@ -146,7 +146,7 @@ impl ScalarAssignmentState {
             placement_prefix: 0,
             occupancy: FastMap::default(),
             conflict_keys: None,
-            assigned_by_value: FastMap::default(),
+            assigned_counts: FastMap::default(),
             assigned_by_sequence: FastMap::default(),
             axes: None,
             overlay: OverlayScratch::default(),
@@ -223,10 +223,7 @@ impl ScalarAssignmentState {
     }
 
     pub(super) fn assigned_count(&self, value: usize) -> usize {
-        self.assigned_by_value
-            .get(&value)
-            .map(Members::len)
-            .unwrap_or(0)
+        self.assigned_counts.get(&value).copied().unwrap_or(0)
     }
 
     pub(super) fn take_path_overlay(&mut self) -> AssignmentPathOverlay {
@@ -272,7 +269,7 @@ impl ScalarAssignmentState {
         self.run_lengths.clear();
         self.occupancy.clear();
         self.conflict_keys = None;
-        self.assigned_by_value.clear();
+        self.assigned_counts.clear();
         self.assigned_by_sequence.clear();
         self.axes = None;
         self.positions = None;
@@ -286,10 +283,7 @@ impl ScalarAssignmentState {
             let Some(value) = value else {
                 continue;
             };
-            self.assigned_by_value
-                .entry(value)
-                .or_default()
-                .push(entity);
+            *self.assigned_counts.entry(value).or_default() += 1;
             if let Some(sequence) = row.sequence() {
                 self.assigned_by_sequence
                     .entry((value, sequence))

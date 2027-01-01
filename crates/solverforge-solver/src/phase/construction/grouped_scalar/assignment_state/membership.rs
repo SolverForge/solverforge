@@ -105,7 +105,14 @@ impl ScalarAssignmentState {
         for update in &updates {
             let entity = update.entity;
             if let Some(value) = self.rows[entity].value() {
-                remove_member(&mut self.assigned_by_value, value, entity);
+                let count = self
+                    .assigned_counts
+                    .get_mut(&value)
+                    .expect("assigned row has a count");
+                *count -= 1;
+                if *count == 0 {
+                    self.assigned_counts.remove(&value);
+                }
                 if let Some(sequence) = self.rows[entity].sequence() {
                     self.invalidate_run(value, sequence);
                     let removed =
@@ -151,7 +158,7 @@ impl ScalarAssignmentState {
                 self.placement_prefix = self.placement_prefix.max(entity + 1);
             }
             if let Some(value) = update.value {
-                insert_member(&mut self.assigned_by_value, value, entity);
+                *self.assigned_counts.entry(value).or_default() += 1;
                 if let Some(sequence) = update.sequence_key {
                     if !self.run_lengths.is_empty() {
                         self.invalidate_run(value, sequence);

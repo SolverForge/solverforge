@@ -273,18 +273,19 @@ impl ScalarAssignmentState {
             .chunk_by_mut(|a, b| a.group_start == b.group_start)
             .filter_map(|group| {
                 let value = self.current_value(group[0].row)?;
-                let assigned = self.assigned_by_value.get(&value)?;
-                if assigned.len() != group.len() {
+                if self.assigned_count(value) != group.len() {
                     return None;
                 }
+                // Equal cardinality proves full coverage only for distinct source rows.
                 group.sort_unstable_by_key(|m| m.row);
-                assigned
+                group
                     .iter()
-                    .zip(group)
-                    .all(|(&row, m)| {
-                        row == m.row
-                            && self.rows[row]
-                                .sequence()
+                    .enumerate()
+                    .all(|(i, m)| {
+                        (i == 0 || group[i - 1].row != m.row)
+                            && self.current_value(m.row) == Some(value)
+                            && self
+                                .recorded_sequence_key(m.row)
                                 .is_some_and(|key| usize::try_from(m.point) == Ok(key))
                     })
                     .then_some(value)

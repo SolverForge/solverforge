@@ -11,9 +11,9 @@ where
     _phantom: PhantomData<fn() -> S>,
 }
 
-/// While candidates overlap, each ID relative to first_id maps to a
-/// live position (or usize::MAX after removal). Only the live prefix needs
-/// the reverse mapping for swap removal. Keep both out of the move payload.
+/// IDs after first_id map directly to offsets. Slot zero can hold an older
+/// survivor, identified by its reverse mapping. Removed offsets use usize::MAX.
+/// Only the live prefix needs reverse mappings for swap removal.
 pub(crate) struct CandidatePosition {
     position: usize,
     id_at_position: CandidateId,
@@ -98,12 +98,15 @@ where
     }
 
     fn position(&self, id: CandidateId) -> Option<usize> {
-        let offset = id.index().checked_sub(self.first_id)?;
         if self.positions.is_empty() {
-            return (offset == 0 && !self.live.is_empty()).then_some(0);
+            return (id.index() == self.first_id && !self.live.is_empty()).then_some(0);
         }
-        let position = self.positions.get(offset)?.position;
-        (position < self.live.len()).then_some(position)
+        let offset = id.index().saturating_sub(self.first_id);
+        let entry = self.positions.get(offset)?;
+        if offset == 0 && entry.id_at_position != id {
+            return None;
+        }
+        (entry.position < self.live.len()).then_some(entry.position)
     }
 
     #[cfg(test)]
@@ -133,7 +136,19 @@ where
             self.positions.clear();
             return Some(position);
         }
-        self.positions[id.index() - self.first_id].position = usize::MAX;
+        if self.live.len() == 2 {
+            // After swap removal the sole survivor occupies slot zero. Slide
+            // the index past all rejected IDs, preserving the next issued ID.
+            let survivor = self.positions[1 - position].id_at_position;
+            self.first_id += self.positions.len() - 1;
+            self.positions.truncate(1);
+            self.positions[0] = CandidatePosition {
+                position: 0,
+                id_at_position: survivor,
+            };
+            return Some(position);
+        }
+        self.positions[id.index().saturating_sub(self.first_id)].position = usize::MAX;
         debug_assert_eq!(self.positions[position].id_at_position, id);
         let last = self.live.len() - 1;
         if position != last {

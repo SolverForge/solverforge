@@ -317,6 +317,7 @@ where
     info!(
         event = "solve_end",
         score = %final_score,
+        feasible = final_score.is_feasible(),
         steps = stats.step_count(),
         moves_generated = stats.moves_generated(),
         moves_evaluated = stats.moves_evaluated(),

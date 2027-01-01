@@ -69,6 +69,14 @@ fn format_score_handles_hard_soft_and_simple_scores() {
 }
 
 #[test]
+fn format_score_colors_the_full_soft_score_range() {
+    let negative = i64::MIN.to_string();
+    let positive = i64::MAX.to_string();
+    assert_eq!(format_score(&negative), negative.bright_red().to_string());
+    assert_eq!(format_score(&positive), positive.bright_green().to_string());
+}
+
+#[test]
 fn format_event_renders_progress_and_trace_steps() {
     let progress = EventVisitor {
         event: Some("progress".to_string()),
@@ -158,6 +166,18 @@ fn format_event_renders_solve_start_and_end_summaries() {
     assert!(end_output.contains("Solving complete"));
     assert!(end_output.contains("FEASIBLE"));
     assert!(end_output.contains("Final Score:"));
+}
+
+#[test]
+fn solve_end_uses_reported_feasibility_for_negative_soft_levels() {
+    for score in ["[0]hard/[-4]soft", "1hard/-4soft"] {
+        let outputs = capture_events(|| {
+            tracing::info!(event = "solve_end", score, feasible = true);
+        });
+        assert!(outputs
+            .iter()
+            .any(|line| line.contains("FEASIBLE SOLUTION FOUND")));
+    }
 }
 
 #[test]

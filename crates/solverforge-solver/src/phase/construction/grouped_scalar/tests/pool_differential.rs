@@ -9,6 +9,11 @@
 use crate::planning::scalar::target::ScalarTarget;
 
 use super::*;
+use crate::builder::selector::AssignmentPool;
+
+fn retained_base(pool: &AssignmentPool) -> &ScalarAssignmentState {
+    pool.as_deref().and_then(Option::as_ref).unwrap()
+}
 
 #[path = "pool_differential/provider.rs"]
 mod provider;
@@ -109,13 +114,22 @@ fn exhausted_assignment_reopens_without_rebuilding_until_pool_reset() {
     let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
     let solution = director.working_solution();
     for _ in 0..2 {
-        let mut pool = None;
+        let mut pool: AssignmentPool = None;
         let mut drain = |source: &crate::builder::selector::GroupedScalarSelector, reads: usize| {
+            let before = pool.as_deref().map(std::ptr::from_ref);
             let mut cursor = source.open_group(&groups, &mut pool, &director, context);
             let edits = pooled_stream(&mut cursor, solution);
             assert!(cursor.next_candidate(solution).is_none());
+            let slot = cursor.assignment_slot().as_deref();
+            assert_eq!(slot.map(std::ptr::from_ref), before);
+            if let Some(slot) = slot {
+                assert_eq!(slot.is_some(), edits.is_empty());
+            }
             pool = cursor.into_pooled_assignment();
-            assert!(pool.is_some());
+            assert_eq!(retained_base(&pool).row_count(), 3);
+            if before.is_some() {
+                assert_eq!(pool.as_deref().map(std::ptr::from_ref), before);
+            }
             assert_eq!(READS.swap(0, Ordering::Relaxed), reads);
             edits
         };
@@ -144,7 +158,7 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
     );
 
     // Solve-owned slot + deterministic xorshift.
-    let mut pool: Option<Box<ScalarAssignmentState>> = None;
+    let mut pool = None;
     let mut draw: u64 = 0x9E37_79B9_7F4A_7C15;
 
     for step in 0usize..160 {
@@ -182,36 +196,21 @@ fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
             );
             let mut pooled_cursor = selector.open_group(groups, &mut pool, &director, context);
             let pooled_rows = pooled_stream(&mut pooled_cursor, director.working_solution());
-            pool = pooled_cursor
-                .into_pooled_assignment()
-                .filter(|state| state.row_count() == director.working_solution().values.len());
+            pool = pooled_cursor.into_pooled_assignment();
 
             let rebuilt = ScalarAssignmentState::new(binding, director.working_solution());
-            if let Some(state) = &pool {
-                assert_eq!(
-                    state.index_snapshot(),
-                    rebuilt.index_snapshot(),
-                    "step {step}: maintained base diverged from a fresh rebuild"
-                );
-            } else {
-                // Structural branch replaced the pool; the next step rebuilds
-                // from the committed solution.
-                pool = Some(Box::new(rebuilt));
-            }
+            assert_eq!(
+                retained_base(&pool).index_snapshot(),
+                rebuilt.index_snapshot(),
+                "step {step}: maintained base diverged from a fresh rebuild"
+            );
             assert!(
                 !pooled_rows.is_empty() || step == 0,
                 "step {step}: the assignment stream must keep offering candidates"
             );
             let rebuilt_stream = {
-                let empty: Option<Box<ScalarAssignmentState>> = None;
-                let mut fresh_slot = empty;
-                let mut fresh_cursor =
-                    selector.open_group(groups, &mut fresh_slot, &director, context);
-                let rows = pooled_stream(&mut fresh_cursor, director.working_solution());
-                fresh_cursor
-                    .into_pooled_assignment()
-                    .filter(|state| state.row_count() == director.working_solution().values.len());
-                rows
+                let mut fresh_cursor = selector.open_group(groups, &mut None, &director, context);
+                pooled_stream(&mut fresh_cursor, director.working_solution())
             };
             assert_eq!(
                 pooled_rows, rebuilt_stream,
@@ -288,7 +287,7 @@ fn external_change_invalidates_membership() {
         assert_eq!(work.meter.index_rows, 3);
         pool = warm.into_pooled_assignment();
         assert_eq!(
-            pool.as_ref().unwrap().index_snapshot(),
+            retained_base(&pool).index_snapshot(),
             ScalarAssignmentState::new(binding, solution).index_snapshot()
         );
         let mut cold = selector.open_group(groups, &mut None, scope.score_director(), context);
@@ -329,7 +328,7 @@ fn global_callback_sees_new_state_without_an_assignment_change() {
         let mut cursor = selector.open_group(groups, &mut pool, &director, Default::default());
         let stream = pooled_stream(&mut cursor, solution);
         pool = cursor.into_pooled_assignment();
-        let retained = pool.as_ref().unwrap();
+        let retained = retained_base(&pool);
         let rebuilt = ScalarAssignmentState::new(binding, solution);
         assert_eq!(retained.index_snapshot(), rebuilt.index_snapshot());
         assert_eq!(retained.is_required(2), rebuilt.is_required(2));
@@ -381,7 +380,7 @@ fn retained_index_matches_rebuild_after_each_writer() {
             );
             let rebuilt = ScalarAssignmentState::new(binding, solution);
             assert_eq!(
-                pool.as_ref().unwrap().index_snapshot(),
+                retained_base(&pool).index_snapshot(),
                 rebuilt.index_snapshot()
             );
             w.membership.begin(context.committed_generation);
@@ -494,7 +493,7 @@ fn retained_window_stream_matches_cold_identities_and_trial_scores() {
         }
         assert!(compound);
         pool = warm.into_pooled_assignment();
-        assert!(pool.as_ref().unwrap().axes.is_some());
-        assert!(pool.as_ref().unwrap().positions.is_some());
+        assert!(retained_base(&pool).axes.is_some());
+        assert!(retained_base(&pool).positions.is_some());
     }
 }

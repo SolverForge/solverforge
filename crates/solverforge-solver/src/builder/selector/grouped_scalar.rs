@@ -1,6 +1,10 @@
 use crate::builder::ScalarGroupBinding;
 use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
 
+/// No allocation before first reclamation. While active the cursor owns the
+/// state by value and keeps the vacant allocation for step close.
+pub(crate) type AssignmentPool = Option<Box<Option<ScalarAssignmentState>>>;
+
 #[derive(Clone, Debug)]
 pub(crate) struct GroupedScalarSelector {
     group_index: usize,
@@ -79,11 +83,7 @@ where
     activation: Option<GroupedScalarActivation>,
     assignment_cursor:
         Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
-    /* The solve-owned assignment base, kept boxed until activation moves it
-    into the assignment cursor, so every leaf cursor carries one pointer for
-    it instead of the whole state. */
-    pooled_assignment:
-        Option<Box<crate::phase::construction::grouped_scalar::ScalarAssignmentState>>,
+    pooled_assignment: AssignmentPool,
 }
 
 struct GroupedScalarActivation {
@@ -135,7 +135,8 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 // can read unrelated facts or shadows, even for an unchanged value.
                 let generation = context.committed_generation;
                 let mut visits = 0;
-                let mut state = match self.pooled_assignment.take() {
+                let base = self.pooled_assignment.as_deref_mut().and_then(Option::take);
+                let mut state = match base {
                     Some(mut pooled) if pooled.row_count() == assignment.entity_count(solution) => {
                         if generation.is_none() || pooled.committed_generation != generation {
                             let touched = work
@@ -162,7 +163,7 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                                 );
                             }
                         }
-                        *pooled
+                        pooled
                     }
                     _ => {
                         let fresh = ScalarAssignmentState::new(assignment, solution);
@@ -313,15 +314,17 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
     /// Hands the assignment base back to the solve-owned slot when the step
     /// closes. Steps that never activated keep the returned pool as retained
     /// state; steps after activation move the maintained base back.
-    pub(crate) fn into_pooled_assignment(mut self) -> Option<Box<ScalarAssignmentState>> {
-        let returned = self
-            .assignment_cursor
-            .take()
-            .map(crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor::into_state)
-            .map(Box::new);
-        let pooled = returned.or_else(|| self.pooled_assignment.take());
-        drop(self);
-        pooled
+    pub(crate) fn into_pooled_assignment(mut self) -> AssignmentPool {
+        if let Some(cursor) = self.assignment_cursor.take() {
+            let slot = self.pooled_assignment.get_or_insert_with(Box::default);
+            **slot = Some(cursor.into_state());
+        }
+        self.pooled_assignment.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn assignment_slot(&self) -> &AssignmentPool {
+        &self.pooled_assignment
     }
 }
 
@@ -383,7 +386,7 @@ impl GroupedScalarSelector {
     >(
         &'a self,
         groups: &'a [ScalarGroupBinding<S>],
-        state: &mut Option<Box<ScalarAssignmentState>>,
+        state: &mut AssignmentPool,
         score_director: &D,
         context: MoveStreamContext,
     ) -> GroupedScalarCursor<'a, S> {

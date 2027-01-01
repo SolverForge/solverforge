@@ -91,7 +91,8 @@ fn only_committed_guided_opens_read_penalties() {
         assert!(cursor.candidate(id).is_some());
         assert_eq!(inspected, reads);
         pool = cursor.into_pooled_assignment();
-        assert_eq!(pool.as_ref().unwrap().guide_penalties, !expected.is_empty());
+        let base = pool.as_deref().and_then(Option::as_ref).unwrap();
+        assert_eq!(base.guide_penalties, !expected.is_empty());
         if !expected.is_empty() {
             let active = work.penalties.active(0).unwrap();
             assert_eq!(active.len(), expected.len());
@@ -331,7 +332,7 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         }
         let enabled = adaptive && generation % 2 == 0;
         assert_eq!(queries, usize::from(enabled));
-        let state = cursor.into_pooled_assignment().unwrap();
+        let state = cursor.into_pooled_assignment().unwrap().unwrap();
         assert_eq!(state.sequence_target, (enabled && !mismatch).then_some(1));
         assert!(work.penalties.active(0).is_none());
         assert!(edits.contains(&guided[0]));

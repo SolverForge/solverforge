@@ -9,7 +9,7 @@ use solverforge_scoring::Director;
 
 use crate::builder::context::{ProviderReasonArena, ProviderStorage};
 use crate::builder::selector::types::{ComposedFlat, StatefulComposedFlat};
-use crate::builder::selector::GroupedScalarSelector;
+use crate::builder::selector::{AssignmentPool, GroupedScalarSelector};
 use crate::builder::CandidateMetricId;
 
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
@@ -23,7 +23,6 @@ use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
 };
 use crate::heuristic::selector::snapshots::{SnapshotStore, SnapshotWriter};
-use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
 use crate::runtime::compiler::{
     default_local_search::DefaultLocalSearchPlan, graph::CompiledProviderPlan, RepairDeclarations,
 };
@@ -139,9 +138,8 @@ pub(crate) enum RuntimeNeighborhoodLeafStreamState {
     Scalar(Option<ScalarNeighborhoodStreamState>),
     List(RuntimeListNeighborhoodStreamState),
     /// Solve-owned retained assignment base for one grouped-assignment leaf;
-    /// `None` until the leaf's first bound open builds it. Boxed: the state is
-    /// a cold inter-step container, not part of any single-variant layout.
-    Grouped(Option<Box<ScalarAssignmentState>>),
+    /// unallocated until the first activated step closes.
+    Grouped(AssignmentPool),
     Provider,
 }
 

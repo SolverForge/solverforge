@@ -158,9 +158,8 @@ fn degree_counts_skip_order_hooks_and_rank_ties_keep_binding_order() {
             .expect("a free value");
         assert_eq!(cursor.values, [3, 2, 1, 1]);
         assert_eq!(CALLS.replace(0), binding_calls);
-        cursor.retire_required_row(&group, &plan, 0, &mut ordered);
+        cursor.invalidate_augmenting_degrees();
         assert_eq!(CALLS.get(), 0);
-        assert_eq!(cursor.value_degrees.len(), 1);
-        assert_eq!(cursor.value_degrees[&4], 1);
+        assert!(cursor.value_degrees.is_empty());
     }
 }

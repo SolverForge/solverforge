@@ -397,7 +397,7 @@ fn rematch_does_not_read_a_retired_domain_before_adaptive_reranking() {
             1,
             &mut ResumeScratch::default()
         ));
-        assert_eq!(DOMAIN_READS.get(), usize::from(!adaptive));
+        assert_eq!(DOMAIN_READS.get(), 0);
         assert!(cursor
             .next_move_with_control(&binding, &input, &mut || false)
             .is_none());

@@ -14,12 +14,9 @@ use crate::heuristic::r#move::CompoundScalarMove;
 use crate::phase::construction::ConstructionSlotId;
 use solverforge_core::fast_hash::FastSet;
 
-/* Buffers `resume_after_placement` refills on every placement: the rows
-whose value changed and the candidate values of a retired row. */
 #[derive(Default)]
 pub(super) struct ResumeScratch {
     changed: Vec<(usize, Option<usize>)>,
-    values: Vec<usize>,
 }
 
 pub(crate) struct ScalarAssignmentMoveCursor<S, const PLACEMENT: bool = false>
@@ -44,6 +41,9 @@ mod dispatch;
 use dispatch::next_family_move;
 pub(super) use dispatch::{Discovery, Probes, Scan};
 
+#[cfg(test)]
+#[path = "tests/augmenting_degrees.rs"]
+mod augmenting_degrees;
 #[cfg(test)]
 #[path = "tests/index_laziness.rs"]
 mod index_laziness;
@@ -195,7 +195,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         placed: usize,
         scratch: &mut ResumeScratch,
     ) -> bool {
-        let ResumeScratch { changed, values } = scratch;
+        let changed = &mut scratch.changed;
         changed.clear();
         changed.extend(
             touched
@@ -203,18 +203,6 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 .map(|entity| (*entity, group.current_value(solution, *entity)))
                 .filter(|(entity, value)| self.state.current_value(*entity) != *value),
         );
-        for (entity, value) in changed.iter() {
-            if value.is_some()
-                && self.state.current_value(*entity).is_none()
-                && self.state.is_required(*entity)
-            {
-                for slot in &mut self.family_slots {
-                    if let AssignmentFamilyCursor::EntityValues(cursor) = &mut slot.cursor {
-                        cursor.retire_required_row(group, solution, *entity, values);
-                    }
-                }
-            }
-        }
         let any_changed = !changed.is_empty();
         self.state.finish_step(self.index_cache.take());
         let new_obligation = if any_changed && group.has_membership_hooks() {
@@ -229,6 +217,11 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 slot.cursor.invalidate_required(new_obligation);
                 slot.exhausted = false;
             } else {
+                if any_changed {
+                    if let AssignmentFamilyCursor::EntityValues(cursor) = &mut slot.cursor {
+                        cursor.invalidate_augmenting_degrees();
+                    }
+                }
                 slot.cursor.resume_after_placement(placed);
             }
         }

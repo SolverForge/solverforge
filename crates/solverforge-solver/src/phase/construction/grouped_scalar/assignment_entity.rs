@@ -51,6 +51,23 @@ impl EntityValueCursor {
             order_candidates(&mut self.entities, self.options);
             self.pass = AssignmentPass::Direct;
         }
+        if self.pass == AssignmentPass::Augmenting
+            && self.options.required_scarcity_ordering
+            && self.value_degrees.is_empty()
+            && self.entity_pos < self.entities.len()
+        {
+            // Preserve the traversal boundary, including failed rows before
+            // it that still contribute demand. Cancellation leaves the map
+            // empty so the next controlled pull retries the whole recount.
+            self.retain_unassigned(state);
+            self.value_degrees = required_value_degrees(
+                group,
+                solution,
+                &self.entities,
+                self.options.value_candidate_limit,
+                should_stop,
+            )?;
+        }
         let intent = self.kind.intent();
         loop {
             if self.entity_pos == self.entities.len() {
@@ -143,11 +160,7 @@ impl EntityValueCursor {
         {
             return Some(false);
         }
-        self.entities
-            .retain(|entity_index| state.current_value(*entity_index).is_none());
-        // Compaction moves the end of the direct pass. A cancelled recount
-        // must retry at that boundary, not at the old length.
-        self.entity_pos = self.entities.len();
+        self.retain_unassigned(state);
         if self.entities.is_empty() {
             return Some(false);
         }
@@ -165,6 +178,18 @@ impl EntityValueCursor {
         self.values.clear();
         self.value_pos = 0;
         Some(true)
+    }
+
+    fn retain_unassigned(&mut self, state: &ScalarAssignmentState) {
+        let mut position = 0;
+        self.entities.retain(|&row| {
+            let keep = state.current_value(row).is_none();
+            if !keep && position < self.entity_pos {
+                self.entity_pos -= 1;
+            }
+            position += usize::from(keep);
+            keep
+        });
     }
 
     fn request_depth(&self) -> usize {
@@ -186,38 +211,11 @@ impl EntityValueCursor {
         self.value_pos = 0;
     }
 
-    /* Drops a required row the augmenting pass assigned from the value
-    degrees, so they keep counting only the rows that still need a value.
-    The direct pass keeps the degrees it started with. */
-    pub(super) fn retire_required_row<S>(
-        &mut self,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity_index: usize,
-        values: &mut Vec<usize>,
-    ) {
-        // Adaptive construction reopens after each augmenting commit.
-        // Its old degrees cannot be retired from a post-commit domain.
-        if self.options.rank_support
-            || self.pass != AssignmentPass::Augmenting
-            || self.value_degrees.is_empty()
-        {
-            return;
-        }
-        values.clear();
-        group.target.extend_candidate_values(
-            solution,
-            entity_index,
-            self.options.value_candidate_limit,
-            values,
-        );
-        for value in values.iter() {
-            if let Some(degree) = self.value_degrees.get_mut(value) {
-                *degree -= 1;
-                if *degree == 0 {
-                    self.value_degrees.remove(value);
-                }
-            }
+    // A committed rematch may change even untouched domains. Never subtract
+    // a retired row's post-commit candidates from its pre-commit counts.
+    pub(super) fn invalidate_augmenting_degrees(&mut self) {
+        if self.pass == AssignmentPass::Augmenting {
+            self.value_degrees = FastMap::default();
         }
     }
 }

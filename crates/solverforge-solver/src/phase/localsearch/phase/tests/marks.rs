@@ -1,3 +1,4 @@
+mod inner_score;
 mod list;
 mod weights;
 
@@ -14,6 +15,7 @@ use crate::heuristic::r#move::compound_scalar::{CompoundScalarEdit, CompoundScal
 use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};
 use solverforge_core::{domain::PlanningSolution, score::SoftScore, ConstraintRef, ImpactType};
+use solverforge_scoring::api::constraint_set::IncrementalConstraint;
 use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
 use solverforge_scoring::{Director, IncrementalUniConstraint, ScoreDirector};
 
@@ -31,7 +33,7 @@ impl PlanningSolution for Allocation {
         self.score = score;
     }
 }
-fn director() -> impl Director<Allocation> {
+fn constraints(_: &Allocation) -> (impl IncrementalConstraint<Allocation, SoftScore>,) {
     let penalty = IncrementalUniConstraint::new(
         ConstraintRef::new("", "Load"),
         ImpactType::Penalty,
@@ -43,13 +45,18 @@ fn director() -> impl Director<Allocation> {
         |v: &Option<usize>| SoftScore::of(v.unwrap() as i64),
         false,
     );
-    ScoreDirector::new(
-        Allocation {
-            rows: [Some(1); 3],
-            score: None,
-        },
-        (penalty,),
-    )
+    (penalty,)
+}
+fn initial() -> Allocation {
+    Allocation {
+        rows: [Some(1); 3],
+        score: None,
+    }
+}
+fn director() -> impl Director<Allocation> {
+    let plan = initial();
+    let penalties = constraints(&plan);
+    ScoreDirector::new(plan, penalties)
 }
 fn change(start: usize, value: usize) -> CompoundScalarMove<'static, Allocation> {
     CompoundScalarMove::new(

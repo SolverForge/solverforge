@@ -86,6 +86,47 @@ fn pooled_stream<S: PlanningSolution>(
 }
 
 #[test]
+fn exhausted_assignment_reopens_without_rebuilding_until_pool_reset() {
+    use crate::heuristic::selector::move_selector::MoveStreamContext;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let target = ScalarTarget::from_descriptor_index(0, "value");
+    let declaration =
+        ScalarGroup::assignment("pool_group", target).with_required_entity(|_: &PoolPlan, _| {
+            READS.fetch_add(1, Ordering::Relaxed);
+            true
+        });
+    let groups = [bind_pool(declaration)];
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, None, false);
+    let empty = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(0), false);
+    let context = MoveStreamContext::default().at_generation(0);
+    let plan = PoolPlan {
+        values: vec![None; 3],
+        score: None,
+    };
+    let descriptor = SolutionDescriptor::new("PoolPlan", TypeId::of::<PoolPlan>());
+    let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+    let solution = director.working_solution();
+    for _ in 0..2 {
+        let mut pool = None;
+        let mut drain = |source: &crate::builder::selector::GroupedScalarSelector, reads: usize| {
+            let mut cursor = source.open_group(&groups, &mut pool, &director, context);
+            let edits = pooled_stream(&mut cursor, solution);
+            assert!(cursor.next_candidate(solution).is_none());
+            pool = cursor.into_pooled_assignment();
+            assert!(pool.is_some());
+            assert_eq!(READS.swap(0, Ordering::Relaxed), reads);
+            edits
+        };
+        let cold = drain(&selector, 3);
+        assert!(!cold.is_empty());
+        assert!(drain(&empty, 0).is_empty());
+        assert_eq!(drain(&selector, 0), cold);
+    }
+}
+
+#[test]
 fn pooled_assignment_base_matches_rebuild_across_random_sequences() {
     let group = pool_group();
     let crate::builder::ScalarGroupBindingKind::Assignment(ref binding) = group.kind else {

@@ -185,14 +185,24 @@ where
                 return None;
             }
             if !self.priority_checked {
-                self.priority_checked = true;
                 if let Some((index, offset)) = self.analysis.priority {
                     let block = self.analysis.blocks[index];
-                    if !move_introduces_route_cycle(block, offset, &mut self.analysis.route_graph) {
+                    let cyclic = move_introduces_route_cycle(
+                        block,
+                        offset,
+                        &mut self.analysis.route_graph,
+                        work,
+                    )?;
+                    if work.stopped() {
+                        return None;
+                    }
+                    self.priority_checked = true;
+                    if !cyclic {
                         return Some(self.emit_move(block, offset));
                     }
                     continue;
                 }
+                self.priority_checked = true;
             }
             if let Opening::Swaps(support) = &self.analysis.opening {
                 if self.multi_swap_index < support.len() {
@@ -202,13 +212,16 @@ where
                         self.context,
                         0xC917_1EAF_5EED_0004 ^ self.descriptor_index as u64,
                     );
-                    self.multi_swap_index += 1;
                     let swaps = support.swaps(&self.analysis.blocks, move_index);
-                    if self
+                    let cyclic = self
                         .analysis
                         .route_graph
-                        .multi_intra_list_swaps_introduce_cycle(&swaps)
-                    {
+                        .observed_multi_swap(&swaps, work)?;
+                    if work.stopped() {
+                        return None;
+                    }
+                    self.multi_swap_index += 1;
+                    if cyclic {
                         continue;
                     }
                     return Some(self.emitter.emit_multi_swap(swaps));
@@ -253,14 +266,18 @@ where
                         ^ ((block.start as u64) << 16)
                         ^ ((block.end as u64) << 32),
                 );
-                self.move_index += 1;
-                if self.analysis.priority == Some((index, move_index))
+                let skip = self.analysis.priority == Some((index, move_index))
                     || move_introduces_route_cycle(
                         block,
                         move_index,
                         &mut self.analysis.route_graph,
-                    )
-                {
+                        work,
+                    )?;
+                if work.stopped() {
+                    return None;
+                }
+                self.move_index += 1;
+                if skip {
                     continue;
                 }
                 return Some(self.emit_move(block, move_index));

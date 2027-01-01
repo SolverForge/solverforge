@@ -1,3 +1,4 @@
+use crate::stats::choice::Observe;
 #[cfg(test)]
 use std::marker::PhantomData;
 
@@ -137,8 +138,19 @@ impl PrecedenceRouteGraph {
         source: usize,
         dest: usize,
     ) -> bool {
+        self.observed_change(entity, source, dest, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_change(
+        &mut self,
+        entity: usize,
+        source: usize,
+        dest: usize,
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         let insert = if dest > source { dest - 1 } else { dest };
-        self.intra_sublist_change_introduces_cycle(entity, source, source + 1, insert)
+        self.observed_sublist_change(entity, source, source + 1, insert, work)
     }
 
     pub(crate) fn intra_list_swap_introduces_cycle(
@@ -147,7 +159,18 @@ impl PrecedenceRouteGraph {
         first: usize,
         second: usize,
     ) -> bool {
-        self.intra_sublist_swap_introduces_cycle(entity, first, first + 1, second, second + 1)
+        self.observed_swap(entity, first, second, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_swap(
+        &mut self,
+        entity: usize,
+        first: usize,
+        second: usize,
+        work: &mut impl Observe,
+    ) -> Option<bool> {
+        self.observed_sublist_swap(entity, first, first + 1, second, second + 1, work)
     }
 
     pub(crate) fn intra_list_reverse_introduces_cycle(
@@ -156,18 +179,34 @@ impl PrecedenceRouteGraph {
         start: usize,
         end: usize,
     ) -> bool {
+        self.observed_reverse(entity, start, end, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_reverse(
+        &mut self,
+        entity: usize,
+        start: usize,
+        end: usize,
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         let Some(route) = self.route_nodes.get(entity) else {
-            return false;
+            return Some(false);
         };
         let lo = start.saturating_sub(1);
         let hi = (end + 1).min(route.len());
-        self.route_move_introduces_cycle(entity, lo..hi, |position| {
-            if (start..end).contains(&position) {
-                end - 1 - (position - start)
-            } else {
-                position
-            }
-        })
+        self.route_move_introduces_cycle(
+            entity,
+            lo..hi,
+            |position| {
+                if (start..end).contains(&position) {
+                    end - 1 - (position - start)
+                } else {
+                    position
+                }
+            },
+            work,
+        )
     }
 
     pub(crate) fn intra_sublist_change_introduces_cycle(
@@ -177,17 +216,29 @@ impl PrecedenceRouteGraph {
         source_end: usize,
         dest: usize,
     ) -> bool {
+        self.observed_sublist_change(entity, source_start, source_end, dest, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_sublist_change(
+        &mut self,
+        entity: usize,
+        source_start: usize,
+        source_end: usize,
+        dest: usize,
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         // Destination is measured after removal. Exchange the moved block
         // with the intervening gap, leaving the interior of both intact.
         if dest == source_start {
-            return false;
+            return Some(false);
         }
         let (a, b, d) = if dest < source_start {
             (dest, source_start, source_end)
         } else {
             (source_start, source_end, dest + (source_end - source_start))
         };
-        self.intra_sublist_swap_introduces_cycle(entity, a, b, b, d)
+        self.observed_sublist_swap(entity, a, b, b, d, work)
     }
 
     pub(crate) fn intra_sublist_swap_introduces_cycle(
@@ -198,8 +249,28 @@ impl PrecedenceRouteGraph {
         second_start: usize,
         second_end: usize,
     ) -> bool {
+        self.observed_sublist_swap(
+            entity,
+            first_start,
+            first_end,
+            second_start,
+            second_end,
+            &mut (),
+        )
+        .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_sublist_swap(
+        &mut self,
+        entity: usize,
+        first_start: usize,
+        first_end: usize,
+        second_start: usize,
+        second_end: usize,
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         let Some(route) = self.route_nodes.get(entity) else {
-            return false;
+            return Some(false);
         };
         let cuts = if first_start <= second_start {
             [first_start, first_end, second_start, second_end]
@@ -207,7 +278,7 @@ impl PrecedenceRouteGraph {
             [second_start, second_end, first_start, first_end]
         };
         if cuts[1] > cuts[2] || cuts[3] > route.len() {
-            return false;
+            return Some(false);
         }
         exchange_edges(
             route,
@@ -222,8 +293,9 @@ impl PrecedenceRouteGraph {
             &self.scratch_after_edges,
             &mut self.scratch_removed,
             &mut self.scratch_added,
-        );
-        self.delta_introduces_cycle()
+            work,
+        )?;
+        self.delta_introduces_cycle(work)
     }
 
     pub(crate) fn intra_list_permutation_introduces_cycle(
@@ -233,28 +305,58 @@ impl PrecedenceRouteGraph {
         end: usize,
         permutation: &[usize],
     ) -> bool {
+        self.observed_permutation(entity, start, end, permutation, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_permutation(
+        &mut self,
+        entity: usize,
+        start: usize,
+        end: usize,
+        permutation: &[usize],
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         let Some(route) = self.route_nodes.get(entity) else {
-            return false;
+            return Some(false);
         };
         let lo = start.saturating_sub(1);
         let hi = (end + 1).min(route.len());
         debug_assert_eq!(start + permutation.len(), end);
-        self.route_move_introduces_cycle(entity, lo..hi, |position| {
-            if (start..end).contains(&position) {
-                start + permutation[position - start]
-            } else {
-                position
-            }
-        })
+        self.route_move_introduces_cycle(
+            entity,
+            lo..hi,
+            |position| {
+                if (start..end).contains(&position) {
+                    start + permutation[position - start]
+                } else {
+                    position
+                }
+            },
+            work,
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn multi_intra_list_swaps_introduce_cycle(
         &mut self,
         swaps: &[(usize, usize, usize)],
     ) -> bool {
+        self.observed_multi_swap(swaps, &mut ())
+            .expect("unobserved cycle check cannot stop")
+    }
+
+    pub(crate) fn observed_multi_swap(
+        &mut self,
+        swaps: &[(usize, usize, usize)],
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         self.scratch_removed.clear();
         self.scratch_added.clear();
         for &(entity, first, second) in swaps {
+            if work.stopped() {
+                return None;
+            }
             let Some(route) = self.route_nodes.get(entity) else {
                 continue;
             };
@@ -277,7 +379,8 @@ impl PrecedenceRouteGraph {
                 &self.scratch_after_edges,
                 &mut self.scratch_removed,
                 &mut self.scratch_added,
-            );
+                work,
+            )?;
         }
         route_delta_has_cycle_into(
             &self.fixed_successors,
@@ -286,9 +389,8 @@ impl PrecedenceRouteGraph {
             &self.scratch_added,
             &mut self.scratch_indegree,
             &mut self.scratch_ready,
-            &mut (),
+            work,
         )
-        .expect("unobserved swap cycle check cannot stop")
     }
 
     pub(crate) fn insertion_introduces_cycle(
@@ -330,7 +432,8 @@ impl PrecedenceRouteGraph {
         entity: usize,
         span: std::ops::Range<usize>,
         source: impl Fn(usize) -> usize,
-    ) -> bool {
+        work: &mut impl Observe,
+    ) -> Option<bool> {
         self.scratch_removed.clear();
         self.scratch_added.clear();
         append_route_changes(
@@ -341,17 +444,19 @@ impl PrecedenceRouteGraph {
             &mut self.scratch_after_edges,
             &mut self.scratch_removed,
             &mut self.scratch_added,
-        );
-        self.delta_introduces_cycle()
+            work,
+        )?;
+        self.delta_introduces_cycle(work)
     }
 
-    fn delta_introduces_cycle(&mut self) -> bool {
+    fn delta_introduces_cycle(&mut self, work: &mut impl Observe) -> Option<bool> {
         self.cycle_probe.prepare(
             &self.predecessors,
             &self.successors,
             &mut self.scratch_indegree,
             &mut self.scratch_ready,
-        );
+            work,
+        )?;
         added_edges_introduce_cycle(
             &self.fixed_successors,
             &self.successors,
@@ -360,6 +465,7 @@ impl PrecedenceRouteGraph {
             &mut self.scratch_active_added,
             &mut self.cycle_probe,
             &mut self.scratch_ready,
+            work,
         )
     }
 }

@@ -1,4 +1,8 @@
 use super::*;
+use crate::heuristic::selector::list_kernel::{
+    critical_analysis_from_graph, NativePrecedenceEmitter, PrecedenceCursor,
+};
+use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
 use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
 
 mod rank_pruning;
@@ -372,10 +376,6 @@ fn endpoint_can_cross_idle_time_without_delaying_the_next_release() {
 
 #[test]
 fn interrupted_precedence_open_retries_the_entire_seeded_order() {
-    use crate::heuristic::selector::list_kernel::{
-        critical_analysis_from_graph, NativePrecedenceEmitter, PrecedenceCursor,
-    };
-    use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
     struct Stop {
         polls: usize,
         at: usize,
@@ -408,42 +408,9 @@ fn interrupted_precedence_open_retries_the_entire_seeded_order() {
     let timing = |descriptor| Some(d.precedence_timing(descriptor).unwrap());
     for guided in [false, true] {
         let open = || {
-            let graph = build_precedence_route_graph(
+            observed_cursor(
                 p,
-                &[0, 1, 2, 3, 4, 5, 6],
-                successors,
-                entity_count,
-                list_len,
-                list_get,
-            );
-            let analysis = critical_analysis_from_graph(
-                p.tasks.iter().map(|t| t.duration as i64).collect(),
-                graph,
-            );
-            let emitter = NativePrecedenceEmitter::new(
-                element_count,
-                index_to_element,
-                successors,
-                entity_count,
-                list_len,
-                list_get,
-                list_remove,
-                list_insert,
-                list_set,
-                list_reverse,
-                ruin_remove,
-                list_insert,
-                None,
-                sublist_remove,
-                sublist_insert,
-                "tasks",
-                0,
-            );
-            PrecedenceCursor::new(
-                analysis,
                 MoveStreamContext::new(0, 0, Some(8)).with_adaptive_defaults(guided),
-                emitter,
-                0,
             )
         };
         let mut baseline = open();
@@ -465,4 +432,40 @@ fn interrupted_precedence_open_retries_the_entire_seeded_order() {
             assert_eq!(move_debug_order(actual), expected, "poll {at}");
         }
     }
+}
+
+fn observed_cursor(
+    p: &Plan,
+    context: MoveStreamContext,
+) -> PrecedenceCursor<Plan, NativePrecedenceEmitter<Plan, usize>> {
+    let graph = build_precedence_route_graph(
+        p,
+        &(0..p.tasks.len()).collect::<Vec<_>>(),
+        successors,
+        entity_count,
+        list_len,
+        list_get,
+    );
+    let analysis =
+        critical_analysis_from_graph(p.tasks.iter().map(|t| t.duration as i64).collect(), graph);
+    let emitter = NativePrecedenceEmitter::new(
+        element_count,
+        index_to_element,
+        successors,
+        entity_count,
+        list_len,
+        list_get,
+        list_remove,
+        list_insert,
+        list_set,
+        list_reverse,
+        ruin_remove,
+        list_insert,
+        None,
+        sublist_remove,
+        sublist_insert,
+        "tasks",
+        0,
+    );
+    PrecedenceCursor::new(analysis, context, emitter, 0)
 }

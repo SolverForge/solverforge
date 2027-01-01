@@ -1,3 +1,5 @@
+use crate::stats::choice::Observe;
+
 /// Only joins between nonempty pieces change when intact blocks trade places.
 pub(super) fn exchange_edges(
     route: &[usize],
@@ -28,6 +30,7 @@ pub(super) fn exchange_edges(
 }
 
 /// Read the proposed edges directly from the live route without staging a second route.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn append_route_changes(
     route: &[usize],
     span: std::ops::Range<usize>,
@@ -36,11 +39,13 @@ pub(super) fn append_route_changes(
     after_edges: &mut Vec<(usize, usize)>,
     removed: &mut Vec<(usize, usize)>,
     added: &mut Vec<(usize, usize)>,
-) {
+    work: &mut impl Observe,
+) -> Option<()> {
     before_edges.clear();
     after_edges.clear();
     let mut previous = None;
     for index in span {
+        check(work)?;
         let node = route[source(index)];
         if let Some(prior) = previous {
             before_edges.push((route[index - 1], route[index]));
@@ -48,7 +53,7 @@ pub(super) fn append_route_changes(
         }
         previous = Some(node);
     }
-    append_edge_diff(before_edges, after_edges, removed, added);
+    append_edge_diff(before_edges, after_edges, removed, added, work)
 }
 
 pub(super) fn append_edge_diff(
@@ -56,17 +61,19 @@ pub(super) fn append_edge_diff(
     after_edges: &[(usize, usize)],
     removed: &mut Vec<(usize, usize)>,
     added: &mut Vec<(usize, usize)>,
-) {
+    work: &mut impl Observe,
+) -> Option<()> {
     for edge in before_edges.iter().copied() {
-        if !after_edges.contains(&edge) {
+        if !contains(after_edges, edge, work)? {
             removed.push(edge);
         }
     }
     for edge in after_edges.iter().copied() {
-        if !before_edges.contains(&edge) {
+        if !contains(before_edges, edge, work)? {
             added.push(edge);
         }
     }
+    Some(())
 }
 
 /// The opening graph is immutable. Give every node left by Kahn's pass
@@ -85,15 +92,35 @@ impl CycleProbe {
         successors: &[Vec<usize>],
         degree: &mut Vec<usize>,
         ready: &mut Vec<usize>,
-    ) {
+        work: &mut impl Observe,
+    ) -> Option<()> {
         if !self.rank.is_empty() {
-            return;
+            return Some(());
         }
-        self.rank.resize(successors.len(), usize::MAX);
-        self.seen.resize(successors.len(), 0);
+        let result = self.rank_nodes(predecessors, successors, degree, ready, work);
+        if result.is_none() {
+            self.rank.clear();
+        }
+        result
+    }
+
+    fn rank_nodes(
+        &mut self,
+        predecessors: &[Vec<usize>],
+        successors: &[Vec<usize>],
+        degree: &mut Vec<usize>,
+        ready: &mut Vec<usize>,
+        work: &mut impl Observe,
+    ) -> Option<()> {
+        self.rank.reserve(successors.len());
+        self.seen.clear();
+        self.seen.reserve(successors.len());
         degree.clear();
         ready.clear();
         for (node, incoming) in predecessors.iter().enumerate() {
+            check(work)?;
+            self.rank.push(usize::MAX);
+            self.seen.push(0);
             degree.push(incoming.len());
             if incoming.is_empty() {
                 ready.push(node);
@@ -101,26 +128,34 @@ impl CycleProbe {
         }
         let mut rank = 0;
         while let Some(node) = ready.pop() {
+            check(work)?;
             self.rank[node] = rank;
             rank += 1;
             for &next in &successors[node] {
+                check(work)?;
                 degree[next] -= 1;
                 if degree[next] == 0 {
                     ready.push(next);
                 }
             }
         }
+        Some(())
     }
 
-    fn advance(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            self.seen.fill(0);
-            self.epoch = 1;
+    fn advance(&mut self, work: &mut impl Observe) -> Option<()> {
+        if self.epoch == u32::MAX {
+            for chunk in self.seen.chunks_mut(64) {
+                check(work)?;
+                chunk.fill(0);
+            }
+            self.epoch = 0;
         }
+        self.epoch += 1;
+        Some(())
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn added_edges_introduce_cycle(
     fixed_successors: &[Vec<usize>],
     successors: &[Vec<usize>],
@@ -129,7 +164,8 @@ pub(super) fn added_edges_introduce_cycle(
     active_added: &mut Vec<(usize, usize)>,
     probe: &mut CycleProbe,
     stack: &mut Vec<usize>,
-) -> bool {
+    work: &mut impl Observe,
+) -> Option<bool> {
     let route_delta = RouteDeltaView {
         fixed_successors,
         successors,
@@ -141,7 +177,11 @@ pub(super) fn added_edges_introduce_cycle(
     // every such source and the target it cannot come back.
     let mut ceiling = 0;
     for &(from, to) in added {
-        if route_delta.with_added(active_added).edge_active(from, to) {
+        check(work)?;
+        if route_delta
+            .with_added(active_added)
+            .edge_active(from, to, work)?
+        {
             continue;
         }
         ceiling = ceiling.max(probe.rank[from]);
@@ -149,7 +189,7 @@ pub(super) fn added_edges_introduce_cycle(
             active_added.push((from, to));
             continue;
         }
-        probe.advance();
+        probe.advance(work)?;
         stack.clear();
         if reaches_with_route_delta(
             to,
@@ -158,24 +198,26 @@ pub(super) fn added_edges_introduce_cycle(
             probe,
             ceiling,
             stack,
-        ) {
-            return true;
+            work,
+        )? {
+            return Some(true);
         }
         active_added.push((from, to));
     }
-    false
+    Some(false)
 }
 
-fn contains_node(
-    nodes: &[usize],
-    target: usize,
-    work: &mut impl crate::stats::choice::Observe,
-) -> Option<bool> {
-    for &node in nodes {
-        if work.stopped() {
-            return None;
-        }
-        if node == target {
+fn check(work: &mut impl Observe) -> Option<()> {
+    (!work.stopped()).then_some(())
+}
+
+fn contains<T: PartialEq, W: Observe>(nodes: &[T], target: T, work: &mut W) -> Option<bool> {
+    if !W::CAN_STOP {
+        return Some(nodes.contains(&target));
+    }
+    for node in nodes {
+        check(work)?;
+        if node == &target {
             return Some(true);
         }
     }
@@ -215,7 +257,7 @@ pub(super) fn route_delta_has_cycle_into(
             if to >= node_count {
                 continue;
             }
-            if removed.contains(&(from, to)) && !contains_node(&fixed_successors[from], to, work)? {
+            if removed.contains(&(from, to)) && !contains(&fixed_successors[from], to, work)? {
                 continue;
             }
             indegree[to] += 1;
@@ -225,7 +267,7 @@ pub(super) fn route_delta_has_cycle_into(
         if from >= node_count || to >= node_count {
             continue;
         }
-        if !contains_node(&successors[from], to, work)? || removed.contains(&(from, to)) {
+        if !contains(&successors[from], to, work)? || removed.contains(&(from, to)) {
             indegree[to] += 1;
         }
     }
@@ -254,7 +296,7 @@ pub(super) fn route_delta_has_cycle_into(
                 continue;
             }
             if removed.contains(&(node, successor))
-                && !contains_node(&fixed_successors[node], successor, work)?
+                && !contains(&fixed_successors[node], successor, work)?
             {
                 continue;
             }
@@ -265,9 +307,9 @@ pub(super) fn route_delta_has_cycle_into(
         }
         for &(from, to) in added {
             if from == node && to < node_count {
-                let live = contains_node(&successors[from], to, work)?
+                let live = contains(&successors[from], to, work)?
                     && (!removed.contains(&(from, to))
-                        || contains_node(&fixed_successors[from], to, work)?);
+                        || contains(&fixed_successors[from], to, work)?);
                 if !live {
                     indegree[to] -= 1;
                     if indegree[to] == 0 {
@@ -294,16 +336,13 @@ impl<'a> RouteDeltaView<'a> {
         Self { added, ..self }
     }
 
-    fn edge_active(self, from: usize, to: usize) -> bool {
-        self.added.contains(&(from, to))
-            || self.successors.get(from).is_some_and(|nodes| {
-                nodes.contains(&to)
-                    && (!self.removed.contains(&(from, to))
-                        || self
-                            .fixed_successors
-                            .get(from)
-                            .is_some_and(|fixed| fixed.contains(&to)))
-            })
+    fn edge_active(self, from: usize, to: usize, work: &mut impl Observe) -> Option<bool> {
+        Some(
+            contains(self.added, (from, to), work)?
+                || (contains(&self.successors[from], to, work)?
+                    && (!contains(self.removed, (from, to), work)?
+                        || contains(&self.fixed_successors[from], to, work)?)),
+        )
     }
 }
 
@@ -314,28 +353,28 @@ fn reaches_with_route_delta(
     probe: &mut CycleProbe,
     ceiling: usize,
     stack: &mut Vec<usize>,
-) -> bool {
+    work: &mut impl Observe,
+) -> Option<bool> {
     let epoch = probe.epoch;
     let visited = &mut probe.seen;
     stack.push(source);
     while let Some(node) = stack.pop() {
+        check(work)?;
         #[cfg(test)]
         if visited[node] != epoch {
             super::CYCLE_DFS_VISITS.with(|visits| visits.set(visits.get() + 1));
         }
         if node == target {
-            return true;
+            return Some(true);
         }
         if visited[node] == epoch {
             continue;
         }
         visited[node] = epoch;
         for &successor in &route_delta.successors[node] {
-            if route_delta.removed.contains(&(node, successor))
-                && !route_delta
-                    .fixed_successors
-                    .get(node)
-                    .is_some_and(|nodes| nodes.contains(&successor))
+            check(work)?;
+            if contains(route_delta.removed, (node, successor), work)?
+                && !contains(&route_delta.fixed_successors[node], successor, work)?
             {
                 continue;
             }
@@ -344,10 +383,11 @@ fn reaches_with_route_delta(
             }
         }
         for &(from, to) in route_delta.added {
+            check(work)?;
             if from == node && probe.rank[to] <= ceiling && visited[to] != epoch {
                 stack.push(to);
             }
         }
     }
-    false
+    Some(false)
 }

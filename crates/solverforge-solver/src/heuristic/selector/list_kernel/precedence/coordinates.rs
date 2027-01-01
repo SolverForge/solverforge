@@ -287,20 +287,40 @@ pub(crate) fn filtered_move_count(
     route_graph: &mut PrecedenceRouteGraph,
 ) -> usize {
     (0..block.move_count())
-        .filter(|&move_index| !move_introduces_route_cycle(block, move_index, route_graph))
+        .filter(|&move_index| {
+            !move_introduces_route_cycle(block, move_index, route_graph, &mut ()).unwrap()
+        })
         .count()
+}
+
+// A probe starts and ends at cursor safe points. Amortize the control
+// read across short edge scans without letting a long return path run free.
+struct ProbeWork<'a, W> {
+    work: &'a mut W,
+    ticks: usize,
+}
+
+impl<W: crate::stats::choice::Observe> crate::stats::choice::Observe for ProbeWork<'_, W> {
+    const CAN_STOP: bool = W::CAN_STOP;
+
+    fn stopped(&mut self) -> bool {
+        self.ticks = self.ticks.wrapping_add(1);
+        self.ticks.is_multiple_of(32) && self.work.stopped()
+    }
 }
 
 pub(super) fn move_introduces_route_cycle(
     block: CriticalBlock,
     move_index: usize,
     route_graph: &mut PrecedenceRouteGraph,
-) -> bool {
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<bool> {
+    let work = &mut ProbeWork { work, ticks: 0 };
     let Some(route) = route_graph.route(block.entity) else {
-        return false;
+        return Some(false);
     };
     if route.len() != block.route_len {
-        return false;
+        return Some(false);
     }
     let change_count = block.change_move_count();
     if move_index < change_count {
@@ -309,17 +329,17 @@ pub(super) fn move_introduces_route_cycle(
         } else {
             non_adjacent_change(block, move_index - block.adjacent_change_move_count())
         };
-        return route_graph.intra_list_change_introduces_cycle(block.entity, source, destination);
+        return route_graph.observed_change(block.entity, source, destination, work);
     }
     let swap_count = block.swap_move_count();
     if move_index < change_count + swap_count {
         let (first, second) = critical_swap(block, move_index - change_count);
-        return route_graph.intra_list_swap_introduces_cycle(block.entity, first, second);
+        return route_graph.observed_swap(block.entity, first, second, work);
     }
     let reverse_count = block.reverse_move_count();
     if move_index < change_count + swap_count + reverse_count {
         let (start, end) = critical_reverse(block, move_index - change_count - swap_count);
-        return route_graph.intra_list_reverse_introduces_cycle(block.entity, start, end);
+        return route_graph.observed_reverse(block.entity, start, end, work);
     }
     let sublist_swap_count = block.adjacent_sublist_swap_move_count();
     if move_index < change_count + swap_count + reverse_count + sublist_swap_count {
@@ -327,17 +347,18 @@ pub(super) fn move_introduces_route_cycle(
             block,
             move_index - change_count - swap_count - reverse_count,
         );
-        return route_graph.intra_sublist_swap_introduces_cycle(
+        return route_graph.observed_sublist_swap(
             block.entity,
             first_start,
             first_end,
             second_start,
             second_end,
+            work,
         );
     }
     let ruin_count = block.ruin_move_count();
     if move_index < change_count + swap_count + reverse_count + sublist_swap_count + ruin_count {
-        return false;
+        return Some(false);
     }
     let sublist_change_count = block.sublist_change_move_count();
     if move_index
@@ -359,11 +380,12 @@ pub(super) fn move_introduces_route_cycle(
                 - sublist_swap_count
                 - ruin_count,
         );
-        return route_graph.intra_sublist_change_introduces_cycle(
+        return route_graph.observed_sublist_change(
             block.entity,
             block.start + source_start,
             block.start + source_start + size,
             destination,
+            work,
         );
     }
     let (start_offset, size, permutation) = critical_permutation(
@@ -377,12 +399,7 @@ pub(super) fn move_introduces_route_cycle(
             - sublist_change_count,
     );
     let start = block.start + start_offset;
-    route_graph.intra_list_permutation_introduces_cycle(
-        block.entity,
-        start,
-        start + size,
-        &permutation,
-    )
+    route_graph.observed_permutation(block.entity, start, start + size, &permutation, work)
 }
 
 fn count_adjacent_sublist_swap_moves_for_len(block_len: usize, max_size: usize) -> usize {

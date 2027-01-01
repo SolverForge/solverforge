@@ -123,11 +123,12 @@ impl<Dec> ExhaustiveSearchPhase<Dec> {
         BestCb: ProgressCallback<S>,
         Dec: ExhaustiveSearchDecider<S, D>,
     {
-        let score_director = phase_scope.score_director_mut();
-        self.decider.reset_assignments(score_director);
-        for assignment in node.assignment_path(all_nodes) {
-            self.decider.apply_assignment(assignment, score_director);
-        }
+        phase_scope.mutate(|score_director| {
+            self.decider.reset_assignments(score_director);
+            for assignment in node.assignment_path(all_nodes) {
+                self.decider.apply_assignment(assignment, score_director);
+            }
+        });
     }
 }
 
@@ -157,8 +158,16 @@ where
         // Create root node
         let root = ExhaustiveSearchNode::root(initial_score);
 
-        // Initialize best score
-        let mut best_score: Option<S::Score> = None;
+        // Only a leaf that beats the incumbent may replace it on exit.
+        let mut best_score = phase_scope.solver_scope().best_score().copied();
+        let mut best_leaf = None;
+        // Resetting the root discards the initial assignments. Keep a fallback
+        // only when the scope has no incumbent to restore on an early stop.
+        let initial = phase_scope
+            .solver_scope()
+            .best_solution()
+            .is_none()
+            .then(|| phase_scope.score_director().clone_working_solution());
         let mut nodes_explored: u64 = 0;
         let mut bounded = false;
 
@@ -171,7 +180,7 @@ where
 
         while let Some(priority_node) = frontier.pop() {
             if phase_scope.solver_scope_mut().should_terminate() {
-                return;
+                break;
             }
 
             let node = priority_node.node;
@@ -218,6 +227,7 @@ where
 
                 if is_better {
                     best_score = Some(current_score);
+                    best_leaf = Some(node_index);
                     phase_scope.update_best_solution();
                 }
 
@@ -251,6 +261,26 @@ where
                     self.config.exploration_type,
                 ));
             }
+        }
+
+        // The configured runner publishes the working solution after a custom
+        // phase. A partial node or a worse final leaf must not escape here.
+        if let Some(index) = best_leaf {
+            if index + 1 != all_nodes.len() {
+                self.apply_node_path(&mut phase_scope, &all_nodes, &all_nodes[index]);
+                phase_scope.calculate_score();
+            }
+        } else if nodes_explored > 0 {
+            let solution = initial.unwrap_or_else(|| {
+                phase_scope
+                    .solver_scope()
+                    .best_solution()
+                    .expect("no leaf replaced the incumbent")
+                    .clone()
+            });
+            phase_scope
+                .solver_scope_mut()
+                .replace_working_solution_and_reinitialize(solution);
         }
 
         if bounded {

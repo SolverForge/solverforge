@@ -22,6 +22,10 @@ use crate::phase::construction::{
     ConstructionGroupSlotId, EntityPlacer, EntityPlacerCursor, Placement,
 };
 
+#[cfg(test)]
+#[path = "tests/provider_order.rs"]
+mod provider_order;
+
 pub(crate) type ScalarGroupPlacement<'a, S> =
     Placement<S, CompoundScalarMove<'a, S>, ScalarGroupCandidateCursor<'a, S>>;
 
@@ -138,13 +142,16 @@ where
             ScalarGroupBindingKind::Candidates {
                 candidate_provider, ..
             } => {
-                let seeds = self.candidate_seeds.get_or_insert_with(|| {
-                    self.placer.candidate_placement_seeds(
-                        score_director,
-                        *candidate_provider,
-                        &mut should_stop,
-                    )
-                });
+                let seeds = match &mut self.candidate_seeds {
+                    Some(seeds) => seeds,
+                    None => self
+                        .candidate_seeds
+                        .insert(self.placer.candidate_placement_seeds(
+                            score_director,
+                            *candidate_provider,
+                            &mut should_stop,
+                        )?),
+                };
                 next_candidate_placement(
                     self.placer.group,
                     seeds,
@@ -224,35 +231,52 @@ where
         score_director: &D,
         candidate_provider: crate::builder::context::ScalarCandidateProvider<S>,
         should_stop: &mut impl FnMut() -> bool,
-    ) -> std::vec::IntoIter<CandidatePlacementSeed<S>>
+    ) -> Option<std::vec::IntoIter<CandidatePlacementSeed<S>>>
     where
         D: Director<S>,
     {
         let solution = score_director.working_solution();
         let total_limit = self.limits.group_candidate_limit.unwrap_or(usize::MAX);
-        if total_limit == 0 || should_stop() {
-            return Vec::new().into_iter();
+        if total_limit == 0 {
+            return Some(Vec::new().into_iter());
+        }
+        if should_stop() {
+            return None;
         }
 
         let raw_candidates = candidate_provider(solution, self.limits);
         let mut placements: Vec<CandidatePlacementSeed<S>> = Vec::new();
         let mut accepted = 0usize;
-        for (sequence, candidate) in raw_candidates.into_iter().enumerate() {
+        'provider: for (sequence, candidate) in raw_candidates.into_iter().enumerate() {
             // Never hand out a partially validated or partially ranked batch.
             if should_stop() {
-                return Vec::new().into_iter();
+                return None;
             }
             if accepted >= total_limit {
                 break;
             }
-            if candidate.edits().is_empty()
-                || placements.iter().any(|seed| {
-                    seed.candidates
-                        .iter()
-                        .any(|seen_candidate| seen_candidate == &candidate)
-                })
-            {
+            if candidate.edits().is_empty() {
                 continue;
+            }
+            // Bound the combined inner scans without polling control on every comparison.
+            let mut remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
+            let mut scan_stopped = || {
+                remaining -= 1;
+                if remaining != 0 {
+                    return false;
+                }
+                remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
+                should_stop()
+            };
+            for seed in &placements {
+                for seen in &seed.candidates {
+                    if scan_stopped() {
+                        return None;
+                    }
+                    if seen == &candidate {
+                        continue 'provider;
+                    }
+                }
             }
             let Some((scalar_slots, keep_current_legal, has_unfinished_unassigned_slot)) =
                 scalar_slots_for_candidate(self.group, self.scalar_bindings, solution, &candidate)
@@ -279,13 +303,21 @@ where
                 );
             }
 
-            if !candidate.edits().iter().any(|edit| {
+            let mut changed = false;
+            for edit in candidate.edits() {
+                if scan_stopped() {
+                    return None;
+                }
                 let member = self
                     .group
                     .member_for_edit(edit)
                     .expect("validated grouped scalar candidate member must exist");
-                member.current_value(solution, edit.entity_index()) != edit.to_value()
-            }) {
+                if member.current_value(solution, edit.entity_index()) != edit.to_value() {
+                    changed = true;
+                    break;
+                }
+            }
+            if !changed {
                 continue;
             }
             // The nonempty sorted slots already identify an implicit placement.
@@ -294,13 +326,17 @@ where
             let group_slot = candidate
                 .construction_slot_key()
                 .map(|key| ConstructionGroupSlotId::new(self.group_index, key));
-            if let Some(existing) =
-                placements
-                    .iter_mut()
-                    .find(|existing: &&mut CandidatePlacementSeed<S>| {
-                        existing.group_slot == group_slot && existing.scalar_slots == scalar_slots
-                    })
-            {
+            let mut matching = None;
+            for seed in &mut placements {
+                if scan_stopped() {
+                    return None;
+                }
+                if seed.group_slot == group_slot && seed.scalar_slots == scalar_slots {
+                    matching = Some(seed);
+                    break;
+                }
+            }
+            if let Some(existing) = matching {
                 existing.candidates.push(candidate);
             } else {
                 let entity_ref = candidate
@@ -322,17 +358,24 @@ where
             accepted += 1;
         }
         if should_stop() {
-            return Vec::new().into_iter();
+            return None;
         }
-        if grouped_heuristic_requires_entity_order(self.heuristic) {
-            placements.sort_by(|left, right| {
-                right
-                    .entity_order_key
-                    .cmp(&left.entity_order_key)
-                    .then_with(|| left.sequence.cmp(&right.sequence))
-            });
+        if grouped_heuristic_requires_entity_order(self.heuristic)
+            && crate::phase::control::sort_observed(
+                &mut placements,
+                |left, right| {
+                    right
+                        .entity_order_key
+                        .cmp(&left.entity_order_key)
+                        .then_with(|| left.sequence.cmp(&right.sequence))
+                },
+                should_stop,
+            )
+            .is_none()
+        {
+            return None;
         }
-        placements.into_iter()
+        Some(placements.into_iter())
     }
 
     fn assignment_placement_generator<D>(

@@ -146,8 +146,10 @@ objective levels when progress stalls. It does not reheat hard levels, but
 it can still accept a hard regression while those levels are cooling.
 See [configuration](configuration.md) for Rust literal migration.
 
-Read `metadata.telemetry.resolved_phase_plan` on the completion event. Traverse
-its children and inspect `search_policy` and `search_policy_reason` on local
+Use `SolverManager::solve` and read `metadata.telemetry.resolved_phase_plan`
+on `SolverEvent::Completed`. The generated `solve_with_config` instead returns
+the best solution directly, without publishing a completion event. Traverse
+the plan's children and inspect `search_policy` and `search_policy_reason` on local
 search nodes. Reasons distinguish phase and solver requests (`phase_request`,
 `solver_request`), incompatible inherited choices (`incompatible_selector`) and
 an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
@@ -174,11 +176,19 @@ For sorted and probabilistic selectors, the enclosing union pays for ranking
 on the first pull. `work.probes` counts metric calls, including zero-weight
 candidates, and `work.comparisons` counts comparisons during sorting.
 
-The [list example and configuration tests](../crates/solverforge/tests/resolved_policy_telemetry.rs)
-compare every static pull with omission and show which explicit orders reject
-adaptive scheduling. The [scalar and grouped examples](../crates/solverforge/tests/resolved_policy_telemetry/examples.rs)
-round-trip the adaptive TOML, solve graph coloring and shift assignment models,
-and read the effective policy from each completed job.
+The [first-use list test](../crates/solverforge/tests/resolved_policy_telemetry.rs)
+reads these settings from the completed job without turning on candidate tracing:
+
+| Configuration | `search_policy` | `search_policy_reason` |
+| --- | --- | --- |
+| Step limit alone | `static` | `not_qualified` |
+| Add only `search_policy = "adaptive"` | `adaptive` | `solver_request` |
+| Explicit static replay above | `static` | `solver_request` |
+
+The test then fixes the seed and evaluator count in both static runs and
+compares every traced pull. The [scalar and grouped tests](../crates/solverforge/tests/resolved_policy_telemetry/examples.rs)
+use `solve_with_config` to run the graph and shift models with adaptive TOML
+instead of their bundled static configurations, then rescore both solutions.
 
 Run the public examples from the workspace root:
 
@@ -191,7 +201,8 @@ Run the public examples from the workspace root:
 The [tour example](../examples/list-tsp/src/main.rs) prints `search_policy = adaptive`
 and `search_policy_reason = solver_request` from the completed job. Its
 [configuration](../examples/list-tsp/solver.toml) sets late acceptance explicitly
-and leaves the forager at its default. The two selectors start with equal weights
+(`acceptor` starts with `configured:LateAcceptance`) and leaves the forager at
+its default (`forager` starts with `default:`). The two selectors start with equal weights
 and use stratified random order. Change `search_policy` to `"static"` and
 rerun to compare the resolved settings. Both modes minimize the round trip from
 the depot through four stops and back. The shortest distance is 24.

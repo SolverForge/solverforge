@@ -4,6 +4,8 @@ use solverforge::{analyze, HardSoftScore, SearchPolicy, SolverConfig};
 mod coloring;
 #[path = "../../../../examples/minimal-shift-scheduling/src/domain/mod.rs"]
 mod scheduling;
+#[path = "../../../../examples/list-tsp/src/domain/mod.rs"]
+mod tour;
 
 fn adaptive() -> SolverConfig {
     let config = SolverConfig::from_toml_str(
@@ -76,4 +78,53 @@ fn adaptive_grouped_shift_assignments() {
     for day in days {
         assert_ne!(day[0].nurse_idx.unwrap(), day[1].nurse_idx.unwrap());
     }
+}
+
+#[test]
+fn adaptive_tour_reports_preserved_settings() {
+    use super::{attribute, find, SolverEvent, SolverManager};
+    use tour::{Route, TourPlan, Visit};
+
+    static MANAGER: SolverManager<TourPlan> = SolverManager::new();
+    let text = include_str!("../../../../examples/list-tsp/solver.toml");
+    let canonical = SolverConfig::from_toml_str(text).unwrap().canonical_toml();
+    assert_eq!(
+        SolverConfig::from_toml_str(&canonical)
+            .unwrap()
+            .canonical_toml(),
+        canonical
+    );
+    let plan = TourPlan {
+        visits: (1..=4).map(|id| Visit { id }).collect(),
+        visit_values: (1..=4).collect(),
+        routes: vec![Route {
+            id: 0,
+            visits: Vec::new(),
+        }],
+        score: None,
+    };
+    let (job, mut events) = MANAGER.solve(plan).unwrap();
+    let (resolved, best) = loop {
+        match events.blocking_recv().unwrap() {
+            SolverEvent::Completed { metadata, solution } => {
+                break (metadata.telemetry.resolved_phase_plan.unwrap(), solution);
+            }
+            SolverEvent::Failed { error, .. } => panic!("{error}"),
+            SolverEvent::Cancelled { .. } => panic!("tour cancelled"),
+            _ => {}
+        }
+    };
+    MANAGER.delete(job).unwrap();
+    assert_eq!(best.score, Some(analyze(&best).score));
+    let search = find(
+        &resolved,
+        "solverforge.runtime.local_search.acceptor_forager",
+    )
+    .unwrap();
+    assert_eq!(attribute(search, "search_policy"), "adaptive");
+    assert_eq!(attribute(search, "search_policy_reason"), "solver_request");
+    assert!(attribute(search, "acceptor").starts_with("configured:LateAcceptance("));
+    assert!(attribute(search, "forager").starts_with("default:"));
+    assert_eq!(attribute(search, "selection_order"), "stratified_random");
+    assert_eq!(attribute(search, "weighting"), "equal");
 }

@@ -7,7 +7,6 @@
 use std::fmt::Debug;
 use std::marker::PhantomData;
 
-use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::r#move::list_kernel::{
@@ -62,7 +61,10 @@ pub(crate) trait GroupSwapEmitter<'a, S: PlanningSolution>: Send + Sync + Debug 
     ) -> Self::Move;
 }
 
+mod placement;
 mod storage;
+
+use placement::PlacementStream;
 
 pub(crate) use crate::heuristic::r#move::list_kernel::GroupSnapshot;
 pub(crate) use storage::{GroupPools, GroupStores, GroupWriters};
@@ -88,103 +90,6 @@ impl GroupSnapshot {
             }
         }
         Ok(Some((owner, positions, self.restriction)))
-    }
-}
-
-/// Joint placements of `member_count` members into a list of `list_len`
-/// other elements, chosen level by level: the first member's position, then
-/// each gap to the next member. Canonical order is lexicographic; random
-/// orders permute every level, keyed by the choices before it.
-#[derive(Debug)]
-struct PlacementStream {
-    member_count: usize,
-    list_len: usize,
-    max_gap: usize,
-    salt: u64,
-    // Canonical gaps are their own offsets. Only seeded orders need both.
-    offsets: SmallVec<[usize; 4]>,
-    values: SmallVec<[usize; 4]>,
-    started: bool,
-}
-
-impl PlacementStream {
-    fn new(member_count: usize, list_len: usize, max_gap: Option<usize>, salt: u64) -> Self {
-        Self {
-            member_count,
-            list_len,
-            max_gap: max_gap.unwrap_or(usize::MAX),
-            salt,
-            offsets: SmallVec::new(),
-            values: SmallVec::from_elem(0, member_count),
-            started: false,
-        }
-    }
-
-    fn range(&self, level: usize) -> usize {
-        if level == 0 {
-            return self.list_len + 1;
-        }
-        let used: usize = self.values[..level].iter().sum();
-        self.max_gap.min(self.list_len - used) + 1
-    }
-
-    fn value_at(&self, level: usize, offset: usize, context: MoveStreamContext) -> usize {
-        let prefix = self.values[..level]
-            .iter()
-            .fold(self.salt ^ level as u64, |salt, &value| {
-                (salt ^ value as u64).wrapping_mul(MIX)
-            });
-        ordered_index(offset, self.range(level), context, prefix)
-    }
-
-    fn fill_from(&mut self, level: usize, context: MoveStreamContext) {
-        for deeper in level..self.member_count {
-            self.offsets[deeper] = 0;
-            self.values[deeper] = self.value_at(deeper, 0, context);
-        }
-    }
-
-    fn positions(&self) -> impl Iterator<Item = usize> + '_ {
-        self.values.iter().scan(0usize, |base, gap| {
-            let position = *base + gap;
-            *base = position + 1;
-            Some(position)
-        })
-    }
-
-    fn advance(&mut self, context: MoveStreamContext) -> bool {
-        if self.member_count == 0 {
-            return false;
-        }
-        if !self.started {
-            self.started = true;
-            if !context.is_canonical() {
-                self.offsets.resize(self.member_count, 0);
-                self.fill_from(0, context);
-            }
-            return true;
-        }
-        if self.offsets.is_empty() {
-            for level in (0..self.member_count).rev() {
-                if self.values[level] + 1 < self.range(level) {
-                    self.values[level] += 1;
-                    self.values[level + 1..].fill(0);
-                    return true;
-                }
-            }
-            return false;
-        }
-        let mut level = self.member_count;
-        while level > 0 {
-            level -= 1;
-            if self.offsets[level] + 1 < self.range(level) {
-                self.offsets[level] += 1;
-                self.values[level] = self.value_at(level, self.offsets[level], context);
-                self.fill_from(level + 1, context);
-                return true;
-            }
-        }
-        false
     }
 }
 
@@ -238,14 +143,8 @@ where
         work: &mut impl Observe,
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
-        let (group, destination_entity) = self.next_placement(work, Some(&writers.changes))?;
-        let positions = self
-            .current
-            .as_ref()
-            .expect("active placement")
-            .2
-            .positions()
-            .collect();
+        let (group, destination_entity, positions) =
+            self.next_placement(work, Some(&writers.changes))?;
         let (coordinates, table) = match self.groups.publish(&mut writers.changes) {
             Ok(opening) => (
                 GroupChangeCoordinates::new(opening, group, destination_entity, positions),
@@ -267,33 +166,24 @@ where
         &mut self,
         work: &mut impl Observe,
         writer: Option<&SnapshotWriter<'a, Vec<GroupSnapshot>>>,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, usize, JointPositions)> {
+        if self.entity_lens.is_empty() {
+            return None;
+        }
         let groups = match writer {
             Some(writer) => self.groups.table_with(writer),
             None => self.groups.table(),
         };
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
-                let snapshot = &groups[*group];
-                loop {
-                    if work.stopped() {
-                        return None;
-                    }
-                    if !stream.advance(self.context) {
-                        break;
-                    }
-                    if let Some(cost) = work.meter() {
-                        cost.probes += 1;
-                    }
-                    let identity = snapshot.members.iter().zip(stream.positions()).all(
-                        |(&(entity, position), target)| {
-                            entity == *destination && position == target
-                        },
-                    );
-                    if identity {
-                        continue;
-                    }
-                    return Some((*group, *destination));
+                if let Some(positions) = stream.next(
+                    &groups[*group],
+                    *destination,
+                    self.context,
+                    writer.is_some(),
+                    work,
+                )? {
+                    return Some((*group, *destination, positions));
                 }
                 self.current = None;
                 self.destination_offset += 1;
@@ -319,14 +209,9 @@ where
                 self.destination_offset += 1;
                 continue;
             }
-            let staying = snapshot
-                .members
-                .iter()
-                .filter(|&&(entity, _)| entity == destination)
-                .count();
             let stream = PlacementStream::new(
                 snapshot.members.len(),
-                self.entity_lens[destination] - staying,
+                self.entity_lens[destination],
                 self.max_member_gap,
                 (self.salt ^ PLACEMENT_SALT ^ group as u64)
                     .wrapping_mul(MIX)

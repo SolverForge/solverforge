@@ -12,15 +12,25 @@ use crate::test_utils::TestSolution;
 fn canonical_spilled_placements_use_only_the_gap_buffer() {
     let mut stream = PlacementStream::new(6, 1, None, 7);
     let context = MoveStreamContext::default();
+    let source = group(0, 0..6);
     for skipped in (0..=6).rev() {
-        assert!(stream.advance(context));
+        let positions = stream
+            .next(&source, 1, context, true, &mut ())
+            .unwrap()
+            .unwrap();
         assert!(stream.values.spilled());
         assert!(stream.offsets.is_empty());
         assert!(!stream.offsets.spilled());
-        assert!(stream.positions().eq((0..=6).filter(|&i| i != skipped)));
+        assert!(positions.into_iter().eq((0..=6).filter(|&i| i != skipped)));
     }
-    assert!(!stream.advance(context));
+    assert!(stream
+        .next(&source, 1, context, true, &mut ())
+        .unwrap()
+        .is_none());
 }
+
+#[path = "tests/change.rs"]
+mod change;
 
 #[derive(Debug)]
 struct BorrowOnly;

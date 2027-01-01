@@ -45,8 +45,8 @@ where
                     .copied()
                     .all(|entity| entity_exists(slot, solution, entity))
                 && entity_indices.iter().any(|&entity| {
-                    slot.current_value(solution, entity) != *to_value
-                        && change_is_legal(slot, solution, entity, *to_value)
+                    slot.current_value(solution, entity) != Some(*to_value)
+                        && change_is_legal(slot, solution, entity, Some(*to_value))
                 })
         }
         RuntimeScalarRecipe::PillarSwap { slot, .. } => {
@@ -127,7 +127,7 @@ where
             to_value,
         } => {
             let old = old_values(slot, director.working_solution(), (entity_indices, &[]));
-            apply_many(slot, director, (entity_indices, &[]), |_| *to_value);
+            apply_many(slot, director, (entity_indices, &[]), |_| Some(*to_value));
             RuntimeScalarMoveUndo::Many(old)
         }
         RuntimeScalarRecipe::PillarSwap { slot, .. } => {

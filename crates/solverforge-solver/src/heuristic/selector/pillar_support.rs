@@ -12,12 +12,38 @@ struct WindowRun {
     end: usize,
 }
 
-/// Only the shared values and row buffers outlive an emitting cursor.
-pub(crate) struct PillarRows<V>(Vec<Pillar<V>>);
+/// Window runs stay local; shared swaps decode widths relative to the minimum.
+#[derive(Debug)]
+pub(crate) struct PillarRows<V> {
+    pillars: Vec<Pillar<V>>,
+    minimum: usize,
+}
+
+#[cfg(test)]
+impl PillarRows<usize> {
+    pub(super) fn pair(left: Vec<usize>, right: Vec<usize>) -> Self {
+        Self {
+            pillars: vec![
+                Pillar {
+                    shared_value: 0,
+                    rows: left,
+                },
+                Pillar {
+                    shared_value: 1,
+                    rows: right,
+                },
+            ],
+            minimum: 0,
+        }
+    }
+}
 
 impl<V> Default for PillarRows<V> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self {
+            pillars: Vec::new(),
+            minimum: 0,
+        }
     }
 }
 
@@ -29,7 +55,11 @@ pub(super) struct PillarGroups<'a, V> {
 /// A single destination can own a full pillar. Other draws share its rows.
 #[derive(Debug)]
 pub(crate) enum ChangeRows<'a> {
-    Shared(&'a [usize]),
+    Shared {
+        opening: &'a PillarRows<usize>,
+        pillar: usize,
+        range: Range<usize>,
+    },
     Exclusive(Vec<usize>),
 }
 
@@ -38,7 +68,11 @@ impl std::ops::Deref for ChangeRows<'_> {
 
     fn deref(&self) -> &Self::Target {
         match self {
-            Self::Shared(rows) => rows,
+            Self::Shared {
+                opening,
+                pillar,
+                range,
+            } => &opening.pillars[*pillar].rows[range.start..range.end],
             Self::Exclusive(rows) => rows,
         }
     }
@@ -48,17 +82,64 @@ impl std::ops::Deref for ChangeRows<'_> {
 /// the cursor. Only overlapping draws need shared step storage.
 #[derive(Debug)]
 pub(crate) enum SwapRows<'a> {
-    Shared(&'a [usize], &'a [usize]),
+    Shared(&'a PillarRows<usize>, [SwapWindow; 2]),
     Exclusive(ExclusiveRows),
 }
 
 #[derive(Debug)]
 pub(crate) struct ExclusiveRows(Vec<Pillar<usize>>);
 
-impl SwapRows<'_> {
+/// The swap cursor checks that n windows form n*(n-1)/2 <= usize::MAX pairs.
+/// Thus start < n < 2^(BITS/2+1). A width d above the minimum requires
+/// at least (d+1)*(d+2)/2 windows in this pillar, so d fits in the
+/// remaining bits on both 32- and 64-bit targets, even for a huge minimum.
+#[derive(Debug)]
+pub(crate) struct SwapWindow {
+    pillar: usize,
+    offset: usize,
+}
+
+impl SwapWindow {
+    const STRIDE: usize = 1 << (usize::BITS / 2 + 1);
+
+    pub(super) fn new(pillar: usize, range: Range<usize>, minimum: usize) -> Self {
+        let extra = range.len() - minimum;
+        assert!(range.start < Self::STRIDE);
+        let base = extra
+            .checked_mul(Self::STRIDE)
+            .expect("swap width exceeds grid bounds");
+        Self {
+            pillar,
+            offset: base + range.start,
+        }
+    }
+
+    pub(super) fn range(&self, minimum: usize) -> Range<usize> {
+        let start = self.offset % Self::STRIDE;
+        let width = minimum + self.offset / Self::STRIDE;
+        start..start + width
+    }
+
+    fn rows<'a>(&self, opening: &'a PillarRows<usize>) -> &'a [usize] {
+        &opening.pillars[self.pillar].rows[self.range(opening.minimum)]
+    }
+}
+
+impl<'a> SwapRows<'a> {
+    pub(super) fn full(opening: &'a PillarRows<usize>, pillars: [usize; 2]) -> Self {
+        Self::Shared(
+            opening,
+            pillars.map(|pillar| SwapWindow { pillar, offset: 0 }),
+        )
+    }
+
     pub(crate) fn slices(&self) -> (&[usize], &[usize]) {
         match self {
-            Self::Shared(left, right) => (left, right),
+            Self::Shared(opening, [left, right]) if opening.minimum == 0 => (
+                &opening.pillars[left.pillar].rows,
+                &opening.pillars[right.pillar].rows,
+            ),
+            Self::Shared(opening, [left, right]) => (left.rows(opening), right.rows(opening)),
             Self::Exclusive(ExclusiveRows(rows)) => (&rows[0].rows, &rows[1].rows),
         }
     }
@@ -69,7 +150,7 @@ impl<'a> PillarGroups<'a, usize> {
     /// has a single run with a single start. A full-width final run alone
     /// does not rule out earlier, narrower windows.
     pub(super) fn take_full_pillar(&mut self, rank: usize) -> Option<Vec<usize>> {
-        let SnapshotTable::Local(PillarRows(pillars)) = &mut self.pillars else {
+        let SnapshotTable::Local(PillarRows { pillars, .. }) = &mut self.pillars else {
             return None;
         };
         let index = if self.runs.is_empty() {
@@ -86,7 +167,7 @@ impl<'a> PillarGroups<'a, usize> {
     }
 
     pub(super) fn take_only_pair(&mut self) -> Option<ExclusiveRows> {
-        let SnapshotTable::Local(PillarRows(pillars)) = &mut self.pillars else {
+        let SnapshotTable::Local(PillarRows { pillars, .. }) = &mut self.pillars else {
             return None;
         };
         if pillars.len() != 2 || !self.runs.is_empty() {
@@ -95,16 +176,34 @@ impl<'a> PillarGroups<'a, usize> {
         Some(ExclusiveRows(std::mem::take(pillars)))
     }
 
-    pub(super) fn freeze<const N: usize>(
+    pub(super) fn freeze_change(
         &mut self,
         snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
-        ranks: [usize; N],
-    ) -> [&'a [usize]; N] {
-        let pillars = &self.pillars.freeze(snapshots).0;
-        ranks.map(|rank| {
-            let (index, range) = locate(pillars, &self.runs, rank);
-            &pillars[index].rows[range]
-        })
+        rank: usize,
+    ) -> ChangeRows<'a> {
+        let opening = self.pillars.freeze(snapshots);
+        let (pillar, range) = locate(&opening.pillars, &self.runs, rank);
+        ChangeRows::Shared {
+            opening,
+            pillar,
+            range,
+        }
+    }
+
+    pub(super) fn freeze_swap(
+        &mut self,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
+        ranks: [usize; 2],
+    ) -> SwapRows<'a> {
+        let opening = self.pillars.freeze(snapshots);
+        if self.runs.is_empty() {
+            return SwapRows::full(opening, ranks);
+        }
+        let windows = ranks.map(|rank| {
+            let (pillar, range) = locate(&opening.pillars, &self.runs, rank);
+            SwapWindow::new(pillar, range, opening.minimum)
+        });
+        SwapRows::Shared(opening, windows)
     }
 }
 
@@ -112,11 +211,11 @@ impl<V> PillarGroups<'_, V> {
     pub(super) fn len(&self) -> usize {
         self.runs
             .last()
-            .map_or_else(|| self.pillars.table().0.len(), |run| run.end)
+            .map_or_else(|| self.pillars.table().pillars.len(), |run| run.end)
     }
 
     pub(super) fn get(&self, rank: usize) -> (&V, &[usize]) {
-        let pillars = &self.pillars.table().0;
+        let pillars = &self.pillars.table().pillars;
         let (index, range) = locate(pillars, &self.runs, rank);
         let pillar = &pillars[index];
         (&pillar.shared_value, &pillar.rows[range])
@@ -168,7 +267,10 @@ pub(super) fn collect_pillar_groups<'a, V: Eq + Hash>(
         }
     }
     PillarGroups {
-        pillars: SnapshotTable::Local(PillarRows(pillars)),
+        pillars: SnapshotTable::Local(PillarRows {
+            pillars,
+            minimum: if config.enabled { minimum } else { 0 },
+        }),
         runs,
     }
 }

@@ -47,7 +47,7 @@ where
             entity_indices,
             to_value,
             ..
-        } => pillar_change(scope, slot, director, entity_indices, *to_value),
+        } => pillar_change(scope, slot, director, entity_indices, Some(*to_value)),
         RuntimeScalarRecipe::PillarSwap { .. } => {
             let (left, right) = recipe.entity_slices();
             pillar_swap(scope, slot, director, left, right)

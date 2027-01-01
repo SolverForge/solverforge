@@ -316,7 +316,7 @@ fn capped_windows_borrow_original_rows_for_every_seeded_destination() {
                 else {
                     unreachable!()
                 };
-                assert_eq!(to_value, Some(expected));
+                assert_eq!(to_value, expected);
             }
         }
         assert!(cursor
@@ -365,5 +365,69 @@ fn shared_windows_survive_cursor_close_and_a_second_opening() {
         assert_eq!(mov.entity_indices(), &[0, 1, 2][..width]);
         assert_eq!(mov.entity_indices().as_ptr(), original);
         assert!(mov.is_doable(&director));
+    }
+}
+
+#[test]
+fn swap_windows_retain_the_resolved_opening_after_cursor_close() {
+    use super::{RuntimeScalarRecipe, SwapRows};
+    let director = scalar_director([0, 1, 0, 1, 0, 1].map(Some).into(), vec![0, 1]);
+    let solution = director.working_solution();
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::PillarSwap {
+            minimum_sub_pillar_size: 2,
+            maximum_sub_pillar_size: 3,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        None,
+    )
+    .unwrap();
+    let mut store = SnapshotStore::default();
+    let mut snapshots = store.writer();
+    let mut cursor = leaf.view().open_cursor(&director);
+    cursor
+        .state
+        .prepare(solution, &mut Scan::new(&mut ()))
+        .unwrap();
+    let RuntimeScalarCursorState::PillarSwap(swap) = &cursor.state else {
+        unreachable!()
+    };
+    let original = [0, 1, 2, 3, 4, 5].map(|rank| swap.groups.get(rank).1.as_ptr());
+    let mut moves = Vec::new();
+    while let Some((_, Some(mov))) = cursor.pull_draw(solution, &mut (), &mut snapshots) {
+        moves.push(mov);
+    }
+    drop(cursor);
+    let mut shared = None;
+    let mut moves = moves.into_iter();
+    for i in 0..6 {
+        for j in i + 1..6 {
+            let mov = moves.next().unwrap();
+            let (left, right) = mov.entity_slices();
+            assert_eq!([left.as_ptr(), right.as_ptr()], [original[i], original[j]]);
+            let RuntimeScalarRecipe::PillarSwap {
+                rows: SwapRows::Shared(opening, windows),
+                ..
+            } = mov.into_recipe()
+            else {
+                unreachable!()
+            };
+            assert!(std::ptr::eq(*shared.get_or_insert(opening), opening));
+            for (window, rank) in windows.iter().zip([i, j]) {
+                assert_eq!(window.range(2), [0..2, 1..3, 0..3][rank % 3]);
+            }
+        }
+    }
+    assert!(moves.next().is_none());
+}
+
+#[test]
+fn swap_window_preserves_large_offsets_and_widths() {
+    use crate::heuristic::selector::pillar_support::SwapWindow;
+    let boundary = 1usize << (usize::BITS / 2);
+    let minimum = boundary + 11;
+    for (start, width) in [(boundary + 7, minimum), (7, minimum + 19)] {
+        let window = SwapWindow::new(0, start..start + width, minimum);
+        assert_eq!(window.range(minimum), start..start + width);
     }
 }

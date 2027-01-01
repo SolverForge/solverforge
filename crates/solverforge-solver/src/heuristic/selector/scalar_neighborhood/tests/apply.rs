@@ -1,3 +1,4 @@
+use crate::heuristic::selector::pillar_support::{PillarRows, SwapRows};
 use std::cell::RefCell;
 
 use super::super::r#move::{RuntimeScalarMove, RuntimeScalarMoveUndo};
@@ -55,10 +56,13 @@ fn scalar_swap_reads_each_value_once_and_undo_only_writes() {
 fn spilled_pillar_journal_restores_distinct_values_in_recipe_order() {
     let native = tracked_slot();
     let indices = [8, 3, 5, 2, 6, 1, 7, 4, 0];
-    let (left, right) = indices.split_at(3);
+    let left = vec![8, 3, 5];
+    let right = vec![2, 6, 1, 7, 4, 0];
+    let origins = [left.as_ptr(), right.as_ptr()];
+    let opening = PillarRows::pair(left, right);
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot: ScalarSlotRef::Static(&native),
-        rows: crate::heuristic::selector::pillar_support::SwapRows::Shared(left, right),
+        rows: SwapRows::full(&opening, [0, 1]),
     });
     let mut director = scalar_director((0..9).map(Some).collect(), vec![]);
     let undo = mov.do_move(&mut director);
@@ -76,8 +80,8 @@ fn spilled_pillar_journal_restores_distinct_values_in_recipe_order() {
     mov.undo_move(&mut director, undo);
     assert!(READS.take().is_empty());
     assert_eq!(WRITES.take(), indices);
-    assert!(std::ptr::eq(mov.entity_slices().0, left));
-    assert!(std::ptr::eq(mov.entity_slices().1, right));
+    assert_eq!(mov.entity_slices().0.as_ptr(), origins[0]);
+    assert_eq!(mov.entity_slices().1.as_ptr(), origins[1]);
     assert!(director
         .working_solution()
         .values

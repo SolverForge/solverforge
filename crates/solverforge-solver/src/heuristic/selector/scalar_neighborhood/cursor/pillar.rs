@@ -113,12 +113,12 @@ where
         };
         let entity_indices = match exclusive {
             Some(rows) => ChangeRows::Exclusive(rows),
-            None => ChangeRows::Shared(self.inputs.freeze(snapshots, [self.input_offset])[0]),
+            None => self.inputs.freeze_change(snapshots, self.input_offset),
         };
         Some(RuntimeScalarRecipe::PillarChange {
             slot: self.slot,
             entity_indices,
-            to_value: Some(value),
+            to_value: value,
         })
     }
 
@@ -243,10 +243,9 @@ where
         let (left_offset, right_offset) = self.next_pair(solution, scan)?;
         let rows = match self.groups.take_only_pair() {
             Some(rows) => SwapRows::Exclusive(rows),
-            None => {
-                let [left, right] = self.groups.freeze(snapshots, [left_offset, right_offset]);
-                SwapRows::Shared(left, right)
-            }
+            None => self
+                .groups
+                .freeze_swap(snapshots, [left_offset, right_offset]),
         };
         Some(RuntimeScalarRecipe::PillarSwap {
             slot: self.slot,

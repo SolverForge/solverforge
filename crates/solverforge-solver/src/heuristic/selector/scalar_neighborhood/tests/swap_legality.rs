@@ -6,6 +6,7 @@ use std::cell::Cell;
 use super::*;
 use crate::builder::{RuntimeScalarSlot, ScalarVariableSlot, ValueSource};
 use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+use crate::heuristic::selector::pillar_support::{ChangeRows, PillarRows, SwapRows};
 use crate::heuristic::selector::scalar_neighborhood::spec::{
     RuntimeScalarRecipe, ScalarNeighborhoodSpec,
 };
@@ -376,6 +377,7 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     use crate::builder::context::scalar_access::ScalarSlotRef;
     use crate::heuristic::r#move::Move;
     use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMove;
+    assert!(size_of::<RuntimeScalarMove<Plan>>() <= 8 * size_of::<usize>());
     assert_eq!(
         size_of::<RuntimeScalarMove<Plan>>(),
         size_of::<RuntimeScalarRecipe<Plan>>()
@@ -384,14 +386,16 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
         unreachable!()
     };
     let slot = ScalarSlotRef::Static(&native);
-    let left = [6];
-    let right = [3, 5, 2];
+    let left = vec![6];
+    let right = vec![3, 5, 2];
+    let origins = [left.as_ptr(), right.as_ptr()];
+    let opening = PillarRows::pair(left, right);
     let mov = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarSwap {
         slot,
-        rows: crate::heuristic::selector::pillar_support::SwapRows::Shared(&left, &right),
+        rows: SwapRows::full(&opening, [0, 1]),
     });
-    assert!(std::ptr::eq(mov.entity_indices(), &left[..]));
-    assert!(std::ptr::eq(mov.entity_slices().1, &right[..]));
+    assert_eq!(mov.entity_indices().as_ptr(), origins[0]);
+    assert_eq!(mov.entity_slices().1.as_ptr(), origins[1]);
     let mut visited = Vec::new();
     mov.for_each_affected_entity(&mut |entity| visited.push(entity.entity_index));
     assert_eq!(visited, [6, 3, 5, 2]);
@@ -406,10 +410,14 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     );
     let change = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarChange {
         slot,
-        entity_indices: crate::heuristic::selector::pillar_support::ChangeRows::Shared(&right),
-        to_value: Some(1),
+        entity_indices: ChangeRows::Shared {
+            opening: &opening,
+            pillar: 1,
+            range: 0..3,
+        },
+        to_value: 1,
     });
-    assert!(std::ptr::eq(change.entity_indices(), &right[..]));
+    assert_eq!(change.entity_indices().as_ptr(), origins[1]);
     assert!(change.entity_slices().1.is_empty());
     let swap = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::Swap {
         slot,

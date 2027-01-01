@@ -156,7 +156,9 @@ where
                     .iter()
                     .copied()
                     .map(CandidateTraceCoordinate::from)
-                    .chain(std::iter::once(CandidateTraceCoordinate::from(*to_value))),
+                    .chain(std::iter::once(CandidateTraceCoordinate::from(Some(
+                        *to_value,
+                    )))),
             ),
             RuntimeScalarRecipe::PillarSwap { .. } => {
                 let (left, right) = self.entity_slices();

@@ -2,7 +2,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::{Director, ScoreDirector};
 
 use super::super::EvaluatorPool;
-use super::support::{forkable_director, starting_solution, QueenMove};
+use super::support::{forkable_director, starting_solution};
 use crate::scope::SolverScope;
 use crate::test_utils::{
     create_nqueens_descriptor, nqueens_clone_count, reset_nqueens_clone_count, NQueensSolution,
@@ -16,7 +16,7 @@ fn pool_with_one_evaluator_never_forks() {
         });
     let mut solver_scope = SolverScope::new(director);
     solver_scope.start_solving();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(1);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(1);
 
     pool.sync(&solver_scope);
 
@@ -32,7 +32,7 @@ fn pool_requires_a_forkable_director() {
         });
     let mut solver_scope = SolverScope::new(director);
     solver_scope.start_solving();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(2);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(2);
 
     pool.sync(&solver_scope);
 }
@@ -43,7 +43,7 @@ fn pool_forks_one_replica_per_extra_evaluator_and_resyncs_after_writes() {
     let mut solver_scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
     solver_scope.start_solving();
     solver_scope.calculate_score();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(4);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(4);
 
     reset_nqueens_clone_count();
     pool.sync(&solver_scope);
@@ -83,7 +83,7 @@ fn pool_caps_evaluators_at_the_window_ceiling() {
     let descriptor = create_nqueens_descriptor();
     let mut solver_scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
     solver_scope.start_solving();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(64);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(64);
 
     reset_nqueens_clone_count();
     pool.sync(&solver_scope);

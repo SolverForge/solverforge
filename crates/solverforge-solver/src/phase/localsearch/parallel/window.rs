@@ -23,7 +23,7 @@ pub(crate) fn evaluate_window<S, D, M, F: Fn() -> bool + Sync>(
     reference_score: S::Score,
     candidates: &[MoveCandidateRef<'_, S, M>],
     main_director: &mut D,
-    evaluators: &mut EvaluatorPool<S, D, M>,
+    evaluators: &mut EvaluatorPool<S, D>,
     results: &mut super::pool::WindowResults<S::Score>,
     apply: impl Fn(
             &MoveCandidateRef<'_, S, M>,

@@ -107,7 +107,7 @@ where
     fn step_committed(&mut self, _generation: u64) {}
 }
 
-impl<S, D, M> StepEvaluator<S, D, M> for EvaluatorPool<S, D, M>
+impl<S, D, M> StepEvaluator<S, D, M> for EvaluatorPool<S, D>
 where
     S: PlanningSolution,
     D: Director<S>,

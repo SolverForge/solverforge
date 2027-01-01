@@ -284,7 +284,7 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
             acceptor,
             forager,
             step_limit,
-            &mut EvaluatorPool::<S, D, M>::new(evaluators),
+            &mut EvaluatorPool::<S, D>::new(evaluators),
             solver_scope,
         ),
         EvaluationPolicy::Auto(evaluators) => run_local_search(
@@ -293,7 +293,7 @@ pub(crate) fn solve_local_search_with_resources<S, D, BestCb, M, Source, A, Fo>(
             acceptor,
             forager,
             step_limit,
-            &mut AdaptiveEvaluator::<S, D, M>::new(evaluators),
+            &mut AdaptiveEvaluator::<S, D>::new(evaluators),
             solver_scope,
         ),
     }

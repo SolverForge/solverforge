@@ -19,21 +19,19 @@ use super::sequential;
 /// An evaluator pool plus the policy that decides, step by step, whether to
 /// use it. Leaving parallel mode releases the replicas; returning rebuilds them
 /// at the committed solution, and the policy accounts for that rebuild.
-pub(crate) struct AdaptiveEvaluator<S, D, M>
+pub(crate) struct AdaptiveEvaluator<S, D>
 where
     S: PlanningSolution,
-    M: Move<S>,
 {
-    pool: EvaluatorPool<S, D, M>,
+    pool: EvaluatorPool<S, D>,
     policy: AutoPolicy,
     parallel_step: bool,
 }
 
-impl<S, D, M> AdaptiveEvaluator<S, D, M>
+impl<S, D> AdaptiveEvaluator<S, D>
 where
     S: PlanningSolution,
     D: Director<S>,
-    M: Move<S>,
 {
     /// Up to `evaluators` evaluators (main director included), starting
     /// sequential, with a window overhead calibrated on the current pool.
@@ -56,7 +54,7 @@ where
     }
 }
 
-impl<S, D, M> StepEvaluator<S, D, M> for AdaptiveEvaluator<S, D, M>
+impl<S, D, M> StepEvaluator<S, D, M> for AdaptiveEvaluator<S, D>
 where
     S: PlanningSolution,
     D: Director<S>,

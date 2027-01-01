@@ -1,12 +1,9 @@
 use crate::heuristic::r#move::list_kernel::RepairRecord;
-use std::marker::PhantomData;
 use std::time::Duration;
 
 use rayon::prelude::*;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
-
-use crate::heuristic::r#move::Move;
 
 use crate::phase::localsearch::evaluation::TrialOutcome;
 use crate::phase::localsearch::phase::WindowSlot;
@@ -28,10 +25,9 @@ pub(crate) type WindowResults<Sc> = Vec<Option<(TrialOutcome<Sc>, Duration, Repa
 /// `evaluators - 1` persistent replicas, kept at the committed working solution.
 /// The pool never holds more evaluators than one full window has slots, so every
 /// replica can receive a candidate.
-pub(crate) struct EvaluatorPool<S, D, M>
+pub(crate) struct EvaluatorPool<S, D>
 where
     S: PlanningSolution,
-    M: Move<S>,
 {
     evaluators: usize,
     replicas: Vec<EvaluatorReplica<S, D>>,
@@ -44,7 +40,6 @@ where
     // Candidates dispatched in the current step.
     step_dispatched: usize,
     synced_generation: Option<u64>,
-    _phantom: PhantomData<fn() -> (S, M)>,
 }
 
 pub(super) struct EvaluatorReplica<S, D>
@@ -55,11 +50,10 @@ where
     pub(super) outputs: TrialOutputs<S::Score>,
 }
 
-impl<S, D, M> EvaluatorPool<S, D, M>
+impl<S, D> EvaluatorPool<S, D>
 where
     S: PlanningSolution,
     D: Director<S>,
-    M: Move<S>,
 {
     /// `requested` counts evaluators, the main director included; it is
     /// capped at the window ceiling.
@@ -73,7 +67,6 @@ where
             last_step_consumed: 0,
             step_dispatched: 0,
             synced_generation: None,
-            _phantom: PhantomData,
         }
     }
 

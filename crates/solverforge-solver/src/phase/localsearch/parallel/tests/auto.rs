@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::super::auto::{AutoPolicy, AUTO_SWITCH_STREAK};
 use super::super::EvaluationPolicy;
-use super::support::{fixed, forkable_director, run, selector, starting_solution, QueenMove};
+use super::support::{fixed, forkable_director, run, selector, starting_solution};
 use crate::phase::localsearch::phase::{solve_local_search_with_evaluator, AdaptiveEvaluator};
 use crate::phase::localsearch::{AcceptedCountForager, HillClimbingAcceptor};
 use crate::scope::SolverScope;
@@ -98,7 +98,7 @@ fn run_auto(policy: AutoPolicy) -> (Vec<Option<i64>>, bool) {
     let mut source = selector();
     let mut acceptor = HillClimbingAcceptor::new();
     let mut forager = AcceptedCountForager::new(4, false);
-    let mut evaluator = AdaptiveEvaluator::<NQueensSolution, _, QueenMove>::with_policy(4, policy);
+    let mut evaluator = AdaptiveEvaluator::<NQueensSolution, _>::with_policy(4, policy);
     solve_local_search_with_evaluator(
         &mut source,
         &mut (),

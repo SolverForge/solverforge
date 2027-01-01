@@ -1,5 +1,5 @@
 use super::super::EvaluatorPool;
-use super::support::{forkable_director, starting_solution, QueenMove};
+use super::support::{forkable_director, starting_solution};
 use crate::scope::SolverScope;
 use crate::test_utils::{create_nqueens_descriptor, NQueensSolution};
 
@@ -66,7 +66,7 @@ fn windows_aim_at_the_previous_steps_consumption() {
     let descriptor = create_nqueens_descriptor();
     let mut solver_scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
     solver_scope.start_solving();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(4);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(4);
     pool.sync(&solver_scope);
 
     // No history: one candidate per evaluator.
@@ -100,7 +100,7 @@ fn windows_above_the_ceiling_stay_within_one_full_window() {
     let descriptor = create_nqueens_descriptor();
     let mut solver_scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
     solver_scope.start_solving();
-    let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(64);
+    let mut pool = EvaluatorPool::<NQueensSolution, _>::new(64);
     pool.sync(&solver_scope);
 
     // No history: one candidate per evaluator, which is one full window.

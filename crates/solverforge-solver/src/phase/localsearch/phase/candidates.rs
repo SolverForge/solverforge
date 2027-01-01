@@ -61,7 +61,7 @@ pub(super) fn evaluate_candidate_windows<S, D, BestCb, M, C, Resources, A, Fo>(
     acceptor: &mut A,
     forager: &mut Fo,
     requires_move_signatures: bool,
-    evaluators: &mut EvaluatorPool<S, D, M>,
+    evaluators: &mut EvaluatorPool<S, D>,
     mut state: CandidateLoopState,
     work: &mut impl crate::stats::choice::Observe,
 ) -> CandidateLoopState

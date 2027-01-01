@@ -20,6 +20,54 @@ fn queen_move(entity: usize, row: i64) -> QueenMove {
 }
 
 #[test]
+fn one_pool_evaluates_moves_borrowing_each_steps_children() {
+    use crate::heuristic::r#move::SequentialCompositeMoveRef;
+    use crate::phase::localsearch::evaluation::{run_trial, TrialOutcome};
+
+    let descriptor = create_nqueens_descriptor();
+    let mut scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
+    scope.start_solving();
+    let baseline = scope.calculate_score();
+    let mut pool = EvaluatorPool::new(2);
+    assert!(pool.sync(&scope));
+    let mut results = Vec::new();
+
+    for row in [7, 2] {
+        let left = queen_move(0, row);
+        let right = queen_move(1, 8);
+        // The move type itself borrows this step's children, not just the candidate.
+        let pair = SequentialCompositeMoveRef::<NQueensSolution, _>::from_parts(
+            &left,
+            &right,
+            0,
+            &[0, 1],
+            "pair",
+            None,
+            false,
+        );
+        evaluate_window(
+            &|| false,
+            baseline,
+            &[MoveCandidateRef::Borrowed(&pair)],
+            scope.score_director_mut(),
+            &mut pool,
+            &mut results,
+            |mov, d, score, _| run_trial(mov, d, score),
+        );
+        let mut expected = starting_solution();
+        expected.queens[0].row = Some(row);
+        expected.queens[1].row = Some(8);
+        let score = forkable_director!(expected, &descriptor).calculate_score();
+        assert!(matches!(
+            results.as_slice(),
+            [Some((TrialOutcome::Scored(actual), _, _))] if *actual == score
+        ));
+        assert_eq!(scope.calculate_score(), baseline);
+    }
+    assert_eq!(pool.replicas().count(), 1);
+}
+
+#[test]
 fn window_dispatch_makes_no_heap_allocations() {
     // One pool thread runs the coordinator and every replica task, so the
     // thread-local counter sees every allocation the window makes.
@@ -33,7 +81,7 @@ fn window_dispatch_makes_no_heap_allocations() {
             SolverScope::new(forkable_director!(starting_solution(), &descriptor));
         solver_scope.start_solving();
         let reference_score = solver_scope.calculate_score();
-        let mut evaluators = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(4);
+        let mut evaluators = EvaluatorPool::<NQueensSolution, _>::new(4);
         evaluators.sync(&solver_scope);
 
         let moves: Vec<QueenMove> = (0..8).map(|entity| queen_move(entity, 7)).collect();
@@ -97,7 +145,7 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
             let mut scope = SolverScope::new(forkable_director!(starting_solution(), &descriptor));
             scope.start_solving();
             let baseline = scope.calculate_score();
-            let mut pool = EvaluatorPool::<NQueensSolution, _, QueenMove>::new(2);
+            let mut pool = EvaluatorPool::<NQueensSolution, _>::new(2);
             pool.sync(&scope);
             let left = queen_move(0, 7);
             let right = queen_move(1, 8);

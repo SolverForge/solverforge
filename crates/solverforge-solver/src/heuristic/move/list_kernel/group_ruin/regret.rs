@@ -14,12 +14,10 @@ fn owner_window<'a>(
     owners: &'a [usize],
     lengths: &[usize],
     placed: usize,
-    window: &'a mut SmallVec<[usize; 16]>,
-) -> (&'a [usize], Option<usize>) {
-    window.clear();
+) -> ([&'a [usize]; 2], Option<usize>) {
     let n = plan.removed.len();
     if n != plan.unit_ends.len() || owners.is_empty() {
-        return (owners, None);
+        return ([owners, &[]], None);
     }
     let probes = n.saturating_mul(n + 1) / 2;
     let mut gaps = if n == 1 {
@@ -28,12 +26,13 @@ fn owner_window<'a>(
         (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
     };
     if lengths.iter().map(|&len| len + 1).sum::<usize>() <= gaps {
-        return (owners, None);
+        return ([owners, &[]], None);
     }
     // Reserve endpoints before sampling interiors, even when each route
     // fits individually. Short routes return their unused share.
     let start = (owners.partition_point(|&e| e < plan.removed[0].0) + placed) % owners.len();
     let count = owners.len().min((gaps / 2).max(1));
+    let mut window = SmallVec::<[usize; MAX_SCORES / 2]>::new();
     window.extend((0..count).map(|offset| (start + offset) % owners.len()));
     window.sort_unstable_by_key(|&i| lengths[i]);
     let mut limit = None;
@@ -45,19 +44,16 @@ fn owner_window<'a>(
         }
         gaps -= lengths[i] + 1;
     }
-    // Rank by length, but probe in owner order. Only a wrapped subset
-    // needs a separate contiguous slice of owner IDs.
-    if count == owners.len() {
-        return (owners, limit);
-    }
-    if start + count <= owners.len() {
-        return (&owners[start..start + count], limit);
-    }
-    for i in window.iter_mut() {
-        *i = owners[*i];
-    }
-    window.sort_unstable();
-    (window, limit)
+    // Probe the low owner IDs first even when sampling started in the suffix.
+    let end = start + count;
+    let targets: [&[usize]; 2] = if count == owners.len() {
+        [owners, &[]]
+    } else if end <= owners.len() {
+        [&owners[start..end], &[]]
+    } else {
+        [&owners[..end - owners.len()], &owners[start..]]
+    };
+    (targets, limit)
 }
 
 pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
@@ -77,13 +73,11 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     if lengths.len() != owners.len() {
         return None;
     }
-    let mut window = SmallVec::new();
     let (targets, sample) = owner_window(
         plan,
         owners,
         &lengths,
         values.iter().filter(|v| v.is_none()).count(),
-        &mut window,
     );
     let mut winner = None;
     let mut rank = None;
@@ -94,7 +88,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         if values[unit.start].is_none() {
             continue;
         }
-        let mut probe = |destinations: &[usize]| {
+        let result = probe_window(targets, plan.regional, |destinations| {
             super::probe(
                 access,
                 plan,
@@ -106,12 +100,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                 sample,
                 |owner| lengths[owners.binary_search(&owner).unwrap()],
             )
-        };
-        let result = if plan.regional {
-            distinct_routes(targets, probe)
-        } else {
-            probe(targets)
-        };
+        });
         let JointSearch::Done {
             best: Some(choice),
             second,
@@ -131,24 +120,33 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
 #[cfg(test)]
 mod tests;
 
-// Another gap in the same route cannot replace a lost capacity opportunity.
-// Compare each route's best gap, keeping the earliest on ties.
-fn distinct_routes<Sc: Copy + Ord>(
-    targets: &[usize],
+// Only singleton windows can wrap. Keep a multi-member shortlist global,
+// and let regional regret compare routes rather than gaps on the same route.
+fn probe_window<Sc: Copy + Ord>(
+    targets: [&[usize]; 2],
+    distinct_routes: bool,
     mut probe: impl FnMut(&[usize]) -> JointSearch<Sc>,
 ) -> JointSearch<Sc> {
+    if !distinct_routes && targets[1].is_empty() {
+        return probe(targets[0]);
+    }
     let mut best: Option<JointChoice<Sc>> = None;
     let mut second = None;
-    for owner in targets {
+    let width = if distinct_routes { 1 } else { usize::MAX };
+    for batch in targets.into_iter().flat_map(|slice| slice.chunks(width)) {
         let JointSearch::Done {
-            best: candidate, ..
-        } = probe(std::slice::from_ref(owner))
+            best: candidate,
+            second: runner_up,
+        } = probe(batch)
         else {
             return JointSearch::Interrupted;
         };
         let Some(choice) = candidate else { continue };
         if best.as_ref().is_none_or(|old| choice.score > old.score) {
             second = best.replace(choice).map(|previous| previous.score);
+            if !distinct_routes {
+                second = second.max(runner_up);
+            }
         } else {
             second = second.max(Some(choice.score));
         }

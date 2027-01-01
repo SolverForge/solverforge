@@ -1,10 +1,10 @@
-use super::{distinct_routes, JointChoice, JointSearch};
+use super::{probe_window, JointChoice, JointSearch};
 use crate::list_groups::{search_eligible_placement, JointBounds, Placement};
 
 #[test]
 fn second_route_excludes_gaps_on_the_winning_route() {
     let mut calls = 0;
-    let result = distinct_routes(&[2, 0, 1], |owners| {
+    let result = probe_window([&[2], &[0, 1]], true, |owners| {
         search_eligible_placement(
             owners,
             1,
@@ -45,9 +45,9 @@ fn tied_routes_keep_order_and_interruption_discards_partial_regret() {
     if let JointSearch::Done { second, .. } = &mut expected {
         *second = Some(8);
     }
-    assert_eq!(distinct_routes(&[3, 1], probe), expected);
+    assert_eq!(probe_window([&[3], &[1]], true, probe), expected);
     assert_eq!(
-        distinct_routes(&[3, 1], |owners| {
+        probe_window([&[3], &[1]], true, |owners| {
             if owners[0] == 1 {
                 JointSearch::Interrupted
             } else {
@@ -88,7 +88,7 @@ fn repair_allowances_stop_locally_and_charge_only_granted_work() {
 }
 
 #[test]
-fn sampled_windows_borrow_sorted_owners_unless_the_subset_wraps() {
+fn sampled_windows_borrow_sorted_owners_even_when_the_subset_wraps() {
     let plan = super::GroupRuinPlan {
         removed: (0..8).map(|p| (0, p)).collect(),
         unit_ends: (1..=8).collect(),
@@ -100,14 +100,80 @@ fn sampled_windows_borrow_sorted_owners_unless_the_subset_wraps() {
         skip_empty_destinations: false,
     };
     let owners = [1, 3, 5, 7, 9, 11, 13, 15];
-    let mut scratch = smallvec::SmallVec::new();
-    let (all, limit) = super::owner_window(&plan, &owners[..5], &[20; 5], 3, &mut scratch);
-    assert!(std::ptr::eq(all, &owners[..5]));
+    let (all, limit) = super::owner_window(&plan, &owners[..5], &[20; 5], 3);
+    assert!(std::ptr::eq(all[0], &owners[..5]));
     assert_eq!(limit, Some(2));
-    let (subset, limit) = super::owner_window(&plan, &owners, &[20; 8], 2, &mut scratch);
-    assert!(std::ptr::eq(subset, &owners[2..]));
+    let (subset, limit) = super::owner_window(&plan, &owners, &[20; 8], 2);
+    assert!(std::ptr::eq(subset[0], &owners[2..]));
     assert_eq!(limit, Some(2));
-    let (wrapped, limit) = super::owner_window(&plan, &owners, &[20; 8], 5, &mut scratch);
-    assert_eq!(wrapped, &[1, 3, 5, 11, 13, 15]);
+    let (wrapped, limit) = super::owner_window(&plan, &owners, &[20; 8], 5);
+    assert!(all[1].is_empty() && subset[1].is_empty());
+    assert!(std::ptr::eq(wrapped[0], &owners[..3]));
+    assert!(std::ptr::eq(wrapped[1], &owners[5..]));
     assert_eq!(limit, Some(2));
+}
+
+#[test]
+fn wrapped_probes_keep_gap_or_route_regret_and_stop_at_the_same_charge() {
+    let owners = [1, 3, 5, 7, 9];
+    let targets = [&owners[..2], &owners[3..]];
+    for regional in [false, true] {
+        for winner in [1, 7] {
+            for stop in [0, 3, 4, 7, 8] {
+                let mut visits = Vec::new();
+                let mut budget = RepairBudget::new(&|| false, Some(stop as u64));
+                let result = probe_window(targets, regional, |batch| {
+                    assert!(std::ptr::eq(&batch[0], &owners[(batch[0] - 1) / 2]));
+                    search_eligible_placement(
+                        batch,
+                        1,
+                        |_| 10,
+                        JointBounds::default(),
+                        Some(2),
+                        |owner, positions, ranking| {
+                            assert!(!ranking);
+                            if !budget.edit() || !budget.score() {
+                                return Placement::Stop;
+                            }
+                            visits.push((owner, positions[0]));
+                            Placement::Scored(if owner == winner {
+                                100 - positions[0]
+                            } else {
+                                owner
+                            })
+                        },
+                    )
+                });
+                let order = [
+                    (1, 0),
+                    (1, 10),
+                    (3, 0),
+                    (3, 10),
+                    (7, 0),
+                    (7, 10),
+                    (9, 0),
+                    (9, 10),
+                ];
+                assert_eq!(budget.interrupted, stop < order.len());
+                assert_eq!(visits, &order[..stop]);
+                assert_eq!(budget.record.edits as usize, (stop + 1).min(order.len()));
+                assert_eq!(budget.record.scores as usize, stop);
+                if stop < order.len() {
+                    assert_eq!(result, JointSearch::Interrupted);
+                } else {
+                    assert_eq!(
+                        result,
+                        JointSearch::Done {
+                            best: Some(JointChoice {
+                                entity: winner,
+                                positions: smallvec::smallvec![0],
+                                score: 100,
+                            }),
+                            second: Some(if regional { 9 } else { 90 }),
+                        }
+                    );
+                }
+            }
+        }
+    }
 }

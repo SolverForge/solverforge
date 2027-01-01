@@ -138,8 +138,15 @@ impl ScalarAssignmentState {
         for update in updates {
             let entity = update.entity;
             self.rows[entity] = Row::new(update.value, update.capacity_key, update.sequence_key);
-            self.required[entity] = update.required || (keep_required && self.required[entity]);
-            self.only_required &= self.required[entity];
+            let required = update.required || (keep_required && self.required[entity]);
+            if required != self.required[entity] {
+                if required {
+                    self.required_count += 1;
+                } else {
+                    self.required_count -= 1;
+                }
+                self.required[entity] = required;
+            }
             if update.value.is_some() || !self.required[entity] {
                 self.placement_prefix = self.placement_prefix.max(entity + 1);
             }

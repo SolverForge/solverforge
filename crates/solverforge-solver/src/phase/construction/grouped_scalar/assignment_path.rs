@@ -34,7 +34,8 @@ where
     }
     edits.clear();
     // With no optional blockers and no rematch, only the arrival can change.
-    if assignment.depth == 0 && state.only_required && state.current_value(entity_index).is_none() {
+    if assignment.depth == 0 && state.only_required() && state.current_value(entity_index).is_none()
+    {
         if !should_stop
             .probes()
             .legal(group, solution, entity_index, Some(value))

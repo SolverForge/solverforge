@@ -28,9 +28,9 @@ pub(crate) struct ScalarAssignmentState {
     rows: Vec<Row>,
     pub(super) positions: Option<Box<super::assignment_candidate::PositionOrder>>,
     required: Vec<bool>,
+    required_count: usize,
     // Rows beyond this bound are unassigned with sticky obligations and no keys.
     placement_prefix: usize,
-    pub(super) only_required: bool,
     occupancy: FastMap<usize, Members>,
     // Before the first repair open, capacity buckets use numeric membership.
     // Thereafter repair owns their order. An empty key list needs a rescan.
@@ -127,8 +127,8 @@ impl ScalarAssignmentState {
             rows: vec![Row::Empty; entity_count],
             positions: None,
             required,
+            required_count: 0,
             placement_prefix: 0,
-            only_required: true,
             occupancy: FastMap::default(),
             conflict_keys: None,
             assigned_by_value: FastMap::default(),
@@ -144,6 +144,8 @@ impl ScalarAssignmentState {
             run_lengths: Vec::new(),
         };
         for entity in 0..entity_count {
+            // Count retained obligations before refresh adds newly required rows.
+            state.required_count += usize::from(state.required[entity]);
             state.refresh_rows(
                 group,
                 solution,
@@ -152,7 +154,6 @@ impl ScalarAssignmentState {
             );
             // Optional empty rows may not produce an update on first bind.
             if !state.required[entity] {
-                state.only_required = false;
                 state.placement_prefix = entity + 1;
             }
         }
@@ -169,6 +170,10 @@ impl ScalarAssignmentState {
 
     pub(crate) fn row_count(&self) -> usize {
         self.rows.len()
+    }
+
+    pub(super) fn only_required(&self) -> bool {
+        self.required_count == self.rows.len()
     }
 
     pub(super) fn is_required(&self, entity_index: usize) -> bool {

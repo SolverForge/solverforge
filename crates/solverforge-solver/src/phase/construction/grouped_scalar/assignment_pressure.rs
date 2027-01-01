@@ -74,17 +74,42 @@ impl ScalarAssignmentState {
         }
         // Evaluate each binding key once. The original slot preserves priority
         // ties, including repeated values. Never resume a half-ranked row.
+        let key = |state: &Self, index, value| {
+            (
+                state.target_sequence_pressure(group, solution, entity_index, value),
+                support.get(&value).copied().unwrap_or(usize::MAX),
+                state.assigned_count(value),
+                index,
+                value,
+            )
+        };
         self.target_keys.clear();
+        if values.len() > crate::phase::control::GENERATION_POLL_INTERVAL {
+            // Reuse the empty allocation. Extract the largest key into the
+            // last slot first so no final reverse or second buffer is needed.
+            let mut heap =
+                std::collections::BinaryHeap::from(std::mem::take(&mut self.target_keys));
+            let result = (|| {
+                for (index, &value) in values.iter().enumerate() {
+                    super::super::assignment_candidate::check_chunk(index, stop)?;
+                    heap.push(key(self, index, value));
+                }
+                for (index, slot) in values.iter_mut().rev().enumerate() {
+                    super::super::assignment_candidate::check_chunk(index, stop)?;
+                    *slot = heap.pop().expect("one key per candidate").4;
+                }
+                Some(())
+            })();
+            self.target_keys = heap.into_vec();
+            if result.is_none() {
+                values.clear();
+            }
+            return result;
+        }
         self.target_keys.reserve(values.len());
         for (index, value) in values.drain(..).enumerate() {
             super::super::assignment_candidate::check_chunk(index, stop)?;
-            self.target_keys.push((
-                self.target_sequence_pressure(group, solution, entity_index, value),
-                support.get(&value).copied().unwrap_or(usize::MAX),
-                self.assigned_count(value),
-                index,
-                value,
-            ));
+            self.target_keys.push(key(self, index, value));
         }
         if stop() {
             return None;

@@ -68,14 +68,14 @@ where
         let pools = &mut stream_state.slot_positions;
         let ruin_rngs = &mut stream_state.ruin_rngs;
         assert_eq!(
-            pools.len(),
+            stream_state.slot_count,
             self.plan.slots.len(),
             "list stream state must belong to its frozen leaf"
         );
         let ruin = matches!(self.plan.spec, RuntimeListNeighborhoodSpec::Ruin { .. });
         assert_eq!(
             ruin_rngs.len(),
-            if ruin { pools.len() } else { 0 },
+            if ruin { stream_state.slot_count } else { 0 },
             "list ruin stream state must belong to its frozen leaf"
         );
         let slot_cursors = self
@@ -91,7 +91,10 @@ where
                         providers,
                         context,
                         index: slot_index,
-                        positions: std::mem::take(&mut pools[slot_index]),
+                        positions: pools
+                            .get_mut(slot_index)
+                            .map(std::mem::take)
+                            .unwrap_or_default(),
                     });
                     return RuntimeListSlotCursor::Empty;
                 }
@@ -164,6 +167,7 @@ where
 /// interior mutability on the selector definition.
 pub(crate) struct RuntimeListNeighborhoodStreamState {
     ruin_rngs: Vec<SmallRng>,
+    slot_count: usize,
     /// Each slot kernel's candidate-ID table, handed back when the step's
     /// cursor closes so the next step's kernel does not regrow it.
     slot_positions: Vec<Vec<CandidatePosition>>,
@@ -200,9 +204,15 @@ impl RuntimeListNeighborhoodStreamState {
         };
         Self {
             ruin_rngs,
-            slot_positions: plan.slots.iter().map(|_| Vec::new()).collect(),
+            slot_count: plan.slots.len(),
+            slot_positions: Vec::new(),
             discovered: Vec::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pooled_slot_count(&self) -> usize {
+        self.slot_positions.len()
     }
 
     /// Capacity of the slot tables (summed) and of the union table held for
@@ -227,6 +237,14 @@ impl RuntimeListNeighborhoodStreamState {
         DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
         IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     {
+        // Composed search pulls moves directly. Only retained discovery
+        // needs a table per slot, including the dense single-child case.
+        if self.slot_positions.is_empty() {
+            if !cursor.inner.has_issued_ids() {
+                return;
+            }
+            self.slot_positions.resize_with(self.slot_count, Vec::new);
+        }
         self.discovered = cursor.inner.take_discovered_pool();
         for slot in &mut cursor.pending {
             self.slot_positions[slot.index] = std::mem::take(&mut slot.positions);

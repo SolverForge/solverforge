@@ -228,6 +228,10 @@ where
         }
     }
 
+    pub(crate) fn has_issued_ids(&self) -> bool {
+        self.discovered.identity_prefix != 0 || !self.discovered.suffix.is_empty()
+    }
+
     pub(crate) fn child_cursors_mut(&mut self) -> &mut [C] {
         &mut self.cursors
     }

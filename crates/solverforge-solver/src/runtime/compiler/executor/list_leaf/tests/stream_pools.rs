@@ -62,6 +62,7 @@ fn check_immediate_pulls(kind: ListLeafKind) {
         let count = std::iter::from_fn(|| cursor.pull_move(solution, &mut ())).count();
         assert!(count > 4);
         state.reclaim(&mut cursor);
+        assert_eq!(state.pooled_slot_count(), 0);
         assert_eq!(state.pool_capacities(), (0, 0), "no transient slot IDs");
     }
 }
@@ -99,6 +100,7 @@ fn check_reuse(slots: usize) -> usize {
     );
     stream_state.reclaim(&mut cursor);
     drop(cursor);
+    assert_eq!(stream_state.pooled_slot_count(), slots);
     let (slot_capacity, discovered_capacity) = stream_state.pool_capacities();
     assert!(
         slot_capacity >= first,

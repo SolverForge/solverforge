@@ -124,6 +124,34 @@ construction_heuristic_type = "list_round_robin"
 "#;
 
 fn deliveries_config(plan: &Deliveries, _base: SolverConfig) -> SolverConfig {
+    if matches!(plan.scenario, 3 | 4) {
+        let right = if plan.scenario == 3 { "change" } else { "swap" };
+        let toml = format!(
+            r#"
+environment_mode = "full_assert"
+random_seed = 17
+move_thread_count = "none"
+
+[[phases]]
+type = "local_search"
+[phases.termination]
+step_count_limit = 1
+[phases.acceptor]
+type = "hill_climbing"
+[phases.forager]
+type = "best_score"
+[phases.move_selector]
+type = "cartesian_product_move_selector"
+[[phases.move_selector.selectors]]
+type = "list_change_move_selector"
+selection_order = "original"
+[[phases.move_selector.selectors]]
+type = "list_group_{right}_move_selector"
+selection_order = "original"
+"#,
+        );
+        return SolverConfig::from_toml_str(&toml).expect("Cartesian group config must parse");
+    }
     let toml = [DEFAULTS, EXPLICIT, ROUND_ROBIN][plan.scenario];
     SolverConfig::from_toml_str(toml).expect("deliveries fixture config must parse")
 }

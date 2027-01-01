@@ -129,6 +129,61 @@ type = "swap_move_selector"
     assert_eq!(solved.score, Some(SoftScore::of(-8)));
 }
 
+#[test]
+fn cartesian_change_reopens_three_pillars_on_each_preview() {
+    // All first twenty pairs improve on the initial cost of 271. Varying the
+    // accepted-count limit exposes their order through the one-step winner.
+    for (limit, workers, cost) in [
+        // Task 0 joins worker 1. In first-task order the pillars are now
+        // 1, 0, 2, so the swaps are (1, 0), (1, 2), (0, 2).
+        (1, [0, 1, 1, 0, 0, 0, 2, 2, 2], 259),
+        (2, [2, 0, 0, 2, 2, 2, 1, 1, 1], 229),
+        (3, [1, 2, 2, 1, 1, 1, 0, 0, 0], 190),
+        // After both destinations for each of tasks 0..3, task 3 joins
+        // worker 0. Only its second swap carries it along to worker 2.
+        (19, [2, 1, 2, 1, 1, 1, 0, 0, 0], 188),
+        (20, [2, 2, 2, 2, 1, 1, 0, 0, 0], 171),
+        // Keep that winner after all later previews have closed.
+        (54, [2, 2, 2, 2, 1, 1, 0, 0, 0], 171),
+    ] {
+        let mut plan = Plan::new(&[14, 12, 12, 5, 4, 4, 1, 1, 1], &[4, 2, 1]);
+        for task in &mut plan.tasks {
+            task.worker = Some(task.id / 3);
+        }
+        let solved = solve(
+            plan,
+            &format!(
+                r#"random_seed = 7
+move_thread_count = "none"
+
+[[phases]]
+type = "local_search"
+score_tie_break = "first"
+[phases.termination]
+step_count_limit = 1
+[phases.acceptor]
+type = "hill_climbing"
+[phases.forager]
+type = "accepted_count"
+limit = {limit}
+[phases.move_selector]
+type = "cartesian_product_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+selection_order = "original"
+[[phases.move_selector.selectors]]
+type = "pillar_swap_move_selector"
+selection_order = "original"
+minimum_sub_pillar_size = 0
+maximum_sub_pillar_size = 0
+"#
+            ),
+        );
+        assert_eq!(solved.workers_by_task(), workers.map(Some), "limit {limit}");
+        assert_eq!(solved.score, Some(SoftScore::of(-cost)), "limit {limit}");
+    }
+}
+
 /// First fit construction, then local search configured by `local_search`, on
 /// twelve tasks weighing 0 to 8 and four workers costing 1 to 4: many local
 /// optima and equally scored moves, so a random part decides where a bounded

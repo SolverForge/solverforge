@@ -6,7 +6,7 @@
 mod domain;
 
 use domain::{Deliveries, Stop, Vehicle};
-use solverforge::{SolverEvent, SolverManager, SolverTerminalReason};
+use solverforge::{HardSoftScore, SolverEvent, SolverManager, SolverTerminalReason};
 
 fn stop(id: usize, job: Option<usize>, pickup: bool, location: i64) -> Stop {
     Stop {
@@ -110,4 +110,63 @@ fn round_robin_construction_is_rejected_for_element_groups() {
         error.contains("element groups"),
         "unexpected error: {error}"
     );
+}
+
+// Moving single stop 4 to the front of vehicle 1 shifts both jobs. The
+// right child must find job 0 at positions [0, 1] and job 1 at [2, 3],
+// not at the original [1, 2] on each vehicle.
+fn cartesian_plan(scenario: usize, locations: [i64; 7]) -> Deliveries {
+    Deliveries {
+        vehicles: vec![
+            Vehicle {
+                id: 0,
+                stops: vec![4, 0, 1],
+            },
+            Vehicle {
+                id: 1,
+                stops: vec![5, 2, 3, 6],
+            },
+        ],
+        stops: locations
+            .into_iter()
+            .enumerate()
+            .map(|(id, location)| {
+                let job = (id < 4).then_some(id / 2);
+                stop(id, job, matches!(id, 0 | 2), location)
+            })
+            .collect(),
+        score: None,
+        scenario,
+    }
+}
+
+fn assert_cartesian_winner(solved: &Deliveries, expected: [&[usize]; 2]) {
+    assert_eq!(solved.vehicles.len(), expected.len());
+    for (owner, route) in expected.into_iter().enumerate() {
+        assert_eq!(solved.vehicles[owner].stops, route);
+        let mut previous = None;
+        for (index, &id) in route.iter().enumerate() {
+            let stop = &solved.stops[id];
+            assert_eq!(stop.vehicle, Some(owner));
+            assert_eq!(stop.index, Some(index));
+            assert_eq!(stop.previous, previous);
+            previous = Some(id);
+        }
+    }
+    // Each route drives straight out from zero, distances 6 and 7.
+    assert_eq!(solved.score, Some(HardSoftScore::of(0, -13)));
+}
+
+#[test]
+fn cartesian_group_change_relocates_the_pair_at_its_preview_positions() {
+    let plan = cartesian_plan(3, [3, 4, 5, 6, -1, -2, -7]);
+    let solved = solve(plan).expect("list change × group change completes");
+    assert_cartesian_winner(&solved, [&[0, 1, 2, 3], &[4, 5, 6]]);
+}
+
+#[test]
+fn cartesian_group_swap_exchanges_both_pairs_at_their_preview_positions() {
+    let plan = cartesian_plan(4, [3, 4, -5, -6, 1, 2, 7]);
+    let solved = solve(plan).expect("list change × group swap completes");
+    assert_cartesian_winner(&solved, [&[2, 3], &[4, 5, 0, 1, 6]]);
 }

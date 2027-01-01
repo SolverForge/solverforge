@@ -3,6 +3,8 @@
 pub(super) mod groups;
 mod precedence;
 mod probe;
+#[cfg(test)]
+mod retained;
 mod slot;
 
 use std::fmt;
@@ -17,8 +19,10 @@ use solverforge_scoring::Director;
 use crate::builder::context::list_access::ListAccess;
 use crate::heuristic::selector::decorator::VecUnionMoveCursor;
 use crate::heuristic::selector::list_kernel::GroupWriters;
+use crate::heuristic::selector::move_selector::MoveStreamContext;
+#[cfg(test)]
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
+    CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::seed::scoped_seed;
@@ -66,6 +70,7 @@ where
         context: MoveStreamContext,
     ) -> RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM> {
         let mut pending = Vec::new();
+        #[cfg(test)]
         let pools = &mut stream_state.slot_positions;
         let ruin_rngs = &mut stream_state.ruin_rngs;
         assert_eq!(
@@ -113,6 +118,7 @@ where
                         context,
                         ruin_seed,
                         index: slot_index,
+                        #[cfg(test)]
                         positions: pools
                             .get_mut(slot_index)
                             .map(std::mem::take)
@@ -131,7 +137,9 @@ where
                 )
             })
             .collect::<Vec<_>>();
+        #[cfg(test)]
         let mut slot_cursors = slot_cursors;
+        #[cfg(test)]
         for (cursor, positions) in slot_cursors.iter_mut().zip(pools) {
             if let Some(store) = cursor.store_mut() {
                 *store = CandidateStore::with_position_pool(std::mem::take(positions));
@@ -147,16 +155,15 @@ where
             }
         };
         pending.reverse();
-        RuntimeListNeighborhoodCursor {
-            pending,
-            inner: VecUnionMoveCursor::new(
-                slot_cursors,
-                selection_order,
-                context,
-                crate::heuristic::selector::decorator::vec_union::UnionWeights::Equal(slot_count),
-            )
-            .with_discovered_pool(std::mem::take(&mut stream_state.discovered)),
-        }
+        let inner = VecUnionMoveCursor::new(
+            slot_cursors,
+            selection_order,
+            context,
+            crate::heuristic::selector::decorator::vec_union::UnionWeights::Equal(slot_count),
+        );
+        #[cfg(test)]
+        let inner = inner.with_discovered_pool(std::mem::take(&mut stream_state.discovered));
+        RuntimeListNeighborhoodCursor { pending, inner }
     }
 }
 
@@ -168,8 +175,10 @@ pub(crate) struct RuntimeListNeighborhoodStreamState {
     slot_count: usize,
     /// Each slot kernel's candidate-ID table, handed back when the step's
     /// cursor closes so the next step's kernel does not regrow it.
+    #[cfg(test)]
     slot_positions: Vec<Vec<CandidatePosition>>,
     /// The slot union's discovered-candidate table, likewise.
+    #[cfg(test)]
     discovered: Vec<(usize, CandidateId)>,
 }
 
@@ -203,59 +212,10 @@ impl RuntimeListNeighborhoodStreamState {
         Self {
             ruin_rngs,
             slot_count: plan.slots.len(),
+            #[cfg(test)]
             slot_positions: Vec::new(),
+            #[cfg(test)]
             discovered: Vec::new(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pooled_slot_count(&self) -> usize {
-        self.slot_positions.len()
-    }
-
-    /// Capacity of the slot tables (summed) and of the union table held for
-    /// the next open.
-    #[cfg(test)]
-    pub(crate) fn pool_capacities(&self) -> (usize, usize) {
-        (
-            self.slot_positions.iter().map(Vec::capacity).sum(),
-            self.discovered.capacity(),
-        )
-    }
-
-    /// Takes the slot kernels' candidate-ID tables back from a closing
-    /// cursor.
-    pub(crate) fn reclaim<S, V, DM, IDM>(
-        &mut self,
-        cursor: &mut RuntimeListNeighborhoodCursor<'_, S, V, DM, IDM>,
-    ) where
-        S: PlanningSolution + Clone + Send + Sync + 'static,
-        S::Score: Score,
-        V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-        DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-        IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    {
-        // Composed search pulls moves directly. Only retained discovery
-        // needs a table per slot, including the dense single-child case.
-        if self.slot_positions.is_empty() {
-            if !cursor.inner.has_issued_ids() {
-                return;
-            }
-            self.slot_positions.resize_with(self.slot_count, Vec::new);
-        }
-        self.discovered = cursor.inner.take_discovered_pool();
-        for slot in &mut cursor.pending {
-            self.slot_positions[slot.index] = std::mem::take(&mut slot.positions);
-        }
-        for (slot, positions) in cursor
-            .inner
-            .child_cursors_mut()
-            .iter_mut()
-            .zip(self.slot_positions.iter_mut())
-        {
-            if let Some(store) = slot.store_mut() {
-                *positions = store.take_position_pool();
-            }
         }
     }
 }
@@ -353,7 +313,12 @@ where
                 let solution = score_director.working_solution();
                 let mut cursor = self.open_cursor(providers, score_director);
                 let mut count = 0;
-                while cursor.next_owned_candidate(solution).is_some() {
+                let mut stores = crate::heuristic::selector::list_kernel::GroupStores::default();
+                let mut writers = stores.writer();
+                while cursor
+                    .pull_with_timing(solution, &mut (), |_| None, &mut writers)
+                    .is_some()
+                {
                     count += 1;
                 }
                 count
@@ -368,6 +333,7 @@ struct PendingSlot<'a, S, V, DM, IDM> {
     context: MoveStreamContext,
     index: usize,
     ruin_seed: Option<u64>,
+    #[cfg(test)]
     positions: Vec<CandidatePosition>,
 }
 
@@ -407,7 +373,7 @@ where
             let selector = pending.selector;
             let index = pending.index;
             let slot = selector.plan.slots[index].bind(pending.providers);
-            let mut cursor = slot::open_pending(
+            let cursor = slot::open_pending(
                 selector.plan.spec,
                 slot,
                 solution,
@@ -416,6 +382,9 @@ where
                 pending.ruin_seed,
                 work,
             )?;
+            #[cfg(test)]
+            let mut cursor = cursor;
+            #[cfg(test)]
             if let Some(store) = cursor.store_mut() {
                 *store = CandidateStore::with_position_pool(std::mem::take(&mut pending.positions));
             }
@@ -445,54 +414,5 @@ where
         self.inner.pull_slot(work, |slot, work| {
             slot.pull(solution, work, &timing, writers)
         })
-    }
-}
-
-impl<'a, S, V, DM, IDM> MoveCursor<S, RuntimeListMove<'a, S, V, DM, IDM>>
-    for RuntimeListNeighborhoodCursor<'a, S, V, DM, IDM>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    S::Score: Score,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.prepare(solution, &mut ())?;
-        self.inner.next_candidate(solution)
-    }
-
-    fn candidate(
-        &self,
-        id: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, RuntimeListMove<'a, S, V, DM, IDM>>> {
-        self.inner.candidate(id)
-    }
-
-    fn take_candidate(&mut self, id: CandidateId) -> RuntimeListMove<'a, S, V, DM, IDM> {
-        self.inner.take_candidate(id)
-    }
-
-    fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        self.prepare(solution, &mut ())?;
-        self.inner
-            .pull_slot(&mut (), |slot, ()| slot.next_owned_candidate(solution))
-    }
-
-    fn next_owned_candidate_matching(
-        &mut self,
-        solution: &S,
-        predicate: for<'b> fn(MoveCandidateRef<'b, S, RuntimeListMove<'a, S, V, DM, IDM>>) -> bool,
-    ) -> Option<RuntimeListMove<'a, S, V, DM, IDM>> {
-        loop {
-            let mov = self.next_owned_candidate(solution)?;
-            if predicate(MoveCandidateRef::Borrowed(&mov)) {
-                return Some(mov);
-            }
-        }
-    }
-
-    fn release_candidate(&mut self, id: CandidateId) -> bool {
-        self.inner.release_candidate(id)
     }
 }

@@ -15,9 +15,9 @@ use crate::heuristic::selector::list_kernel::{
     STATIC_NEARBY_SWAP_SOURCE_SALT, STATIC_REVERSE_ENTITY_SALT, STATIC_SUBLIST_CHANGE_SALTS,
     STATIC_SUBLIST_SWAP_ENTITY_SALT, STATIC_SWAP_SALTS,
 };
-use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor, MoveStreamContext,
-};
+#[cfg(test)]
+use crate::heuristic::selector::move_selector::{CandidateId, CandidateStore, MoveCandidateRef};
+use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 
 use super::super::emission::RuntimeListEmitter;
@@ -117,11 +117,26 @@ where
             Self::Ruin(cursor) if W::CAN_STOP || work.meter().is_some() => {
                 cursor.pull(solution, work)
             }
-            _ => self.next_owned_candidate(solution),
+            Self::Change(cursor) => cursor.next_owned_candidate(solution),
+            Self::NearbyChange(cursor) => cursor.next_owned_candidate(solution),
+            Self::Swap(cursor) => cursor.next_owned_candidate(solution),
+            Self::Permute(cursor) => cursor.next_owned_candidate(solution),
+            Self::NearbySwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::SublistChange(cursor) => cursor.next_owned_candidate(solution),
+            Self::SublistSwap(cursor) => cursor.next_owned_candidate(solution),
+            Self::Reverse(cursor) => cursor.next_owned_candidate(solution),
+            Self::KOpt(cursor) => cursor.next_owned_candidate(solution),
+            Self::NearbyKOpt(cursor) => cursor.next_owned_candidate(solution),
+            Self::Ruin(cursor) => cursor.next_owned_candidate(solution),
+            Self::GroupRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::ContiguousRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::ContiguousGroupRuin(cursor) => cursor.next_owned_candidate(solution),
+            Self::Empty => None,
         }
     }
 }
 
+#[cfg(test)]
 impl<'a, S, V, DM, IDM> RuntimeListSlotCursor<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -155,6 +170,7 @@ where
     }
 }
 
+#[cfg(test)]
 impl<'a, S, V, DM, IDM> MoveCursor<S, RuntimeListMove<'a, S, V, DM, IDM>>
     for RuntimeListSlotCursor<'a, S, V, DM, IDM>
 where

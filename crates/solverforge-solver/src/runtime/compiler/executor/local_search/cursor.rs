@@ -350,10 +350,7 @@ where
                         *pooled = grouped.into_pooled_assignment();
                     }
                 }
-                (
-                    RuntimeNeighborhoodLeafCursorInner::List(cursor),
-                    super::leaf::RuntimeNeighborhoodLeafStreamState::List(state),
-                ) => state.reclaim(cursor),
+
                 _ => {}
             }
         }

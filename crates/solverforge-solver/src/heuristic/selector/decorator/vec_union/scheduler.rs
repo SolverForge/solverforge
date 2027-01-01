@@ -122,6 +122,7 @@ impl<'a> UnionScheduler<'a> {
     /// is the reachability boundary used by resource-aware provider cursors:
     /// an unreached union branch cannot pull a callback merely because the
     /// outer union was opened.
+    #[cfg(test)]
     pub(crate) fn next_child(
         &mut self,
         cursor_count: usize,

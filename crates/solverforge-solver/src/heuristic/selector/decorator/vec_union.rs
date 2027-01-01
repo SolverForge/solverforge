@@ -7,8 +7,10 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
+#[cfg(test)]
+use crate::heuristic::selector::move_selector::MoveCursor;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveCursor, MoveStreamContext, ResourceMoveCursor,
+    CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
 };
 
 /// Applies the canonical union child-context rule without retaining a frozen
@@ -175,10 +177,10 @@ pub(crate) struct VecUnionMoveCursor<S, M, C>
 where
     S: PlanningSolution,
     M: Move<S>,
-    C: MoveCursor<S, M>,
 {
     cursors: Vec<C>,
     scheduler: UnionScheduler<'static>,
+    #[cfg(test)]
     discovered: UnionDiscovery,
     _phantom: PhantomData<(fn() -> S, fn() -> M)>,
 }
@@ -187,7 +189,6 @@ impl<S, M, C> VecUnionMoveCursor<S, M, C>
 where
     S: PlanningSolution,
     M: Move<S>,
-    C: MoveCursor<S, M>,
 {
     pub(crate) fn new(
         cursors: Vec<C>,
@@ -198,11 +199,13 @@ where
         Self {
             scheduler: UnionScheduler::new(cursors.len(), selection_order, context, weights),
             cursors,
+            #[cfg(test)]
             discovered: UnionDiscovery::default(),
             _phantom: PhantomData,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn has_issued_ids(&self) -> bool {
         self.discovered.issued != 0
     }
@@ -212,6 +215,7 @@ where
     }
 
     /// Reuses `pool`'s capacity for the discovered-candidate table.
+    #[cfg(test)]
     pub(crate) fn with_discovered_pool(mut self, mut pool: Vec<(usize, CandidateId)>) -> Self {
         pool.clear();
         self.discovered.suffix = pool;
@@ -219,6 +223,7 @@ where
     }
 
     /// Hands the discovered-candidate table back, emptied, for the next open.
+    #[cfg(test)]
     pub(crate) fn take_discovered_pool(&mut self) -> Vec<(usize, CandidateId)> {
         let mut pool = std::mem::take(&mut self.discovered).suffix;
         pool.clear();
@@ -242,7 +247,11 @@ where
         Some(mov)
     }
 
-    fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId {
+    #[cfg(test)]
+    fn push_discovered(&mut self, cursor_index: usize, child_index: CandidateId) -> CandidateId
+    where
+        C: MoveCursor<S, M>,
+    {
         let global_id = self.discovered.push(cursor_index, child_index);
         debug_assert!(
             self.cursors[cursor_index].candidate(child_index).is_some(),
@@ -252,6 +261,7 @@ where
     }
 }
 
+#[cfg(test)]
 impl<S, M, C> MoveCursor<S, M> for VecUnionMoveCursor<S, M, C>
 where
     S: PlanningSolution,

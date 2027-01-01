@@ -21,13 +21,13 @@ use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
 };
 use crate::phase::construction::grouped_scalar::ScalarAssignmentState;
-use crate::phase::localsearch::CursorResources;
 use crate::runtime::compiler::{
     default_local_search::DefaultLocalSearchPlan, graph::CompiledProviderPlan, RepairDeclarations,
 };
 use crate::runtime::provider_cursor::RuntimeProviderCursor;
 use crate::runtime::provider_telemetry::ConflictRepairCounts;
-use crate::stats::PhaseStats;
+
+mod resources;
 
 use super::super::{RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodStreamState};
 use super::cursor::{RuntimeNeighborhoodFlatCursor, RuntimeNeighborhoodLeafCursor};
@@ -62,26 +62,6 @@ pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
     providers: &'a ProviderStorage<S, V, DM, IDM>,
     state: &'a mut ProviderExecutionState,
     declarations: RepairDeclarations<'a>,
-}
-
-impl ProviderExecutionState {
-    pub(crate) fn bind<'a, S, V, DM, IDM>(
-        &'a mut self,
-        providers: &'a ProviderStorage<S, V, DM, IDM>,
-        declarations: RepairDeclarations<'a>,
-    ) -> ProviderPhase<'a, S, V, DM, IDM> {
-        ProviderPhase {
-            providers,
-            state: self,
-            declarations,
-        }
-    }
-}
-
-impl<S, V, DM: Sync, IDM: Sync> CursorResources for ProviderPhase<'_, S, V, DM, IDM> {
-    fn flush_step_telemetry(&mut self, stats: &mut PhaseStats) {
-        self.state.conflict_repair.flush_into(stats);
-    }
 }
 
 /// One retained provider declaration. Its cursor is intentionally uninitialized

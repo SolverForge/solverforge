@@ -4,6 +4,7 @@ mod cursor;
 mod leaf;
 mod lower;
 mod r#move;
+mod vnd;
 
 #[cfg(test)]
 pub(crate) use r#move::RuntimeNeighborhoodMove;

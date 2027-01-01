@@ -167,7 +167,7 @@ fn applied_tag(score_tie_break: ScoreTieBreak, seed: u64) -> usize {
         moves: (0..8).map(|tag| TieMove { value: 5, tag }).collect(),
     };
     let mut neighborhoods = vec![SelectorCursorSource::new(selector)];
-    solve_vnd_with_resources::<_, _, _, TieMove, _>(
+    solve_vnd_with_resources::<_, _, _, TieMove, _, _>(
         &mut neighborhoods,
         &mut (),
         Some(1),

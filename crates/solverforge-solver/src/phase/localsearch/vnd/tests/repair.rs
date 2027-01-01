@@ -12,7 +12,7 @@ fn vnd_rejects_hard_neutral_repair_move_when_hard_improvement_required() {
         }],
     })];
     let mut resources = ();
-    solve_vnd_with_resources::<_, _, _, HardRepairMove, _>(
+    solve_vnd_with_resources::<_, _, _, HardRepairMove, _, _>(
         &mut neighborhoods,
         &mut resources,
         None,

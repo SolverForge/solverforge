@@ -127,13 +127,9 @@ where
                 neighborhoods,
                 score_tie_break,
             } => {
-                let mut sources = neighborhoods
-                    .iter_mut()
-                    .map(RuntimeNeighborhoodState::borrowed_source)
-                    .collect::<Vec<_>>();
                 solver_scope.with_phase_termination(phase_termination, None, |solver_scope| {
                     solve_vnd_with_resources(
-                        &mut sources,
+                        neighborhoods,
                         resources,
                         None,
                         *score_tie_break,

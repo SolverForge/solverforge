@@ -1,4 +1,3 @@
-use std::fmt::Debug;
 use std::time::Instant;
 
 use rand::RngExt;
@@ -21,23 +20,23 @@ use crate::phase::localsearch::evaluation::{
 };
 use crate::phase::localsearch::forager::reservoir_pick;
 use crate::phase::localsearch::vnd::telemetry::{candidate_selector_label, VndProgress};
-use crate::phase::localsearch::{CursorResources, MoveCursorSource};
+use crate::phase::localsearch::vnd::VndSource;
+use crate::phase::localsearch::CursorResources;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepScope};
 use crate::stats::{
     format_duration, whole_units_per_second, CandidateTraceDisposition, CandidateTracePullToken,
     CandidateTraceSource,
 };
 
-/// Executes the one VND loop while lending the caller-owned resource only at
-/// cursor opening and candidate pull boundaries. The compiled runner passes
-/// its one solve-owned provider resource directly.
+/// Borrows the active neighborhood and shared resources through winner replay,
+/// returning both before the next neighborhood opens.
 ///
 /// `score_tie_break` chooses among equally scored best improving moves of a
 /// neighborhood: `Random` by seeded reservoir selection from the step's seed,
 /// `First` the first one.
-pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
+pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, Tag, Source, R>(
     neighborhoods: &mut [Source],
-    resources: &mut Source::Resources,
+    resources: &mut R,
     step_limit: Option<u64>,
     score_tie_break: ScoreTieBreak,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
@@ -45,8 +44,7 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
     S: PlanningSolution,
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
-    M: Move<S>,
-    Source: MoveCursorSource<S, M> + Debug + Send,
+    Source: VndSource<S, Tag, R>,
 {
     let phase_name = "Variable Neighborhood Descent";
     let mut phase_scope = PhaseScope::with_phase_type(solver_scope, 0, phase_name);
@@ -88,18 +86,18 @@ pub(crate) fn solve_vnd_with_resources<S, D, ProgressCb, M, Source>(
                     .working_solution_generation(),
             )
             .with_move_signatures(false);
-        let mut cursor =
-            neighborhoods[k].open_cursor(resources, step_scope.score_director(), stream_context);
+        let (mut cursor, mut step_resources) =
+            neighborhoods[k].open_step(resources, step_scope.score_director(), stream_context);
 
         let (search, repair) = find_best_improving_move(
             &mut cursor,
-            resources,
+            &mut step_resources,
             &mut step_scope,
             &current_score,
             &mut progress,
             TieBreak::new(score_tie_break, step_seed),
         );
-        resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
+        step_resources.flush_step_telemetry(step_scope.phase_scope_mut().stats_mut());
         match search {
             MoveSearchResult::Found(
                 selected_index,

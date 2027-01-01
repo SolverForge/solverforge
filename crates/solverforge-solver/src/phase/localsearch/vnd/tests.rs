@@ -18,6 +18,9 @@ use crate::manager::SolverTerminalReason;
 use crate::phase::localsearch::SelectorCursorSource;
 use crate::scope::SolverScope;
 
+#[path = "tests/borrowing.rs"]
+mod borrowing;
+
 #[path = "tests/repair.rs"]
 mod repair;
 
@@ -243,7 +246,7 @@ fn vnd_single_neighborhood_applies_best_improving_move() {
     let mut solver_scope = SolverScope::new(director);
     let mut neighborhoods = vec![SelectorCursorSource::new(selector_from_scores(&[-1, 1, 2]))];
     let mut resources = ();
-    solve_vnd_with_resources::<_, _, _, InterruptMove, _>(
+    solve_vnd_with_resources::<_, _, _, InterruptMove, _, _>(
         &mut neighborhoods,
         &mut resources,
         None,
@@ -280,7 +283,7 @@ fn vnd_cancel_mid_neighborhood_does_not_commit_partial_best() {
         trigger_index: 1,
     })];
     let mut resources = ();
-    solve_vnd_with_resources::<_, _, _, InterruptMove, _>(
+    solve_vnd_with_resources::<_, _, _, InterruptMove, _, _>(
         &mut neighborhoods,
         &mut resources,
         None,
@@ -306,7 +309,7 @@ fn vnd_polling_advances_through_non_doable_tail_after_cancel_request() {
         terminate.clone(),
     ))];
     let mut resources = ();
-    solve_vnd_with_resources::<_, _, _, InterruptMove, _>(
+    solve_vnd_with_resources::<_, _, _, InterruptMove, _, _>(
         &mut neighborhoods,
         &mut resources,
         None,

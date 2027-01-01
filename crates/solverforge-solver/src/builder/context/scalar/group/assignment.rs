@@ -8,6 +8,8 @@ use crate::planning::{ScalarAssignmentDeclaration, ScalarAssignmentRule};
 
 use super::member::ScalarGroupMemberBinding;
 
+mod alternatives;
+
 struct StaticAssignmentMetadata<S> {
     required_entity: Option<fn(&S, usize) -> bool>,
     capacity_key: Option<fn(&S, usize, usize) -> Option<usize>>,
@@ -286,6 +288,10 @@ impl<S> ScalarAssignmentBinding<S> {
         }
     }
 
+    fn numeric_order(&self) -> bool {
+        matches!(&self.metadata, AssignmentMetadataAccess::Static(m) if m.value_order.is_none())
+    }
+
     pub(crate) fn candidate_values(
         &self,
         solution: &S,
@@ -309,8 +315,7 @@ impl<S> ScalarAssignmentBinding<S> {
         values.clear();
         self.target
             .extend_candidate_values(solution, entity_index, value_candidate_limit, values);
-        if matches!(&self.metadata, AssignmentMetadataAccess::Static(m) if m.value_order.is_none())
-        {
+        if self.numeric_order() {
             values.sort_unstable();
         } else {
             values.sort_by_key(|value| {

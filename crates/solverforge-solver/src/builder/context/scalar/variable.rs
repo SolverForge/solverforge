@@ -254,7 +254,7 @@ impl<S> ScalarVariableSlot<S> {
         }
     }
 
-    fn candidate_values_of<'a>(
+    pub(super) fn candidate_values_of<'a>(
         &self,
         solution: &'a S,
         entity_index: usize,
@@ -437,7 +437,7 @@ impl<S> fmt::Debug for ScalarVariableSlot<S> {
 }
 
 /// The candidate values of one entity, already cut to the candidate limit.
-enum CandidateValues<'a> {
+pub(super) enum CandidateValues<'a> {
     Slice(&'a [usize]),
     Range(std::ops::Range<usize>),
 }

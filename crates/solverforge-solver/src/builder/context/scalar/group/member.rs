@@ -4,7 +4,7 @@ use solverforge_core::domain::{DynamicScalarVariableSlot, EntityClassId, Variabl
 
 use crate::heuristic::r#move::CompoundScalarEdit;
 
-use super::super::variable::ScalarVariableSlot;
+use super::super::variable::{CandidateValues, ScalarVariableSlot};
 
 enum ScalarGroupMemberAccess<S> {
     Static(ScalarVariableSlot<S>),
@@ -184,19 +184,25 @@ impl<S> ScalarGroupMemberBinding<S> {
         value_candidate_limit: Option<usize>,
         values: &mut Vec<usize>,
     ) {
+        match self.candidates(solution, entity_index, value_candidate_limit) {
+            CandidateValues::Range(range) => values.extend(range),
+            CandidateValues::Slice(slice) => values.extend_from_slice(slice),
+        }
+    }
+
+    pub(super) fn candidates<'a>(
+        &self,
+        solution: &'a S,
+        entity_index: usize,
+        limit: Option<usize>,
+    ) -> CandidateValues<'a> {
         match &self.access {
-            ScalarGroupMemberAccess::Static(slot) => slot.extend_candidate_values_for_entity(
-                solution,
-                entity_index,
-                value_candidate_limit,
-                values,
-            ),
+            ScalarGroupMemberAccess::Static(slot) => {
+                slot.candidate_values_of(solution, entity_index, limit)
+            }
             ScalarGroupMemberAccess::Dynamic(slot) => {
-                let candidates = slot.candidate_values(solution, entity_index);
-                let limit = value_candidate_limit
-                    .unwrap_or(usize::MAX)
-                    .min(candidates.len());
-                values.extend_from_slice(&candidates[..limit]);
+                let values = slot.candidate_values(solution, entity_index);
+                CandidateValues::Slice(&values[..limit.unwrap_or(usize::MAX).min(values.len())])
             }
         }
     }

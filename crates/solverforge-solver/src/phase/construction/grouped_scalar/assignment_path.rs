@@ -281,9 +281,15 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         };
 
         should_stop.probe();
-        let alternatives =
-            self.group
-                .candidate_values(self.solution, blocker, self.value_candidate_limit);
+        let Some(alternatives) = self.group.path_alternatives(
+            self.solution,
+            blocker,
+            self.value_candidate_limit,
+            || should_stop.poll(),
+        ) else {
+            work.visiting.remove(&entity_index);
+            return false;
+        };
         for alternative in alternatives {
             if should_stop.poll() {
                 work.visiting.remove(&entity_index);
@@ -418,9 +424,15 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
                 let depth = (options.max_depth - 1).min(options.max_rematch_size - start - 1);
                 let mut resolved = false;
                 stop.probe();
-                for value in
-                    group.candidate_values(solution, blocker, options.value_candidate_limit)
-                {
+                let Some(alternatives) = group.path_alternatives(
+                    solution,
+                    blocker,
+                    options.value_candidate_limit,
+                    || stop.poll(),
+                ) else {
+                    return false;
+                };
+                for value in alternatives {
                     if stop.poll() {
                         return false;
                     }

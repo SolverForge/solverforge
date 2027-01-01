@@ -61,7 +61,42 @@ fn numeric_order_sorts_only_the_requested_prefix_and_preserves_duplicates() {
     ] {
         group.candidate_values_into(&plan, 0, limit, &mut values);
         assert_eq!(values, expected);
+        assert!(group
+            .path_alternatives(&plan, 0, limit, || false)
+            .unwrap()
+            .eq(expected.iter().copied()));
     }
+}
+
+#[test]
+fn path_ranking_stops_before_reading_the_next_chunk_and_retries_in_order() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL as N;
+    thread_local! { static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    let declaration = ScalarGroup::assignment(
+        "worker_assignment",
+        ScalarTarget::from_descriptor_index(0, "worker"),
+    )
+    .with_value_order(|_, _, value| {
+        CALLS.set(CALLS.get() + 1);
+        (value % 7) as i64
+    });
+    let binding = bind_test_assignment(&descriptor(), candidates, declaration);
+    let ScalarGroupBindingKind::Assignment(group) = binding.kind else {
+        panic!()
+    };
+    let plan = AssignmentPlan {
+        score: None,
+        assignments: vec![None],
+        candidates: vec![(0..3 * N).rev().map(|i| i / 2).collect()],
+        pinned_assignment: None,
+    };
+    let limit = Some(2 * N + 1);
+    assert!(group.path_alternatives(&plan, 0, limit, || true).is_none());
+    assert_eq!(CALLS.get(), N);
+    CALLS.set(0);
+    let retry = group.path_alternatives(&plan, 0, limit, || false).unwrap();
+    assert_eq!(CALLS.get(), 2 * N + 1);
+    assert!(retry.eq(group.candidate_values(&plan, 0, limit)));
 }
 
 #[test]

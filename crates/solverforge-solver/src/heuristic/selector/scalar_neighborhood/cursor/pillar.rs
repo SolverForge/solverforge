@@ -11,6 +11,10 @@ use crate::heuristic::selector::pillar_support::{
 
 use super::super::spec::RuntimeScalarRecipe;
 
+#[cfg(test)]
+#[path = "../tests/pillar.rs"]
+mod tests;
+
 fn sub_pillar_config(minimum_size: usize, maximum_size: usize) -> SubPillarConfig {
     if minimum_size == 0 || maximum_size == 0 {
         SubPillarConfig::none()
@@ -120,6 +124,27 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
+        let value = self.next_value(solution, scan)?;
+        let input = &mut self.inputs[self.input_offset];
+        // The outer store can retain earlier values past cursor destruction.
+        // The last destination can always take the original allocation.
+        let entity_indices = if self.value_offset == self.current_values.len() {
+            std::mem::take(&mut input.entity_indices)
+        } else {
+            input.entity_indices.clone()
+        };
+        Some(RuntimeScalarRecipe::PillarChange {
+            slot: self.slot,
+            entity_indices,
+            to_value: Some(value),
+        })
+    }
+
+    pub(super) fn next_value(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<usize> {
         while self.input_offset < self.inputs.len() {
             if self.value_offset == 0 && self.current_values.is_empty() {
                 let input = &self.inputs[self.input_offset];
@@ -167,11 +192,7 @@ where
                 continue;
             };
             self.value_offset += 1;
-            return Some(RuntimeScalarRecipe::PillarChange {
-                slot: self.slot,
-                entity_indices: self.inputs[self.input_offset].entity_indices.clone(),
-                to_value: Some(value),
-            });
+            return Some(value);
         }
         None
     }
@@ -230,6 +251,27 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
+        let (left_offset, right_offset) = self.next_pair(solution, scan)?;
+        let left = &self.groups[left_offset];
+        let right = &self.groups[right_offset];
+        let entity_indices = left
+            .pillar
+            .iter()
+            .chain(right.pillar.iter())
+            .map(|entity| entity.entity_index)
+            .collect();
+        Some(RuntimeScalarRecipe::PillarSwap {
+            slot: self.slot,
+            entity_indices,
+            split: left.pillar.size(),
+        })
+    }
+
+    pub(super) fn next_pair(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<(usize, usize)> {
         while self.grid_offset < self.pair_grid.len() {
             let (left_offset, right_offset) = self.pair_grid[self.grid_offset];
             scan.probe()?;
@@ -241,17 +283,7 @@ where
             if !compatible {
                 continue;
             }
-            let entity_indices = left
-                .pillar
-                .iter()
-                .chain(right.pillar.iter())
-                .map(|entity| entity.entity_index)
-                .collect();
-            return Some(RuntimeScalarRecipe::PillarSwap {
-                slot: self.slot,
-                entity_indices,
-                split: left.pillar.size(),
-            });
+            return Some((left_offset, right_offset));
         }
         None
     }

@@ -18,6 +18,11 @@ use crate::list_groups::{JointBounds, ListElementGroups, ListGroupPlacement};
 use super::emission::RuntimeListEmitter;
 use super::{RuntimeListMove, RuntimeListRecipe};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static GROUP_EMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<'a, S, V, DM, IDM> GroupChangeEmitter<S> for RuntimeListEmitter<'a, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -29,6 +34,8 @@ where
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
     fn emit_group_change(&self, coordinates: GroupChangeCoordinates) -> Self::Move {
+        #[cfg(test)]
+        GROUP_EMISSIONS.set(GROUP_EMISSIONS.get() + 1);
         self.move_from_recipe(RuntimeListRecipe::GroupChange {
             access: self.move_access(),
             coordinates,
@@ -47,6 +54,8 @@ where
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
     fn emit_group_swap(&self, coordinates: GroupSwapCoordinates) -> Self::Move {
+        #[cfg(test)]
+        GROUP_EMISSIONS.set(GROUP_EMISSIONS.get() + 1);
         self.move_from_recipe(RuntimeListRecipe::GroupSwap {
             access: self.move_access(),
             coordinates,

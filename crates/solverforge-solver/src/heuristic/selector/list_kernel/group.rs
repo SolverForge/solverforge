@@ -41,7 +41,7 @@ pub(crate) trait GroupSwapEmitter<S: PlanningSolution>: Send + Sync + Debug {
 }
 
 /// One fully assigned group as the group cursors see it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupSnapshot {
     /// `(entity, position)` of every member, in declared order.
     pub(crate) members: MemberCoordinates,
@@ -196,6 +196,20 @@ where
     }
 
     fn next_move(&mut self) -> Option<E::Move> {
+        let (group, destination_entity, destination_positions) = self.next_placement()?;
+        let snapshot = &self.groups[group];
+        Some(self.emitter.emit_group_change(GroupChangeCoordinates {
+            sources: snapshot.members.clone(),
+            destination_entity,
+            destination_positions,
+        }))
+    }
+
+    pub(crate) fn remaining_count(&mut self) -> usize {
+        std::iter::from_fn(|| self.next_placement()).count()
+    }
+
+    fn next_placement(&mut self) -> Option<(usize, usize, JointPositions)> {
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
                 let snapshot = &self.groups[*group];
@@ -208,11 +222,7 @@ where
                     if identity {
                         continue;
                     }
-                    return Some(self.emitter.emit_group_change(GroupChangeCoordinates {
-                        sources: snapshot.members.clone(),
-                        destination_entity: *destination,
-                        destination_positions: positions,
-                    }));
+                    return Some((*group, *destination, positions));
                 }
                 self.current = None;
                 self.destination_offset += 1;
@@ -301,6 +311,20 @@ where
     }
 
     fn next_move(&mut self) -> Option<E::Move> {
+        let [(first, first_entity), (second, second_entity)] = self.next_pair()?;
+        Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
+            first_entity,
+            first_positions: self.groups[first].positions(),
+            second_entity,
+            second_positions: self.groups[second].positions(),
+        }))
+    }
+
+    pub(crate) fn remaining_count(&mut self) -> usize {
+        std::iter::from_fn(|| self.next_pair()).count()
+    }
+
+    fn next_pair(&mut self) -> Option<[(usize, usize); 2]> {
         let count = self.groups.len();
         while self.first_offset < count {
             let first = ordered_index(self.first_offset, count, self.context, self.salt);
@@ -329,12 +353,7 @@ where
                 {
                     continue;
                 }
-                return Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
-                    first_entity: first_owner,
-                    first_positions: first_group.positions(),
-                    second_entity: second_owner,
-                    second_positions: second_group.positions(),
-                }));
+                return Some([(first, first_owner), (second, second_owner)]);
             }
             self.first_offset += 1;
             self.second_offset = 0;

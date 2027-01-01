@@ -194,11 +194,21 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
             _ => {
                 let solution = director.working_solution();
                 let mut cursor = self.open_cursor(director);
-                let mut count = 0;
-                while cursor.pull_move(solution, &mut ()).is_some() {
-                    count += 1;
+                let mut work = ();
+                let mut scan = Scan::new(&mut work);
+                cursor
+                    .state
+                    .prepare(solution, &mut scan)
+                    .expect("unstoppable sizing");
+                match &mut cursor.state {
+                    RuntimeScalarCursorState::PillarChange(cursor) => {
+                        std::iter::from_fn(|| cursor.next_value(solution, &mut scan)).count()
+                    }
+                    RuntimeScalarCursorState::PillarSwap(cursor) => {
+                        std::iter::from_fn(|| cursor.next_pair(solution, &mut scan)).count()
+                    }
+                    state => std::iter::from_fn(|| state.next_recipe(solution, &mut scan)).count(),
                 }
-                count
             }
         }
     }
@@ -288,11 +298,7 @@ impl<'a, S> RuntimeScalarCursorState<'a, S>
 where
     S: PlanningSolution,
 {
-    fn next_recipe(
-        &mut self,
-        solution: &S,
-        scan: &mut Scan<impl Observe>,
-    ) -> Option<RuntimeScalarRecipe<'a, S>> {
+    fn prepare(&mut self, solution: &S, scan: &mut Scan<impl Observe>) -> Option<()> {
         scan.check()?;
         // Prepare only a reached leaf. Publish a snapshot only once complete;
         // the ruin stream position and counted swap bounds stay fixed at open.
@@ -356,6 +362,15 @@ where
                 ScalarNeighborhoodSpec::RuinRecreate { .. } => unreachable!(),
             };
         }
+        Some(())
+    }
+
+    fn next_recipe(
+        &mut self,
+        solution: &S,
+        scan: &mut Scan<impl Observe>,
+    ) -> Option<RuntimeScalarRecipe<'a, S>> {
+        self.prepare(solution, scan)?;
         match self {
             Self::Pending(..) => unreachable!(),
             Self::Change(cursor) => cursor.next_recipe(solution, scan),

@@ -333,6 +333,19 @@ where
                 })
                 .count()
                 .saturating_mul(moves_per_step),
+            RuntimeListNeighborhoodSpec::GroupChange { .. }
+            | RuntimeListNeighborhoodSpec::GroupSwap => self
+                .open_cursor(providers, score_director)
+                .inner
+                .child_cursors_mut()
+                .iter_mut()
+                .map(|slot| match slot {
+                    RuntimeListSlotCursor::GroupChange(cursor) => cursor.remaining_count(),
+                    RuntimeListSlotCursor::GroupSwap(cursor) => cursor.remaining_count(),
+                    RuntimeListSlotCursor::Empty => 0,
+                    _ => unreachable!("group leaves only open group cursors"),
+                })
+                .sum(),
             _ => {
                 let solution = score_director.working_solution();
                 let mut cursor = self.open_cursor(providers, score_director);

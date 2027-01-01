@@ -112,6 +112,32 @@ fn exercise(selector: &Selector, pair_count: usize, kind: &str) -> usize {
 }
 
 #[test]
+fn grouped_sizing_counts_draws_without_emitting_moves() {
+    use super::super::group_emission::GROUP_EMISSIONS;
+
+    let d = director(initial_plan());
+    for (kind, config, expected) in [
+        (ListLeafKind::GroupChange, group_change(None), 80),
+        (ListLeafKind::GroupChange, group_change(Some(1)), 28),
+        (
+            ListLeafKind::GroupSwap,
+            MoveSelectorConfig::ListGroupSwapMoveSelector(Default::default()),
+            4,
+        ),
+    ] {
+        let fixture = selector(kind, config, grouped_slot(pairs));
+        GROUP_EMISSIONS.set(0);
+        assert_eq!(fixture.selector.size(&fixture.providers, &d), expected);
+        assert_eq!(GROUP_EMISSIONS.get(), 0);
+
+        let mut cursor = fixture.selector.open_cursor(&fixture.providers, &d);
+        let actual = std::iter::from_fn(|| cursor.pull_move(d.working_solution(), &mut ())).count();
+        assert_eq!(actual, expected);
+        assert_eq!(GROUP_EMISSIONS.get(), actual);
+    }
+}
+
+#[test]
 fn group_change_moves_every_pair_jointly_to_every_placement() {
     // Per pair: 5 other placements on its own route, 15 on the other one.
     let all = selector(

@@ -7,6 +7,41 @@ use crate::builder::context::SourceElement;
 use crate::phase::control::GENERATION_POLL_INTERVAL;
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 
+/// Retry earlier blocked sources in order after each commit. Failed attempts
+/// cannot extend the current pass. The all-admitted path allocates no queue.
+pub(super) struct Pending<I> {
+    fresh: I,
+    blocked: std::collections::VecDeque<usize>,
+    retries: usize,
+}
+
+impl<I: Iterator<Item = usize>> Pending<I> {
+    pub(super) fn new(fresh: I) -> Self {
+        Self {
+            fresh,
+            blocked: Default::default(),
+            retries: 0,
+        }
+    }
+
+    pub(super) fn next(&mut self) -> Option<usize> {
+        if self.retries == 0 {
+            return self.fresh.next();
+        }
+        self.retries -= 1;
+        self.blocked.pop_front()
+    }
+
+    pub(super) fn defer(&mut self, source: usize) {
+        self.blocked.push_back(source);
+    }
+
+    pub(super) fn committed(&mut self) {
+        self.blocked.rotate_left(self.retries);
+        self.retries = self.blocked.len();
+    }
+}
+
 // Read model keys once, outside the comparator. A source index uniquely
 // identifies a declaration, so the pair is a total order even on key ties.
 pub(super) fn ordered_elements<'a, E: 'a>(

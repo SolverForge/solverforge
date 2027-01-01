@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use super::super::order::ordered_elements;
+use super::super::order::{ordered_elements, Pending};
 use solverforge_core::domain::PlanningSolution;
 
 use super::super::ScoredListConstructionAccess;
@@ -97,7 +97,8 @@ pub(crate) fn run_cheapest<S, A, O>(
         elements = ranked.into_iter().map(|(entry, _)| entry).collect();
     }
 
-    'elements: for source in elements {
+    let mut pending = Pending::new(elements.into_iter());
+    'elements: while let Some(source) = pending.next() {
         if observer.should_interrupt_construction() {
             break;
         }
@@ -109,7 +110,17 @@ pub(crate) fn run_cheapest<S, A, O>(
             entity_count,
         );
         let mut element = source_index.take(source);
-        for entity_index in entities {
+        for (offset, entity_index) in entities.enumerate() {
+            if offset != 0
+                && offset.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+                && observer.should_interrupt_construction()
+            {
+                if let Some((_, _, _, Some(previous))) = best.take() {
+                    observer.discard_trial(previous);
+                }
+                source_index.put(source, element);
+                break 'elements;
+            }
             if observer.owner_is_pinned(access.descriptor_index(), entity_index) {
                 continue;
             }
@@ -163,8 +174,10 @@ pub(crate) fn run_cheapest<S, A, O>(
                 score,
                 trace_trial,
             );
+            pending.committed();
         } else {
             source_index.put(source, element);
+            pending.defer(source);
         }
     }
     observer.finish_construction();

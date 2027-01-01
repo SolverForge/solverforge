@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
-use super::evaluation::{apply_insertion, evaluate_owner_regret};
+use super::evaluation::{apply_insertion, evaluate_regret};
 use super::{
     precedence_frontier_choice_is_better, RegretAccess, RegretEvaluation, RegretValue,
     OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET,
@@ -122,7 +122,6 @@ fn frontier_order(
 
 pub(super) enum PrecedenceOutcome {
     Unsupported,
-    Append(Vec<(usize, usize)>),
     // Includes cancellation and blocked work. Never replay the original
     // entries after starting the frontier; completion is checked separately.
     Handled,
@@ -193,15 +192,33 @@ where
                 source_index.element(entry),
             ));
         }
-        return precedence_dispatch_order(
+        dispatch_ready(
             graph,
             &topological,
-            &owners,
             entity_count,
             &keys,
-            || control_policy.should_terminate_construction(phase_scope.solver_scope_mut()),
-        )
-        .map_or(PrecedenceOutcome::Handled, PrecedenceOutcome::Append);
+            &mut (phase_scope, source_index),
+            |(phase, _)| control_policy.should_terminate_construction(phase.solver_scope_mut()),
+            |(phase, source), position| {
+                super::fallback::append_owner(
+                    access,
+                    phase,
+                    entity_count,
+                    source.element(entries[position]),
+                )
+            },
+            |(phase, source), position, owner| {
+                super::fallback::append_entry(
+                    access,
+                    phase,
+                    source,
+                    entries[position],
+                    owner,
+                    control_policy,
+                )
+            },
+        );
+        return PrecedenceOutcome::Handled;
     }
     // The topological walk consumed every incoming edge. Restore its count
     // while visiting that edge for the downstream duration, without a snapshot.
@@ -233,6 +250,7 @@ where
             usize,
             usize,
             usize,
+            usize,
             Option<CandidateTracePullToken>,
         )> = None;
         let mut interrupted = false;
@@ -242,12 +260,11 @@ where
                 break;
             }
             let entry = entries[entry_position];
-            let owner = owners[entry_position];
-            let result = match evaluate_owner_regret(
+            let result = match evaluate_regret(
                 access,
                 entry,
                 source_index,
-                owner,
+                entity_count,
                 control_policy,
                 phase_scope,
             ) {
@@ -257,12 +274,12 @@ where
                     break;
                 }
             };
-            let Some((regret, position, score, trace_token)) = result else {
+            let Some((regret, owner, position, score, trace_token)) = result else {
                 continue;
             };
             let better = match best_choice {
                 None => true,
-                Some((best_regret, best_score, best_downstream, _, _, _, _)) => {
+                Some((best_regret, best_score, best_downstream, _, _, _, _, _)) => {
                     precedence_frontier_choice_is_better(
                         downstream[entry_position],
                         regret,
@@ -274,7 +291,7 @@ where
                 }
             };
             if better {
-                if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
+                if let Some((.., Some(token))) = best_choice.take() {
                     phase_scope.record_candidate_trace_disposition(
                         token,
                         CandidateTraceDisposition::ForagerIgnored,
@@ -286,6 +303,7 @@ where
                     downstream[entry_position],
                     ready_position,
                     entry_position,
+                    owner,
                     position,
                     trace_token,
                 ));
@@ -298,7 +316,7 @@ where
         }
 
         if interrupted {
-            if let Some((_, _, _, _, _, _, Some(token))) = best_choice.take() {
+            if let Some((.., Some(token))) = best_choice.take() {
                 phase_scope.record_candidate_trace_disposition(
                     token,
                     CandidateTraceDisposition::ForagerIgnored,
@@ -306,14 +324,13 @@ where
             }
             break;
         }
-        let Some((_, score, _, ready_position, entry_position, position, trace_token)) =
+        let Some((_, score, _, ready_position, entry_position, owner, position, trace_token)) =
             best_choice
         else {
             break;
         };
         ready.remove(ready_position);
         let element = source_index.take(entries[entry_position]);
-        let owner = owners[entry_position];
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
         if let Some(token) = trace_token {
@@ -347,38 +364,46 @@ where
     PrecedenceOutcome::Handled
 }
 
-fn precedence_dispatch_order(
+// Release successors only after a live, unpinned placement. A blocked
+// ready entry stays eligible for reconsideration after the next commit.
+fn dispatch_ready<T>(
     mut graph: PrecedenceGraph,
     topological: &[usize],
-    owners: &[usize],
     entity_count: usize,
     keys: &[i64],
-    mut stopped: impl FnMut() -> bool,
-) -> Option<Vec<(usize, usize)>> {
-    let downstream = downstream_durations(
+    state: &mut T,
+    mut stopped: impl FnMut(&mut T) -> bool,
+    mut live_owner: impl FnMut(&T, usize) -> Option<usize>,
+    mut commit: impl FnMut(&mut T, usize, usize),
+) {
+    let Some(downstream) = downstream_durations(
         &graph.successors,
-        vec![0; owners.len()],
+        vec![0; keys.len()],
         |index, _| graph.durations[index],
         |to| graph.predecessor_counts[to] += 1,
         topological,
-        &mut stopped,
-    )?;
+        || stopped(state),
+    ) else {
+        return;
+    };
     let mut remaining = graph.predecessor_counts;
-    let mut predecessor_ready = vec![0usize; owners.len()];
+    let mut predecessor_ready = vec![0usize; keys.len()];
     let mut owner_ready = vec![0usize; entity_count];
     let mut ready = topological
         .iter()
         .copied()
         .filter(|&index| remaining[index] == 0)
         .collect::<Vec<_>>();
-    let mut order = Vec::with_capacity(owners.len());
     while !ready.is_empty() {
         let mut best = None;
         for (position, &entry) in ready.iter().enumerate() {
-            if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-                return None;
+            if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped(state) {
+                return;
             }
-            let start = predecessor_ready[entry].max(owner_ready[owners[entry]]);
+            let Some(owner) = live_owner(state, entry) else {
+                continue;
+            };
+            let start = predecessor_ready[entry].max(owner_ready[owner]);
             let finish = start.saturating_add(graph.durations[entry]);
             let key = (
                 start,
@@ -387,19 +412,23 @@ fn precedence_dispatch_order(
                 finish,
                 entry,
             );
-            if best.is_none_or(|(current, _)| key < current) {
-                best = Some((key, position));
+            if best.is_none_or(|(current, _, _)| key < current) {
+                best = Some((key, position, owner));
             }
         }
         // The entry index breaks every tie, so ready storage order is irrelevant.
-        let ((_, _, _, finish, _), ready_position) = best?;
+        let Some(((_, _, _, finish, _), ready_position, owner)) = best else {
+            break;
+        };
+        if stopped(state) {
+            return;
+        }
         let entry_position = ready.swap_remove(ready_position);
-        let owner = owners[entry_position];
+        commit(state, entry_position, owner);
         owner_ready[owner] = finish;
-        order.push((entry_position, owner));
         for (edge, &successor) in graph.successors[entry_position].iter().enumerate() {
-            if edge != 0 && edge.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-                return None;
+            if edge != 0 && edge.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped(state) {
+                return;
             }
             predecessor_ready[successor] = predecessor_ready[successor].max(finish);
             remaining[successor] -= 1;
@@ -408,5 +437,4 @@ fn precedence_dispatch_order(
             }
         }
     }
-    (order.len() == owners.len()).then_some(order)
 }

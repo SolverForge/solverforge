@@ -391,6 +391,7 @@ fn frozen_payload_moves_through_trials_and_commit() {
     }
 }
 
+mod admission;
 mod first_fit;
 mod mixed;
 mod refresh;

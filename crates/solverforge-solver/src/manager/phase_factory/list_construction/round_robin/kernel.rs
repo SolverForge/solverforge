@@ -1,6 +1,6 @@
 //! Canonical source-indexed round-robin list construction.
 
-use super::super::order::order_for_phase;
+use super::super::order::{order_for_phase, Pending};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -100,7 +100,8 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
     };
 
     let mut entity_idx = 0;
-    for source in elements {
+    let mut pending = Pending::new(elements.into_iter());
+    while let Some(source) = pending.next() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             break;
         }
@@ -110,16 +111,27 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         let (target_entity, advance_round_robin) =
             match access.owner_restriction(solution, n_entities, source_index.element(source)) {
                 OwnerRestriction::Unrestricted => {
-                    let Some(owner) = (0..n_entities)
-                        .map(|offset| (entity_idx + offset) % n_entities)
-                        .find(|&owner| {
-                            !crate::pinning::entity_is_pinned(
-                                phase_scope.score_director(),
-                                descriptor_index,
-                                owner,
-                            )
-                        })
-                    else {
+                    let mut target = None;
+                    for offset in 0..n_entities {
+                        if offset != 0
+                            && offset
+                                .is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+                            && control_policy
+                                .should_terminate_construction(phase_scope.solver_scope_mut())
+                        {
+                            break;
+                        }
+                        let owner = (entity_idx + offset) % n_entities;
+                        if !crate::pinning::entity_is_pinned(
+                            phase_scope.score_director(),
+                            descriptor_index,
+                            owner,
+                        ) {
+                            target = Some(owner);
+                            break;
+                        }
+                    }
+                    let Some(owner) = target else {
                         break;
                     };
                     (owner, true)
@@ -133,9 +145,8 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
                 {
                     (owner_idx, false)
                 }
-                OwnerRestriction::Fixed(_) => continue,
-                OwnerRestriction::Invalid => {
-                    tracing::warn!("No valid owner found for list element");
+                OwnerRestriction::Fixed(_) | OwnerRestriction::Invalid => {
+                    pending.defer(source);
                     continue;
                 }
             };
@@ -185,6 +196,7 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         let step_score = step_scope.calculate_score();
         step_scope.set_step_score(step_score);
         step_scope.complete();
+        pending.committed();
 
         if advance_round_robin {
             entity_idx = (target_entity + 1) % n_entities;

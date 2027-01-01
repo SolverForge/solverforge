@@ -108,27 +108,37 @@ fn frontier_cancellation_does_not_select_a_fallback() {
 #[test]
 fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
     const LEN: usize = GENERATION_POLL_INTERVAL + 1;
-    for cut in [2, 4, usize::MAX] {
+    for cut in [2, 4, 5, 6, usize::MAX] {
         let graph = PrecedenceGraph {
             successors: vec![vec![]; LEN],
             predecessor_counts: vec![0; LEN],
             durations: vec![1; LEN],
         };
         let mut polls = 0;
-        let order = precedence_dispatch_order(
+        let mut commits = 0;
+        dispatch_ready(
             graph,
             &(0..LEN).collect::<Vec<_>>(),
-            &[0; LEN],
             1,
             &[0; LEN],
-            || {
+            &mut commits,
+            |_| {
                 polls += 1;
                 polls == cut
             },
+            |_, _| Some(0),
+            |count, _, _| *count += 1,
         );
-        // Two downstream polls, then only the first ready scan spans two intervals.
-        assert_eq!(polls, cut.min(LEN + 3));
-        assert_eq!(order.is_none(), cut != usize::MAX);
+        // Two downstream polls, one extra wide scan poll, then scan and commit per entry.
+        assert_eq!(polls, cut.min(2 * LEN + 3));
+        assert_eq!(
+            commits,
+            match cut {
+                usize::MAX => LEN,
+                6 => 1,
+                _ => 0,
+            }
+        );
     }
 }
 
@@ -142,11 +152,49 @@ fn dispatch_preserves_priority_and_source_ties_across_ready_removal() {
     let (walk, fits) =
         frontier_order(&mut graph, &[0, 1, 0, 1, 0], vec![1; 2], 0, || false).unwrap();
     assert!(!fits);
-    let order =
-        precedence_dispatch_order(graph, &walk, &[0, 1, 0, 1, 0], 2, &[1, 9, 0, 0, 0], || {
-            false
-        });
-    assert_eq!(order.unwrap(), [(1, 1), (2, 0), (3, 1), (4, 0), (0, 0)]);
+    let mut order = Vec::new();
+    dispatch_ready(
+        graph,
+        &walk,
+        2,
+        &[1, 9, 0, 0, 0],
+        &mut order,
+        |_| false,
+        |_, index| Some([0, 1, 0, 1, 0][index]),
+        |order, index, owner| order.push((index, owner)),
+    );
+    assert_eq!(order, [(1, 1), (2, 0), (3, 1), (4, 0), (0, 0)]);
+}
+
+#[test]
+fn dispatch_reopens_blocked_predecessors_before_releasing_successors() {
+    let mut graph = PrecedenceGraph {
+        successors: vec![vec![2], vec![], vec![]],
+        predecessor_counts: vec![0, 0, 1],
+        durations: vec![1; 3],
+    };
+    let (walk, fits) = frontier_order(&mut graph, &[0; 3], vec![1; 2], 0, || false).unwrap();
+    assert!(!fits);
+    let mut order = Vec::new();
+    dispatch_ready(
+        graph,
+        &walk,
+        2,
+        &[0; 3],
+        &mut order,
+        |_| false,
+        |order, index| match index {
+            0 if order.is_empty() => None,
+            0 => Some(1),
+            2 => {
+                assert_eq!(order.len(), 2);
+                Some(0)
+            }
+            _ => Some(0),
+        },
+        |order, index, owner| order.push((index, owner)),
+    );
+    assert_eq!(order, [(1, 0), (0, 1), (2, 0)]);
 }
 
 #[test]

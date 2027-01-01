@@ -9,6 +9,11 @@ use super::assignment_value_index::AssignedValueSequenceIndex;
 use super::move_build::move_from_window;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
+use crate::phase::control::sort_observed;
+
+#[cfg(test)]
+#[path = "tests/release_order.rs"]
+mod release_order;
 
 pub(super) struct ValueRunGapSwapCursor {
     pairs: ValuePairCoordinates,
@@ -127,8 +132,18 @@ impl ValueRunGapSwapCursor {
                 self.release_sequences.push(key);
             }
         }
-        self.release_sequences
-            .sort_by_key(|&key| (!is_single_island(state, target, key), key));
+        let rank = |key| (!is_single_island(state, target, key), key);
+        if sort_observed(
+            &mut self.release_sequences,
+            |&left, &right| rank(left).cmp(&rank(right)),
+            || stop_scan.poll(),
+        )
+        .is_none()
+        {
+            self.fill_sequences.clear();
+            self.release_sequences.clear();
+            return None;
+        }
         Some(())
     }
 

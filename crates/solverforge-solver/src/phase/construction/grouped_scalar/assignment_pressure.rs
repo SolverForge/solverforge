@@ -2,6 +2,10 @@ use super::{adjacent_sequences, ScalarAssignmentBinding, ScalarAssignmentState};
 
 use std::cmp::Reverse;
 
+#[cfg(test)]
+#[path = "tests/assigned_pressure.rs"]
+mod tests;
+
 pub(super) type PressureKey = (Reverse<usize>, Reverse<usize>, Option<i64>, usize);
 
 pub(super) type TargetKey = (usize, usize, usize, usize, usize);
@@ -40,16 +44,39 @@ impl ScalarAssignmentState {
             return None;
         }
         // The row index breaks every tie, so no stable-sort buffer is needed.
-        self.pressure_keys.sort_unstable_by(|a, b| {
-            if let Some(cost) = work.meter() {
-                cost.comparisons += 1;
-            }
-            a.cmp(b)
-        });
+        let large = self.pressure_keys.len() > crate::phase::control::GENERATION_POLL_INTERVAL;
+        let mut comparisons = 0;
+        let sorted = crate::phase::control::sort_observed(
+            &mut self.pressure_keys,
+            |a, b| {
+                comparisons += 1;
+                a.cmp(b)
+            },
+            || stop() || work.stopped(),
+        );
+        if let Some(cost) = work.meter() {
+            cost.comparisons += comparisons;
+        }
+        sorted?;
         // Release, transfer and reassignment can be live together. Each
         // borrows one buffer until exhaustion or the end of the step.
         let mut rows = self.pressure_rows.pop().unwrap_or_default();
-        rows.extend(self.pressure_keys.drain(..).map(|key| key.3));
+        if large {
+            rows.reserve(self.pressure_keys.len());
+            for chunk in self
+                .pressure_keys
+                .chunks(crate::phase::control::GENERATION_POLL_INTERVAL)
+            {
+                if stop() || work.stopped() {
+                    self.recycle_pressure(rows);
+                    return None;
+                }
+                rows.extend(chunk.iter().map(|key| key.3));
+            }
+            self.pressure_keys.clear();
+        } else {
+            rows.extend(self.pressure_keys.drain(..).map(|key| key.3));
+        }
         Some(rows)
     }
 

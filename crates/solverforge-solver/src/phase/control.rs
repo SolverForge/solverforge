@@ -6,6 +6,9 @@ use crate::scope::{PendingControl, ProgressCallback, StepScope};
 pub(crate) const GENERATION_POLL_INTERVAL: usize = 256;
 pub(crate) const CONTROL_POLL_INTERVAL: usize = 64;
 
+mod ordering;
+pub(crate) use ordering::sort_observed;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepInterrupt {
     Restart,

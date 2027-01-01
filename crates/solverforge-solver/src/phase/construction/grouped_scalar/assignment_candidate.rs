@@ -1,7 +1,10 @@
 use super::assignment_stream::Discovery;
 use crate::builder::ScalarAssignmentBinding;
+use crate::phase::control::{sort_observed, GENERATION_POLL_INTERVAL};
 
 mod key;
+#[cfg(test)]
+mod tests;
 pub(super) use key::AssignmentMoveIndex;
 #[cfg(test)]
 pub(super) use key::{normalized_move_key, AssignmentMoveKey};
@@ -102,22 +105,22 @@ pub(super) fn ordered_entities<S, F>(
 where
     F: FnMut(usize) -> bool,
 {
-    let mut entities = Vec::new();
+    let mut ranked = Vec::new();
     for row in 0..group.entity_count(solution) {
         check_chunk(row, stop)?;
         if predicate(row) {
-            entities.push(row);
+            ranked.push((group.entity_order_key(solution, row), row));
         }
     }
     if stop() {
         return None;
     }
-    entities.sort_by_key(|entity_index| {
-        (
-            group.entity_order_key(solution, *entity_index),
-            *entity_index,
-        )
-    });
+    sort_observed(&mut ranked, Ord::cmp, &mut *stop)?;
+    let mut entities = Vec::with_capacity(ranked.len());
+    for (index, (_, row)) in ranked.into_iter().enumerate() {
+        check_chunk(index, stop)?;
+        entities.push(row);
+    }
     Some(entities)
 }
 
@@ -129,7 +132,7 @@ pub(super) fn order_candidates<T>(candidates: &mut [T], options: ScalarAssignmen
 }
 
 pub(super) fn check_chunk(row: usize, should_stop: &mut impl Discovery) -> Option<()> {
-    if row.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) && should_stop.poll() {
+    if row.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
         return None;
     }
     Some(())
@@ -149,6 +152,27 @@ pub(super) struct PositionOrder {
     pub(super) sorts: usize,
 }
 
+fn rotate_positions(
+    rows: &mut [usize],
+    left: usize,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<()> {
+    if rows.len() <= GENERATION_POLL_INTERVAL {
+        rows.rotate_left(left);
+        return Some(());
+    }
+    // Reverse each half, then the whole slice, bounding work between polls.
+    let len = rows.len();
+    for range in [0..left, left..len, 0..len] {
+        let part = &mut rows[range];
+        for i in 0..part.len() / 2 {
+            check_chunk(i, stop)?;
+            part.swap(i, part.len() - 1 - i);
+        }
+    }
+    Some(())
+}
+
 impl super::assignment_state::ScalarAssignmentState {
     pub(super) fn position_order<S>(
         &mut self,
@@ -157,14 +181,14 @@ impl super::assignment_state::ScalarAssignmentState {
         options: ScalarAssignmentMoveOptions,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<&[usize]> {
-        if !self.positions.as_ref().is_some_and(|p| p.ready) {
-            // Publish only a complete pass. An interrupted refresh drops its
-            // partially updated keys so a retry cannot reuse a stale order.
-            let mut order = self.positions.take().unwrap_or_default();
+        // Keep even a cached order private until rotation has completed.
+        let mut order = self.positions.take().unwrap_or_default();
+        if !order.ready {
             let n = self.row_count();
-            order.keys.resize(n, None);
-            let mut changed = false;
-            for (row, old) in order.keys.iter_mut().enumerate() {
+            let mut changed = order.keys.len() != n;
+            order.keys.truncate(n);
+            order.keys.reserve(n - order.keys.len());
+            for row in 0..n {
                 check_chunk(row, stop)?;
                 let key = self.current_value(row).map(|_| {
                     (
@@ -172,23 +196,30 @@ impl super::assignment_state::ScalarAssignmentState {
                         group.entity_order_key(solution, row),
                     )
                 });
-                changed |= *old != key;
-                *old = key;
+                if let Some(old) = order.keys.get_mut(row) {
+                    changed |= *old != key;
+                    *old = key;
+                } else {
+                    order.keys.push(key);
+                }
             }
             if stop() {
                 return None;
             }
             if changed {
                 order.entities.clear();
-                order.entities.extend(
-                    order
-                        .keys
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, k)| k.map(|_| i)),
-                );
                 let keys = &order.keys;
-                order.entities.sort_unstable_by_key(|&row| (keys[row], row));
+                for (row, key) in keys.iter().enumerate() {
+                    check_chunk(row, stop)?;
+                    if key.is_some() {
+                        order.entities.push(row);
+                    }
+                }
+                sort_observed(
+                    &mut order.entities,
+                    |&a, &b| keys[a].cmp(&keys[b]).then(a.cmp(&b)),
+                    &mut *stop,
+                )?;
                 #[cfg(test)]
                 {
                     order.sorts += 1;
@@ -196,21 +227,20 @@ impl super::assignment_state::ScalarAssignmentState {
                 order.rotation = 0;
             }
             order.ready = true;
-            self.positions = Some(order);
         }
-        let order = self.positions.as_mut().unwrap();
         if !order.entities.is_empty() {
             let rotation = options.entity_offset % order.entities.len();
             if rotation != order.rotation {
-                if rotation > order.rotation {
-                    order.entities.rotate_left(rotation - order.rotation);
+                let left = if rotation > order.rotation {
+                    rotation - order.rotation
                 } else {
-                    order.entities.rotate_right(order.rotation - rotation);
-                }
+                    order.entities.len() - (order.rotation - rotation)
+                };
+                rotate_positions(&mut order.entities, left, stop)?;
                 order.rotation = rotation;
             }
         }
-        Some(&order.entities)
+        Some(&self.positions.insert(order).entities)
     }
 
     pub(super) fn position_rows(&self) -> &[usize] {

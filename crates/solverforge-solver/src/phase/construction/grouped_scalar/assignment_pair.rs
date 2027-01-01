@@ -1,13 +1,44 @@
 use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
-use super::assignment_candidate::{check_chunk, order_candidates, ScalarAssignmentMoveOptions};
+use super::assignment_candidate::{check_chunk, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::RematchPass;
 use super::assignment_state::ScalarAssignmentState;
 use super::move_build::move_from_coordinates;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::CompoundScalarMove;
+use crate::phase::control::sort_observed;
 use solverforge_core::fast_hash::FastMap;
+
+#[cfg(test)]
+#[path = "tests/pair_order.rs"]
+mod tests;
+
+// Rotate only local buffers. Count swaps across buckets so a run of short
+// rematch groups observes the same bound as one long sequence window.
+fn rotate_seeded<T>(
+    rows: &mut [T],
+    offset: usize,
+    swaps: &mut usize,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<()> {
+    let split = offset % rows.len().max(1);
+    if split == 0 {
+        return Some(());
+    }
+    let mut reverse = |part: &mut [T]| {
+        for i in 0..part.len() / 2 {
+            check_chunk(*swaps, stop)?;
+            part.swap(i, part.len() - 1 - i);
+            *swaps += 1;
+        }
+        Some(())
+    };
+    let (left, right) = rows.split_at_mut(split);
+    reverse(left)?;
+    reverse(right)?;
+    reverse(rows)
+}
 
 enum PairWindowKind {
     SequenceWindow,
@@ -59,8 +90,8 @@ impl PairWindowCursor {
             if should_stop() {
                 return None;
             }
-            assigned.sort_unstable();
-            order_candidates(&mut assigned, options);
+            sort_observed(&mut assigned, Ord::cmp, &mut *should_stop)?;
+            rotate_seeded(&mut assigned, options.entity_offset, &mut 0, should_stop)?;
         }
         Some(Self::from_assigned(
             PairWindowKind::SequenceWindow,
@@ -93,30 +124,32 @@ impl PairWindowCursor {
     ) -> Option<Self> {
         state.position_order(group, solution, options, should_stop)?;
         let mut by_sequence: FastMap<Option<usize>, Vec<usize>> = FastMap::default();
+        let mut sequence_keys = Vec::new();
         // Filter the canonical order before rotating each bucket independently.
         let rows = state.position_rows();
         let split = rows.len() - options.entity_offset % rows.len().max(1);
         for (i, &entity_index) in rows[split..].iter().chain(&rows[..split]).enumerate() {
             check_chunk(i, should_stop)?;
-            by_sequence
-                .entry(state.recorded_sequence_key(entity_index))
-                .or_default()
-                .push(entity_index);
+            let key = state.recorded_sequence_key(entity_index);
+            let bucket = by_sequence.entry(key).or_default();
+            if bucket.is_empty() {
+                sequence_keys.push(key);
+            }
+            bucket.push(entity_index);
         }
         if should_stop() {
             return None;
         }
-        let mut sequence_keys = by_sequence.keys().copied().collect::<Vec<_>>();
-        sequence_keys.sort_unstable();
-        order_candidates(&mut sequence_keys, options);
+        sort_observed(&mut sequence_keys, Ord::cmp, &mut *should_stop)?;
+        let mut swaps = 0;
+        let split = options.entity_offset % sequence_keys.len().max(1);
+        let (head, tail) = sequence_keys.split_at(split);
         let mut groups = Vec::with_capacity(sequence_keys.len());
-        for (i, sequence_key) in sequence_keys.into_iter().enumerate() {
+        for (i, sequence_key) in tail.iter().chain(head).enumerate() {
             check_chunk(i, should_stop)?;
-            let Some(mut entities) = by_sequence.remove(&sequence_key) else {
-                continue;
-            };
-            order_candidates(&mut entities, options);
-            groups.push(entities);
+            let mut bucket = by_sequence.remove(sequence_key)?;
+            rotate_seeded(&mut bucket, options.entity_offset, &mut swaps, should_stop)?;
+            groups.push(bucket);
         }
         Some(Self {
             groups,

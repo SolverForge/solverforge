@@ -28,6 +28,7 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let mut completed = false;
+    let mut values = super::super::placement::Values::default();
     for (order_index, entry) in slot_order.iter().enumerate() {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
@@ -57,8 +58,8 @@ where
                     {
                         continue;
                     }
-                    let Some(values) =
-                        candidate_values(slot, entity_index, value_limit, phase_scope)
+                    let Some(()) =
+                        candidate_values(slot, entity_index, value_limit, phase_scope, &mut values)
                     else {
                         return Iteration::None;
                     };
@@ -71,7 +72,7 @@ where
                     }
                     let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
                         .then(|| phase_scope.calculate_score());
-                    for (value_index, value) in values.enumerate() {
+                    for (value_index, value) in values.by_ref().enumerate() {
                         if phase_scope
                             .solver_scope_mut()
                             .should_terminate_construction()

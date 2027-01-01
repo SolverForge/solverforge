@@ -198,8 +198,8 @@ fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCal
     entity: usize,
     limit: Option<usize>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
-) -> Option<super::placement::Values> {
-    let mut values = super::placement::Values::default();
+    values: &mut super::placement::Values,
+) -> Option<()> {
     let source = slot.construction_candidates(
         phase_scope.score_director().working_solution(),
         entity,
@@ -214,7 +214,7 @@ fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCal
             .should_terminate_construction();
         return None;
     }
-    Some(values)
+    Some(())
 }
 
 fn evaluate<S, D, ProgressCb, M>(

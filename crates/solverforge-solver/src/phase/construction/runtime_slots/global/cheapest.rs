@@ -30,6 +30,7 @@ where
 {
     let mut global = None;
     let mut completed = false;
+    let mut values = super::super::placement::Values::default();
     'slots: for entry in slot_order {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
@@ -59,8 +60,8 @@ where
                     {
                         continue;
                     }
-                    let Some(values) =
-                        candidate_values(slot, entity_index, value_limit, phase_scope)
+                    let Some(()) =
+                        candidate_values(slot, entity_index, value_limit, phase_scope, &mut values)
                     else {
                         break 'slots;
                     };
@@ -68,7 +69,7 @@ where
                         && keep_current_allowed(slot.allows_unassigned(), obligation))
                     .then(|| phase_scope.calculate_score());
                     let mut best = None;
-                    for (value_index, value) in values.enumerate() {
+                    for (value_index, value) in values.by_ref().enumerate() {
                         if phase_scope
                             .solver_scope_mut()
                             .should_terminate_construction()

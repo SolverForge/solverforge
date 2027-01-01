@@ -207,6 +207,20 @@ and use stratified random order. Change `search_policy` to `"static"` and
 rerun to compare the resolved settings. Both modes minimize the round trip from
 the depot through four stops and back. The shortest distance is 24.
 
+### Migrating custom search code from 0.32.2
+
+In `solverforge-solver`, `Search` and `try_run_solver_with_config_and_search`
+no longer require the list element type `V` to implement `Copy`, `Eq`, `Hash`
+or `Into<usize>`. Keep those bounds on your own helpers only where needed.
+Existing implementations of `Score`, `Acceptor` and the scoring traits need
+no new methods. The added hooks all have defaults.
+
+If you call hooks on a `ListVariableSlot` directly, pass `&element` to the
+construction order and precedence duration callbacks and to the functions
+returned by `precedence_successors_fn()` and `element_group_fn()`. The output
+vector still takes owned values. See [construction routing](extend-solver.md#construction-routing)
+for callback definitions and the Clarke-Wright node mapping.
+
 
 ## [Console output](https://solverforge.org/docs/solverforge/solver/console-and-logs/)
 

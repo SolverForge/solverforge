@@ -9,7 +9,7 @@ use solverforge_scoring::Director;
 use crate::builder::context::scalar_access::ScalarSlotRef;
 
 use super::super::spec::RuntimeScalarRecipe;
-use super::{recipe_entity_indices, recipe_slot, RuntimeScalarMoveUndo};
+use super::{recipe_slot, RuntimeScalarMoveUndo};
 
 pub(super) fn is_doable<S>(recipe: &RuntimeScalarRecipe<'_, S>, solution: &S) -> bool
 where
@@ -49,17 +49,14 @@ where
                         && change_is_legal(slot, solution, entity, *to_value)
                 })
         }
-        RuntimeScalarRecipe::PillarSwap {
-            slot,
-            entity_indices,
-            split,
-        } => {
-            let (left_indices, right_indices) = entity_indices.split_at(*split);
+        RuntimeScalarRecipe::PillarSwap { slot, .. } => {
+            let (left_indices, right_indices) = recipe.entity_slices();
             let (Some(&left), Some(&right)) = (left_indices.first(), right_indices.first()) else {
                 return false;
             };
-            entity_indices
+            left_indices
                 .iter()
+                .chain(right_indices)
                 .copied()
                 .all(|entity| entity_exists(slot, solution, entity))
                 && slot.current_value(solution, left) != slot.current_value(solution, right)
@@ -121,7 +118,7 @@ where
                 slot.current_value(solution, entity_indices[0]),
                 slot.current_value(solution, entity_indices[1]),
             ];
-            apply_many(slot, director, entity_indices, |i| old[1 - i]);
+            apply_many(slot, director, (entity_indices, &[]), |i| old[1 - i]);
             RuntimeScalarMoveUndo::Swap(old)
         }
         RuntimeScalarRecipe::PillarChange {
@@ -129,19 +126,16 @@ where
             entity_indices,
             to_value,
         } => {
-            let old = old_values(slot, director.working_solution(), entity_indices);
-            apply_many(slot, director, entity_indices, |_| *to_value);
+            let old = old_values(slot, director.working_solution(), (entity_indices, &[]));
+            apply_many(slot, director, (entity_indices, &[]), |_| *to_value);
             RuntimeScalarMoveUndo::Many(old)
         }
-        RuntimeScalarRecipe::PillarSwap {
-            slot,
-            entity_indices,
-            split,
-        } => {
-            let old = old_values(slot, director.working_solution(), entity_indices);
-            let (left, right) = old.split_at(*split);
-            apply_many(slot, director, entity_indices, |i| {
-                let other = if i < *split { right } else { left };
+        RuntimeScalarRecipe::PillarSwap { slot, .. } => {
+            let indices = recipe.entity_slices();
+            let old = old_values(slot, director.working_solution(), indices);
+            let (left, right) = old.split_at(indices.0.len());
+            apply_many(slot, director, indices, |i| {
+                let other = if i < left.len() { right } else { left };
                 other.first().copied().flatten()
             });
             RuntimeScalarMoveUndo::Many(old)
@@ -191,12 +185,12 @@ pub(super) fn undo_move<S, D>(
             },
             RuntimeScalarMoveUndo::Swap(old),
         ) => {
-            apply_many(slot, director, entity_indices, |i| old[i]);
+            apply_many(slot, director, (entity_indices, &[]), |i| old[i]);
         }
         (_, RuntimeScalarMoveUndo::Many(old)) => {
             if !old.is_empty() {
-                let indices = recipe_entity_indices(recipe);
-                debug_assert_eq!(indices.len(), old.len());
+                let indices = recipe.entity_slices();
+                debug_assert_eq!(indices.0.len() + indices.1.len(), old.len());
                 apply_many(recipe_slot(recipe), director, indices, |i| old[i]);
             }
         }
@@ -294,10 +288,10 @@ fn apply_one<S, D>(
 fn old_values<S>(
     slot: &ScalarSlotRef<'_, S>,
     solution: &S,
-    entity_indices: &[usize],
+    (left, right): (&[usize], &[usize]),
 ) -> SmallVec<[Option<usize>; 8]> {
-    entity_indices
-        .iter()
+    left.iter()
+        .chain(right)
         .map(|&entity| slot.current_value(solution, entity))
         .collect()
 }
@@ -305,19 +299,19 @@ fn old_values<S>(
 fn apply_many<S, D>(
     slot: &ScalarSlotRef<'_, S>,
     director: &mut D,
-    entity_indices: &[usize],
+    (left, right): (&[usize], &[usize]),
     value_at: impl Fn(usize) -> Option<usize>,
 ) where
     S: PlanningSolution,
     D: Director<S>,
 {
-    for &entity in entity_indices {
+    for &entity in left.iter().chain(right) {
         director.before_variable_changed(slot.descriptor_index(), entity);
     }
-    for (i, &entity) in entity_indices.iter().enumerate() {
+    for (i, &entity) in left.iter().chain(right).enumerate() {
         slot.set_value(director.working_solution_mut(), entity, value_at(i));
     }
-    for &entity in entity_indices {
+    for &entity in left.iter().chain(right) {
         director.after_variable_changed(slot.descriptor_index(), entity);
     }
 }

@@ -45,6 +45,19 @@ impl<'a, S> RuntimeScalarMove<'a, S> {
     }
 }
 
+impl<S> RuntimeScalarRecipe<'_, S> {
+    fn entity_slices(&self) -> (&[usize], &[usize]) {
+        match self {
+            Self::PillarSwap {
+                entity_indices,
+                split,
+                ..
+            } => entity_indices.split_at(*split),
+            _ => (recipe_entity_indices(self), &[]),
+        }
+    }
+}
+
 /// Original values in recipe order. The move retains the entity indices.
 #[derive(Debug)]
 pub(crate) enum RuntimeScalarMoveUndo {
@@ -137,21 +150,19 @@ where
                     .map(CandidateTraceCoordinate::from)
                     .chain(std::iter::once(CandidateTraceCoordinate::from(*to_value))),
             ),
-            RuntimeScalarRecipe::PillarSwap {
-                entity_indices,
-                split,
-                ..
-            } => CandidateTraceIdentity::logical_move(
-                slot.descriptor_index(),
-                slot.variable_name(),
-                "scalar_pillar_swap",
-                entity_indices[..*split]
-                    .iter()
-                    .copied()
-                    .chain(std::iter::once(usize::MAX))
-                    .chain(entity_indices[*split..].iter().copied())
-                    .map(CandidateTraceCoordinate::from),
-            ),
+            RuntimeScalarRecipe::PillarSwap { .. } => {
+                let (left, right) = self.recipe.entity_slices();
+                CandidateTraceIdentity::logical_move(
+                    slot.descriptor_index(),
+                    slot.variable_name(),
+                    "scalar_pillar_swap",
+                    left.iter()
+                        .copied()
+                        .chain(std::iter::once(usize::MAX))
+                        .chain(right.iter().copied())
+                        .map(CandidateTraceCoordinate::from),
+                )
+            }
             RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } => {
                 CandidateTraceIdentity::logical_move(
                     slot.descriptor_index(),
@@ -170,7 +181,8 @@ where
     fn for_each_affected_entity<V: FnMut(MoveAffectedEntity<'_>)>(&self, visitor: &mut V) {
         let descriptor_index = self.descriptor_index();
         let variable_name = self.variable_name();
-        for &entity_index in self.entity_indices() {
+        let (left, right) = self.recipe.entity_slices();
+        for &entity_index in left.iter().chain(right) {
             visitor(MoveAffectedEntity {
                 descriptor_index,
                 entity_index,

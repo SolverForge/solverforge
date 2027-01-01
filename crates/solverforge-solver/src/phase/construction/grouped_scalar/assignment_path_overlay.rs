@@ -1,4 +1,4 @@
-use super::assignment_stream::Probes;
+use super::assignment_stream::{Discovery, Probes};
 use solverforge_core::fast_hash::FastMap;
 
 use super::assignment_state::ScalarAssignmentState;
@@ -14,7 +14,6 @@ pub(super) struct AssignmentPathOverlay {
     changed: FastMap<usize, Option<usize>>,
     frame: usize,
     journal: Vec<(usize, Option<Option<usize>>)>,
-    members: Vec<usize>,
 }
 
 impl AssignmentPathOverlay {
@@ -22,7 +21,6 @@ impl AssignmentPathOverlay {
         self.changed.clear();
         self.journal.clear();
         self.frame = 0;
-        self.members.clear();
     }
 
     #[cfg(test)]
@@ -107,28 +105,70 @@ impl AssignmentPathOverlay {
         blockers: &mut Vec<usize>,
     ) {
         blockers.clear();
-        if let Some(key) = group.capacity_key(solution, entity, value) {
-            for occupant in state.capacity_occupants(key) {
-                if *occupant != entity
-                    && self.current_value(state, *occupant).is_some_and(|current| {
-                        group.capacity_key(solution, *occupant, current) == Some(key)
-                    })
-                {
-                    blockers.push(*occupant);
-                }
-            }
-            for (changed, next) in &self.changed {
-                if *changed == entity
-                    || state.capacity_occupants(key).contains(changed)
-                    || !next.is_some_and(|next| {
-                        group.capacity_key(solution, *changed, next) == Some(key)
-                    })
-                {
-                    continue;
-                }
-                blockers.push(*changed);
-            }
+        self.scan_capacity(
+            state,
+            group,
+            solution,
+            entity,
+            value,
+            &mut Probes::default(),
+            |row| {
+                blockers.push(row);
+            },
+        )
+        .expect("uninterruptible capacity scan");
+    }
+
+    pub(super) fn first_window_blocker<S>(
+        &mut self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        control: &mut impl Discovery,
+    ) -> Option<Option<usize>> {
+        if control.poll() {
+            return None;
         }
+        let mut minimum = None;
+        self.scan_capacity(state, group, solution, entity, value, control, |row| {
+            minimum = Some(minimum.map_or(row, |best: usize| best.min(row)));
+        })?;
+        if minimum.is_some() {
+            return Some(minimum);
+        }
+        self.first_rule_blocker(state, group, solution, entity, value, control)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scan_capacity<S>(
+        &self,
+        state: &ScalarAssignmentState,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        entity: usize,
+        value: usize,
+        control: &mut impl Discovery,
+        mut visit: impl FnMut(usize),
+    ) -> Option<()> {
+        if let Some(key) = group.capacity_key(solution, entity, value) {
+            let _ = self.scan_rows(
+                state,
+                state.capacity_occupants(key),
+                entity,
+                control,
+                |row, current, _, _| {
+                    if current.is_some_and(|current| {
+                        group.capacity_key(solution, row, current) == Some(key)
+                    }) {
+                        visit(row);
+                    }
+                    false
+                },
+            )?;
+        }
+        Some(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -186,13 +226,21 @@ impl AssignmentPathOverlay {
             .into_iter()
             .flatten()
         {
-            self.collect_members(state, group, solution, value, adjacent);
-            blockers.extend(
-                self.members
-                    .iter()
-                    .copied()
-                    .filter(|blocker| *blocker != entity),
-            );
+            let _ = self
+                .scan_rows(
+                    state,
+                    state.sequence_members(value, adjacent),
+                    entity,
+                    probes,
+                    |row, current, indexed, _| {
+                        if Self::is_member(group, solution, row, current, value, adjacent, indexed)
+                        {
+                            blockers.push(row);
+                        }
+                        false
+                    },
+                )
+                .expect("uninterruptible rule scan");
         }
         Some(false)
     }
@@ -207,71 +255,105 @@ impl AssignmentPathOverlay {
         probes: &mut Probes<'_>,
     ) -> bool {
         self.first_rule_blocker(state, group, solution, entity, value, probes)
+            .expect("uninterruptible rule scan")
             .is_none()
     }
 
-    pub(super) fn first_rule_blocker<S>(
-        &mut self,
+    fn first_rule_blocker<S>(
+        &self,
         state: &ScalarAssignmentState,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         entity: usize,
         value: usize,
-        probes: &mut Probes<'_>,
-    ) -> Option<usize> {
+        control: &mut impl Discovery,
+    ) -> Option<Option<usize>> {
         if !group.has_assignment_rule() {
-            return None;
+            return Some(None);
         }
-        let sequence = group.sequence_key(solution, entity, value)?;
-        if let Some(previous) = sequence.checked_sub(1) {
-            self.collect_members(state, group, solution, value, previous);
-            if let Some(row) = self.members.iter().copied().find(|&left| {
-                left != entity && !probes.edge_allowed(group, solution, left, value, entity, value)
-            }) {
-                return Some(row);
+        let Some(sequence) = group.sequence_key(solution, entity, value) else {
+            return Some(None);
+        };
+        for adjacent in [sequence.checked_sub(1), sequence.checked_add(1)]
+            .into_iter()
+            .flatten()
+        {
+            let blocker = self.scan_rows(
+                state,
+                state.sequence_members(value, adjacent),
+                entity,
+                control,
+                |row, current, indexed, control| {
+                    if !Self::is_member(group, solution, row, current, value, adjacent, indexed) {
+                        return false;
+                    }
+                    let (left, right) = if adjacent < sequence {
+                        (row, entity)
+                    } else {
+                        (entity, row)
+                    };
+                    !control
+                        .probes()
+                        .edge_allowed(group, solution, left, value, right, value)
+                },
+            )?;
+            if blocker.is_some() {
+                return Some(blocker);
             }
         }
-        if let Some(next) = sequence.checked_add(1) {
-            self.collect_members(state, group, solution, value, next);
-            if let Some(row) = self.members.iter().copied().find(|&right| {
-                right != entity
-                    && !probes.edge_allowed(group, solution, entity, value, right, value)
-            }) {
-                return Some(row);
-            }
-        }
-        None
+        Some(None)
     }
 
-    fn collect_members<S>(
-        &mut self,
-        state: &ScalarAssignmentState,
+    fn is_member<S>(
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
+        row: usize,
+        current: Option<usize>,
         value: usize,
         sequence: usize,
-    ) {
-        let changed = &self.changed;
-        let members = &mut self.members;
-        members.clear();
-        for entity in state.sequence_members(value, sequence) {
-            if changed
-                .get(entity)
-                .copied()
-                .unwrap_or_else(|| state.current_value(*entity))
-                == Some(value)
-            {
-                members.push(*entity);
+        indexed: bool,
+    ) -> bool {
+        current == Some(value)
+            && (indexed || group.sequence_key(solution, row, value) == Some(sequence))
+    }
+
+    // Preserve index order before overlay additions. Even a single changed row
+    // can require scanning a whole bucket to exclude a duplicate.
+    fn scan_rows<D: Discovery>(
+        &self,
+        state: &ScalarAssignmentState,
+        indexed: &[usize],
+        entity: usize,
+        control: &mut D,
+        mut matches: impl FnMut(usize, Option<usize>, bool, &mut D) -> bool,
+    ) -> Option<Option<usize>> {
+        for &row in indexed {
+            if control.poll() {
+                return None;
+            }
+            if row != entity && matches(row, self.current_value(state, row), true, control) {
+                return Some(Some(row));
             }
         }
-        for (entity, next) in &self.changed {
-            if state.sequence_members(value, sequence).contains(entity)
-                || *next != Some(value)
-                || group.sequence_key(solution, *entity, value) != Some(sequence)
-            {
+        'changed: for (&row, &current) in &self.changed {
+            if control.poll() {
+                return None;
+            }
+            if row == entity {
                 continue;
             }
-            members.push(*entity);
+            for &existing in indexed {
+                if control.poll() {
+                    return None;
+                }
+                if row == existing {
+                    continue 'changed;
+                }
+            }
+            if matches(row, current, false, control) {
+                return Some(Some(row));
+            }
         }
+        Some(None)
     }
 }

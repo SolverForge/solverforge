@@ -394,26 +394,12 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
                 }
                 // An allowed neighbor may itself be an anchor. Only rematch
                 // actual conflicts, rechecking after each displacement.
-                overlay.capacity_blockers(
-                    state,
-                    group,
-                    solution,
-                    row,
-                    target,
-                    &mut scratch.blockers,
-                );
-                let Some(blocker) = scratch.blockers.iter().copied().min().or_else(|| {
-                    overlay.first_rule_blocker(
-                        state,
-                        group,
-                        solution,
-                        row,
-                        target,
-                        &mut stop.probes(),
-                    )
-                }) else {
-                    break;
-                };
+                let blocker =
+                    match overlay.first_window_blocker(state, group, solution, row, target, stop) {
+                        None => return false,
+                        Some(None) => break,
+                        Some(Some(blocker)) => blocker,
+                    };
                 let start = edits.len();
                 if start >= options.max_rematch_size
                     || pinned(blocker)

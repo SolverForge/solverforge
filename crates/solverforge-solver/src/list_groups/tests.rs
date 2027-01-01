@@ -333,6 +333,40 @@ fn excluded_placements_neither_stop_nor_enter_regret() {
 }
 
 #[test]
+fn contiguous_winner_keeps_the_scored_buffer_after_later_probes() {
+    use std::num::NonZeroU8;
+
+    let mut winning = None;
+    let result = search_eligible_placement(
+        &[0, 1],
+        8,
+        |_| 2,
+        JointBounds::from_config(NonZeroU8::new(1), NonZeroU8::new(1)),
+        None,
+        |owner, positions, ranking| {
+            assert!(ranking);
+            if owner == 0 && positions[0] == 1 {
+                winning = Some(positions.as_ptr());
+                Placement::Scored(10)
+            } else {
+                Placement::Scored(positions[0])
+            }
+        },
+    );
+    let JointSearch::Done {
+        best: Some(best),
+        second,
+    } = result
+    else {
+        panic!()
+    };
+    assert_eq!(second, Some(2));
+    assert_eq!(best.entity, 0);
+    assert_eq!(best.positions.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(Some(best.positions.as_ptr()), winning);
+}
+
+#[test]
 fn sampled_gaps_score_actual_coordinates_and_retain_the_runner_up() {
     let mut seen = Vec::new();
     let result = search_eligible_placement(

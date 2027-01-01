@@ -118,7 +118,7 @@ impl JointPlacements {
 }
 
 /// The best placement found for a group.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct JointChoice<Sc> {
     pub(crate) entity: usize,
     pub(crate) positions: JointPositions,
@@ -144,26 +144,33 @@ struct Tracker<Sc> {
 }
 
 impl<Sc: Copy + Ord> Tracker<Sc> {
-    fn record(&mut self, entity: usize, positions: &[usize], score: Sc) {
-        match &mut self.best {
-            Some(best) if score <= best.score => {
+    fn improved(&mut self, entity: usize, score: Sc) -> Option<&mut JointPositions> {
+        if let Some(best) = &self.best {
+            if score <= best.score {
                 if self.second.is_none_or(|second| score > second) {
                     self.second = Some(score);
                 }
+                return None;
             }
-            Some(best) => {
-                self.second = Some(best.score);
-                best.entity = entity;
-                best.score = score;
-                // The member count is fixed throughout a joint search.
-                best.positions.copy_from_slice(positions);
-            }
-            None => {
-                self.best = Some(JointChoice {
-                    entity,
-                    positions: SmallVec::from_slice(positions),
-                    score,
-                });
+            self.second = Some(best.score);
+        }
+        let best = self.best.get_or_insert_with(|| JointChoice {
+            entity,
+            positions: JointPositions::new(),
+            score,
+        });
+        best.entity = entity;
+        best.score = score;
+        Some(&mut best.positions)
+    }
+
+    fn record(&mut self, entity: usize, positions: &[usize], score: Sc) {
+        if let Some(saved) = self.improved(entity, score) {
+            // Lexicographic enumeration needs the current positions for its next step.
+            if saved.is_empty() {
+                *saved = SmallVec::from_slice(positions);
+            } else {
+                saved.copy_from_slice(positions);
             }
         }
     }
@@ -277,7 +284,10 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
             positions.extend(start..start + member_count);
             let score = match eval(entity, &positions, true) {
                 Placement::Scored(score) => {
-                    tracker.record(entity, &positions, score);
+                    // The next ranking probe starts from a fresh range.
+                    if let Some(saved) = tracker.improved(entity, score) {
+                        std::mem::swap(saved, &mut positions);
+                    }
                     score
                 }
                 Placement::RankOnly(score) => score,

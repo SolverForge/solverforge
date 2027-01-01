@@ -422,13 +422,22 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             // Keep at least half the branch budget for open transfers.
             let len = access.list_len(d.working_solution(), source);
             let first = (gap + pivot + 1) % (len + 1);
-            for pos in (first..=len)
-                .chain(0..first)
-                .filter(|&p| p != gap || pivot != displaced_gap)
-                .take(quota)
-            {
+            let mut left = quota;
+            for pos in (first..=len).chain(0..first) {
+                // Reject the ordinary swap as an attempted edit, not a
+                // scored closure. Other positions still get their quota.
+                if pos == gap && pivot == displaced_gap {
+                    if !control.edit() {
+                        return false;
+                    }
+                    continue;
+                }
                 if !score(d, control, source, Closure::Contiguous(pos)) {
                     return false;
+                }
+                left -= 1;
+                if left == 0 {
+                    break;
                 }
             }
         }

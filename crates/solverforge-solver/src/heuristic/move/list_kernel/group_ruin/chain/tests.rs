@@ -171,6 +171,68 @@ fn interrupted_member_writes_restore_the_exact_prefix_across_owners() {
 }
 
 #[test]
+fn rejected_swap_costs_an_edit_but_the_same_pending_stop_can_return_after_a_different_pivot() {
+    use super::Control;
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+    let (access, mut plan) = fixture();
+    plan.removed = smallvec![(0, 0), (1, 0)];
+    plan.unit_ends = smallvec![1, 2];
+    plan.widen = true;
+    let original = [vec![0], vec![1, 2], vec![]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "return after second pivot"),
+        ImpactType::Penalty,
+        source(
+            (|p: &Plan| p.routes.as_slice()) as fn(&Plan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |p: &Plan, row: &Vec<usize>| {
+            if std::ptr::eq(row, &p.routes[0]) {
+                row.as_slice() != [1]
+            } else if std::ptr::eq(row, &p.routes[1]) {
+                row.as_slice() != [2, 0]
+            } else {
+                !row.is_empty()
+            }
+        },
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        (penalty,),
+    );
+    assert_eq!(d.calculate_score(), SoftScore::of(-2));
+    // Removal, two pivots, two returns (one excluded), two open
+    // transfers and two replay edits. Only three closures are scored.
+    for (limit, scores) in [(3, 0), (8, 3), (9, 3)] {
+        let mut budget = RepairBudget::new(&|| false, Some(3));
+        let undo = budget.with_edits(limit, |control| {
+            group_ruin_trial(&access, &plan, &[0, 1], &mut d, control)
+        });
+        assert_eq!((budget.record.edits, budget.record.scores), (limit, scores));
+        assert_eq!(budget.interrupted, limit < 9);
+        if limit < 9 {
+            assert!(undo.is_empty());
+        } else {
+            assert_eq!(d.working_solution().routes, [vec![1], vec![2, 0], vec![]]);
+            assert_eq!(d.calculate_score(), SoftScore::of(0));
+            group_ruin_undo_move(&access, &plan, &undo, &mut d);
+        }
+        assert_eq!(d.working_solution().routes, original);
+        assert_eq!(d.calculate_score(), SoftScore::of(-2));
+    }
+}
+
+#[test]
 fn ordinary_joint_windows_charge_excluded_gaps_without_scoring_them() {
     use super::Control;
     use crate::heuristic::r#move::list_kernel::{

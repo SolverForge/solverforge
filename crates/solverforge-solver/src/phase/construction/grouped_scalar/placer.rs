@@ -6,7 +6,7 @@ use solverforge_scoring::Director;
 
 use super::assignment_candidate::{remaining_required_count, ScalarAssignmentMoveOptions};
 use super::assignment_stream::ScalarAssignmentMoveCursor;
-use super::placement::scalar_slots_for_candidate;
+use super::placement::{scalar_slots_for_candidate, ProviderScan};
 use super::placer_resume::{AssignmentProbe, PlacementPools, ResumableAssignment};
 use super::placer_stream::{
     assignment_placement_move_limit, next_assignment_placement, next_candidate_placement,
@@ -258,34 +258,24 @@ where
             if candidate.edits().is_empty() {
                 continue;
             }
-            // Bound the combined inner scans without polling control on every comparison.
-            let mut remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
-            let mut scan_stopped = || {
-                remaining -= 1;
-                if remaining != 0 {
-                    return false;
-                }
-                remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
-                should_stop()
-            };
+            let mut scan = ProviderScan::new(should_stop);
             for seed in &placements {
                 for seen in &seed.candidates {
-                    if scan_stopped() {
-                        return None;
-                    }
-                    if seen == &candidate {
+                    if scan.same_candidate(seen, &candidate)? {
                         continue 'provider;
                     }
                 }
             }
-            let Some((scalar_slots, keep_current_legal, has_unfinished_unassigned_slot)) =
-                scalar_slots_for_candidate(self.group, self.scalar_bindings, solution, &candidate)
+            let Some(target) = scalar_slots_for_candidate(
+                self.group,
+                self.scalar_bindings,
+                solution,
+                &candidate,
+                &mut scan,
+            )?
             else {
                 continue;
             };
-            if !has_unfinished_unassigned_slot {
-                continue;
-            }
             if grouped_heuristic_requires_entity_order(self.heuristic)
                 && candidate.construction_entity_order_key().is_none()
             {
@@ -303,21 +293,7 @@ where
                 );
             }
 
-            let mut changed = false;
-            for edit in candidate.edits() {
-                if scan_stopped() {
-                    return None;
-                }
-                let member = self
-                    .group
-                    .member_for_edit(edit)
-                    .expect("validated grouped scalar candidate member must exist");
-                if member.current_value(solution, edit.entity_index()) != edit.to_value() {
-                    changed = true;
-                    break;
-                }
-            }
-            if !changed {
+            if !target.changed {
                 continue;
             }
             // The nonempty sorted slots already identify an implicit placement.
@@ -328,10 +304,8 @@ where
                 .map(|key| ConstructionGroupSlotId::new(self.group_index, key));
             let mut matching = None;
             for seed in &mut placements {
-                if scan_stopped() {
-                    return None;
-                }
-                if seed.group_slot == group_slot && seed.scalar_slots == scalar_slots {
+                scan.step()?;
+                if seed.group_slot == group_slot && scan.equal(&seed.scalar_slots, &target.slots)? {
                     matching = Some(seed);
                     break;
                 }
@@ -350,8 +324,8 @@ where
                     entity_ref,
                     candidates: vec![candidate],
                     group_slot,
-                    scalar_slots,
-                    keep_current_legal,
+                    scalar_slots: target.slots,
+                    keep_current_legal: target.keep_current_legal,
                     entity_order_key,
                 });
             }

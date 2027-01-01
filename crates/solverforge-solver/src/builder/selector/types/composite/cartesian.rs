@@ -81,12 +81,75 @@ struct ActiveCartesianRow {
 #[derive(Clone, Copy, Default)]
 pub(super) struct CartesianSizes(usize);
 
+// Product slab slots are recycled. Keep the monotone draw ID separate so
+// a released ID cannot resolve to a later occupant of the same slot.
+#[derive(Default)]
+struct PairIndex {
+    entries: Vec<(usize, usize)>,
+    issued: usize,
+    retired: usize,
+}
+
+impl PairIndex {
+    const RELEASED: usize = usize::MAX;
+
+    fn push(&mut self, handle: Handle) -> CandidateId {
+        let Handle::Pair(slot) = handle else {
+            unreachable!("product handle required")
+        };
+        if self.entries.len() == self.entries.capacity() && self.retired > self.entries.len() / 2 {
+            self.entries.retain(|&(_, slot)| slot != Self::RELEASED);
+            self.retired = 0;
+        }
+        let id = self.issued;
+        self.issued += 1;
+        self.entries.push((id, slot));
+        CandidateId::new(id)
+    }
+
+    fn position(&self, id: CandidateId) -> Option<usize> {
+        let key = id.index();
+        // The freshly pulled window is contiguous even after compaction.
+        let last = self.entries.last()?.0;
+        let offset = last.checked_sub(key)?;
+        let pos = self.entries.len() - 1;
+        let i = if offset <= pos && self.entries[pos - offset].0 == key {
+            pos - offset
+        } else {
+            self.entries
+                .binary_search_by_key(&key, |entry| entry.0)
+                .ok()?
+        };
+        (self.entries[i].1 != Self::RELEASED).then_some(i)
+    }
+
+    fn remove(&mut self, id: CandidateId) -> Option<Handle> {
+        let i = self.position(id)?;
+        let slot = self.entries[i].1;
+        if i + 1 == self.entries.len() {
+            self.entries.pop();
+            while self
+                .entries
+                .last()
+                .is_some_and(|entry| entry.1 == Self::RELEASED)
+            {
+                self.entries.pop();
+                self.retired -= 1;
+            }
+        } else {
+            self.entries[i].1 = Self::RELEASED;
+            self.retired += 1;
+        }
+        Some(Handle::Pair(slot))
+    }
+}
+
 pub(super) struct SelectorCompositionCartesianCursor {
     require_hard_improvement: bool,
     left: CompositionNodeId,
     right: CompositionNodeId,
     active_row: Option<ActiveCartesianRow>,
-    pairs: Vec<Option<Handle>>,
+    pairs: PairIndex,
     context: MoveStreamContext,
 }
 impl SelectorCompositionCartesianCursor {
@@ -103,11 +166,14 @@ impl SelectorCompositionCartesianCursor {
             right,
             context,
             active_row: None,
-            pairs: Vec::with_capacity(sizes.0),
+            pairs: PairIndex {
+                entries: Vec::with_capacity(sizes.0),
+                ..Default::default()
+            },
         }
     }
     pub(super) fn sizes(&self) -> CartesianSizes {
-        CartesianSizes(self.pairs.len())
+        CartesianSizes(self.pairs.entries.capacity())
     }
     pub(super) fn left(&self) -> CompositionNodeId {
         self.left
@@ -119,10 +185,10 @@ impl SelectorCompositionCartesianCursor {
         self.active_row.as_ref().map(|r| r.left)
     }
     pub(super) fn handle(&self, id: CandidateId) -> Option<Handle> {
-        *self.pairs.get(id.index())?
+        Some(Handle::Pair(self.pairs.entries[self.pairs.position(id)?].1))
     }
     pub(super) fn remove(&mut self, id: CandidateId) -> Option<Handle> {
-        self.pairs.get_mut(id.index())?.take()
+        self.pairs.remove(id)
     }
     pub(super) fn next<
         'a,
@@ -219,7 +285,6 @@ impl SelectorCompositionCartesianCursor {
                     cost.undos += 1;
                 }
                 if let Some((right, (entity_indices, tabu_signature))) = inspected {
-                    let pair_id = CandidateId::new(self.pairs.len());
                     let handle = arena.pair(Pair {
                         left,
                         right,
@@ -227,8 +292,7 @@ impl SelectorCompositionCartesianCursor {
                         tabu_signature,
                         hard: self.require_hard_improvement,
                     });
-                    self.pairs.push(Some(handle));
-                    return Some(pair_id);
+                    return Some(self.pairs.push(handle));
                 }
                 self.active_row = None;
                 arena.close_node(self.right);
@@ -276,3 +340,6 @@ pub(super) fn combined_entity_indices(
     }
     entity_indices
 }
+
+#[cfg(test)]
+mod retention;

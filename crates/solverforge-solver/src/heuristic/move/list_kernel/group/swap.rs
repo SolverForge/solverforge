@@ -11,32 +11,75 @@ use crate::stats::CandidateTraceIdentity;
 
 use super::super::{ListChangeAccess, ListMoveAccess};
 use super::{
-    entities_are_free, entity_tokens, member_value_ids, notify_after, notify_before, place_members,
-    positions_are_distinct_and_in_bounds, push_coordinates, sorted, take_members, value_tokens,
-    GroupSwapCoordinates, MemberCoordinates,
+    entities_are_free, entity_tokens, notify_after, notify_before, value_tokens,
+    GroupSwapCoordinates,
 };
 
-fn swap_sides(coordinates: &GroupSwapCoordinates) -> (MemberCoordinates, MemberCoordinates) {
-    let first = coordinates
-        .first_positions
-        .iter()
-        .map(|&position| (coordinates.first_entity, position))
-        .collect();
-    let second = coordinates
-        .second_positions
-        .iter()
-        .map(|&position| (coordinates.second_entity, position))
-        .collect();
-    (first, second)
+#[cfg(test)]
+mod tests;
+
+struct Side<'a> {
+    entity: usize,
+    positions: &'a [usize],
+    // Physical rank -> declared member. Empty for the identity permutation.
+    order: SmallVec<[usize; 4]>,
 }
 
-/// Member slots of one side, taken over in declared order by the other
-/// group: its `i`-th member gets the `i`-th lowest slot.
-fn exchanged_slots(entity: usize, positions: &[usize]) -> MemberCoordinates {
-    sorted(positions)
-        .into_iter()
-        .map(|position| (entity, position))
-        .collect()
+impl<'a> Side<'a> {
+    fn new(entity: usize, positions: &'a [usize]) -> Self {
+        let mut order = SmallVec::new();
+        if !positions.is_sorted() {
+            order.extend(0..positions.len());
+            order.sort_unstable_by_key(|&member| positions[member]);
+        }
+        Self {
+            entity,
+            positions,
+            order,
+        }
+    }
+
+    fn slots(&self) -> impl DoubleEndedIterator<Item = (usize, usize, usize)> + '_ {
+        (0..self.positions.len()).map(move |rank| {
+            let member = self.order.get(rank).copied().unwrap_or(rank);
+            (rank, member, self.positions[member])
+        })
+    }
+
+    fn valid(&self, len: usize) -> bool {
+        let mut previous = None;
+        !self.positions.is_empty()
+            && self.slots().all(|(_, _, position)| {
+                position < len && previous.replace(position) != Some(position)
+            })
+    }
+
+    fn take<T>(
+        &self,
+        undo: bool,
+        mut remove: impl FnMut(usize, usize) -> T,
+    ) -> SmallVec<[Option<T>; 4]> {
+        let mut values: SmallVec<[_; 4]> = (0..self.positions.len()).map(|_| None).collect();
+        // On undo the incoming group is already in physical slot order.
+        for (rank, member, position) in self.slots().rev() {
+            values[if undo { rank } else { member }] = Some(remove(self.entity, position));
+        }
+        values
+    }
+
+    fn place<T>(
+        &self,
+        undo: bool,
+        mut values: SmallVec<[Option<T>; 4]>,
+        mut insert: impl FnMut(usize, usize, T),
+    ) {
+        for (rank, member, position) in self.slots() {
+            let value = values[if undo { member } else { rank }]
+                .take()
+                .expect("each member is placed once");
+            insert(self.entity, position, value);
+        }
+    }
 }
 
 pub(crate) fn group_swap_is_doable<S, A, D>(
@@ -53,14 +96,10 @@ where
     !coordinates.first_positions.is_empty()
         && coordinates.first_positions.len() == coordinates.second_positions.len()
         && coordinates.first_entity != coordinates.second_entity
-        && positions_are_distinct_and_in_bounds(
-            &coordinates.first_positions,
-            access.list_len(solution, coordinates.first_entity),
-        )
-        && positions_are_distinct_and_in_bounds(
-            &coordinates.second_positions,
-            access.list_len(solution, coordinates.second_entity),
-        )
+        && Side::new(coordinates.first_entity, &coordinates.first_positions)
+            .valid(access.list_len(solution, coordinates.first_entity))
+        && Side::new(coordinates.second_entity, &coordinates.second_positions)
+            .valid(access.list_len(solution, coordinates.second_entity))
         && entities_are_free(
             score_director,
             access.descriptor_index(),
@@ -77,17 +116,7 @@ pub(crate) fn group_swap_do_move<S, A, D>(
     A: ListChangeAccess<S>,
     D: Director<S>,
 {
-    let descriptor_index = access.descriptor_index();
-    let entities = coordinates.entities();
-    let (first, second) = swap_sides(coordinates);
-    notify_before(score_director, descriptor_index, &entities);
-    let first_values = take_members(access, &first, score_director);
-    let second_values = take_members(access, &second, score_director);
-    let first_slots = exchanged_slots(coordinates.first_entity, &coordinates.first_positions);
-    let second_slots = exchanged_slots(coordinates.second_entity, &coordinates.second_positions);
-    place_members(access, second_values, &first_slots, score_director);
-    place_members(access, first_values, &second_slots, score_director);
-    notify_after(score_director, descriptor_index, &entities);
+    exchange(access, coordinates, score_director, false);
 }
 
 pub(crate) fn group_swap_undo_move<S, A, D>(
@@ -99,16 +128,41 @@ pub(crate) fn group_swap_undo_move<S, A, D>(
     A: ListChangeAccess<S>,
     D: Director<S>,
 {
+    exchange(access, coordinates, score_director, true);
+}
+
+fn exchange<S, A, D>(
+    access: &A,
+    coordinates: &GroupSwapCoordinates,
+    score_director: &mut D,
+    undo: bool,
+) where
+    S: PlanningSolution,
+    A: ListChangeAccess<S>,
+    D: Director<S>,
+{
     let descriptor_index = access.descriptor_index();
     let entities = coordinates.entities();
-    let (first, second) = swap_sides(coordinates);
-    let first_slots = exchanged_slots(coordinates.first_entity, &coordinates.first_positions);
-    let second_slots = exchanged_slots(coordinates.second_entity, &coordinates.second_positions);
+    let first = Side::new(coordinates.first_entity, &coordinates.first_positions);
+    let second = Side::new(coordinates.second_entity, &coordinates.second_positions);
     notify_before(score_director, descriptor_index, &entities);
-    let second_values = take_members(access, &first_slots, score_director);
-    let first_values = take_members(access, &second_slots, score_director);
-    place_members(access, first_values, &first, score_director);
-    place_members(access, second_values, &second, score_director);
+    let mut remove = |entity, position| {
+        access
+            .list_remove(score_director.working_solution_mut(), entity, position)
+            .expect("group member position must hold the member")
+    };
+    let first_values = first.take(undo, &mut remove);
+    let second_values = second.take(undo, remove);
+    let mut insert = |entity, position, value| {
+        access.list_insert(
+            score_director.working_solution_mut(),
+            entity,
+            position,
+            value,
+        );
+    };
+    first.place(undo, second_values, &mut insert);
+    second.place(undo, first_values, insert);
     notify_after(score_director, descriptor_index, &entities);
 }
 
@@ -122,30 +176,50 @@ where
     A: ListMoveAccess<S>,
     D: Director<S>,
 {
-    let (first, second) = swap_sides(coordinates);
-    let first_ids = member_value_ids(access, &first, score_director);
-    let second_ids = member_value_ids(access, &second, score_director);
+    let sides = [
+        (
+            coordinates.first_entity,
+            coordinates.first_positions.as_slice(),
+        ),
+        (
+            coordinates.second_entity,
+            coordinates.second_positions.as_slice(),
+        ),
+    ];
     let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
     let header = || -> SmallVec<[u64; 8]> {
         let mut header: SmallVec<[u64; 8]> = smallvec![
             encode_usize(access.descriptor_index()),
             hash_str(access.variable_name()),
-            encode_usize(first.len())
+            encode_usize(coordinates.first_positions.len())
         ];
-        push_coordinates(&mut header, &first);
-        push_coordinates(&mut header, &second);
+        for (entity, positions) in sides {
+            for &position in positions {
+                header.push(encode_usize(entity));
+                header.push(encode_usize(position));
+            }
+        }
         header
     };
+    let solution = score_director.working_solution();
     let mut forward = header();
-    forward.extend(first_ids.iter().copied());
-    forward.extend(second_ids.iter().copied());
+    let start = forward.len();
+    for (entity, positions) in sides {
+        forward.extend(positions.iter().map(|&position| {
+            access.tabu_value_id(
+                solution,
+                access.list_get(solution, entity, position).as_ref(),
+            )
+        }));
+    }
+    let ids = &forward[start..];
+    let (first_ids, second_ids) = ids.split_at(coordinates.first_positions.len());
     let mut backward = header();
-    backward.extend(second_ids.iter().copied());
-    backward.extend(first_ids.iter().copied());
-    let moved: SmallVec<[u64; 8]> = first_ids.iter().chain(&second_ids).copied().collect();
+    backward.extend(second_ids.iter().chain(first_ids).copied());
+    let tokens = value_tokens(scope, ids);
     MoveTabuSignature::from_identity(scope, forward, backward)
         .with_entity_tokens(entity_tokens(scope, &coordinates.entities()))
-        .with_destination_value_tokens(value_tokens(scope, &moved))
+        .with_destination_value_tokens(tokens)
 }
 
 pub(crate) fn group_swap_candidate_trace_identity<S, A>(

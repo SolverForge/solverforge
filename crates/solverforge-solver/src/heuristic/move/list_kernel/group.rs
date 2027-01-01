@@ -19,6 +19,9 @@ use crate::stats::CandidateTraceIdentity;
 
 use super::{ListChangeAccess, ListMoveAccess};
 
+#[cfg(test)]
+#[path = "group/change/tests.rs"]
+mod change_tests;
 mod swap;
 
 pub(crate) use swap::{
@@ -80,12 +83,6 @@ impl GroupSwapCoordinates {
     }
 }
 
-fn sorted(positions: &[usize]) -> JointPositions {
-    let mut sorted = JointPositions::from_slice(positions);
-    sorted.sort_unstable();
-    sorted
-}
-
 fn entities_are_free<S: PlanningSolution, D: Director<S>>(
     score_director: &D,
     descriptor_index: usize,
@@ -94,11 +91,6 @@ fn entities_are_free<S: PlanningSolution, D: Director<S>>(
     entities
         .iter()
         .all(|&entity| !crate::pinning::entity_is_pinned(score_director, descriptor_index, entity))
-}
-
-fn positions_are_distinct_and_in_bounds(positions: &[usize], len: usize) -> bool {
-    let sorted = sorted(positions);
-    sorted.last().is_some_and(|&last| last < len) && sorted.windows(2).all(|w| w[0] < w[1])
 }
 
 pub(crate) fn group_change_is_doable<S, A, D>(
@@ -173,7 +165,7 @@ fn take_members<S, A, D>(
     access: &A,
     sources: &[(usize, usize)],
     score_director: &mut D,
-) -> SmallVec<[A::Element; 4]>
+) -> impl Iterator<Item = A::Element>
 where
     S: PlanningSolution,
     A: ListChangeAccess<S>,
@@ -200,14 +192,13 @@ where
     values
         .into_iter()
         .map(|value| value.expect("every member was taken"))
-        .collect()
 }
 
-/// Inserts `values` (declared order) at `targets`, earlier positions first
+/// Inserts `slots` (declared order) at `targets`, earlier positions first
 /// within each entity, so each value lands exactly at its target.
 fn place_members<S, A, D>(
     access: &A,
-    values: SmallVec<[A::Element; 4]>,
+    mut slots: SmallVec<[Option<A::Element>; 4]>,
     targets: &[(usize, usize)],
     score_director: &mut D,
 ) where
@@ -215,7 +206,6 @@ fn place_members<S, A, D>(
     A: ListChangeAccess<S>,
     D: Director<S>,
 {
-    let mut slots: SmallVec<[Option<A::Element>; 4]> = values.into_iter().map(Some).collect();
     let mut order: SmallVec<[usize; 4]> = (0..targets.len()).collect();
     order.sort_unstable_by_key(|&member| targets[member]);
     for member in order {
@@ -229,12 +219,14 @@ fn place_members<S, A, D>(
     }
 }
 
-fn destination_targets(coordinates: &GroupChangeCoordinates) -> MemberCoordinates {
+// Doability guarantees strictly increasing final positions on one owner.
+fn destination_targets(
+    coordinates: &GroupChangeCoordinates,
+) -> impl DoubleEndedIterator<Item = (usize, &usize)> + ExactSizeIterator {
     coordinates
         .destination_positions
         .iter()
-        .map(|&position| (coordinates.destination_entity, position))
-        .collect()
+        .map(move |position| (coordinates.destination_entity, position))
 }
 
 pub(crate) fn group_change_do_move<S, A, D>(
@@ -250,12 +242,14 @@ pub(crate) fn group_change_do_move<S, A, D>(
     let entities = coordinates.entities();
     notify_before(score_director, descriptor_index, &entities);
     let values = take_members(access, &coordinates.sources, score_director);
-    place_members(
-        access,
-        values,
-        &destination_targets(coordinates),
-        score_director,
-    );
+    for ((entity, &position), value) in destination_targets(coordinates).zip(values) {
+        access.list_insert(
+            score_director.working_solution_mut(),
+            entity,
+            position,
+            value,
+        );
+    }
     notify_after(score_director, descriptor_index, &entities);
 }
 
@@ -271,7 +265,16 @@ pub(crate) fn group_change_undo_move<S, A, D>(
     let descriptor_index = access.descriptor_index();
     let entities = coordinates.entities();
     notify_before(score_director, descriptor_index, &entities);
-    let values = take_members(access, &destination_targets(coordinates), score_director);
+    // Remove backwards without changing the declared index of each member.
+    let mut values: SmallVec<[Option<A::Element>; 4]> =
+        (0..coordinates.sources.len()).map(|_| None).collect();
+    for (member, (entity, &position)) in destination_targets(coordinates).enumerate().rev() {
+        values[member] = Some(
+            access
+                .list_remove(score_director.working_solution_mut(), entity, position)
+                .expect("group member position must hold the member"),
+        );
+    }
     place_members(access, values, &coordinates.sources, score_director);
     notify_after(score_director, descriptor_index, &entities);
 }
@@ -335,13 +338,18 @@ where
             encode_usize(coordinates.sources.len())
         ]
     };
-    let targets = destination_targets(coordinates);
+    let push_targets = |id: &mut SmallVec<[u64; 8]>| {
+        for (entity, &position) in destination_targets(coordinates) {
+            id.push(encode_usize(entity));
+            id.push(encode_usize(position));
+        }
+    };
     let mut forward = header();
     push_coordinates(&mut forward, &coordinates.sources);
-    push_coordinates(&mut forward, &targets);
+    push_targets(&mut forward);
     forward.extend(value_ids.iter().copied());
     let mut backward = header();
-    push_coordinates(&mut backward, &targets);
+    push_targets(&mut backward);
     push_coordinates(&mut backward, &coordinates.sources);
     backward.extend(value_ids.iter().copied());
     MoveTabuSignature::from_identity(scope, forward, backward)

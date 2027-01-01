@@ -72,8 +72,10 @@ where
     );
     let produced = search.discover(state, assignment, &mut work, should_stop);
     state.restore_path_scratch(scratch);
-    let feasible =
-        produced && state.scalar_edits_feasible(group, solution, edits, &mut should_stop.probes());
+    let feasible = produced
+        && state
+            .window_feasible(group, solution, edits, should_stop)
+            .unwrap_or(false);
     overlay.clear();
     state.restore_path_overlay(overlay);
     feasible
@@ -166,7 +168,7 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         {
             return false;
         }
-        self.assign(state, assignment, work, should_stop)
+        self.assign(state, assignment, work, &mut Scan::<_, 1>::new(should_stop))
     }
 
     fn assign<ShouldStop>(
@@ -194,14 +196,23 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
             return true;
         }
 
-        work.overlay.capacity_blockers(
-            state,
-            self.group,
-            self.solution,
-            entity_index,
-            value,
-            work.blockers,
-        );
+        let mut scan =
+            Scan::<_, { crate::phase::control::GENERATION_POLL_INTERVAL }>::new(should_stop);
+        if work
+            .overlay
+            .capacity_blockers(
+                state,
+                self.group,
+                self.solution,
+                entity_index,
+                value,
+                work.blockers,
+                &mut scan,
+            )
+            .is_none()
+        {
+            return false;
+        }
         // A non-displacing path can only rematch required rows. Neither
         // sequence conflicts nor deeper searches can free these slots.
         if !self.allow_optional_displacement
@@ -210,18 +221,23 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         {
             return false;
         }
-        let mut rule_verdict = work.overlay.complete_blockers(
+        let Some(mut rule_verdict) = work.overlay.complete_blockers(
             state,
             self.group,
             self.solution,
             entity_index,
             value,
             work.blockers,
-            &mut should_stop.probes(),
-        );
+            &mut scan,
+        ) else {
+            return false;
+        };
         if self.allow_optional_displacement {
             let before = work.edits.len();
             for blocker in work.blockers.iter().copied() {
+                if scan.poll() {
+                    return false;
+                }
                 if state.is_required(blocker) {
                     continue;
                 }
@@ -231,35 +247,25 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
             }
             // Only a displacement invalidates the first blocker set and verdict.
             if work.edits.len() != before {
-                rule_verdict = work.overlay.blockers(
+                let Some(updated) = work.overlay.blockers(
                     state,
                     self.group,
                     self.solution,
                     entity_index,
                     value,
                     work.blockers,
-                    &mut should_stop.probes(),
-                );
+                    &mut scan,
+                ) else {
+                    return false;
+                };
+                rule_verdict = updated;
             }
-        }
-
-        if work.blockers.is_empty()
-            && !match rule_verdict {
-                Some(allowed) => allowed,
-                None => work.overlay.assignment_allowed(
-                    state,
-                    self.group,
-                    self.solution,
-                    entity_index,
-                    value,
-                    &mut should_stop.probes(),
-                ),
-            }
-        {
-            return false;
         }
 
         if work.blockers.is_empty() {
+            if !rule_verdict {
+                return false;
+            }
             work.overlay.set_value(state, entity_index, Some(value));
             work.edits
                 .push(self.group.target().compound_edit(entity_index, Some(value)));
@@ -317,23 +323,17 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
                     entity_index,
                     value,
                     work.blockers,
-                    &mut should_stop.probes(),
+                    &mut Scan::<_, { crate::phase::control::GENERATION_POLL_INTERVAL }>::new(
+                        should_stop,
+                    ),
                 );
-                if !work.blockers.is_empty()
-                    || !match reassign_verdict {
-                        Some(allowed) => allowed,
-                        None => work.overlay.assignment_allowed(
-                            state,
-                            self.group,
-                            self.solution,
-                            entity_index,
-                            value,
-                            &mut should_stop.probes(),
-                        ),
-                    }
-                {
+                if reassign_verdict != Some(true) || !work.blockers.is_empty() {
                     work.overlay.rollback(overlay_checkpoint);
                     work.edits.truncate(edit_checkpoint);
+                    if reassign_verdict.is_none() {
+                        work.visiting.remove(&entity_index);
+                        return false;
+                    }
                     continue;
                 }
                 work.overlay.set_value(state, entity_index, Some(value));

@@ -1,4 +1,4 @@
-use super::assignment_stream::{Discovery, Probes};
+use super::assignment_stream::Discovery;
 use solverforge_core::fast_hash::FastMap;
 
 use super::assignment_state::ScalarAssignmentState;
@@ -89,12 +89,13 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
-        probes: &mut Probes<'_>,
+        control: &mut impl Discovery,
     ) -> Option<bool> {
-        self.capacity_blockers(state, group, solution, entity, value, blockers);
-        self.complete_blockers(state, group, solution, entity, value, blockers, probes)
+        self.capacity_blockers(state, group, solution, entity, value, blockers, control)?;
+        self.complete_blockers(state, group, solution, entity, value, blockers, control)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn capacity_blockers<S>(
         &mut self,
         state: &ScalarAssignmentState,
@@ -103,20 +104,12 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
-    ) {
+        control: &mut impl Discovery,
+    ) -> Option<()> {
         blockers.clear();
-        self.scan_capacity(
-            state,
-            group,
-            solution,
-            entity,
-            value,
-            &mut Probes::default(),
-            |row| {
-                blockers.push(row);
-            },
-        )
-        .expect("uninterruptible capacity scan");
+        self.scan_capacity(state, group, solution, entity, value, control, |row| {
+            blockers.push(row);
+        })
     }
 
     pub(super) fn first_window_blocker<S>(
@@ -180,83 +173,44 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
-        probes: &mut Probes<'_>,
+        control: &mut impl Discovery,
     ) -> Option<bool> {
-        let verdict =
-            self.push_rule_blockers(state, group, solution, entity, value, blockers, probes);
-        blockers.sort_unstable();
-        blockers.dedup();
-        verdict
-    }
-
-    pub(super) fn assignment_allowed<S>(
-        &mut self,
-        state: &ScalarAssignmentState,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity: usize,
-        value: usize,
-        probes: &mut Probes<'_>,
-    ) -> bool {
-        probes.legal(group, solution, entity, Some(value))
-            && self.rule_allows(state, group, solution, entity, value, probes)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_rule_blockers<S>(
-        &mut self,
-        state: &ScalarAssignmentState,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity: usize,
-        value: usize,
-        blockers: &mut Vec<usize>,
-        probes: &mut Probes<'_>,
-    ) -> Option<bool> {
+        // A missing verdict means cancellation, never an empty blocker set.
         if !group.has_assignment_rule() {
-            return None;
+            blockers.sort_unstable();
+            return Some(
+                !blockers.is_empty()
+                    || control.probes().legal(group, solution, entity, Some(value)),
+            );
         }
-        if self.rule_allows(state, group, solution, entity, value, probes) {
+        if self
+            .first_rule_blocker(state, group, solution, entity, value, control)?
+            .is_none()
+        {
+            blockers.sort_unstable();
             return Some(true);
         }
-        let Some(sequence) = group.sequence_key(solution, entity, value) else {
-            return Some(false);
-        };
+        let sequence = group.sequence_key(solution, entity, value)?;
         for adjacent in [sequence.checked_sub(1), sequence.checked_add(1)]
             .into_iter()
             .flatten()
         {
-            let _ = self
-                .scan_rows(
-                    state,
-                    state.sequence_members(value, adjacent),
-                    entity,
-                    probes,
-                    |row, current, indexed, _| {
-                        if Self::is_member(group, solution, row, current, value, adjacent, indexed)
-                        {
-                            blockers.push(row);
-                        }
-                        false
-                    },
-                )
-                .expect("uninterruptible rule scan");
+            let _ = self.scan_rows(
+                state,
+                state.sequence_members(value, adjacent),
+                entity,
+                control,
+                |row, current, indexed, _| {
+                    if Self::is_member(group, solution, row, current, value, adjacent, indexed) {
+                        blockers.push(row);
+                    }
+                    false
+                },
+            )?;
         }
+        blockers.sort_unstable();
+        blockers.dedup();
         Some(false)
-    }
-
-    fn rule_allows<S>(
-        &mut self,
-        state: &ScalarAssignmentState,
-        group: &ScalarAssignmentBinding<S>,
-        solution: &S,
-        entity: usize,
-        value: usize,
-        probes: &mut Probes<'_>,
-    ) -> bool {
-        self.first_rule_blocker(state, group, solution, entity, value, probes)
-            .expect("uninterruptible rule scan")
-            .is_none()
     }
 
     fn first_rule_blocker<S>(

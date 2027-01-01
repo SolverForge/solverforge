@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "augmenting_overlay/cancellation.rs"]
+mod cancellation;
+
 fn required_except_first(_: &AssignmentPlan, entity: usize) -> bool {
     entity != 0
 }

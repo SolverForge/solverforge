@@ -3,6 +3,8 @@ mod intervals;
 mod layout;
 mod membership;
 mod penalties;
+#[cfg(test)]
+mod tests;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     pub(crate) work: Cost,

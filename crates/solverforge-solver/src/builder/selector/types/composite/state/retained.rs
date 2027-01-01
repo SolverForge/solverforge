@@ -6,7 +6,9 @@ use crate::heuristic::r#move::{
 };
 use smallvec::SmallVec;
 
+mod opening;
 mod slab;
+use opening::OpeningPool;
 use slab::Slab;
 
 #[derive(Clone, Copy)]
@@ -29,16 +31,14 @@ struct Product {
 }
 pub(super) struct Retained<M> {
     products: Slab<Product>,
-    moves: Slab<M>,
-    pins: Vec<(usize, Handle)>,
+    moves: OpeningPool<M>,
     selected: bool,
 }
 impl<M> Retained<M> {
     pub(super) fn new() -> Self {
         Self {
             products: Slab::new(),
-            moves: Slab::new(),
-            pins: Vec::new(),
+            moves: OpeningPool::new(),
             selected: false,
         }
     }
@@ -68,11 +68,7 @@ where
                     arena.moves.share(i);
                     return Handle::Leaf(i);
                 }
-                let h = Handle::Leaf(arena.moves.insert(mov, 1 + usize::from(pin)));
-                if pin {
-                    arena.pins.push((flat, h));
-                }
-                h
+                Handle::Leaf(arena.moves.insert(mov, pin.then_some(flat)))
             }
             CursorNode::Limited { child, .. } => {
                 let child = *child;
@@ -86,12 +82,7 @@ where
         }
     }
     pub(super) fn unpin(&mut self, flat: usize) {
-        for i in (0..self.retained.pins.len()).rev() {
-            if self.retained.pins[i].0 == flat {
-                let (_, h) = self.retained.pins.swap_remove(i);
-                self.release_handle(h);
-            }
-        }
+        self.retained.moves.close(flat);
     }
     pub(in super::super) fn pair(&mut self, mut pair: Pair) -> Handle {
         let arena = &mut self.retained;
@@ -184,7 +175,7 @@ where
     pub(in super::super) fn release_handle(&mut self, h: Handle) {
         match h {
             Handle::Leaf(i) => {
-                self.retained.moves.release(i, |_| ());
+                self.retained.moves.release(i);
             }
             Handle::Pair(i) => {
                 if let Some((left, right)) = self

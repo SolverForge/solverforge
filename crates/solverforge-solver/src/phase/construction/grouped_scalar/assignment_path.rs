@@ -453,7 +453,10 @@ pub(super) fn repair_window<'a, S: PlanningSolution>(
                 }
             }
         }
-        !stop.poll() && state.scalar_edits_feasible(group, solution, edits, &mut stop.probes())
+        !stop.poll()
+            && state
+                .window_feasible(group, solution, edits, stop)
+                .unwrap_or(false)
     })();
     if !repaired {
         edits.truncate(anchors);

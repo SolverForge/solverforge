@@ -176,8 +176,14 @@ impl IntervalCursor {
                         continue;
                     }
                     if mark != edits.len() && self.promoted != Some((offset, edits.len())) {
-                        if state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
+                        // A single key can fill an entire scan chunk. Honor a stop
+                        // from its last row before revisiting the full prefix.
+                        if edits.len() >= crate::phase::control::GENERATION_POLL_INTERVAL
+                            && stop.poll()
                         {
+                            return None;
+                        }
+                        if state.window_feasible(group, solution, &edits, stop)? {
                             ends.push(edits.len());
                         } else if probing && state.guide_penalties {
                             // A stopped path is not a failed probe: retry this same cut.

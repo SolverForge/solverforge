@@ -187,6 +187,69 @@ fn combined_exchange_matches_every_legal_assignment_after_each_interruption() {
 }
 
 #[test]
+fn large_bucket_stops_before_revalidating_the_prefix_and_retries_the_same_cut() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+    let n = GENERATION_POLL_INTERVAL + 1;
+    let plan = ValuePlan {
+        assignments: (0..n).map(|row| Some(row % 2)).collect(),
+        sequences: vec![0; n],
+        score: None,
+    };
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "ValueRow",
+        |s: &ValuePlan| s.assignments.len(),
+        "value",
+        |s, e, _| s.assignments[e],
+        |_, _, _, _| panic!("generation must not write"),
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| {
+                READS.set(READS.get() + 1);
+                &[0, 1]
+            },
+        },
+        true,
+    );
+    let declaration =
+        ScalarGroup::assignment("exchange", ScalarTarget::from_descriptor_index(0, "value"))
+            .with_sequence_key(|s: &ValuePlan, e, _| Some(s.sequences[e]));
+    let ScalarGroupBindingKind::Assignment(group) = bind_scalar_groups(vec![declaration], &[slot])
+        .remove(0)
+        .kind
+    else {
+        unreachable!()
+    };
+    let opts = options(0);
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let before = state.index_snapshot();
+    let index = assigned_value_sequence_index(&state, opts);
+    let mut cursor = IntervalCursor::new(opts, &index, 0);
+    READS.set(0);
+    assert!(cursor
+        .next(&index, &group, &plan, &mut state, &mut || READS.get() >= n)
+        .is_none());
+    assert_eq!(READS.get(), n);
+    assert_eq!(state.index_snapshot(), before);
+    READS.set(0);
+    assert!(cursor
+        .next(&index, &group, &plan, &mut state, &mut || READS.get() > n)
+        .is_none());
+    assert_eq!(READS.get(), n + GENERATION_POLL_INTERVAL - 1);
+    assert_eq!(state.index_snapshot(), before);
+    let trial = cursor
+        .next(&index, &group, &plan, &mut state, &mut || false)
+        .unwrap();
+    assert_eq!(trial.prefix_ends(), Some(&[n][..]));
+    assert!(endpoint(&trial, n)
+        .into_iter()
+        .eq((0..n).map(|row| (row, Some(1 - row % 2)))));
+}
+
+#[test]
 fn pinned_residual_rejects_the_cut_but_not_the_next_atomic_exchange() {
     for pinned in [false, true] {
         let (mut plan, group) = fixture::<0>();

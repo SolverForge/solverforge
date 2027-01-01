@@ -51,6 +51,16 @@ impl Probes<'_> {
     }
 }
 
+impl Discovery for Probes<'_> {
+    fn poll(&mut self) -> bool {
+        false
+    }
+
+    fn probes(&mut self) -> Probes<'_> {
+        Probes(self.0.as_deref_mut())
+    }
+}
+
 impl<F: FnMut() -> bool> Discovery for F {
     fn poll(&mut self) -> bool {
         self()

@@ -1,4 +1,4 @@
-use super::super::assignment_stream::Probes;
+use super::super::assignment_stream::{Discovery, Probes, Scan};
 use super::{ScalarAssignmentBinding, ScalarAssignmentState};
 use crate::heuristic::r#move::CompoundScalarEdit;
 use solverforge_core::fast_hash::{FastMap, FastSet};
@@ -49,17 +49,34 @@ impl ScalarAssignmentState {
         )
     }
 
+    pub(in super::super) fn window_feasible<'a, S>(
+        &mut self,
+        group: &'a ScalarAssignmentBinding<S>,
+        solution: &S,
+        edits: &[CompoundScalarEdit<'a, S>],
+        control: &mut impl Discovery,
+    ) -> Option<bool> {
+        let mut scan = Scan::<_, { crate::phase::control::GENERATION_POLL_INTERVAL }>::new(control);
+        let valid = self.final_edits_feasible(
+            group,
+            solution,
+            || edits.iter().map(|edit| (edit.entity_index, edit.to_value)),
+            &mut scan,
+        );
+        (!scan.cancelled).then_some(valid)
+    }
+
     fn final_edits_feasible<S, I: Iterator<Item = (usize, Option<usize>)>>(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         edits: impl Fn() -> I,
-        probes: &mut Probes<'_>,
+        control: &mut impl Discovery,
     ) -> bool {
         let mut overlay = std::mem::take(&mut self.overlay);
-        let feasible = overlay.prepare(self, group, solution, edits(), true, probes)
-            && overlay.capacity_feasible(self)
-            && overlay.rules_feasible(self, group, solution, edits(), probes);
+        let feasible = overlay.prepare(self, group, solution, edits(), true, control)
+            && overlay.capacity_feasible(self, control)
+            && overlay.rules_feasible(self, group, solution, edits(), control);
         self.overlay = overlay;
         feasible
     }
@@ -102,7 +119,7 @@ impl OverlayScratch {
         solution: &S,
         edits: impl IntoIterator<Item = (usize, Option<usize>)>,
         final_assignment: bool,
-        probes: &mut Probes<'_>,
+        control: &mut impl Discovery,
     ) -> bool {
         self.targets.clear();
         self.changed.clear();
@@ -113,10 +130,11 @@ impl OverlayScratch {
             self.rows.push(row);
         }
         for (entity, next) in edits {
-            if entity >= state.rows.len()
+            if control.poll()
+                || entity >= state.rows.len()
                 || !self.targets.insert(entity)
                 || (final_assignment && next.is_none() && state.is_required(entity))
-                || !probes.legal(group, solution, entity, next)
+                || !control.probes().legal(group, solution, entity, next)
             {
                 return false;
             }
@@ -166,7 +184,7 @@ impl OverlayScratch {
             return true;
         };
         if let Some(previous) = sequence.checked_sub(1) {
-            for left in self.members(state, value, previous) {
+            for left in self.members(state, value, previous).flatten() {
                 if left != entity
                     && !probes.edge_allowed(group, solution, left, value, entity, value)
                 {
@@ -175,7 +193,7 @@ impl OverlayScratch {
             }
         }
         if let Some(next) = sequence.checked_add(1) {
-            for right in self.members(state, value, next) {
+            for right in self.members(state, value, next).flatten() {
                 if right != entity
                     && !probes.edge_allowed(group, solution, entity, value, right, value)
                 {
@@ -186,32 +204,41 @@ impl OverlayScratch {
         true
     }
 
-    fn capacity_feasible(&self, state: &ScalarAssignmentState) -> bool {
+    fn capacity_feasible(
+        &self,
+        state: &ScalarAssignmentState,
+        control: &mut impl Discovery,
+    ) -> bool {
         self.capacity_deltas.iter().all(|(key, delta)| {
+            if control.poll() {
+                return false;
+            }
             let count = state.occupancy.get(key).map_or(0, |members| members.len());
             count.checked_add_signed(*delta).is_some_and(|n| n <= 1)
         })
     }
 
+    // Keep departures visible to the scan budget even if a whole bucket leaves.
     fn members<'a>(
         &'a self,
         state: &'a ScalarAssignmentState,
         value: usize,
         sequence: usize,
-    ) -> impl Iterator<Item = usize> + 'a {
+    ) -> impl Iterator<Item = Option<usize>> + 'a {
         state
             .assigned_by_sequence
             .get(&(value, sequence))
             .into_iter()
             .flatten()
             .copied()
-            .filter(|entity| !self.changed.contains_key(entity))
+            .map(|entity| (!self.changed.contains_key(&entity)).then_some(entity))
             .chain(
                 self.arrivals
                     .get(&(value, sequence))
                     .into_iter()
                     .flatten()
-                    .copied(),
+                    .copied()
+                    .map(Some),
             )
     }
 
@@ -221,7 +248,7 @@ impl OverlayScratch {
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         edits: impl Iterator<Item = (usize, Option<usize>)>,
-        probes: &mut Probes<'_>,
+        control: &mut impl Discovery,
     ) -> bool {
         if !group.has_assignment_rule() {
             return true;
@@ -229,6 +256,10 @@ impl OverlayScratch {
         let mut checked = std::mem::take(&mut self.checked);
         let mut feasible = true;
         'edits: for (entity, next) in edits {
+            if control.poll() {
+                feasible = false;
+                break;
+            }
             for (membership, value) in [state.current_value(entity), next].into_iter().enumerate() {
                 let Some(value) = value else {
                     continue;
@@ -245,21 +276,40 @@ impl OverlayScratch {
                     sequence.checked_sub(1).map(|left| (left, sequence)),
                     sequence.checked_add(1).map(|right| (sequence, right)),
                 ];
-                for (left_sequence, right_sequence) in edges.into_iter().flatten() {
+                'edge: for (left_sequence, right_sequence) in edges.into_iter().flatten() {
                     // Each final row belongs to one (value, sequence) slot.
                     // Its ordered pairs can recur only on this same boundary.
                     let boundary = (value, left_sequence);
-                    if checked.contains(&boundary) {
-                        continue;
+                    for &entry in &checked {
+                        if control.poll() {
+                            feasible = false;
+                            break 'edits;
+                        }
+                        if entry == boundary {
+                            continue 'edge;
+                        }
                     }
                     let mut populated = false;
                     for left in self.members(state, value, left_sequence) {
+                        if control.poll() {
+                            feasible = false;
+                            break 'edits;
+                        }
+                        let Some(left) = left else { continue };
                         for right in self.members(state, value, right_sequence) {
+                            if control.poll() {
+                                feasible = false;
+                                break 'edits;
+                            }
+                            let Some(right) = right else { continue };
                             if left == right {
                                 continue;
                             }
                             populated = true;
-                            if !probes.edge_allowed(group, solution, left, value, right, value) {
+                            if !control
+                                .probes()
+                                .edge_allowed(group, solution, left, value, right, value)
+                            {
                                 feasible = false;
                                 break 'edits;
                             }

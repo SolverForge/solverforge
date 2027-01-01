@@ -261,6 +261,10 @@ fn reaches_with_route_delta(
     }
     stack.push(source);
     while let Some(node) = stack.pop() {
+        #[cfg(test)]
+        if !visited[node] {
+            super::CYCLE_DFS_VISITS.with(|visits| visits.set(visits.get() + 1));
+        }
         if node == target {
             return true;
         }

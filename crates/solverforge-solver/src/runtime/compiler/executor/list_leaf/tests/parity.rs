@@ -267,6 +267,41 @@ fn permute_keeps_native_entity_order_for_noncanonical_context() {
 }
 
 #[test]
+fn generated_swap_counts_cycle_dfs_visits_before_scoring() {
+    use super::support::Slot;
+    use crate::heuristic::selector::precedence_route::CYCLE_DFS_VISITS;
+
+    let first = |len, slot: Slot| {
+        let mut plan = initial_plan();
+        plan.elements = (0..len).collect();
+        plan.routes = vec![(0..len).collect()];
+        let d = director(plan);
+        let selector = selector(ListLeafKind::Swap, slot, None);
+        let mut cursor = selector.selector.open_cursor(&selector.providers, &d);
+        CYCLE_DFS_VISITS.set(0);
+        let candidate = cursor
+            .pull_move(d.working_solution(), &mut ())
+            .map(|m| signature(m.into_recipe()));
+        (candidate, CYCLE_DFS_VISITS.replace(0))
+    };
+    for len in [4, 512] {
+        // Both sizes change just two joins. Probing 1→0 visits 0 alone;
+        // probing 0→2 then walks the entire unchanged suffix.
+        let slot = native_slot().with_precedence_hooks(Some(|_, _| 1), Some(|_, _, _| {}));
+        let (candidate, visits) =
+            first(len, Slot::from_static(slot.with_generated_list_access(), 0));
+        assert_eq!(candidate, Some(RecipeSignature::Swap(0, 0, 0, 1)));
+        assert_eq!(visits, len - 1);
+        let plain = Slot::from_static(native_slot().with_generated_list_access(), 0);
+        assert_eq!(first(len, plain), (candidate, 0));
+    }
+    // Fixed 0→1 survives removal of the route arc. The only swap reaches
+    // its target and is rejected, so even an empty pull accounts for work.
+    let fixed = super::support::precedence_native_slot().with_generated_list_access();
+    assert_eq!(first(2, Slot::from_static(fixed, 0)), (None, 2));
+}
+
+#[test]
 fn precedence_retry_after_rejected_swaps_preserves_the_first_legal_move() {
     struct Cut {
         polls: usize,

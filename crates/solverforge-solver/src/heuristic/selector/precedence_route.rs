@@ -2,6 +2,10 @@
 use std::marker::PhantomData;
 
 mod delta;
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CYCLE_DFS_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 use delta::{
     added_edges_introduce_cycle, append_edge_diff, append_route_changes, exchange_edges,
     route_delta_has_cycle_into,

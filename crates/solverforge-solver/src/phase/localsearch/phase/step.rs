@@ -248,14 +248,20 @@ where
             });
             w.penalties
                 .commit(stream_context.committed_generation, |index| {
-                    let model = step_scope.score_director().solution_descriptor();
+                    let director = step_scope.score_director();
+                    let model = director.solution_descriptor();
                     selected_move.for_each_affected_entity(&mut |edit| {
                         let scalar = model
                             .entity_descriptors
                             .get(edit.descriptor_index)
                             .and_then(|entity| entity.find_variable(edit.variable_name))
                             .is_some_and(|variable| !variable.variable_type.is_list());
-                        index.changed(edit.descriptor_index, edit.entity_index, scalar);
+                        index.changed_with_shadows(
+                            director.working_solution(),
+                            edit.descriptor_index,
+                            edit.entity_index,
+                            scalar,
+                        );
                     });
                 });
             let prefix_signature = prefix

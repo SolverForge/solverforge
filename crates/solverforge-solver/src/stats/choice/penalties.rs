@@ -1,6 +1,10 @@
 //! Phase-local reverse membership. Trials and evaluator replicas never write it.
+use solverforge_core::domain::PlanningSolution;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 use std::num::NonZeroU64;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 struct Source {
@@ -75,6 +79,29 @@ impl Penalties {
         }
         self.generation = previous.and_then(|g| NonZeroU64::new(g.get().wrapping_add(1)));
         visit(self);
+    }
+
+    pub(crate) fn changed_with_shadows<S: PlanningSolution>(
+        &mut self,
+        solution: &S,
+        descriptor: usize,
+        row: usize,
+        scalar: bool,
+    ) {
+        self.changed(descriptor, row, scalar);
+        if self.sources.is_empty() {
+            return;
+        }
+        // The director refreshes held elements even for a scalar edit on a list
+        // owner. Only a list edit can change the held slice during replay.
+        if let Some((source, elements)) = solution.list_shadow_elements(descriptor, row) {
+            if S::HAS_CASCADING_SHADOWS {
+                // Dependents may belong to other owners of the same source.
+                self.sources.remove(&source);
+            } else if let Some(index) = self.sources.get_mut(&source) {
+                index.dirty.extend(elements.iter().copied());
+            }
+        }
     }
 
     pub(crate) fn changed(&mut self, descriptor: usize, row: usize, scalar: bool) {

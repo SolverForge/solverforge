@@ -140,3 +140,56 @@ fn mixed_construction_transfers_original_payloads_without_cloning() {
         );
     }
 }
+
+#[test]
+fn global_list_scan_stops_inside_the_first_owner_and_reuses_the_trial_score() {
+    let _guard = SOURCE_KEY_TEST_LOCK.lock().expect("source-key test lock");
+    let list = keyed_variable();
+    let binding = crate::builder::context::CompiledListSlot::from_static(&list, 0, 0, 0);
+    let model = crate::RuntimeModel::new(vec![VariableSlot::List(list)]);
+    let config = ConstructionHeuristicConfig {
+        construction_heuristic_type: ConstructionHeuristicType::CheapestInsertion,
+        ..Default::default()
+    };
+    for score_limit in [true, false] {
+        let slot = binding.bind(model.providers());
+        let plan = KeyedPlan {
+            score: None,
+            elements: (1..=4).map(KeyedPayload::new).collect(),
+            routes: vec![vec![KeyedPayload::new(1), KeyedPayload::new(2)], vec![]],
+        };
+        let (mut source, unassigned) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
+        let descriptor = SolutionDescriptor::new("KeyedPlan", TypeId::of::<KeyedPlan>());
+        let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        scope.calculate_score();
+        let before = scope.stats().score_calculations();
+        if score_limit {
+            scope.inphase_score_calc_count_limit = Some(before + 2);
+        } else {
+            scope.inphase_move_count_limit = Some(2);
+        }
+        let phase = FrozenScalarOrMixedConstruction::new(
+            ScalarConstructionSchedule::GlobalRuntimeSlotScan,
+            &config,
+            model.providers(),
+            vec![FrozenRuntimeListConstructionSlot {
+                slot,
+                source_index: &mut source,
+                unassigned,
+            }],
+            vec![ScalarOrMixedSlotOrder::List {
+                list_index: 0,
+                construction_slot_index: 0,
+            }],
+        );
+        assert!(phase.solve(&mut scope));
+        assert_eq!(scope.stats().moves_evaluated(), 2);
+        assert_eq!(scope.stats().score_calculations() - before, 2);
+        assert_eq!(scope.stats().moves_applied(), 1);
+        let routes = &scope.working_solution().routes;
+        assert!(routes[0].iter().map(|v| v.key).eq([3, 1, 2]));
+        assert!(routes[1].is_empty());
+    }
+}

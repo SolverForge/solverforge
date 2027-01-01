@@ -253,6 +253,7 @@ where
     store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
     values: Vec<usize>,
     next_value: usize,
+    taken: bool,
     slot: ScalarSlotRef<'slots, S>,
     entity_index: usize,
 }
@@ -280,6 +281,7 @@ where
     }
 
     fn take_candidate(&mut self, id: CandidateId) -> RuntimeScalarConstructionMove<'slots, S> {
+        self.taken = true;
         self.store.take_candidate(id)
     }
 
@@ -295,6 +297,7 @@ where
     plan: &'slots RuntimeScalarConstructionPlacer,
     slots: &'slots T,
     next_slot_index: usize,
+    deferred: bool,
     active_slot: Option<(ScalarSlotRef<'slots, S>, usize)>,
     entity_indices: std::vec::IntoIter<usize>,
     /// The candidate store and value buffer of the last recycled placement,
@@ -319,6 +322,7 @@ where
             plan: self.plan,
             slots: self.slots,
             next_slot_index: 0,
+            deferred: false,
             active_slot: None,
             entity_indices: Vec::new().into_iter(),
             spare_store: CandidateStore::new(),
@@ -349,11 +353,6 @@ where
         ) -> bool,
         ShouldStop: FnMut() -> bool,
     {
-        if self.plan.live_refresh {
-            self.next_slot_index = 0;
-            self.active_slot = None;
-            self.entity_indices = Vec::new().into_iter();
-        }
         while !should_stop() {
             let Some(entity_index) = self.entity_indices.next() else {
                 let slot_index = self.next_slot_index;
@@ -382,6 +381,7 @@ where
             self.plan
                 .ordered_values(slot, solution, entity_index, &mut self.spare_values);
             if self.spare_values.is_empty() {
+                self.deferred = true;
                 continue;
             }
             let placement = Placement::new(
@@ -390,6 +390,7 @@ where
                     store: std::mem::take(&mut self.spare_store),
                     values: std::mem::take(&mut self.spare_values),
                     next_value: 0,
+                    taken: false,
                     slot,
                     entity_index,
                 },
@@ -412,8 +413,21 @@ where
         placement: Placement<S, RuntimeScalarConstructionMove<'slots, S>, Self::CandidateCursor>,
     ) {
         let RuntimeScalarCandidateCursor {
-            mut store, values, ..
+            mut store,
+            values,
+            taken,
+            ..
         } = placement.into_candidates();
+        // A commit can reopen any earlier empty or rejected domain. Without
+        // a commit, advance past it even when the ordering keys are live.
+        if !taken {
+            self.deferred = true;
+        } else if self.deferred || self.plan.live_refresh {
+            self.next_slot_index = 0;
+            self.active_slot = None;
+            self.entity_indices = Vec::new().into_iter();
+            self.deferred = false;
+        }
         store.reset();
         self.spare_store = store;
         self.spare_values = values;

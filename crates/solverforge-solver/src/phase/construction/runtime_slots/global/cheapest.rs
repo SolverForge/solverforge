@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn cheapest_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
     providers: &'a ProviderStorage<S, V, DM, IDM>,
     list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
@@ -27,7 +30,7 @@ where
 {
     let mut global = None;
     let mut completed = false;
-    for entry in slot_order {
+    'slots: for entry in slot_order {
         match *entry {
             ScalarOrMixedSlotOrder::Scalar {
                 construction_slot_index,
@@ -36,6 +39,12 @@ where
                 for entity_index in
                     0..slot.entity_count(phase_scope.score_director().working_solution())
                 {
+                    if phase_scope
+                        .solver_scope_mut()
+                        .should_terminate_construction()
+                    {
+                        break 'slots;
+                    }
                     let slot_id = crate::phase::construction::ConstructionSlotId::new(
                         construction_slot_index,
                         entity_index,
@@ -56,17 +65,17 @@ where
                         entity_index,
                         value_limit,
                     );
-                    if values.is_empty() {
-                        if slot.allows_unassigned() {
-                            complete_scalar(slot_id, false, phase_scope);
-                            completed = true;
-                        }
-                        continue;
-                    }
-                    let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
-                        .then(|| phase_scope.calculate_score());
+                    let baseline = (!values.is_empty()
+                        && keep_current_allowed(slot.allows_unassigned(), obligation))
+                    .then(|| phase_scope.calculate_score());
                     let mut best = None;
                     for (value_index, value) in values.into_iter().enumerate() {
+                        if phase_scope
+                            .solver_scope_mut()
+                            .should_terminate_construction()
+                        {
+                            break;
+                        }
                         let move_ = RuntimeScalarConstructionMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
@@ -92,18 +101,39 @@ where
                         Some(candidate)
                             if baseline.is_none_or(|baseline| candidate.score() >= baseline) =>
                         {
-                            replace_best(&mut global, candidate, phase_scope)
+                            replace_best(&mut global, candidate, phase_scope);
+                            continue;
                         }
                         Some(candidate) => {
                             candidate.ignore(phase_scope);
+                            if phase_scope
+                                .solver_scope_mut()
+                                .should_terminate_construction()
+                            {
+                                break 'slots;
+                            }
                             complete_scalar(slot_id, true, phase_scope);
-                            completed = true;
                         }
-                        None if slot.allows_unassigned() => {
+                        None if slot.allows_unassigned()
+                            && !phase_scope
+                                .solver_scope_mut()
+                                .should_terminate_construction() =>
+                        {
                             complete_scalar(slot_id, false, phase_scope);
-                            completed = true;
                         }
-                        None => {}
+                        None => continue,
+                    }
+                    completed = true;
+                    // Keeping a row consumes a step. An earlier trial cannot
+                    // spend that same step a second time on a global winner.
+                    if phase_scope
+                        .solver_scope_mut()
+                        .should_terminate_construction()
+                    {
+                        if let Some(candidate) = global {
+                            candidate.ignore(phase_scope);
+                        }
+                        return Iteration::CompletedOnly;
                     }
                 }
             }
@@ -115,6 +145,12 @@ where
                     .get_mut(list_index)
                     .expect("frozen global list slot");
                 for i in 0..list.unassigned.len() {
+                    if phase_scope
+                        .solver_scope_mut()
+                        .should_terminate_construction()
+                    {
+                        break 'slots;
+                    }
                     let source_index = list.unassigned[i];
                     let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
@@ -135,68 +171,73 @@ where
                     let entity_count = list
                         .slot
                         .entity_count(phase_scope.score_director().working_solution());
-                    let owner_restriction = match owner_restriction {
-                        Ok(None) => Some(list_placement::OwnerRestriction::Unrestricted),
-                        Ok(Some(owner)) if owner < entity_count => {
-                            Some(list_placement::OwnerRestriction::Fixed(owner))
-                        }
-                        _ => Some(list_placement::OwnerRestriction::Invalid),
-                    };
-                    if let Some(owner_restriction) = owner_restriction {
-                        for entity_index in owner_restriction.candidates(entity_count) {
-                            let len = list.slot.list_len(
-                                phase_scope.score_director().working_solution(),
-                                entity_index,
-                            );
-                            for position in 0..=len {
-                                let move_ = Insertion {
-                                    source_index,
-                                    entity_index,
-                                    position,
-                                };
-                                let view = list.view(&move_);
-                                let Some((trace, started)) = begin_candidate(
-                                    &view,
-                                    candidate_index,
-                                    CandidateTraceConstructionTarget {
-                                        descriptor_index: list.slot.descriptor_index(),
-                                        entity_index,
-                                    },
-                                    phase_scope,
-                                ) else {
-                                    candidate_index += 1;
-                                    continue;
-                                };
-                                candidate_index += 1;
-                                let director = phase_scope.score_director_mut();
-                                let state = director.snapshot_score_state();
-                                list.insert(&move_, director);
-                                let score = director.calculate_score();
-                                list.undo(&move_, director);
-                                director.restore_score_state(state);
-                                finish_trial(phase_scope, trace, started);
-                                replace_best(
-                                    &mut best,
-                                    Candidate::List {
-                                        list_index,
-                                        move_,
-                                        score,
-                                        order: [
-                                            construction_slot_index,
-                                            source_index,
-                                            entity_index,
-                                            position,
-                                        ],
-                                        trace,
-                                    },
-                                    phase_scope,
-                                );
+                    let owner_restriction = owner_restriction
+                        .map(|owner| {
+                            list_placement::OwnerRestriction::from_hook_owner(owner, entity_count)
+                        })
+                        .unwrap_or(list_placement::OwnerRestriction::Invalid);
+                    'owners: for entity_index in owner_restriction.candidates(entity_count) {
+                        let len = list.slot.list_len(
+                            phase_scope.score_director().working_solution(),
+                            entity_index,
+                        );
+                        for position in 0..=len {
+                            if phase_scope
+                                .solver_scope_mut()
+                                .should_terminate_construction()
+                            {
+                                break 'owners;
                             }
+                            let move_ = Insertion {
+                                source_index,
+                                entity_index,
+                                position,
+                            };
+                            let view = list.view(&move_);
+                            let Some((trace, started)) = begin_candidate(
+                                &view,
+                                candidate_index,
+                                CandidateTraceConstructionTarget {
+                                    descriptor_index: list.slot.descriptor_index(),
+                                    entity_index,
+                                },
+                                phase_scope,
+                            ) else {
+                                candidate_index += 1;
+                                continue;
+                            };
+                            candidate_index += 1;
+                            let director = phase_scope.score_director_mut();
+                            let state = director.snapshot_score_state();
+                            list.insert(&move_, director);
+                            let score = director.calculate_score();
+                            list.undo(&move_, director);
+                            director.restore_score_state(state);
+                            finish_trial(phase_scope, trace, started);
+                            replace_best(
+                                &mut best,
+                                Candidate::List {
+                                    list_index,
+                                    move_,
+                                    score,
+                                    order: [
+                                        construction_slot_index,
+                                        source_index,
+                                        entity_index,
+                                        position,
+                                    ],
+                                    trace,
+                                },
+                                phase_scope,
+                            );
                         }
                     }
                     if let Some(candidate) = best {
                         replace_best(&mut global, candidate, phase_scope);
-                    } else {
+                    } else if !phase_scope
+                        .solver_scope_mut()
+                        .should_terminate_construction()
+                    {
                         phase_scope
                             .solver_scope_mut()
                             .mark_list_element_completed(element_id);

@@ -1,13 +1,8 @@
 use super::*;
 use crate::phase::hard_delta::{hard_score_delta, HardScoreDelta};
 
-pub(super) struct ListPass {
-    owners: owners::Owners,
-    remaining: std::ops::Range<usize>,
-}
-
 pub(super) fn first_fit_iteration<'a, S, V, DM, IDM, D, ProgressCb>(
-    pass: &mut Option<ListPass>,
+    pass: &mut Option<owners::Owners>,
     providers: &'a ProviderStorage<S, V, DM, IDM>,
     list_slots: &mut [FrozenRuntimeListConstructionSlot<'_, S, V, DM, IDM>],
     slot_order: &[ScalarOrMixedSlotOrder],
@@ -42,6 +37,12 @@ where
                 for entity_index in
                     0..slot.entity_count(phase_scope.score_director().working_solution())
                 {
+                    if phase_scope
+                        .solver_scope_mut()
+                        .should_terminate_construction()
+                    {
+                        return Iteration::None;
+                    }
                     let slot_id = crate::phase::construction::ConstructionSlotId::new(
                         construction_slot_index,
                         entity_index,
@@ -72,6 +73,12 @@ where
                     let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
                         .then(|| phase_scope.calculate_score());
                     for (value_index, value) in values.into_iter().enumerate() {
+                        if phase_scope
+                            .solver_scope_mut()
+                            .should_terminate_construction()
+                        {
+                            return Iteration::None;
+                        }
                         let move_ = RuntimeScalarConstructionMove::new(slot, entity_index, value);
                         let Some((score, trace)) = evaluate(
                             &move_,
@@ -98,7 +105,11 @@ where
                             trace,
                         });
                     }
-                    if slot.allows_unassigned() {
+                    if slot.allows_unassigned()
+                        && !phase_scope
+                            .solver_scope_mut()
+                            .should_terminate_construction()
+                    {
                         complete_scalar(slot_id, baseline.is_some(), phase_scope);
                         return Iteration::CompletedOnly;
                     }
@@ -114,35 +125,34 @@ where
                 let solution = phase_scope.score_director().working_solution();
                 let descriptor = list.slot.descriptor_index();
                 let count = list.slot.entity_count(solution);
-                let mut ordinary;
-                let (mut owners, sources) = if matches!(list.slot, crate::builder::context::RuntimeListSlot::Static {slot,..} if slot.generated.is_some())
+                if list.unassigned.is_empty() {
+                    continue;
+                }
+                let mut owners = if matches!(list.slot, crate::builder::context::RuntimeListSlot::Static {slot,..} if slot.generated.is_some())
                     && count > 1
                 {
-                    if pass.as_ref().is_some_and(|p| p.owners.slot > order_index) {
-                        continue;
+                    if pass.as_ref().is_none_or(|p| p.slot != order_index) {
+                        *pass = Some(owners::Owners::bind(
+                            solution,
+                            order_index,
+                            descriptor,
+                            count,
+                            list.source_index.source_count(),
+                        ));
                     }
-                    if pass.as_ref().is_none_or(|p| p.owners.slot != order_index) {
-                        if list.unassigned.is_empty() {
-                            continue;
-                        }
-                        *pass = Some(ListPass {
-                            owners: owners::Owners::bind(
-                                solution,
-                                order_index,
-                                descriptor,
-                                count,
-                                list.source_index.source_count(),
-                            ),
-                            remaining: 0..list.unassigned.len(),
-                        });
-                    }
-                    let p = pass.as_mut().expect("bound list pass");
-                    (Some(&mut p.owners), &mut p.remaining)
+                    pass.as_mut()
                 } else {
-                    ordinary = 0..list.unassigned.len();
-                    (None, &mut ordinary)
+                    None
                 };
-                for i in sources {
+                for (offset, i) in (0..list.unassigned.len()).rev().enumerate() {
+                    if offset != 0
+                        && offset.is_multiple_of(crate::phase::control::CONTROL_POLL_INTERVAL)
+                        && phase_scope
+                            .solver_scope_mut()
+                            .should_terminate_construction()
+                    {
+                        return Iteration::None;
+                    }
                     let source_index = list.unassigned[i];
                     let element = list.source_index.element(source_index);
                     let element_id = crate::phase::construction::ConstructionListElementId::new(
@@ -268,9 +278,7 @@ where
                         applied = Some((entity_index, score, trace));
                     }
                     if let Some((owner, score, trace)) = applied {
-                        if owners.is_none() {
-                            list.unassigned.remove(i);
-                        }
+                        list.unassigned.remove(i);
                         if let Some(o) = owners.as_mut() {
                             o.placed(
                                 phase_scope.score_director().working_solution(),

@@ -67,6 +67,16 @@ where
         let previous_best_score = phase_scope.solver_scope().best_score().copied();
         let mut ran_step = false;
         let mut list_pass = None;
+        if matches!(
+            config.construction_heuristic_type,
+            ConstructionHeuristicType::FirstFit
+        ) {
+            // First fit consumes declaration order from the back in constant time.
+            // Blocked sources stay pending for the next committed revision.
+            for list in &mut list_slots {
+                list.unassigned.reverse();
+            }
+        }
         loop {
             if phase_scope
                 .solver_scope_mut()
@@ -98,6 +108,12 @@ where
                 Iteration::None => break,
                 Iteration::CompletedOnly => ran_step = true,
                 Iteration::Candidate(candidate) => {
+                    if phase_scope.solver_scope().is_terminate_early()
+                        || phase_scope.solver_scope().yielded_to_parent()
+                    {
+                        candidate.ignore(phase_scope);
+                        break;
+                    }
                     ran_step = true;
                     commit(candidate, &mut list_slots, phase_scope);
                 }
@@ -334,6 +350,7 @@ fn commit<S, V, DM, IDM, D, ProgressCb>(
     D: Director<S>,
     ProgressCb: ProgressCallback<S>,
 {
+    let score = candidate.score();
     match candidate {
         Candidate::Scalar { move_, trace, .. } => {
             if let Some(token) = trace {
@@ -349,7 +366,9 @@ fn commit<S, V, DM, IDM, D, ProgressCb>(
             }
             step.phase_scope_mut().record_move_applied();
             step.phase_scope_mut().record_construction_slot_assigned();
-            let score = step.calculate_score();
+            step.phase_scope_mut()
+                .solver_scope()
+                .assert_score_consistent("global construction", score);
             step.set_step_score(score);
             step.complete();
         }
@@ -377,7 +396,9 @@ fn commit<S, V, DM, IDM, D, ProgressCb>(
                     .record_candidate_trace_disposition(token, CandidateTraceDisposition::Applied);
             }
             step.phase_scope_mut().record_move_applied();
-            let score = step.calculate_score();
+            step.phase_scope_mut()
+                .solver_scope()
+                .assert_score_consistent("global construction", score);
             step.set_step_score(score);
             step.complete();
         }

@@ -147,6 +147,53 @@ fn the_index_keeps_multi_member_groups_in_declared_order() {
 }
 
 #[test]
+fn assigned_groups_skip_missing_members_without_shifting_later_ranges() {
+    let groups = ListElementGroups::from_hook(
+        9,
+        Some,
+        |element: &usize| *element,
+        |element, members| {
+            let start = element - element % 3;
+            members.extend([start + 2, start, start + 1]);
+        },
+    );
+    let routes = [[6, 1, 5, 0], [8, 4, 7, 2]];
+    let placement = ListGroupPlacement::locate(
+        &groups,
+        routes.len(),
+        |entity| routes[entity].len(),
+        |entity, position| Some(routes[entity][position]),
+    );
+    let assigned = placement
+        .map_assigned(&groups, &mut (), |members, _| Some(members))
+        .unwrap();
+    assert_eq!(assigned.len(), 2);
+    assert_eq!(assigned[0].as_slice(), &[(1, 3), (0, 3), (0, 1)]);
+    assert_eq!(assigned[1].as_slice(), &[(1, 0), (0, 0), (1, 2)]);
+}
+
+#[test]
+fn assigned_groups_discard_partial_results_on_interruption() {
+    struct StopAtFourthMember(usize);
+    impl crate::stats::choice::Observe for StopAtFourthMember {
+        fn stopped(&mut self) -> bool {
+            self.0 += 1;
+            self.0 == 4
+        }
+    }
+
+    let groups = ListElementGroups::from_hook(4, Some, |element| *element, pairs);
+    let placement = ListGroupPlacement::locate(&groups, 1, |_| 4, |_, position| Some(position));
+    let mut mapped = 0;
+    let result = placement.map_assigned(&groups, &mut StopAtFourthMember(0), |members, _| {
+        mapped += 1;
+        Some(members)
+    });
+    assert_eq!(mapped, 1);
+    assert!(result.is_none());
+}
+
+#[test]
 #[should_panic(expected = "another member declared")]
 fn members_that_disagree_about_their_group_are_rejected() {
     ListElementGroups::from_hook(

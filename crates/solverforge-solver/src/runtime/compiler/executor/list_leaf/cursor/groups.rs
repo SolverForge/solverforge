@@ -6,7 +6,6 @@ use std::fmt;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{list_access::ListAccess, RuntimeListSlot};
-use crate::heuristic::r#move::list_kernel::MemberCoordinates;
 use crate::heuristic::selector::list_kernel::{ChainDraw, GroupSnapshot};
 use crate::heuristic::selector::move_selector::{MoveStreamContext, SearchBias};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -36,18 +35,7 @@ where
     let placement = slot.scan_group_members(&groups, solution, work)?;
     let entity_count = ListAccess::entity_count(slot, solution);
     let explicit = slot.ownership_policy().is_explicit();
-    let mut snapshots = Vec::new();
-    'groups: for group in 0..groups.group_count() {
-        let mut members = MemberCoordinates::new();
-        for member in 0..groups.members(group).len() {
-            if work.stopped() {
-                return None;
-            }
-            let Some(position) = placement.member_position(&groups, group, member) else {
-                continue 'groups;
-            };
-            members.push(position);
-        }
+    placement.map_assigned(&groups, work, |members, work| {
         let mut restriction = OwnerRestriction::Unrestricted;
         if explicit {
             for &(entity, position) in &members {
@@ -60,12 +48,11 @@ where
                 );
             }
         }
-        snapshots.push(GroupSnapshot {
+        Some(GroupSnapshot {
             members,
             restriction,
-        });
-    }
-    Some(snapshots)
+        })
+    })
 }
 
 pub(super) fn list_lengths<S>(

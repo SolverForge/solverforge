@@ -1,5 +1,6 @@
 //! Declared element groups of one list variable, keyed by element source key.
 
+use crate::heuristic::r#move::list_kernel::MemberCoordinates;
 use crate::stats::choice::Observe;
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -212,6 +213,30 @@ impl ListGroupPlacement {
             }
         }
         Some(Self { member_positions })
+    }
+
+    /// Consume complete groups in declaration order, skipping incomplete ranges.
+    pub(crate) fn map_assigned<W: Observe, T>(
+        mut self,
+        groups: &ListElementGroups,
+        work: &mut W,
+        mut map: impl FnMut(MemberCoordinates, &mut W) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        let mut assigned = Vec::new();
+        'groups: for range in groups.member_offsets.windows(2) {
+            let mut members = MemberCoordinates::new();
+            for slot in &mut self.member_positions[range[0]..range[1]] {
+                if work.stopped() {
+                    return None;
+                }
+                let Some(position) = slot.take() else {
+                    continue 'groups;
+                };
+                members.push(position);
+            }
+            assigned.push(map(members, work)?);
+        }
+        Some(assigned)
     }
 
     /// The `(entity, position)` of a group's `member`-th member.

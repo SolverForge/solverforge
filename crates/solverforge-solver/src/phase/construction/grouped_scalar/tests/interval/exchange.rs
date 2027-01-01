@@ -182,6 +182,7 @@ fn shared_exchange_endpoint_has_one_producer_across_all_families() {
                 let mut selected = ends[0];
                 for &end in ends {
                     let rows = resolve(&trial, end);
+                    assert_eq!(rows[0], BASE[0], "changed pinned row: {rows:?}");
                     if rows == shared {
                         selected = end;
                     }

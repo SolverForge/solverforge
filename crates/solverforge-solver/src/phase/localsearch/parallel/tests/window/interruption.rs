@@ -1,4 +1,4 @@
-//! Interrupt a second window at an actual score call, not a reported charge.
+//! Interrupt nested and windowed trials at an actual score call, not a reported charge.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
@@ -6,12 +6,13 @@ use solverforge_core::domain::SolutionDescriptor;
 use solverforge_core::score::SoftScore;
 use solverforge_scoring::{ConstraintMetadata, Director, DirectorScoreState, ScoreDirector};
 
-use super::super::support::{queen_constraints, starting_solution};
+use super::super::support::{fixed, queen_constraints, starting_solution, QueenMove};
 use super::{
     create_nqueens_descriptor, EvaluatorPool, MoveCandidateRef, NQueensSolution, SolverScope,
 };
 use crate::heuristic::r#move::compound_scalar::{CompoundScalarEdit, CompoundScalarMove};
-use crate::heuristic::r#move::list_kernel::RepairBudget;
+use crate::heuristic::r#move::list_kernel::{Control, RepairBudget};
+use crate::heuristic::r#move::{Move, SequentialCompositeMoveRef};
 use crate::heuristic::selector::move_selector::{
     ArenaMoveCursor, CandidateId, MoveCursor, MoveStreamContext, ResourceMoveCursor,
 };
@@ -189,7 +190,7 @@ impl<D: Director<NQueensSolution>> Director<NQueensSolution> for Counted<'_, D> 
     }
 }
 
-fn interrupt(stop_at: u64) {
+fn interrupt(stop_at: u64, pair_evaluators: Option<usize>) {
     let descriptor = create_nqueens_descriptor();
     let meter = Meter {
         calls: AtomicU64::new(0),
@@ -215,31 +216,59 @@ fn interrupt(stop_at: u64) {
     scope.start_solving();
     let generation = scope.working_solution_generation();
     let mut pool = EvaluatorPool::new(2);
-    solve_local_search_with_evaluator(
-        &mut Intervals,
-        &mut (),
-        &mut HillClimbingAcceptor::new(),
-        &mut AcceptedCountForager::new(4, false),
-        Some(1),
-        &mut pool,
-        &mut scope,
-    );
+    let (generated, evaluated, touched, replicas) = if let Some(count) = pair_evaluators {
+        let mut source = Pair;
+        let mut acceptor = HillClimbingAcceptor::new();
+        let mut forager = AcceptedCountForager::new(1, false);
+        if count == 1 {
+            crate::phase::localsearch::solve_local_search_with_resources(
+                &mut source,
+                &mut (),
+                &mut acceptor,
+                &mut forager,
+                Some(1),
+                fixed(count),
+                &mut scope,
+            );
+        } else {
+            solve_local_search_with_evaluator(
+                &mut source,
+                &mut (),
+                &mut acceptor,
+                &mut forager,
+                Some(1),
+                &mut pool,
+                &mut scope,
+            );
+        }
+        assert_eq!(scope.stats().moves_accepted(), 0);
+        (1, 1, (stop_at - 1).min(2), count - 1)
+    } else {
+        solve_local_search_with_evaluator(
+            &mut Intervals,
+            &mut (),
+            &mut HillClimbingAcceptor::new(),
+            &mut AcceptedCountForager::new(4, false),
+            Some(1),
+            &mut pool,
+            &mut scope,
+        );
+        (4, 3, stop_at - 1, 1)
+    };
     assert!(meter.cancel.load(SeqCst));
     assert_eq!(meter.calls.load(SeqCst), stop_at);
-    // Every endpoint writes its own row once and restores it once. The
-    // baseline costs a score but does not touch any row.
     for (row, changes) in meter.changes.iter().enumerate() {
-        let expected = if (row as u64) < stop_at - 1 { 2 } else { 0 };
+        let expected = if (row as u64) < touched { 2 } else { 0 };
         assert_eq!(changes.load(SeqCst), expected, "row {row}, stop {stop_at}");
     }
     let stats = scope.stats();
     assert_eq!(stats.score_calculations(), stop_at);
-    assert_eq!(stats.moves_generated(), 4);
-    assert_eq!(stats.moves_evaluated(), 3);
-    assert_eq!(stats.moves_speculative(), 1);
+    assert_eq!(stats.moves_generated(), generated);
+    assert_eq!(stats.moves_evaluated(), evaluated);
+    assert_eq!(stats.moves_speculative(), generated - evaluated);
     assert_eq!(stats.moves_applied(), 0);
     assert_eq!(scope.working_solution_generation(), generation);
-    assert_eq!(pool.replicas().count(), 1);
+    assert_eq!(pool.replicas().count(), replicas);
     let original = starting_solution();
     let baseline = Some(score_from_rows(&original));
     for d in std::iter::once(scope.score_director()).chain(pool.replicas()) {
@@ -267,7 +296,7 @@ fn interrupted_second_window_charges_consumed_and_speculative_prefixes_once() {
         .unwrap()
         .install(|| {
             for endpoint in 1..=6 {
-                interrupt(first_window + endpoint);
+                interrupt(first_window + endpoint, None);
             }
         });
     // At the last score no peer can spend more units, regardless of scheduling.
@@ -275,5 +304,98 @@ fn interrupted_second_window_charges_consumed_and_speculative_prefixes_once() {
         .num_threads(2)
         .build()
         .unwrap()
-        .install(|| interrupt(first_window + 6));
+        .install(|| interrupt(first_window + 6, None));
+}
+
+#[derive(Debug)]
+struct Pair;
+struct PairCursor {
+    left: QueenMove,
+    right: ArenaMoveCursor<NQueensSolution, QueenMove>,
+}
+
+impl MoveCursorSource<NQueensSolution, QueenMove> for Pair {
+    type Resources = ();
+    type Cursor<'a> = PairCursor;
+
+    fn open_cursor<D: Director<NQueensSolution>>(
+        &mut self,
+        _: &mut (),
+        _: &D,
+        _: MoveStreamContext,
+    ) -> PairCursor {
+        PairCursor {
+            left: super::queen_move(0, 0),
+            right: ArenaMoveCursor::from_moves(std::iter::once(super::queen_move(1, 0))),
+        }
+    }
+}
+
+impl ResourceMoveCursor<NQueensSolution, QueenMove, ()> for PairCursor {
+    fn is_repair(_: &QueenMove) -> bool {
+        true
+    }
+
+    fn trial<D: Director<NQueensSolution>, F: Fn() -> bool>(
+        m: &QueenMove,
+        d: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> <QueenMove as Move<NQueensSolution>>::Undo {
+        let undo = m.do_move(d);
+        assert!(budget.score());
+        assert_eq!(d.working_solution().queens[0].row, Some(0));
+        d.calculate_score();
+        undo
+    }
+
+    fn next_candidate_with_resources<D: Director<NQueensSolution>>(
+        &mut self,
+        d: &mut D,
+        _: &mut (),
+    ) -> Option<CandidateId> {
+        self.right.next_candidate(d.working_solution())
+    }
+
+    fn candidate(
+        &self,
+        id: CandidateId,
+    ) -> Option<MoveCandidateRef<'_, NQueensSolution, QueenMove>> {
+        let MoveCandidateRef::Borrowed(right) = self.right.candidate(id)? else {
+            unreachable!()
+        };
+        Some(MoveCandidateRef::Sequential(
+            SequentialCompositeMoveRef::from_parts(
+                &self.left,
+                right,
+                0,
+                &[0, 1],
+                "pair",
+                None,
+                false,
+            ),
+        ))
+    }
+
+    fn take_candidate(&mut self, _: CandidateId) -> QueenMove {
+        panic!("interrupted pair selected")
+    }
+    fn apply_owned_candidate<D: Director<NQueensSolution>>(&mut self, _: CandidateId, _: &mut D) {
+        panic!("interrupted pair committed")
+    }
+    fn release_candidate(&mut self, id: CandidateId) -> bool {
+        self.right.release_candidate(id)
+    }
+    fn selector_index(&self, _: CandidateId) -> Option<usize> {
+        None
+    }
+}
+
+#[test]
+fn nested_pair_cancellation_charges_each_internal_and_outer_score_once() {
+    // Baseline, left preview, right preview, then the outer candidate score.
+    for evaluators in [1, 2] {
+        for stop_at in 2..=4 {
+            interrupt(stop_at, Some(evaluators));
+        }
+    }
 }

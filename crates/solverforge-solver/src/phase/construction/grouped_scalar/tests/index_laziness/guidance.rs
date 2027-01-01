@@ -80,6 +80,10 @@ fn only_committed_guided_opens_read_penalties() {
         (committed, false, &[], 0),
         (committed.at_generation(1), true, &[], 0),
         (committed.at_generation(2), true, &[2], 3),
+        // Other union children win between every opening of this leaf.
+        (committed.at_generation(4), true, &[], 0),
+        (committed.at_generation(4), true, &[], 0),
+        (committed.at_generation(6), true, &[2], 3),
     ] {
         let mut cursor = selector.open_group(groups, &mut pool, &director, context);
 
@@ -133,7 +137,7 @@ fn only_committed_guided_opens_read_penalties() {
     assert!(work.penalties.active(0).unwrap().contains(&2));
 
     // Two commits between guided steps, with repeated notifications on one row.
-    let mut revision = committed.at_generation(2).committed_generation.unwrap();
+    let mut revision = committed.at_generation(6).committed_generation.unwrap();
     for (row, value) in [(2, 0), (1, 2)] {
         director.before_variable_changed(0, row);
         director.working_solution_mut().values[row] = Some(value);

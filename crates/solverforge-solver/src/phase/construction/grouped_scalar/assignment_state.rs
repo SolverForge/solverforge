@@ -44,10 +44,12 @@ pub(crate) struct ScalarAssignmentState {
     path_overlay: AssignmentPathOverlay,
     path_scratch: PathScratch,
     pub(crate) guide_penalties: bool,
+    last_guidance: Option<(std::num::NonZeroU64, bool)>,
     pub(crate) sequence_target: Option<usize>,
     pressure_keys: Vec<pressure::PressureKey>,
     pub(super) pressure_rows: Vec<Vec<usize>>,
     target_keys: Vec<pressure::TargetKey>,
+    pub(super) scarcity: super::assignment_entity::RankScratch,
     run_lengths: Vec<usize>,
 }
 
@@ -69,6 +71,18 @@ pub(super) struct AssignmentIndexSnapshot {
 }
 
 impl ScalarAssignmentState {
+    // A union can skip this leaf for any number of commits. Alternate on
+    // distinct eligible opens, not on the parity of unrelated commits.
+    pub(crate) fn guided_open(&mut self, current: std::num::NonZeroU64) -> bool {
+        let guided = match self.last_guidance {
+            None => current.get() % 2 == 1,
+            Some((previous, guided)) if previous == current => guided,
+            Some((_, guided)) => !guided,
+        };
+        self.last_guidance = Some((current, guided));
+        guided
+    }
+
     #[cfg(test)]
     pub(super) fn index_snapshot(&self) -> AssignmentIndexSnapshot {
         let mut occupancy = self
@@ -139,10 +153,12 @@ impl ScalarAssignmentState {
             path_overlay: AssignmentPathOverlay::default(),
             path_scratch: PathScratch::default(),
             guide_penalties: false,
+            last_guidance: None,
             sequence_target: None,
             pressure_keys: Vec::new(),
             pressure_rows: Vec::new(),
             target_keys: Vec::new(),
+            scarcity: None,
             run_lengths: Vec::new(),
         };
         for entity in 0..entity_count {

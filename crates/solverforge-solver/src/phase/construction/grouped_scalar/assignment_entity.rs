@@ -14,6 +14,8 @@ use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use solverforge_core::fast_hash::FastMap;
 
+pub(super) type RankScratch = Option<Box<std::collections::BinaryHeap<(usize, usize, usize)>>>;
+
 pub(super) struct EntityValueCursor {
     pub(super) entities: Vec<usize>,
     pub(super) entity_pos: usize,
@@ -98,10 +100,10 @@ impl EntityValueCursor {
                 if self.kind == AssignmentMoveKind::Required
                     && self.options.required_scarcity_ordering
                 {
-                    if self.rank_scarcity(should_stop).is_none() {
+                    let Some(()) = self.rank_scarcity(&mut state.scarcity, should_stop) else {
                         self.values.clear();
                         return None;
-                    }
+                    };
                 } else {
                     state.sort_values_by_target_pressure(
                         &self.value_degrees,
@@ -140,13 +142,16 @@ impl EntityValueCursor {
         }
     }
 
-    fn rank_scarcity(&mut self, stop: &mut impl Discovery) -> Option<()> {
+    fn rank_scarcity(&mut self, heap: &mut RankScratch, stop: &mut impl Discovery) -> Option<()> {
         let degree = |v: &usize| self.value_degrees.get(v).copied().unwrap_or(usize::MAX);
         if self.values.len() <= crate::phase::control::GENERATION_POLL_INTERVAL {
             self.values.sort_by_key(degree);
             return Some(());
         }
-        let mut heap = std::collections::BinaryHeap::with_capacity(self.values.len());
+        // An interrupted build or drain can leave keys from the previous attempt.
+        let heap = heap.get_or_insert_default();
+        heap.clear();
+        heap.reserve(self.values.len());
         for (i, &value) in self.values.iter().enumerate() {
             check_chunk(i, stop)?;
             heap.push((degree(&value), i, value));

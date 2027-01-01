@@ -66,9 +66,11 @@ fn cursor() -> EntityValueCursor {
 fn small_scarcity_sort_keeps_binding_ties_without_extra_polls() {
     let mut cursor = cursor();
     cursor.values = vec![5, 3, 1, 2, 3, 0];
+    let mut scratch = None;
     cursor
-        .rank_scarcity(&mut || panic!("small domain"))
+        .rank_scarcity(&mut scratch, &mut || panic!("small domain"))
         .unwrap();
+    assert!(scratch.is_none());
     assert_eq!(cursor.values, [3, 2, 3, 1, 5, 0]);
 }
 
@@ -78,7 +80,7 @@ fn interrupted_binding_and_scarcity_retry_the_same_row_from_scratch() {
         0,
         0,
         "Row",
-        |_: &Plan| 1,
+        |_: &Plan| 2,
         "value",
         |_, _, _| None,
         |_, _, _, _| unreachable!(),
@@ -119,6 +121,7 @@ fn interrupted_binding_and_scarcity_retry_the_same_row_from_scratch() {
     let before_rank = 1 + binding_polls;
     for cancel in [3, before_rank + 2, before_rank + 5] {
         let mut cursor = cursor();
+        cursor.entities.push(1);
         let mut control = Control {
             cancel,
             ..Control::default()
@@ -130,11 +133,34 @@ fn interrupted_binding_and_scarcity_retry_the_same_row_from_scratch() {
         assert_eq!((control.polls, control.probes), (cancel, 1));
         assert!(cursor.values.is_empty());
         assert_eq!((cursor.entity_pos, cursor.value_pos), (0, 0));
+        let storage = |state: &ScalarAssignmentState| {
+            let heap = state.scarcity.as_ref().unwrap();
+            (heap.as_slice().as_ptr(), heap.capacity())
+        };
+        let interrupted = (cancel > before_rank).then(|| {
+            assert!(!state.scarcity.as_ref().unwrap().is_empty());
+            storage(&state)
+        });
         let mov = cursor
             .next(&group, &plan, &mut state, &mut edits, &mut control)
             .expect("retry must yield the first free value");
         assert_eq!(mov.edits()[0].to_value, Some(3));
         assert_eq!(cursor.values, expected);
         assert_eq!(control.probes, 2);
+        let scratch = storage(&state);
+        assert!(scratch.1 >= expected.len());
+        if let Some(previous) = interrupted {
+            assert_eq!(scratch, previous);
+        }
+        assert!(state.scarcity.as_ref().unwrap().is_empty());
+
+        cursor.resume_after_placement(0);
+        cursor.value_degrees.insert(1, 0);
+        let next = cursor
+            .next(&group, &plan, &mut state, &mut edits, &mut control)
+            .expect("the next row must use fresh degrees");
+        assert_eq!(next.edits()[0].to_value, Some(1));
+        assert_eq!(control.probes, 3);
+        assert_eq!(storage(&state), scratch);
     }
 }

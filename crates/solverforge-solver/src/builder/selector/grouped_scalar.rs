@@ -177,13 +177,11 @@ impl<S: PlanningSolution + 'static> GroupedScalarCursor<'_, S> {
                 state.committed_generation = generation;
                 state.guide_penalties = false;
                 state.sequence_target = None;
-                // Preview and static cursors never consult attribution. Leave alternate
-                // committed steps entirely to the ordinary rotating traversal.
-                if let Some(current) = generation.filter(|g| g.get() % 2 == 1) {
-                    if let Some(w) = work
-                        .ledger()
-                        .filter(|w| w.protect_effects && w.learn_family)
-                    {
+                // Preview and static opens do not consume a guidance turn.
+                if let Some(current) = generation {
+                    if let Some(w) = work.ledger().filter(|w| {
+                        w.protect_effects && w.learn_family && state.guided_open(current)
+                    }) {
                         w.meter.index_rows += w.penalties.refresh(
                             current,
                             assignment.target.descriptor_index,

@@ -75,6 +75,51 @@ fn far_cuts_read_only_replacements_on_trial_undo_and_commit() {
 }
 
 #[test]
+fn local_splice_propagates_only_until_a_dominating_predecessor() {
+    let size = 128;
+    for (masked, missed_edge) in [(false, false), (true, false), (false, true)] {
+        let mut p = long_plan(size);
+        p.routes.push(Route { tasks: vec![] });
+        p.tasks[0].owner = None;
+        p.tasks[size].next = masked.then_some(1);
+        p.tasks[size].duration = 2;
+        // Make the edited route determine the makespan even after losing its head.
+        p.tasks[size - 1].duration = size;
+        let mut c = measured();
+        let initial = c.initialize(&p);
+        let mut score = initial;
+        if missed_edge {
+            // Negative control: lose one downstream notification in the cache only.
+            assert_eq!(
+                c.state.as_mut().unwrap().successors[size / 2].pop(),
+                Some(size / 2 + 1)
+            );
+        }
+        for undo in [false, true, false] {
+            let (src, dst) = if undo { (2, 0) } else { (0, 2) };
+            c.on_retract(&p, src, 0);
+            c.on_retract(&p, dst, 0);
+            let head = p.routes[src].tasks.remove(0);
+            p.routes[dst].tasks.insert(0, head);
+            c.prepare_list_splices(&p, 0, &[cut(src, 0, 1, 0), cut(dst, 0, 0, 1)]);
+            score = score + c.on_insert(&p, src, 0) + c.on_insert(&p, dst, 0);
+            let rebuilt = c.build_state(&p);
+            let state = c.state.as_ref().unwrap();
+            assert_eq!(rebuilt.score == initial, masked || undo);
+            if missed_edge {
+                assert_ne!(score, rebuilt.score);
+                assert_ne!(state.finishes[size - 1], rebuilt.finishes[size - 1]);
+                break;
+            }
+            assert_eq!(score, rebuilt.score);
+            assert_eq!(state.finishes, rebuilt.finishes);
+            assert_eq!(state.scratch_queue.len(), if masked { 1 } else { size - 1 });
+            assert_eq!(state.probe_visits, usize::from(undo && !masked));
+        }
+    }
+}
+
+#[test]
 fn cycle_creation_and_recovery() {
     let mut d = ScoreDirector::new(plan(vec![vec![0, 1]]), (measured(),));
     let initial = d.calculate_score();

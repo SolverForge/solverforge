@@ -1,6 +1,28 @@
 use super::*;
+use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
 
-fn order(director: &ScoreDirector<Plan, ()>, guided: bool) -> Vec<ListMoveUnion<Plan, usize>> {
+fn scored(
+    d: ScoreDirector<Plan, ()>,
+) -> ScoreDirector<Plan, (ListPrecedenceMakespanConstraint<Plan>,)> {
+    let constraint = ListPrecedenceMakespanConstraint::new(
+        solverforge_core::ConstraintRef::new("", "timing"),
+        0,
+        element_count,
+        |p, i| duration(p, &i),
+        |p, i, out| successors(p, &i, out),
+        entity_count,
+        list_len,
+        list_get,
+    );
+    ScoreDirector::with_descriptor(
+        d.into_working_solution(),
+        (constraint,),
+        descriptor(),
+        |p, _| entity_count(p),
+    )
+}
+
+fn order(director: &impl Director<Plan>, guided: bool) -> Vec<ListMoveUnion<Plan, usize>> {
     let s = selector();
     let mut cursor = s.open_cursor_with_context(
         director,
@@ -91,7 +113,9 @@ fn two_equal_critical_paths_remain_visible() {
                 },
             })
             .collect();
-        let mut d = create_director(tasks, vec![vec![0, 1, 2], vec![3], vec![4, 5]]);
+        let routes = vec![vec![0, 1, 2], vec![3], vec![4, 5]];
+        let mut d = scored(create_director(tasks, routes));
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -13));
         let moves = order(&d, true);
         let includes_zero = |moves: &[ListMoveUnion<Plan, usize>]| {
             moves.iter().any(|m|matches!(m,ListMoveUnion::ListChange(c) if c.source_entity_index()==2 && c.source_position()==0 && c.dest_position()==2))
@@ -99,11 +123,15 @@ fn two_equal_critical_paths_remain_visible() {
         assert_eq!(includes_zero(&moves), other == 13);
         let undo = moves[0].do_move(&mut d);
         assert_eq!(d.working_solution().machines[0].tasks, [0, 2, 1]);
-        assert_eq!(makespan(d.working_solution()), Some(other));
+        let span = makespan(d.working_solution()).unwrap();
+        assert_eq!(span, other);
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
         assert!(includes_zero(&order(&d, true)));
         moves[0].undo_move(&mut d, undo);
         assert_eq!(d.working_solution().machines[0].tasks, [0, 1, 2]);
-        assert_eq!(makespan(d.working_solution()), Some(13));
+        let span = makespan(d.working_solution()).unwrap();
+        assert_eq!(span, 13);
+        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
     }
 }
 #[test]
@@ -259,18 +287,7 @@ fn interrupted_precedence_open_retries_the_entire_seeded_order() {
             .collect(),
         vec![vec![0, 1, 2, 3], vec![4], vec![5, 6]],
     );
-    use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
-    let constraint = ListPrecedenceMakespanConstraint::new(
-        solverforge_core::ConstraintRef::new("", "timing"),
-        0,
-        element_count,
-        |p, i| duration(p, &i),
-        |p, i, out| successors(p, &i, out),
-        entity_count,
-        list_len,
-        list_get,
-    );
-    let mut d = ScoreDirector::new(d.into_working_solution(), (constraint,));
+    let mut d = scored(d);
     d.calculate_score();
     let p = d.working_solution();
     let timing = |descriptor| Some(d.precedence_timing(descriptor).unwrap());

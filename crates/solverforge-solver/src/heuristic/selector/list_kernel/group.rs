@@ -31,6 +31,10 @@ fn probe(work: &mut impl Observe) -> Option<()> {
     Some(())
 }
 
+#[cfg(test)]
+#[path = "group/tests.rs"]
+mod tests;
+
 const GROUP_SALT: u64 = 0x6A0F_C4A4_6E00_0001;
 const DESTINATION_SALT: u64 = 0x6A0F_C4A4_6E00_0002;
 const PLACEMENT_SALT: u64 = 0x6A0F_C4A4_6E00_0003;
@@ -92,6 +96,7 @@ struct PlacementStream {
     list_len: usize,
     max_gap: usize,
     salt: u64,
+    // Canonical gaps are their own offsets. Only seeded orders need both.
     offsets: SmallVec<[usize; 4]>,
     values: SmallVec<[usize; 4]>,
     started: bool,
@@ -104,7 +109,7 @@ impl PlacementStream {
             list_len,
             max_gap: max_gap.unwrap_or(usize::MAX),
             salt,
-            offsets: SmallVec::from_elem(0, member_count),
+            offsets: SmallVec::new(),
             values: SmallVec::from_elem(0, member_count),
             started: false,
         }
@@ -144,7 +149,12 @@ impl PlacementStream {
 
     fn at_end(&self) -> bool {
         let mut remaining = self.list_len;
-        for (level, (&offset, &gap)) in self.offsets.iter().zip(&self.values).enumerate() {
+        let offsets = if self.offsets.is_empty() {
+            &self.values
+        } else {
+            &self.offsets
+        };
+        for (level, (&offset, &gap)) in offsets.iter().zip(&self.values).enumerate() {
             let last = if level == 0 {
                 remaining
             } else {
@@ -164,8 +174,21 @@ impl PlacementStream {
         }
         if !self.started {
             self.started = true;
-            self.fill_from(0, context);
+            if !context.is_canonical() {
+                self.offsets.resize(self.member_count, 0);
+                self.fill_from(0, context);
+            }
             return true;
+        }
+        if self.offsets.is_empty() {
+            for level in (0..self.member_count).rev() {
+                if self.values[level] + 1 < self.range(level) {
+                    self.values[level] += 1;
+                    self.values[level + 1..].fill(0);
+                    return true;
+                }
+            }
+            return false;
         }
         let mut level = self.member_count;
         while level > 0 {

@@ -197,20 +197,36 @@ fn grouped_slots_ruin_whole_groups_across_both_segments() {
     }
     assert!(pair_ruins > 0, "some ruin drew the pair");
 }
-/// On tied placements the first owner wins. The same complete removal must
-/// exclude that owner only when the candidate promises consolidation.
+
+/// One joint unit leaves regret no ordering choice. On tied scores the first
+/// placement wins, and descent cannot improve it. Only the source becomes
+/// empty, so skipping empty destinations isolates its exclusion in the control.
 #[test]
 fn contiguous_removal_can_refill_the_source_but_elimination_cannot() {
-    let slot = || Slot::from_static(native_slot().with_element_group_fn(Some(first_pair)), 0);
-    let ordinary = contiguous(4, Some(1), slot());
-    let adaptive = SelectorFixture::new(
-        ListLeafKind::Ruin,
-        &MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
-        vec![slot()],
-        Some(11),
-    );
-    for (selector, eliminate) in [(&ordinary, false), (&adaptive, true)] {
-        let mut d = director(initial_plan());
+    use ListRuinSourceStrategy::{Contiguous, Random};
+
+    let mut initial = initial_plan();
+    initial.routes[0].truncate(2);
+    initial.routes[1].splice(..0, [2, 3]);
+    let mut d = director(initial);
+    let score = d.calculate_score();
+    for (strategy, skip_empty, eliminate, destination) in [
+        (Contiguous, false, false, 0),
+        (Contiguous, true, false, 1),
+        (Random, false, true, 1),
+    ] {
+        let config = MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig {
+            min_ruin_count: 2,
+            max_ruin_count: 2,
+            moves_per_step: Some(1),
+            max_source_list_len: Some(2),
+            skip_empty_destinations: skip_empty,
+            max_source_routes: if eliminate { None } else { NonZeroU8::new(1) },
+            source_strategy: strategy,
+            ..ListRuinMoveSelectorConfig::default()
+        });
+        let slot = Slot::from_static(native_slot().with_element_group_fn(Some(first_pair)), 0);
+        let selector = SelectorFixture::new(ListLeafKind::Ruin, &config, vec![slot], Some(11));
         let mut stream = selector.selector.new_stream_state();
         let mut cursor = selector.selector.open_cursor_with_stream_state(
             &mut stream,
@@ -218,12 +234,29 @@ fn contiguous_removal_can_refill_the_source_but_elimination_cannot() {
             &d,
             MoveStreamContext::default().with_adaptive_defaults(eliminate),
         );
-        let m = std::iter::from_fn(|| cursor.next_owned_candidate(d.working_solution()))
-            .find(|m| m.entity_indices() == [0])
-            .expect("owner zero");
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        let RuntimeListRecipe::GroupRuin { plan, .. } = m.recipe() else {
+            panic!("both selectors must use joint reinsertion");
+        };
+        assert_eq!(plan.removed.as_slice(), &[(0, 0), (0, 1)]);
+        assert_eq!(plan.unit_ends.as_slice(), &[2]);
+        assert_eq!(plan.eliminate, eliminate);
+        assert_eq!(plan.skip_empty_destinations, skip_empty);
+        assert!(!plan.chain && !plan.regional && !plan.widen);
+        assert!(m.is_doable(&d));
         let undo = m.do_move(&mut d);
-        assert_eq!(d.working_solution().routes[0].is_empty(), eliminate);
+        assert_eq!(
+            &m.placements(&undo).unwrap()[..],
+            &[(destination, 0, 0), (destination, 1, 1)]
+        );
+        let routes = &d.working_solution().routes;
+        assert_eq!(routes[0].is_empty(), destination == 1);
+        assert_eq!(&routes[destination][..2], &[0, 1]);
+        assert!(routes.iter().flatten().copied().eq(0..8));
+        assert_eq!(d.calculate_score(), score);
         m.undo_move(&mut d, undo);
-        assert_eq!(d.working_solution().routes, initial_plan().routes);
+        assert_eq!(d.working_solution().routes[0], [0, 1]);
+        assert_eq!(d.working_solution().routes[1], [2, 3, 4, 5, 6, 7]);
+        assert_eq!(d.calculate_score(), score);
     }
 }

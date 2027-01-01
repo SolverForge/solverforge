@@ -19,7 +19,38 @@ impl Solvable for DynamicRows {
         runtime: SolverRuntime<Self>,
         provenance: Option<QualifiedCandidateTraceRunProvenance>,
     ) -> RuntimeBuildResult<()> {
-        let mut config = if self.setup == SearchSetup::Automatic {
+        let mut config = if self.setup == SearchSetup::LimitOnly {
+            SolverConfig::from_toml_str("[termination]\nstep_count_limit = 48")
+        } else if let SearchSetup::PhaseOverride { trace } = self.setup {
+            SolverConfig::from_toml_str(
+                r#"
+random_seed = 7
+[[phases]]
+type = "local_search"
+search_policy = "adaptive"
+[phases.termination]
+step_count_limit = 48
+[phases.acceptor]
+type = "hill_climbing"
+[phases.forager]
+type = "first_accepted"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+[[phases.move_selector.selectors]]
+type = "swap_move_selector"
+"#,
+            )
+            .map(|mut cfg| {
+                if trace {
+                    cfg.candidate_trace = Some(solverforge_config::CandidateTraceConfig::new(
+                        1usize.try_into().unwrap(),
+                    ));
+                }
+                cfg
+            })
+        } else if self.setup == SearchSetup::Automatic {
             SolverConfig::from_toml_str(
                 r#"
 random_seed = 7
@@ -71,7 +102,9 @@ type = "change_move_selector"
                 change.selection_order = Some(SelectionOrder::Original);
             }
         }
-        config.move_thread_count = solverforge_config::MoveThreadCount::None;
+        if self.setup != SearchSetup::LimitOnly {
+            config.move_thread_count = solverforge_config::MoveThreadCount::None;
+        }
         let descriptor = SolutionDescriptor::new("DynamicRows", TypeId::of::<Self>()).with_entity(
             EntityDescriptor::new("Task", TypeId::of::<Self>(), "tasks")
                 .with_logical_id(EntityClassId(0))
@@ -186,6 +219,21 @@ fn run_rows(
     solverforge_solver::CandidateTraceTelemetry,
     Vec<Option<usize>>,
 ) {
+    let (_, trace, values) = completed(native, setup, policy, task_values, candidates);
+    (trace.unwrap(), values)
+}
+
+fn completed(
+    native: bool,
+    setup: SearchSetup,
+    policy: Option<solverforge_config::SearchPolicy>,
+    task_values: Vec<Option<usize>>,
+    candidates: Vec<usize>,
+) -> (
+    solverforge_solver::SolverTelemetry,
+    Option<solverforge_solver::CandidateTraceTelemetry>,
+    Vec<Option<usize>>,
+) {
     static MANAGER: SolverManager<DynamicRows> = SolverManager::new();
 
     let (id, mut events) = MANAGER
@@ -199,27 +247,23 @@ fn run_rows(
             score: None,
         })
         .unwrap();
-    let final_values = loop {
+    let (telemetry, final_values) = loop {
         match events.blocking_recv().unwrap() {
-            SolverEvent::Completed { solution, .. } => {
+            SolverEvent::Completed { solution, metadata } => {
                 assert_eq!(
                     solution.score(),
                     Some(preferred_score(&solution.task_values))
                 );
-                break solution.task_values.clone();
+                break (metadata.telemetry, solution.task_values);
             }
             SolverEvent::Failed { error, .. } => panic!("{error}"),
             SolverEvent::Cancelled { .. } => panic!("cancelled"),
             _ => {}
         }
     };
-    let trace = MANAGER
-        .get_telemetry_detail(id)
-        .unwrap()
-        .candidate_trace
-        .unwrap();
+    let trace = MANAGER.get_telemetry_detail(id).unwrap().candidate_trace;
     MANAGER.delete(id).unwrap();
-    (trace, final_values)
+    (telemetry, trace, final_values)
 }
 
 mod defaults;

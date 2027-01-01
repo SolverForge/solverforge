@@ -9,6 +9,8 @@ mod search;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SearchSetup {
+    LimitOnly,
+    PhaseOverride { trace: bool },
     Automatic,
     DefaultSelector,
     Union,

@@ -1,6 +1,106 @@
 use super::*;
 
 #[test]
+fn first_use_reports_policy_without_candidate_tracing() {
+    use solverforge_config::SearchPolicy::{Adaptive, Static};
+
+    for native in [true, false] {
+        for (request, mode, reason) in [
+            (None, "static", "not_qualified"),
+            (Some(Adaptive), "adaptive", "solver_request"),
+            (Some(Static), "static", "solver_request"),
+        ] {
+            let (summary, detail, values) = completed(
+                native,
+                SearchSetup::LimitOnly,
+                request,
+                vec![None; 8],
+                vec![0, 1],
+            );
+            assert!(summary.candidate_trace.is_none() && detail.is_none());
+            let plan = summary.resolved_phase_plan.unwrap();
+            let [runtime] = plan.children.as_slice() else {
+                panic!("the policy must not manufacture phases");
+            };
+            let [construction, search] = runtime.children.as_slice() else {
+                panic!("expected implicit construction and local search");
+            };
+            assert_eq!(
+                construction.kind,
+                "solverforge.runtime.default_construction"
+            );
+            assert_eq!(attribute(search, "search_policy"), Some(mode));
+            assert_eq!(attribute(search, "search_policy_reason"), Some(reason));
+            assert_eq!(
+                attribute(search, "selector_eligibility"),
+                Some("root=eligible")
+            );
+            assert_eq!(summary.step_count, 48);
+            assert_eq!(values, [Some(0); 8]);
+        }
+    }
+}
+
+#[test]
+fn phase_override_exposes_a_consumed_redirect_after_truncation() {
+    for native in [true, false] {
+        let run = |trace| {
+            let mut rows = vec![Some(0); 128];
+            rows[..16].fill(Some(3));
+            completed(
+                native,
+                SearchSetup::PhaseOverride { trace },
+                Some(solverforge_config::SearchPolicy::Static),
+                rows,
+                vec![0, 3],
+            )
+        };
+        let (on, detail, best) = run(true);
+        let (off, absent, replay) = run(false);
+        assert!(absent.is_none());
+        assert_eq!(on.resolved_phase_plan, off.resolved_phase_plan);
+        let search = &off.resolved_phase_plan.as_ref().unwrap().children[0].children[0];
+        for (key, value) in [
+            ("search_policy", "adaptive"),
+            ("search_policy_reason", "phase_request"),
+            ("selector_eligibility", "root=eligible"),
+            ("selection_order", "stratified_random"),
+            ("weighting", "equal"),
+            ("acceptor", "configured:HillClimbing"),
+            ("forager", "configured:FirstAccepted"),
+        ] {
+            assert_eq!(attribute(search, key), Some(value), "{key}");
+        }
+        let trace = detail.unwrap();
+        assert!(trace.truncated);
+        let mut lanes = trace.search_choices().filter(|r| r.final_share.is_some());
+        let change = lanes.next().unwrap();
+        let swap = lanes.next().unwrap();
+        assert!(lanes.next().is_none());
+        assert_eq!(change.node, swap.node);
+        assert_eq!((change.lane, swap.lane), (0, 1));
+        // Swaps preserve the worker counts. Only changes can pass strict climbing.
+        assert_eq!((change.commits, change.new_bests), (48, 48));
+        assert_eq!((swap.commits, swap.new_bests), (0, 0));
+        assert!(swap.attempts > 0 && swap.work.scores > 0);
+        let (lane, event) = [&change, &swap]
+            .into_iter()
+            .find_map(|r| r.redirect.map(|event| (r.lane, event)))
+            .expect("a learned share must change a consumed turn");
+        assert_ne!(lane, event.previous_lane);
+        assert!(event.attempt > event.updated_after && event.updated_after > 0);
+        assert_ne!(
+            u128::from(event.before.0) * event.after.1,
+            u128::from(event.after.0) * event.before.1
+        );
+        assert_eq!(preferred_score(&best), DynamicScore::soft(64));
+        assert_eq!(best, replay);
+        assert_eq!(on.applied_move_trace, off.applied_move_trace);
+        assert_eq!(on.score_calculations, off.score_calculations);
+    }
+}
+
+#[test]
 fn configured_phase_preserves_backend_draws_when_selector_is_omitted() {
     use solverforge_config::SearchPolicy;
     use solverforge_solver::CandidateTraceDisposition::Applied;

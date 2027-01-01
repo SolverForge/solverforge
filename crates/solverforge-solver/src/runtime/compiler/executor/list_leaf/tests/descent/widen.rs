@@ -186,6 +186,63 @@ fn widened_gain_requeues_each_boundary_once_without_rescanning_empty_owners() {
 }
 
 #[test]
+fn widened_gain_leaves_an_untried_tail_exchange_for_the_other_boundary() {
+    use crate::heuristic::r#move::list_kernel::{group_ruin_trial, GroupRuinPlan};
+
+    let mut initial = initial_plan();
+    initial.elements = (0..5).collect();
+    initial.routes = vec![vec![0, 1, 2], vec![3], vec![4]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "tail handoff"),
+        ImpactType::Penalty,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, _: &Vec<usize>| true,
+        |r: &Vec<usize>| {
+            SoftScore::of(match r.as_slice() {
+                // Regret places 0, 1, then 2. Swapping 0 and 2 cuts cost 10 to 5.
+                [] | [3] | [4] | [3, 0] | [3, 2, 1] | [4, 2, 1] => 0,
+                [4, 2] => 2,
+                [3, 2] => 3,
+                [2, 4] => 4,
+                [4, 0] => 5,
+                [3, 0, 1] => 8,
+                [1, 3] | [1, 4] => 50,
+                _ => 100,
+            })
+        },
+        false,
+    );
+    let plan = GroupRuinPlan {
+        removed: (0..3).map(|i| (0, i)).collect(),
+        unit_ends: (1..=3).collect(),
+        bounds: Default::default(),
+        regional: false,
+        eliminate: true,
+        widen: true,
+        chain: false,
+        skip_empty_destinations: true,
+    };
+    let slot: Slot = Slot::from_static(native_slot(), 0);
+    let mut d = ScoreDirector::new(initial, (penalty,));
+    assert_eq!(d.calculate_score(), SoftScore::of(-100));
+    let mut budget = RepairBudget::new(&|| false, None);
+    let steps = group_ruin_trial(&slot.access(), &plan, &[], &mut d, &mut budget);
+    // The head of [2, 1] spends its quota on swaps and transfers. Only the
+    // later boundary at 0 can still exchange the two tails in this pass.
+    assert_eq!(steps.as_slice(), &[(1, 1, 0), (2, 1, 1), (2, 1, 2)]);
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![], vec![3, 0], vec![4, 2, 1]]
+    );
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    let regret = 3 * 4 + 2 * 5 + 6;
+    assert!(budget.record.scores <= regret + 1 + 32);
+}
+
+#[test]
 fn a_long_destination_cannot_starve_the_next_repaired_boundary() {
     use crate::heuristic::selector::move_selector::SearchBias;
     let mut initial = initial_plan();

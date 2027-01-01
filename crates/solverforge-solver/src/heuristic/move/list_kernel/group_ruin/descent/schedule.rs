@@ -3,14 +3,16 @@ use super::{RuinUndo, SmallVec};
 
 pub(super) struct Boundaries {
     pub(super) pending: SmallVec<[usize; 8]>,
-    pub(super) compared: SmallVec<[bool; 8]>,
+    // A visited boundary may spend its quota on transfers before it reaches
+    // segment exchanges. Remember its next (partner, width) until a gain.
+    pub(super) compared: SmallVec<[Option<(usize, usize)>; 8]>,
 }
 
 impl Boundaries {
     pub(super) fn new(count: usize) -> Self {
         Self {
             pending: (0..count).rev().collect(),
-            compared: smallvec::smallvec![false; count],
+            compared: smallvec::smallvec![None; count],
         }
     }
 
@@ -29,10 +31,10 @@ impl Boundaries {
         }
         let i = self.pending.pop()?;
         if gained {
-            self.compared.fill(false);
+            self.compared.fill(None);
         }
-        self.compared[i] = true;
-        let partners = self.compared.iter().filter(|&&seen| !seen).count();
+        self.compared[i] = Some((0, 2));
+        let partners = self.compared.iter().filter(|seen| seen.is_none()).count();
         Some((i, partners))
     }
 }

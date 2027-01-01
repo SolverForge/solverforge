@@ -246,7 +246,6 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             remaining
         };
         let count = rows.len();
-        let partners = || (0..count).filter(|&j| !compared[j]);
         let (owner, from, _) = rows[i];
         let lengths: SmallVec<[usize; 8]> = rows
             .iter()
@@ -306,7 +305,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             }
             Some(Probe::KeepSearching)
         };
-        for j in partners() {
+        for j in (0..count).filter(|&j| compared[j].is_none()) {
             match attempt(rows, Edit::Exchange(i, j)) {
                 None => return,
                 Some(Probe::NextBoundary) => continue 'boundary,
@@ -363,17 +362,24 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         }
         // Equal-length segment exchanges include repaired tails. Unequal
         // tails use the same insertion trail with translated endpoint offsets.
-        for j in partners() {
+        for j in 0..count {
+            let (partner, width) = compared[j].unwrap_or((0, 2));
+            if i == j || i < partner {
+                continue;
+            }
+            // Resume only the widths the other boundary did not try. Its
+            // singleton swap does not settle a segment or an unequal tail.
+            let first = if i == partner { width } else { 2 };
             let (other, pos, _) = rows[j];
             let right = run(rows, j);
-            for width in 2..=left.len().min(right.len()) {
+            for width in first..=left.len().min(right.len()) {
                 if owner == other && from.abs_diff(pos) < width {
                     break;
                 }
                 match attempt(rows, Edit::SwapRuns(&left[..width], &right[..width])) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
-                    _ => {}
+                    _ => compared[i] = Some((j, width + 1)),
                 }
             }
             if other != owner
@@ -387,6 +393,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                     _ => {}
                 }
             }
+            compared[i] = Some((j + 1, 2));
         }
         for delta in 1..len {
             for to in [

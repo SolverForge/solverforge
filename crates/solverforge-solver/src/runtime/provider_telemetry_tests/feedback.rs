@@ -56,16 +56,28 @@ fn same_label_different_children_and_accepted_loser_gets_no_commit() {
         assert_eq!(nested[winner].committed, 1);
         assert_eq!(nested[winner].restorations, 1);
         assert_eq!(nested[winner].direct_gain, 4);
-        assert_eq!(nested[1 - winner].direct_gain, 0);
+        assert_accepted_loser(&nested[1 - winner]);
         assert_eq!(root[1].direct_gain, 4);
         assert_eq!(root[1].work.scores, 2);
         assert_eq!(root[1].work.undos, 2);
         assert_eq!(root[1].work.endpoints, 2);
-        assert_eq!(nested[1 - winner].work.undos, 1);
-        assert_eq!(nested[1 - winner].committed, 0);
         assert_eq!(report.commits, stats.moves_applied);
         assert_eq!(report.commits, 1);
     }
+}
+
+fn assert_accepted_loser(loser: &crate::stats::choice::Counts) {
+    assert_eq!((loser.evaluated, loser.accepted), (1, 1));
+    assert_eq!(
+        (loser.committed, loser.direct_gain, loser.restorations),
+        (0, 0, 0)
+    );
+    assert_eq!(loser.work.opens, 1);
+    assert_eq!(loser.work.probes, 1);
+    assert_eq!(loser.work.scores, 1);
+    assert_eq!(loser.work.endpoints, 1);
+    assert_eq!(loser.work.undos, 1);
+    assert_eq!(loser.speculative_work, Default::default());
 }
 
 fn two_repairs(threads: MoveThreadCount) -> SolverConfig {
@@ -98,6 +110,7 @@ fn run_pair(
             vec![
                 ConflictRepair::new("left", |_, _| repairs_for(0)),
                 ConflictRepair::new("right", |_, _| repairs_for(1)),
+                ConflictRepair::new("disabled", |_, _| panic!("disabled provider reached")),
             ],
         ),
     )
@@ -111,13 +124,14 @@ fn run_pair(
     enable_work_trace(&mut scope);
     scope.start_solving();
     runner.solve(&mut scope);
-    scope
-        .stats()
-        .snapshot()
-        .candidate_trace
-        .unwrap()
-        .choices
-        .remove(0)
+    let trace = scope.stats().snapshot().candidate_trace.unwrap();
+    let report = trace.choices.into_iter().next().unwrap();
+    assert_eq!(report.nodes[2].len(), 2);
+    for (row, lane) in report.nodes[2].iter().enumerate() {
+        let applied = scope.working_solution().workers[row] == Some(2);
+        assert_eq!(lane.committed, u64::from(applied));
+    }
+    report
 }
 
 #[test]
@@ -135,6 +149,18 @@ fn reversed_trial_completion_preserves_the_consumed_transcript() {
         LEFT.store(false, Ordering::Release);
         let mut cfg = two_repairs(MoveThreadCount::None);
         cfg.random_seed = Some(seed);
+        let PhaseConfig::LocalSearch(phase) = &mut cfg.phases[0] else {
+            unreachable!()
+        };
+        let pair = phase.move_selector.take().unwrap();
+        phase.move_selector = Some(MoveSelectorConfig::UnionMoveSelector(
+            UnionMoveSelectorConfig {
+                weighting: Some(solverforge_config::UnionWeighting::Fixed),
+                weights: vec![1, 0],
+                selectors: vec![pair, branch("disabled")],
+                ..Default::default()
+            },
+        ));
         let expected = run_pair(cfg.clone(), None, None, None);
         cfg.move_thread_count = MoveThreadCount::Count(2.try_into().unwrap());
         let actual = pool.install(|| {
@@ -167,13 +193,12 @@ fn reversed_trial_completion_preserves_the_consumed_transcript() {
         });
         assert!(LEFT.load(Ordering::Acquire));
         assert_eq!(expected, actual, "seed {seed}");
-        winners[actual
-            .nodes
-            .last()
-            .unwrap()
-            .iter()
-            .position(|c| c.committed == 1)
-            .unwrap()] = true;
+        assert_eq!(actual.nodes.last().unwrap()[1], Default::default());
+        let pair = &actual.nodes[2];
+        let winner = pair.iter().position(|c| c.committed == 1).unwrap();
+        assert_eq!(pair[winner].direct_gain, 4);
+        assert_accepted_loser(&pair[1 - winner]);
+        winners[winner] = true;
     }
     assert_eq!(winners, [true, true]);
 }

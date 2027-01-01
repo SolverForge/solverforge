@@ -27,16 +27,20 @@ const STEPS: usize = 20;
 static OUTPUTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static PUBLISHED: Condvar = Condvar::new();
 
-struct Source<const REVERSE: bool>;
-struct Cursor<const REVERSE: bool> {
+const SERIAL: usize = 2;
+struct Source<const FIRST: usize> {
+    scan_suffix: bool,
+}
+struct Cursor<const FIRST: usize> {
     scheduler: UnionScheduler<'static>,
+    scan_suffix: bool,
     first_entity: usize,
     moves: Vec<Option<QueenMove>>,
 }
 
-impl<const REVERSE: bool> MoveCursorSource<NQueensSolution, QueenMove> for Source<REVERSE> {
+impl<const FIRST: usize> MoveCursorSource<NQueensSolution, QueenMove> for Source<FIRST> {
     type Resources = ();
-    type Cursor<'a> = Cursor<REVERSE>;
+    type Cursor<'a> = Cursor<FIRST>;
 
     fn adaptive_search(&self) -> bool {
         true
@@ -49,7 +53,7 @@ impl<const REVERSE: bool> MoveCursorSource<NQueensSolution, QueenMove> for Sourc
         _: &mut (),
         _: &D,
         context: MoveStreamContext,
-    ) -> Cursor<REVERSE> {
+    ) -> Cursor<FIRST> {
         Cursor {
             scheduler: UnionScheduler::new(
                 2,
@@ -57,13 +61,14 @@ impl<const REVERSE: bool> MoveCursorSource<NQueensSolution, QueenMove> for Sourc
                 context,
                 vec![1, 1],
             ),
+            scan_suffix: self.scan_suffix,
             first_entity: 2 * context.step_index() as usize,
             moves: Vec::with_capacity(2),
         }
     }
 }
 
-impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for Cursor<REVERSE> {
+impl<const FIRST: usize> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for Cursor<FIRST> {
     type View<'v>
         = MoveCandidateRef<'v, NQueensSolution, QueenMove>
     where
@@ -89,9 +94,17 @@ impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for
         let entity = self.first_entity + slot;
         // Both children improve, but only the second scans for a zero penalty.
         let (_, id) = self.scheduler.next_observed(2, 0, work, |lane, scan| {
-            let row = (0..11).find(|row| {
+            // Reverse only the discarded lane-zero scan, preserving its move.
+            let reverse_scan = self.scan_suffix && slot == 1 && lane == 0;
+            let row = (0..11).find_map(|i| {
+                let row = if reverse_scan { 10 - i } else { i };
                 scan.meter().unwrap().probes += 1;
-                lane == 0 || (row * 3 + entity as i64 * 7) % 11 == 0
+                let found = if lane == 0 {
+                    row == 0
+                } else {
+                    (row * 3 + entity as i64 * 7) % 11 == 0
+                };
+                found.then_some(row)
             })?;
             self.moves.push(Some(queen_move(entity, row)));
             Some(CandidateId::new(slot))
@@ -103,15 +116,16 @@ impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for
         d: &mut D,
         _: &mut RepairBudget<'_, F>,
     ) -> Option<i64> {
-        if REVERSE {
+        if FIRST != SERIAL {
             let entity = mov.entity_index();
-            if entity.is_multiple_of(2) {
+            if entity % 2 != FIRST {
+                let start = entity - entity % 2;
                 let (outputs, _) = PUBLISHED
                     .wait_timeout_while(OUTPUTS.lock().unwrap(), Duration::from_secs(5), |out| {
-                        out.len() <= entity
+                        out.len() <= start
                     })
                     .unwrap();
-                assert_eq!(outputs.len(), entity + 1, "suffix did not publish");
+                assert_eq!(outputs.len(), start + 1, "first trial did not publish");
             }
             AFTER_OUTPUT.set(Some(|index| {
                 OUTPUTS.lock().unwrap().push(index);
@@ -142,7 +156,9 @@ impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for
     }
 }
 
-fn run<const REVERSE: bool>() -> (WorkReport, TurnTrace, Vec<Option<i64>>) {
+type Outcome = (WorkReport, TurnTrace, Vec<Option<i64>>);
+
+fn run<const FIRST: usize>(scan_suffix: bool) -> Outcome {
     let descriptor = create_nqueens_descriptor();
     // Every assignment improves on an unassigned queen, including the unseen suffix.
     let solution = NQueensSolution::uninitialized(2 * STEPS);
@@ -162,12 +178,12 @@ fn run<const REVERSE: bool>() -> (WorkReport, TurnTrace, Vec<Option<i64>>) {
     scope.start_solving();
     TURN_TRACE.set(Some(TurnTrace::default()));
     solve_local_search_with_resources(
-        &mut Source::<REVERSE>,
+        &mut Source::<FIRST> { scan_suffix },
         &mut (),
         &mut HillClimbingAcceptor::new(),
         &mut AcceptedCountForager::new(1, false),
         Some(STEPS as u64),
-        fixed(if REVERSE { 2 } else { 1 }),
+        fixed(if FIRST == SERIAL { 1 } else { 2 }),
         &mut scope,
     );
     let turns = TURN_TRACE.take().unwrap();
@@ -179,7 +195,17 @@ fn run<const REVERSE: bool>() -> (WorkReport, TurnTrace, Vec<Option<i64>>) {
         .choices
         .remove(0);
     let lanes = &mut report.nodes[0];
-    let suffix = if REVERSE { STEPS as u64 } else { 0 };
+    let suffix = if FIRST == SERIAL { 0 } else { STEPS as u64 };
+    if FIRST != SERIAL {
+        let outputs = std::mem::take(&mut *OUTPUTS.lock().unwrap());
+        let order = if FIRST == 0 { [0, 1] } else { [1, 0] };
+        assert_eq!(outputs, order.repeat(STEPS));
+        assert!(lanes[0].speculative > 0);
+        assert_eq!(
+            lanes[0].speculative_work.probes,
+            u128::from(lanes[0].speculative) * if scan_suffix { 11 } else { 1 }
+        );
+    }
     assert_eq!(lanes.iter().map(|l| l.speculative).sum::<u64>(), suffix);
     assert_eq!(
         lanes
@@ -203,16 +229,22 @@ fn run<const REVERSE: bool>() -> (WorkReport, TurnTrace, Vec<Option<i64>>) {
 
 #[test]
 fn reversed_speculative_completion_preserves_next_adaptive_turns() {
-    let serial = run::<false>();
+    let serial = run::<SERIAL>(false);
     assert_eq!(serial.0.commits, STEPS as u64);
     assert_eq!(serial.0.consumed.len(), STEPS);
     assert!(serial.0.updates[0].1[0] > serial.0.updates[0].1[1]);
     assert!(!serial.1.debts.is_empty());
-    let parallel = rayon::ThreadPoolBuilder::new()
+    let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)
         .build()
-        .unwrap()
-        .install(run::<true>);
-    assert_eq!(*OUTPUTS.lock().unwrap(), [1, 0].repeat(STEPS));
-    assert_eq!(parallel, serial);
+        .unwrap();
+    for parallel in [
+        pool.install(|| run::<0>(false)),
+        pool.install(|| run::<1>(false)),
+        pool.install(|| run::<1>(true)),
+    ] {
+        assert_eq!(parallel.0.updates, serial.0.updates);
+        assert_eq!(parallel.0.shares, serial.0.shares);
+        assert_eq!(parallel, serial);
+    }
 }

@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+
 use super::assignment_stream::{Discovery, Scan};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::fast_hash::FastMap;
@@ -18,88 +21,166 @@ where
     S: PlanningSolution,
     ShouldStop: Discovery,
 {
-    let mut entities = Vec::new();
-    let mut values = Vec::new();
-    for entity_index in 0..group.entity_count(solution) {
+    let mut entities = BinaryHeap::new();
+    for row in 0..group.entity_count(solution) {
         if should_stop.poll() {
             return None;
         }
-        if !state.is_required(entity_index) || state.current_value(entity_index).is_some() {
+        if !state.is_required(row) || state.current_value(row).is_some() {
             continue;
         }
-        values.clear();
         should_stop.probe();
-        group.target.extend_candidate_values(
-            solution,
-            entity_index,
-            options.value_candidate_limit,
-            &mut values,
-        );
+        let values = group
+            .target
+            .candidates(solution, row, options.value_candidate_limit);
+        let mut count = values.len();
         if let Some(degrees) = degrees.as_deref_mut() {
-            for (i, &v) in values.iter().enumerate() {
-                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
-                    return None;
-                }
-                *degrees.entry(v).or_default() += 1;
+            // Count every occurrence in the provider prefix, before checking legality.
+            if let Some(range) = values.as_range() {
+                count_edges(range.start..range.end, degrees, should_stop)?;
+            } else {
+                let slice = values.as_slice().expect("non-range candidates are a slice");
+                count_edges(slice.iter().copied(), degrees, should_stop)?;
             }
         }
-        let candidate_count = if options.rank_support {
-            // Degrees count the original edges; direct support counts distinct values.
-            values.sort_unstable();
-            values.dedup();
-            let legal = group.target.legal_slice(solution, entity_index);
+        if options.rank_support {
+            let legal = group.target.legal_slice(solution, row);
             if legal.is_some() {
                 should_stop.probe();
             }
-            let all_legal = legal == Some(values.as_slice());
-            let mut count = 0;
-            let mut edges = Scan::<_, GENERATION_POLL_INTERVAL>::new(should_stop);
-            for (i, &value) in values.iter().enumerate() {
-                if i.is_multiple_of(GENERATION_POLL_INTERVAL) && edges.control.poll() {
-                    return None;
-                }
-                if (all_legal
-                    || legal.map_or_else(
-                        || {
-                            edges
-                                .probes()
-                                .legal(group, solution, entity_index, Some(value))
-                        },
-                        |domain| domain.contains(&value),
-                    ))
-                    && direct_support(group, solution, state, entity_index, value, &mut edges)?
-                {
-                    count += 1;
+            if count != 0 && should_stop.poll() {
+                return None;
+            }
+            let mut scan = Scan::<_, GENERATION_POLL_INTERVAL>::new(should_stop);
+            let mut supported = 0;
+            let mut visit =
+                |value,
+                 allowed: Option<bool>,
+                 scan: &mut Scan<'_, ShouldStop, GENERATION_POLL_INTERVAL>| {
+                    if allowed
+                        .unwrap_or_else(|| scan.probes().legal(group, solution, row, Some(value)))
+                        && direct_support(group, solution, state, row, value, scan)?
+                    {
+                        supported += 1;
+                    }
+                    Some(())
+                };
+            if let Some(slice) = values.as_slice() {
+                visit_distinct(slice, legal, &mut scan, &mut visit)?;
+            } else {
+                for value in values {
+                    if scan.poll() {
+                        return None;
+                    }
+                    visit(value, None, &mut scan)?;
                 }
             }
             // Blocked rows wait for rematching after all directly supported rows.
-            if count == 0 {
+            count = if supported == 0 {
                 usize::MAX
             } else {
-                count
-            }
-        } else {
-            values.len()
-        };
+                supported
+            };
+        }
         if should_stop.poll() {
             return None;
         }
-        entities.push((
-            candidate_count,
-            group.entity_order_key(solution, entity_index),
-            entity_index,
-        ));
+        entities.push(Reverse((count, group.entity_order_key(solution, row), row)));
     }
-    entities.sort_unstable();
+    let mut rows = Vec::with_capacity(entities.len());
+    while let Some(Reverse((_, _, row))) = entities.pop() {
+        rows.push(row);
+        if rows.len().is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
+            return None;
+        }
+    }
     if should_stop.poll() {
         return None;
     }
-    Some(
-        entities
-            .into_iter()
-            .map(|(_, _, entity_index)| entity_index)
-            .collect(),
-    )
+    Some(rows)
+}
+
+fn count_edges(
+    values: impl Iterator<Item = usize>,
+    degrees: &mut FastMap<usize, usize>,
+    stop: &mut impl Discovery,
+) -> Option<()> {
+    for (i, value) in values.enumerate() {
+        if i.is_multiple_of(GENERATION_POLL_INTERVAL) && stop.poll() {
+            return None;
+        }
+        *degrees.entry(value).or_default() += 1;
+    }
+    Some(())
+}
+
+// A borrowed prefix needs no domain lookup. For independent providers, index
+// only the candidate prefix and mark its legal members in one domain pass.
+fn visit_distinct<D: Discovery>(
+    values: &[usize],
+    legal: Option<&[usize]>,
+    scan: &mut D,
+    mut visit: impl FnMut(usize, Option<bool>, &mut D) -> Option<()>,
+) -> Option<()> {
+    if values.is_empty() {
+        return Some(());
+    }
+    let shared = legal
+        .is_some_and(|domain| values.len() <= domain.len() && values.as_ptr() == domain.as_ptr());
+    if shared || legal.is_none() {
+        let mut ordered = true;
+        for pair in values.windows(2) {
+            if scan.poll() {
+                return None;
+            }
+            if pair[0] > pair[1] {
+                ordered = false;
+                break;
+            }
+        }
+        if ordered {
+            let mut previous = None;
+            for &value in values {
+                if scan.poll() {
+                    return None;
+                }
+                if previous != Some(value) {
+                    visit(value, shared.then_some(true), scan)?;
+                    previous = Some(value);
+                }
+            }
+            return Some(());
+        }
+    }
+    let mut distinct = BTreeMap::new();
+    for &value in values {
+        if scan.poll() {
+            return None;
+        }
+        distinct.insert(value, shared);
+    }
+    if let Some(domain) = legal.filter(|_| !shared) {
+        let mut missing = distinct.len();
+        for value in domain {
+            if scan.poll() {
+                return None;
+            }
+            if let Some(allowed) = distinct.get_mut(value).filter(|allowed| !**allowed) {
+                *allowed = true;
+                missing -= 1;
+                if missing == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    for (value, allowed) in distinct {
+        if scan.poll() {
+            return None;
+        }
+        visit(value, legal.map(|_| allowed), scan)?;
+    }
+    Some(())
 }
 
 // Only for an unassigned row and a legal value. A single arrival cannot
@@ -169,20 +250,15 @@ where
 {
     let mut degrees = FastMap::default();
     let mut processed_edges = 0usize;
-    let mut values = Vec::new();
-    for entity_index in entities {
+    for &row in entities {
         if should_stop.poll() {
             return None;
         }
-        values.clear();
         should_stop.probe();
-        group.target.extend_candidate_values(
-            solution,
-            *entity_index,
-            value_candidate_limit,
-            &mut values,
-        );
-        for value in values.iter().copied() {
+        for value in group
+            .target
+            .candidates(solution, row, value_candidate_limit)
+        {
             *degrees.entry(value).or_insert(0) += 1;
             processed_edges += 1;
             if processed_edges.is_multiple_of(GENERATION_POLL_INTERVAL) && should_stop.poll() {
@@ -249,3 +325,6 @@ pub(super) fn available_support<S>(
     }
     Some(support)
 }
+
+#[cfg(test)]
+mod tests;

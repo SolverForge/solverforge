@@ -190,7 +190,7 @@ impl<S> ScalarGroupMemberBinding<S> {
         }
     }
 
-    pub(super) fn candidates<'a>(
+    pub(crate) fn candidates<'a>(
         &self,
         solution: &'a S,
         entity_index: usize,

@@ -5,6 +5,10 @@ use super::{
     ScalarAssignmentBinding, ScalarAssignmentState, ValueBlockReassignmentCursor,
 };
 
+#[cfg(test)]
+#[path = "tests/assignment_run_bridge.rs"]
+mod tests;
+
 impl ValueBlockReassignmentCursor {
     // Join two stretches by moving whole donor runs. A source may change
     // inside the gap, unlike a directed pair window. Sequence keys rotate
@@ -27,7 +31,6 @@ impl ValueBlockReassignmentCursor {
             .options
             .max_rematch_size
             .min(index.sequence_keys.len() - 2);
-        let mut candidates = Vec::new();
         let mut edits = Vec::new();
         'gap: for &left in index.sequence_keys.iter() {
             if stop.poll() {
@@ -82,25 +85,23 @@ impl ValueBlockReassignmentCursor {
                         {
                             continue 'donor;
                         }
-                        candidates.clear();
                         stop.probe();
-                        group.target.extend_candidate_values(
-                            solution,
-                            row,
-                            self.options.value_candidate_limit,
-                            &mut candidates,
-                        );
-                        if !candidates.contains(&target) {
+                        if !group
+                            .target
+                            .candidates(solution, row, self.options.value_candidate_limit)
+                            .contains_observed(target, || stop.poll())?
+                        {
                             continue 'donor;
                         }
                         edits.push(group.target().compound_edit(row, Some(target)));
-                        point += 1;
+                        let Some(next) = point.checked_add(1) else {
+                            continue 'donor;
+                        };
+                        point = next;
                     }
                     // A later donor can vacate a slot needed by this run.
                     // Only the complete bridge has residual obligations.
-                    if point > end
-                        && !state.scalar_edits_feasible(group, solution, &edits, &mut stop.probes())
-                    {
+                    if point > end && !state.window_feasible(group, solution, &edits, stop)? {
                         let repaired =
                             repair_window(group, solution, state, self.options, &mut edits, stop)?;
                         if !repaired {

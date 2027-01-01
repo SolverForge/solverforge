@@ -437,7 +437,9 @@ impl<S> fmt::Debug for ScalarVariableSlot<S> {
 }
 
 /// The candidate values of one entity, already cut to the candidate limit.
-pub(super) enum CandidateValues<'a> {
+pub(crate) enum CandidateValues<'a> {
     Slice(&'a [usize]),
     Range(std::ops::Range<usize>),
 }
+
+mod candidates;

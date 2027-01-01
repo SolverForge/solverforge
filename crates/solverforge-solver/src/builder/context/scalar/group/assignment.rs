@@ -61,7 +61,7 @@ impl<S> Clone for ScalarAssignmentBinding<S> {
 impl<S> ScalarAssignmentBinding<S> {
     pub(super) fn bind(
         group_name: &'static str,
-        members: &[ScalarGroupMemberBinding<S>],
+        mut members: impl ExactSizeIterator<Item = ScalarGroupMemberBinding<S>>,
         declaration: ScalarAssignmentDeclaration<S>,
     ) -> Self {
         assert_eq!(
@@ -69,7 +69,7 @@ impl<S> ScalarAssignmentBinding<S> {
             1,
             "assignment scalar group `{group_name}` must target exactly one scalar planning variable",
         );
-        let target = members[0].clone();
+        let target = members.next().expect("validated single assignment target");
         assert!(
             target.allows_unassigned,
             "assignment scalar group `{group_name}` target {}.{} must allow unassigned values",

@@ -18,6 +18,7 @@ pub(crate) use member::ScalarGroupMemberBinding;
 pub struct ScalarGroupBinding<S> {
     /// Name of the group.
     pub group_name: &'static str,
+    // Candidate groups own their members here; assignments own their single target inline.
     pub(crate) members: Vec<ScalarGroupMemberBinding<S>>,
     pub(crate) kind: ScalarGroupBindingKind<S>,
     /// Limits declared on the group.
@@ -55,38 +56,39 @@ impl<S> ScalarGroupBinding<S> {
     /// target that does not allow unassigned values, or an assignment rule
     /// without a sequence key).
     pub fn bind(group: ScalarGroup<S>, scalar_slots: &[ScalarVariableSlot<S>]) -> Self {
-        let members = group
-            .targets()
-            .iter()
-            .map(|target| {
-                let descriptor_index = target.descriptor_index();
-                let variable_name = target.variable_name();
-                let slot = scalar_slots
-                    .iter()
-                    .find(|slot| {
-                        slot.descriptor_index == descriptor_index
-                            && slot.variable_name == variable_name
-                    })
-                    .copied()
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "scalar group `{}` targets unknown scalar variable `{}` on descriptor {}",
-                            group.group_name(),
-                            variable_name,
-                            descriptor_index
-                        )
-                    });
-                ScalarGroupMemberBinding::from_scalar_slot(slot)
-            })
-            .collect::<Vec<_>>();
+        let members = group.targets().iter().map(|target| {
+            let descriptor_index = target.descriptor_index();
+            let variable_name = target.variable_name();
+            let slot = scalar_slots
+                .iter()
+                .find(|slot| {
+                    slot.descriptor_index == descriptor_index && slot.variable_name == variable_name
+                })
+                .copied()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "scalar group `{}` targets unknown scalar variable `{}` on descriptor {}",
+                        group.group_name(),
+                        variable_name,
+                        descriptor_index
+                    )
+                });
+            ScalarGroupMemberBinding::from_scalar_slot(slot)
+        });
 
-        let kind = match group.kind() {
-            ScalarGroupKind::Assignment(declaration) => ScalarGroupBindingKind::Assignment(
-                ScalarAssignmentBinding::bind(group.group_name(), &members, declaration),
+        let (members, kind) = match group.kind() {
+            ScalarGroupKind::Assignment(declaration) => (
+                Vec::new(),
+                ScalarGroupBindingKind::Assignment(ScalarAssignmentBinding::bind(
+                    group.group_name(),
+                    members,
+                    declaration,
+                )),
             ),
-            ScalarGroupKind::Candidates { candidate_provider } => {
-                ScalarGroupBindingKind::Candidates { candidate_provider }
-            }
+            ScalarGroupKind::Candidates { candidate_provider } => (
+                members.collect(),
+                ScalarGroupBindingKind::Candidates { candidate_provider },
+            ),
         };
 
         Self {
@@ -106,12 +108,28 @@ impl<S> ScalarGroupBinding<S> {
         limits: ScalarGroupLimits,
     ) -> Self {
         let member = ScalarGroupMemberBinding::from_dynamic_slot(target);
-        let assignment = ScalarAssignmentBinding::dynamic(group_name, member.clone(), metadata);
+        let assignment = ScalarAssignmentBinding::dynamic(group_name, member, metadata);
         Self {
             group_name,
-            members: vec![member],
+            members: Vec::new(),
             kind: ScalarGroupBindingKind::Assignment(assignment),
             limits,
+        }
+    }
+
+    pub(crate) fn members(&self) -> &[ScalarGroupMemberBinding<S>] {
+        match &self.kind {
+            ScalarGroupBindingKind::Assignment(binding) => std::slice::from_ref(binding.target()),
+            ScalarGroupBindingKind::Candidates { .. } => &self.members,
+        }
+    }
+
+    pub(crate) fn members_mut(&mut self) -> &mut [ScalarGroupMemberBinding<S>] {
+        match &mut self.kind {
+            ScalarGroupBindingKind::Assignment(binding) => {
+                std::slice::from_mut(binding.target_mut())
+            }
+            ScalarGroupBindingKind::Candidates { .. } => &mut self.members,
         }
     }
 
@@ -119,7 +137,7 @@ impl<S> ScalarGroupBinding<S> {
         &self,
         edit: &crate::planning::ScalarEdit<S>,
     ) -> Option<&ScalarGroupMemberBinding<S>> {
-        self.members.iter().find(|member| {
+        self.members().iter().find(|member| {
             member.descriptor_index == edit.descriptor_index()
                 && member.variable_name == edit.variable_name()
         })
@@ -132,52 +150,12 @@ impl<S> ScalarGroupBinding<S> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn assignment_mut(&mut self) -> Option<&mut ScalarAssignmentBinding<S>> {
         match &mut self.kind {
             ScalarGroupBindingKind::Assignment(assignment) => Some(assignment),
             ScalarGroupBindingKind::Candidates { .. } => None,
         }
-    }
-
-    pub(crate) fn canonicalize_dynamic_members(
-        &mut self,
-        scalar_slots: &[DynamicScalarVariableSlot<S>],
-    ) -> Result<(), String> {
-        for member in &mut self.members {
-            let Some((entity, variable)) = member.dynamic_identity() else {
-                continue;
-            };
-            let slot = scalar_slots
-                .iter()
-                .find(|slot| slot.entity == entity && slot.variable == variable)
-                .cloned()
-                .ok_or_else(|| {
-                    format!(
-                        "dynamic scalar group `{}` targets unregistered scalar variable {}.{}",
-                        self.group_name, member.entity_type_name, member.variable_name
-                    )
-                })?;
-            member.canonicalize_dynamic_slot(slot)?;
-        }
-
-        let group_name = self.group_name;
-        let Some(assignment) = self.assignment_mut() else {
-            return Ok(());
-        };
-        let Some((entity, variable)) = assignment.target().dynamic_identity() else {
-            return Ok(());
-        };
-        let slot = scalar_slots
-            .iter()
-            .find(|slot| slot.entity == entity && slot.variable == variable)
-            .cloned()
-            .ok_or_else(|| {
-                format!(
-                    "dynamic scalar group `{}` targets an unregistered assignment variable",
-                    group_name
-                )
-            })?;
-        assignment.target_mut().canonicalize_dynamic_slot(slot)
     }
 
     /// Whether this is an assignment-backed group.
@@ -223,7 +201,7 @@ impl<S> fmt::Debug for ScalarGroupBinding<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ScalarGroupBinding")
             .field("group_name", &self.group_name)
-            .field("members", &self.members)
+            .field("members", &self.members())
             .finish_non_exhaustive()
     }
 }

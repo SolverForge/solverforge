@@ -118,6 +118,51 @@ fn unqualified_value_edit() -> RawProviderEdit {
 }
 
 #[test]
+fn assignment_members_borrow_the_inline_target() {
+    use solverforge_core::domain::{EntityDescriptor, VariableDescriptor};
+    use std::any::TypeId;
+
+    let typed = || VariableDescriptor::genuine("value").with_usize_accessors(|_| None, |_, _| {});
+    let descriptor = SolutionDescriptor::new("Test", TypeId::of::<ProviderTestSolution>())
+        .with_entity(
+            EntityDescriptor::new("First", TypeId::of::<usize>(), "first").with_variable(typed()),
+        )
+        .with_entity(
+            EntityDescriptor::new("Second", TypeId::of::<Option<usize>>(), "second")
+                .with_variable(VariableDescriptor::genuine("untyped"))
+                .with_variable(typed()),
+        );
+    let VariableSlot::Scalar(mut slot) = second_slot() else {
+        unreachable!()
+    };
+    slot.allows_unassigned = true;
+    let target = crate::ScalarTarget::from_descriptor_index(1, "value");
+    let group = crate::ScalarGroupBinding::bind(
+        crate::ScalarGroup::assignment("second", target),
+        std::slice::from_ref(&slot),
+    );
+    let model: RuntimeModel<ProviderTestSolution, usize, (), ()> =
+        RuntimeModel::new(vec![first_slot(), VariableSlot::Scalar(slot)])
+            .with_scalar_groups(vec![group])
+            .resolve_dynamic_descriptor_indexes(&descriptor)
+            .unwrap();
+    let group = &model.scalar_groups()[0];
+    assert!(group.members.is_empty());
+    let assignment = group.assignment().unwrap();
+    assert!(std::ptr::eq(&group.members()[0], assignment.target()));
+    let bindings = crate::descriptor::collect_bindings(&descriptor);
+    assert_eq!(
+        assignment.target().construction_binding_index(),
+        bindings[1].binding_index
+    );
+    assert!(model.assignment_group_covers_scalar_variable(&slot));
+    assert!(std::ptr::eq(
+        group.member_for_edit(&target.set(0, Some(1))).unwrap(),
+        assignment.target()
+    ));
+}
+
+#[test]
 fn freeze_rejects_duplicate_scalar_coordinates() {
     let error = freeze(vec![first_slot(), first_slot()]).err().unwrap();
     assert_eq!(

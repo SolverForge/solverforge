@@ -87,7 +87,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         variable: &ScalarVariableSlot<S>,
     ) -> bool {
         self.assignment_scalar_groups().any(|(_, group)| {
-            group.members.iter().any(|member| {
+            group.members().iter().any(|member| {
                 member.descriptor_index == variable.descriptor_index
                     && member.variable_index == variable.variable_index
             })
@@ -100,7 +100,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         variable: &DynamicScalarVariableSlot<S>,
     ) -> bool {
         self.assignment_scalar_groups().any(|(_, group)| {
-            group.members.iter().any(|member| {
+            group.members().iter().any(|member| {
                 member.dynamic_identity().is_some_and(|(entity, slot)| {
                     entity == variable.entity && slot == variable.variable
                 })

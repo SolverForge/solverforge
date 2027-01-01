@@ -16,14 +16,15 @@ fn native_draws_transfer_non_clone_sources_in_first_draw_order() {
                 expected.push(index);
             }
         }
-        let mut state = ProviderNormalizationState::default();
-        let result = normalize_draws(
+        let mut state = NormalizedCandidates::<()>::default();
+        let mut result = Vec::new();
+        normalize_draws(
             context,
             (0..17).map(Payload).collect(),
             91,
             13,
             &mut state,
-            |batch, _| batch,
+            |batch, _| result.extend(batch),
         );
         assert_eq!(
             result
@@ -32,9 +33,12 @@ fn native_draws_transfer_non_clone_sources_in_first_draw_order() {
                 .collect::<Vec<_>>(),
             expected
         );
-        assert_eq!(state.duplicate_filtered as usize, 13 - expected.len());
+        assert_eq!(
+            state.counts.duplicate_filtered as usize,
+            13 - expected.len()
+        );
         if order == SelectionOrder::Random {
-            assert!(state.duplicate_filtered > 0);
+            assert!(state.counts.duplicate_filtered > 0);
         }
     }
 }

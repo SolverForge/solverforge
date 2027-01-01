@@ -1,5 +1,4 @@
-use std::borrow::Borrow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -40,13 +39,13 @@ pub struct RawProviderCandidate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ProviderReasonId(u32);
 
-#[derive(Clone, Debug)]
-enum ProviderReasonLabel {
+#[derive(Debug)]
+pub(super) enum ProviderCandidateReason {
     Static(&'static str),
     Host(Arc<str>),
 }
 
-impl AsRef<str> for ProviderReasonLabel {
+impl AsRef<str> for ProviderCandidateReason {
     fn as_ref(&self) -> &str {
         match self {
             Self::Static(label) => label,
@@ -55,29 +54,18 @@ impl AsRef<str> for ProviderReasonLabel {
     }
 }
 
-impl Borrow<str> for ProviderReasonLabel {
-    fn borrow(&self) -> &str {
-        self.as_ref()
-    }
-}
-
-impl PartialEq for ProviderReasonLabel {
+impl PartialEq for ProviderCandidateReason {
     fn eq(&self, other: &Self) -> bool {
         self.as_ref() == other.as_ref()
     }
 }
 
-impl Eq for ProviderReasonLabel {}
+impl Eq for ProviderCandidateReason {}
 
-impl Hash for ProviderReasonLabel {
+impl Hash for ProviderCandidateReason {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.as_ref().hash(state);
     }
-}
-
-pub(super) enum ProviderCandidateReason {
-    Static(&'static str),
-    Host(Arc<str>),
 }
 
 /// Per-run reason interning. This is deliberately separate from compiled
@@ -87,51 +75,31 @@ pub(super) enum ProviderCandidateReason {
 /// a pull, keeping shared ownership out of the move hot path.
 #[derive(Debug, Default)]
 pub(crate) struct ProviderReasonArena {
-    ids: HashMap<ProviderReasonLabel, ProviderReasonId>,
-    labels: Vec<ProviderReasonLabel>,
+    ids: HashMap<ProviderCandidateReason, ProviderReasonId>,
 }
 
 impl ProviderReasonArena {
-    pub(crate) fn intern(&mut self, label: Arc<str>) -> ProviderReasonId {
-        self.intern_label(ProviderReasonLabel::Host(label))
-    }
-
-    pub(crate) fn intern_static(&mut self, label: &'static str) -> ProviderReasonId {
-        self.intern_label(ProviderReasonLabel::Static(label))
-    }
-
-    pub(super) fn intern_candidate(&mut self, reason: ProviderCandidateReason) -> ProviderReasonId {
-        match reason {
-            ProviderCandidateReason::Static(label) => self.intern_static(label),
-            ProviderCandidateReason::Host(label) => self.intern(label),
-        }
-    }
-
-    fn intern_label(&mut self, label: ProviderReasonLabel) -> ProviderReasonId {
-        if let Some(id) = self.ids.get(label.as_ref()) {
-            return *id;
-        }
-
-        let index = self.labels.len();
-        let id = ProviderReasonId(
-            u32::try_from(index).expect("a single solve cannot intern more than u32::MAX reasons"),
-        );
-        self.labels.push(label.clone());
-        self.ids.insert(label, id);
-        id
+    pub(super) fn intern_candidate(&mut self, label: ProviderCandidateReason) -> ProviderReasonId {
+        let index = self.ids.len();
+        *self.ids.entry(label).or_insert_with(|| {
+            ProviderReasonId(
+                u32::try_from(index)
+                    .expect("a single solve cannot intern more than u32::MAX reasons"),
+            )
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn label(&self, id: ProviderReasonId) -> &str {
-        self.labels
-            .get(id.0 as usize)
-            .map(ProviderReasonLabel::as_ref)
+        self.ids
+            .iter()
+            .find_map(|(label, &stored)| (stored == id).then_some(label.as_ref()))
             .expect("runtime compound move refers to a reason outside its run arena")
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.labels.len()
+        self.ids.len()
     }
 }
 
@@ -400,14 +368,12 @@ pub(crate) struct ResolvedProviderCandidate<'a, S> {
     pub edits: Vec<RuntimeScalarEdit<'a, S>>,
 }
 
-/// Deduplication state for one explicit provider result stream.
+/// Normalization counts for one explicit provider result stream.
 ///
 /// Normalization counts the candidates it drops here, at the point it drops
 /// them, so conflict-repair telemetry needs no second pass over a result.
 #[derive(Debug, Default)]
 pub(crate) struct ProviderNormalizationState {
-    pub(super) seen_candidates:
-        HashSet<(ProviderReasonId, Vec<(usize, usize, usize, Option<usize>)>)>,
     /// Candidates dropped as exact repeats (same reason and resolved edits)
     /// of an earlier candidate in this scope.
     pub(crate) duplicate_filtered: u64,

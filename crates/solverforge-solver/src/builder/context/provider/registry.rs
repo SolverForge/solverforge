@@ -7,10 +7,10 @@ use super::super::{
     ScalarGroupBindingKind, VariableSlot,
 };
 use super::native::{pull_static_group, pull_static_repair};
+use super::resolver::NormalizedCandidates;
 use super::types::PanicProviderErrorBoundary;
 use super::{
-    ProviderNormalizationState, ProviderReasonArena, RawProviderCandidate,
-    ResolvedProviderCandidate, RuntimeConflictRepairProviderBinding,
+    ProviderReasonArena, RawProviderCandidate, RuntimeConflictRepairProviderBinding,
     RuntimeHostProviderErrorBoundary, RuntimeProviderHandle, RuntimeProviderLimits,
     RuntimeProviderSlotResolver, RuntimeScalarGroupProviderBinding,
     StaticConflictRepairProviderBinding, StaticScalarGroupProviderBinding,
@@ -304,28 +304,29 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
     /// Resolves one raw result in the caller-owned deduplication scope.
     /// Callback panics propagate from [`RuntimeProviderRegistry::pull_callback_raw`]; only structured core
     /// normalization failures cross the host error boundary here.
-    pub(crate) fn normalize_or_raise(
-        &self,
+    pub(crate) fn normalize_or_raise<'a>(
+        &'a self,
         solution: &S,
         raw: Vec<RawProviderCandidate>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
-        match self.resolve_and_normalize_with_state(solution, raw, allowed_slots, state, reasons) {
-            Ok(candidates) => candidates,
-            Err(error) => self.registry.error_boundary.raise(error),
+    ) {
+        if let Err(error) =
+            self.resolve_and_normalize_with_state(solution, raw, allowed_slots, state, reasons)
+        {
+            self.registry.error_boundary.raise(error);
         }
     }
 
-    pub(crate) fn normalize_static_group(
-        &self,
+    pub(crate) fn normalize_static_group<'a>(
+        &'a self,
         solution: &S,
         candidates: Vec<ScalarCandidate<S>>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
+    ) {
         self.resolve_static_group_and_normalize_with_state(
             solution,
             candidates,
@@ -336,14 +337,14 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         .unwrap_or_else(|error| panic!("{error}"))
     }
 
-    pub(crate) fn normalize_static_repair(
-        &self,
+    pub(crate) fn normalize_static_repair<'a>(
+        &'a self,
         solution: &S,
         candidates: Vec<RepairCandidate<S>>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Vec<ResolvedProviderCandidate<'_, S>> {
+    ) {
         self.resolve_static_repair_and_normalize_with_state(
             solution,
             candidates,

@@ -6,7 +6,8 @@
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
-    ProviderNormalizationState, ProviderReasonArena, ProviderStorage, RuntimeProviderLimits,
+    provider::resolver::NormalizedCandidates, ProviderReasonArena, ProviderStorage,
+    RuntimeProviderLimits,
 };
 use crate::runtime::compiler::ProviderBindingPolicy;
 use crate::runtime::provider_telemetry::ConflictRepairCounts;
@@ -59,7 +60,6 @@ where
             && self.store.len() < max_moves_per_step
             && provider_invocations < max_matches_per_step
         {
-            let mut normalization = ProviderNormalizationState::default();
             self.prepare_static_repairs(
                 solution,
                 providers,
@@ -70,12 +70,10 @@ where
                     max_moves_per_step,
                 },
                 &mut provider_invocations,
-                &mut normalization,
                 reason_arena,
                 telemetry,
                 work,
             );
-            telemetry.record_normalization(&normalization);
         }
     }
 
@@ -150,18 +148,19 @@ where
             if work.stopped() {
                 return;
             }
-            let mut normalization = ProviderNormalizationState::default();
+            let mut normalization = NormalizedCandidates::default();
             if let Some(cost) = work.meter() {
                 cost.probes += raw.len() as u128;
             }
-            let mut candidates = providers.normalize_or_raise(
+            providers.normalize_or_raise(
                 solution,
                 raw,
                 &self.plan.callback_slots,
                 &mut normalization,
                 reason_arena,
             );
-            telemetry.record_normalization(&normalization);
+            telemetry.record_normalization(&normalization.counts);
+            let mut candidates = normalization.into_candidates();
             candidates.truncate(max_repairs_per_match);
             for candidate in candidates {
                 if work.stopped() || self.store.len() >= max_moves_per_step {
@@ -182,7 +181,6 @@ where
         constraints: &[String],
         limits: RepairLimits,
         provider_invocations: &mut usize,
-        normalization: &mut ProviderNormalizationState,
         reason_arena: &mut ProviderReasonArena,
         telemetry: &mut ConflictRepairCounts,
         work: &mut impl crate::stats::choice::Observe,
@@ -219,9 +217,14 @@ where
             &mut constraint_indexes,
             constraint_rotation_seed_salt ^ max_moves_per_step as u64,
         );
-        for constraint_index in constraint_indexes {
+        // Static bindings share one deduplication scope. Keep even no-ops
+        // available for exact comparison until the last provider returns.
+        let mut normalization = NormalizedCandidates::default();
+        let mut remaining = max_moves_per_step - self.store.len();
+        let mut accepted = Vec::new();
+        'constraints: for constraint_index in constraint_indexes {
             if work.stopped() {
-                return;
+                break 'constraints;
             }
             let constraint = &constraints[constraint_index];
             let mut indexes = static_indexes
@@ -238,11 +241,9 @@ where
                 provider_rotation_seed_salt ^ constraint_index as u64,
             );
             for binding_index in indexes {
-                if work.stopped()
-                    || self.store.len() >= max_moves_per_step
-                    || *provider_invocations >= max_matches_per_step
+                if work.stopped() || remaining == 0 || *provider_invocations >= max_matches_per_step
                 {
-                    return;
+                    break 'constraints;
                 }
                 *provider_invocations += 1;
                 let binding = &self.plan.bindings[binding_index];
@@ -257,17 +258,18 @@ where
                         .pull_static_repair(provider_index, solution, limits);
                 telemetry.provider_generated += native.len() as u64;
                 if work.stopped() {
-                    return;
+                    break 'constraints;
                 }
                 if let Some(cost) = work.meter() {
                     cost.probes += native.len().min(max_repairs_per_match) as u128;
                 }
-                for candidate in super::normalize_draws(
+                let start = normalization.candidates().len();
+                super::normalize_draws(
                     self.context,
                     native,
                     spec_rotation_seed_salt ^ binding.declared_schema_index as u64,
                     max_repairs_per_match,
-                    normalization,
+                    &mut normalization,
                     |batch, state| {
                         providers.normalize_static_repair(
                             solution,
@@ -277,14 +279,29 @@ where
                             reason_arena,
                         )
                     },
-                ) {
-                    if work.stopped() || self.store.len() >= max_moves_per_step {
-                        return;
+                );
+                for candidate in &normalization.candidates()[start..] {
+                    if work.stopped() || remaining == 0 {
+                        break 'constraints;
                     }
-                    if !self.push_candidate(solution, candidate) {
+                    // Normalization already verified distinct, legal targets
+                    // against this same immutable preview.
+                    let changes = candidate.edits.iter().any(|edit| {
+                        edit.slot.current_value(solution, edit.entity_index) != edit.to_value
+                    });
+                    accepted.push(changes);
+                    if changes {
+                        remaining -= 1;
+                    } else {
                         telemetry.not_doable_filtered += 1;
                     }
                 }
+            }
+        }
+        telemetry.record_normalization(&normalization.counts);
+        for (candidate, keep) in normalization.into_candidates().into_iter().zip(accepted) {
+            if keep {
+                self.store.push(self.compound_move(candidate));
             }
         }
     }

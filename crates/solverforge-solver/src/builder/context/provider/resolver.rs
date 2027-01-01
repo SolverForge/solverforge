@@ -1,4 +1,6 @@
-use std::collections::HashSet;
+use smallvec::SmallVec;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use super::super::{
@@ -164,25 +166,27 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         allowed_slots: &[RuntimeScalarSlotId],
         reasons: &mut ProviderReasonArena,
     ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
+        let mut state = NormalizedCandidates::default();
         self.resolve_and_normalize_with_state(
             solution,
             candidates,
             allowed_slots,
-            &mut ProviderNormalizationState::default(),
+            &mut state,
             reasons,
-        )
+        )?;
+        Ok(state.into_candidates())
     }
 
     /// Resolves raw candidates in returned order while applying deduplication
     /// in the explicit caller-owned scope.
-    pub(crate) fn resolve_and_normalize_with_state(
-        &self,
+    pub(crate) fn resolve_and_normalize_with_state<'a>(
+        &'a self,
         solution: &S,
         candidates: Vec<RawProviderCandidate>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
+    ) -> Result<(), ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -199,14 +203,14 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         )
     }
 
-    pub(super) fn resolve_static_group_and_normalize_with_state(
-        &self,
+    pub(super) fn resolve_static_group_and_normalize_with_state<'a>(
+        &'a self,
         solution: &S,
         candidates: Vec<ScalarCandidate<S>>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
+    ) -> Result<(), ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -223,14 +227,14 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
         )
     }
 
-    pub(super) fn resolve_static_repair_and_normalize_with_state(
-        &self,
+    pub(super) fn resolve_static_repair_and_normalize_with_state<'a>(
+        &'a self,
         solution: &S,
         candidates: Vec<RepairCandidate<S>>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
-    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError> {
+    ) -> Result<(), ProviderResolutionError> {
         self.normalize_candidates(
             solution,
             candidates,
@@ -248,26 +252,25 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn normalize_candidates<C, E, Split, Resolve>(
-        &self,
+    fn normalize_candidates<'a, C, E, Split, Resolve>(
+        &'a self,
         solution: &S,
         candidates: Vec<C>,
         allowed_slots: &[RuntimeScalarSlotId],
-        state: &mut ProviderNormalizationState,
+        state: &mut NormalizedCandidates<'a, S>,
         reasons: &mut ProviderReasonArena,
         mut split: Split,
         mut resolve: Resolve,
-    ) -> Result<Vec<ResolvedProviderCandidate<'_, S>>, ProviderResolutionError>
+    ) -> Result<(), ProviderResolutionError>
     where
         E: ProviderEditAccess,
         Split: FnMut(C) -> (ProviderCandidateReason, Vec<E>),
         Resolve: FnMut(&Self, &E, &[RuntimeScalarSlotId]) -> Result<usize, ProviderResolutionError>,
     {
-        let mut normalized = Vec::new();
         for candidate in candidates {
             let (reason, candidate_edits) = split(candidate);
             if candidate_edits.is_empty() {
-                state.illegal_filtered += 1;
+                state.counts.illegal_filtered += 1;
                 continue;
             }
             let mut edits = Vec::with_capacity(candidate_edits.len());
@@ -313,27 +316,76 @@ impl<S: 'static, V, DM, IDM> ProviderStorage<S, V, DM, IDM> {
                 });
             }
             if duplicate_target {
-                state.illegal_filtered += 1;
+                state.counts.illegal_filtered += 1;
                 continue;
             }
-            let dedup_edits = edits
-                .iter()
-                .map(|edit| {
-                    (
-                        edit.descriptor_index(),
-                        edit.variable_index(),
-                        edit.entity_index,
-                        edit.to_value,
-                    )
-                })
-                .collect::<Vec<_>>();
             let reason = reasons.intern_candidate(reason);
-            if !state.seen_candidates.insert((reason, dedup_edits)) {
-                state.duplicate_filtered += 1;
-                continue;
-            }
-            normalized.push(ResolvedProviderCandidate { reason, edits });
+            state.insert(ResolvedProviderCandidate { reason, edits });
         }
-        Ok(normalized)
+        Ok(())
+    }
+}
+
+/// One ordered owner per deduplication scope. Native repairs span multiple
+/// pulls, including no-ops, so don't transfer edits until the scope closes.
+pub(crate) struct NormalizedCandidates<'a, S> {
+    pub(crate) counts: ProviderNormalizationState,
+    candidates: Vec<ResolvedProviderCandidate<'a, S>>,
+    buckets: HashMap<u64, SmallVec<[usize; 1]>>,
+}
+
+impl<S> Default for NormalizedCandidates<'_, S> {
+    fn default() -> Self {
+        Self {
+            counts: ProviderNormalizationState::default(),
+            candidates: Vec::new(),
+            buckets: HashMap::new(),
+        }
+    }
+}
+
+fn coordinate<S>(edit: &RuntimeScalarEdit<'_, S>) -> (usize, usize, usize, Option<usize>) {
+    (
+        edit.descriptor_index(),
+        edit.variable_index(),
+        edit.entity_index,
+        edit.to_value,
+    )
+}
+
+impl<'a, S> NormalizedCandidates<'a, S> {
+    fn insert(&mut self, candidate: ResolvedProviderCandidate<'a, S>) {
+        let mut hash = self.buckets.hasher().build_hasher();
+        candidate.reason.hash(&mut hash);
+        for edit in &candidate.edits {
+            coordinate(edit).hash(&mut hash);
+        }
+        self.insert_at(hash.finish(), candidate);
+    }
+
+    pub(super) fn insert_at(&mut self, hash: u64, candidate: ResolvedProviderCandidate<'a, S>) {
+        let bucket = self.buckets.entry(hash).or_default();
+        if bucket.iter().any(|&index| {
+            let prior = &self.candidates[index];
+            prior.reason == candidate.reason
+                && prior
+                    .edits
+                    .iter()
+                    .map(coordinate)
+                    .eq(candidate.edits.iter().map(coordinate))
+        }) {
+            self.counts.duplicate_filtered += 1;
+            return;
+        }
+        bucket.push(self.candidates.len());
+        self.candidates.push(candidate);
+    }
+
+    pub(crate) fn candidates(&self) -> &[ResolvedProviderCandidate<'a, S>] {
+        &self.candidates
+    }
+
+    pub(crate) fn into_candidates(self) -> Vec<ResolvedProviderCandidate<'a, S>> {
+        self.candidates
     }
 }

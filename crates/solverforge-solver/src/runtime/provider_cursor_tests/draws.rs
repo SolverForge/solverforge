@@ -369,3 +369,64 @@ pub(in crate::runtime) fn pair_fixture(
     assert!(std::ptr::eq(original, frozen));
     (plan, storage, pulls)
 }
+
+#[test]
+fn static_repair_dedup_spans_pulls_including_filtered_no_ops() {
+    let scalar = slot();
+    let constraints = ["hard_constraint".to_string(), "hard_constraint".to_string()];
+    let mut plan = static_repair_plan(scalar.as_ref().id());
+    let ProviderSchedule::Repair {
+        max_matches_per_step,
+        ..
+    } = &mut plan.schedule
+    else {
+        unreachable!()
+    };
+    *max_matches_per_step = 2;
+    let registry = freeze(
+        RuntimeProviderRegistry::default(),
+        scalar,
+        vec![],
+        &[ConflictRepair::new("hard_constraint", |_, _| {
+            let target = ScalarTarget::from_descriptor_index(0, "worker");
+            vec![
+                RepairCandidate::new("same", vec![target.set(0, Some(1))]),
+                RepairCandidate::new("same", vec![target.set(0, Some(2))]),
+            ]
+        })],
+    );
+    let solution = CursorSolution {
+        score: None,
+        values: vec![Some(1)],
+    };
+    let mut cursor = RuntimeProviderCursor::new(
+        &plan,
+        &constraints,
+        MoveStreamContext::default().with_selection_order(SelectionOrder::Original),
+        false,
+    );
+    let mut reasons = ProviderReasonArena::default();
+    let mut counts = ConflictRepairCounts::default();
+    let mut work = Work::default();
+    let id = cursor
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
+        .unwrap();
+    let original = cursor.storage(id).unwrap();
+    assert!(cursor
+        .next_candidate(&solution, &registry, &mut reasons, &mut counts, &mut work)
+        .is_none());
+    let winner = cursor.take_candidate(id);
+    assert_eq!(winner.storage(), original);
+    assert!(winner.is_doable_on(&solution));
+    assert_eq!(work.cost.probes, 4);
+    assert_eq!(
+        counts,
+        ConflictRepairCounts {
+            provider_generated: 4,
+            duplicate_filtered: 2,
+            illegal_filtered: 0,
+            not_doable_filtered: 1,
+            exposed: 1,
+        }
+    );
+}

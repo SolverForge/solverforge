@@ -8,8 +8,8 @@ use solverforge_config::SelectionOrder;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::{
-    ProviderNormalizationState, ProviderReasonArena, ProviderStorage, ResolvedProviderCandidate,
-    RuntimeProviderLimits,
+    provider::resolver::NormalizedCandidates, ProviderReasonArena, ProviderStorage,
+    ResolvedProviderCandidate, RuntimeProviderLimits,
 };
 #[cfg(test)]
 use crate::builder::RuntimeScalarEdit;
@@ -151,7 +151,7 @@ where
             if max_moves == 0 {
                 continue;
             }
-            let mut normalization = ProviderNormalizationState::default();
+            let mut normalization = NormalizedCandidates::default();
             let candidates = match binding.policy {
                 ProviderBindingPolicy::CallbackGroup {
                     rotation_seed_salt, ..
@@ -170,13 +170,14 @@ where
                     if let Some(cost) = work.meter() {
                         cost.probes += raw.len() as u128;
                     }
-                    let mut candidates = providers.normalize_or_raise(
+                    providers.normalize_or_raise(
                         solution,
                         raw,
                         &self.plan.callback_slots,
                         &mut normalization,
                         reason_arena,
                     );
+                    let mut candidates = normalization.into_candidates();
                     // Callback order is normalized/deduped first, capped in
                     // callback order, then step-rotated.
                     candidates.truncate(max_moves);
@@ -236,7 +237,8 @@ where
                                 reason_arena,
                             )
                         },
-                    )
+                    );
+                    normalization.into_candidates()
                 }
                 ProviderBindingPolicy::CallbackRepair { .. }
                 | ProviderBindingPolicy::StaticRepair { .. } => unreachable!(),
@@ -303,17 +305,24 @@ where
         solution: &S,
         candidate: ResolvedProviderCandidate<'p, S>,
     ) -> bool {
-        let mov = RuntimeCompoundMove::new(
-            runtime_move_kind(self.plan.move_kind),
-            candidate.reason,
-            candidate.edits,
-            self.require_hard_improvement,
-        );
+        let mov = self.compound_move(candidate);
         let doable = mov.is_doable_on(solution);
         if doable {
             self.store.push(mov);
         }
         doable
+    }
+
+    fn compound_move(
+        &self,
+        candidate: ResolvedProviderCandidate<'p, S>,
+    ) -> RuntimeCompoundMove<'p, S> {
+        RuntimeCompoundMove::new(
+            runtime_move_kind(self.plan.move_kind),
+            candidate.reason,
+            candidate.edits,
+            self.require_hard_improvement,
+        )
     }
 }
 
@@ -403,34 +412,33 @@ fn runtime_move_kind(kind: ProviderMoveKind) -> RuntimeCompoundMoveKind {
 // Native draws precede normalization. A second draw of a valid source is
 // necessarily a duplicate; an illegal source stays illegal on every draw.
 // Move each selected payload into normalization exactly once.
-fn normalize_draws<T, U>(
+fn normalize_draws<'p, T, S>(
     context: MoveStreamContext,
     mut native: Vec<T>,
     salt: u64,
     limit: usize,
-    state: &mut ProviderNormalizationState,
-    mut normalize: impl FnMut(Vec<T>, &mut ProviderNormalizationState) -> Vec<U>,
-) -> Vec<U> {
+    state: &mut NormalizedCandidates<'p, S>,
+    mut normalize: impl FnMut(Vec<T>, &mut NormalizedCandidates<'p, S>),
+) {
     let len = native.len();
     if context.selection_order() != SelectionOrder::Random || len < 2 {
         context.apply_selection_order_without_replacement(&mut native, salt);
         native.truncate(limit);
-        return normalize(native, state);
+        normalize(native, state);
+        return;
     }
     let mut sources = native.into_iter().map(Some).collect::<Vec<_>>();
     let mut illegal = vec![false; len];
-    let mut normalized = Vec::new();
     for offset in 0..len.min(limit) {
         let index = context.selection_index(offset, len, salt);
         if let Some(source) = sources[index].take() {
-            let before = state.illegal_filtered;
-            normalized.extend(normalize(vec![source], state));
-            illegal[index] = state.illegal_filtered != before;
+            let before = state.counts.illegal_filtered;
+            normalize(vec![source], state);
+            illegal[index] = state.counts.illegal_filtered != before;
         } else if illegal[index] {
-            state.illegal_filtered += 1;
+            state.counts.illegal_filtered += 1;
         } else {
-            state.duplicate_filtered += 1;
+            state.counts.duplicate_filtered += 1;
         }
     }
-    normalized
 }

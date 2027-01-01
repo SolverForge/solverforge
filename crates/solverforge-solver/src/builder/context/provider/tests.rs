@@ -3,6 +3,7 @@ use crate::builder::context::{
 };
 use solverforge_core::domain::SolutionDescriptor;
 
+use super::types::ProviderCandidateReason::{Host, Static};
 use crate::builder::context::provider::types::RawProviderEdit;
 use std::sync::Arc;
 
@@ -219,4 +220,61 @@ fn aliases_resolve_before_duplicate_target_filtering() {
         .unwrap();
 
     assert!(resolved.is_empty());
+}
+
+#[test]
+fn host_and_static_reasons_share_one_label_owner() {
+    let mut arena = ProviderReasonArena::default();
+    let host: Arc<str> = Arc::from("shared");
+    let origin = Arc::downgrade(&host);
+    let id = arena.intern_candidate(Host(host));
+    assert_eq!(origin.strong_count(), 1);
+    assert_eq!(arena.intern_candidate(Static("shared")), id);
+    let other = arena.intern_candidate(Static("other"));
+    assert_eq!(arena.intern_candidate(Host(Arc::from("other"))), other);
+    assert_eq!(arena.len(), 2);
+    assert_eq!(arena.label(other), "other");
+    assert_eq!(arena.label(id), "shared");
+    assert_eq!(arena.label(id).as_ptr(), origin.as_ptr().cast::<u8>());
+    drop(arena);
+    assert_eq!(origin.strong_count(), 0);
+}
+
+#[test]
+fn colliding_candidates_compare_ordered_edits_and_transfer_original_storage() {
+    use super::resolver::NormalizedCandidates;
+    use super::types::{ResolvedProviderCandidate, RuntimeScalarEdit};
+
+    let storage = freeze(vec![first_slot(), second_slot()]).unwrap();
+    let mut arena = ProviderReasonArena::default();
+    let a = arena.intern_candidate(Static("a"));
+    let b = arena.intern_candidate(Static("b"));
+    let mut scope = NormalizedCandidates::default();
+    let make = |reason, rows: &[(usize, usize, usize)]| ResolvedProviderCandidate {
+        reason,
+        edits: rows
+            .iter()
+            .map(|&(slot, entity_index, value)| RuntimeScalarEdit {
+                slot: storage.frozen_slot(slot),
+                entity_index,
+                to_value: Some(value),
+            })
+            .collect(),
+    };
+    let rows = [(0, 0, 1), (1, 0, 2)];
+    let first = make(a, &rows);
+    let origin = first.edits.as_ptr();
+    scope.insert_at(7, first);
+    scope.insert_at(7, make(b, &rows));
+    scope.insert_at(7, make(a, &[rows[1], rows[0]]));
+    scope.insert_at(7, make(a, &[rows[0]]));
+    scope.insert_at(7, make(a, &[rows[0], (1, 0, 1)]));
+    scope.insert_at(7, make(a, &[rows[0], (1, 1, 2)]));
+    scope.insert_at(7, make(a, &[rows[0], (0, 1, 2)]));
+    scope.insert_at(7, make(a, &rows));
+    assert_eq!(scope.counts.duplicate_filtered, 1);
+    let candidates = scope.into_candidates();
+    assert_eq!(candidates.len(), 7);
+    assert_eq!(candidates[0].edits.as_ptr(), origin);
+    assert_eq!(candidates[1].reason, b);
 }

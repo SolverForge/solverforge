@@ -38,6 +38,79 @@ pub(super) fn assert_committed_edit(
 }
 
 #[test]
+fn optional_pressure_prices_each_source_once_and_rotates_tied_edits() {
+    use AssignmentMoveFamily::{OptionalRelease, OptionalTransfer};
+
+    static READS: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+    let (binding, mut plan) = fixture_with("optional", |s| {
+        s.with_required_entity(|_, row| row == 4)
+            .with_entity_order(|_, row| {
+                READS[row].fetch_add(1, Ordering::Relaxed);
+                if row == 3 {
+                    i64::MIN
+                } else {
+                    0
+                }
+            })
+    });
+    plan.values = vec![Some(0), Some(0), Some(2), Some(3), Some(1), None];
+    let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 16, 0);
+    let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
+    let mut storage = None;
+    for kind in [OptionalRelease, OptionalTransfer] {
+        for offset in [0, 1, 4, usize::MAX] {
+            let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+            for reads in &READS {
+                reads.store(0, Ordering::Relaxed);
+            }
+            let mut family = cursor
+                .open_family_cursor(
+                    &binding,
+                    &plan,
+                    kind,
+                    ScalarAssignmentMoveOptions {
+                        entity_offset: offset,
+                        ..options
+                    },
+                    &mut || false,
+                    &mut work,
+                )
+                .unwrap();
+            let mut expected = [0, 1, 3, 2];
+            expected.rotate_left(offset % 4);
+            let mut edits = Vec::new();
+            while let Some(mov) = next_family_move::<false, _, _>(
+                &mut family,
+                None,
+                &binding,
+                &plan,
+                &mut cursor.state,
+                &mut || false,
+            ) {
+                edits.push(union_edit_rows(&mov));
+            }
+            assert_eq!(
+                edits,
+                expected.map(|row| {
+                    let mut edit = vec![(row, None)];
+                    if kind == OptionalTransfer {
+                        edit.push((5, plan.values[row]));
+                    }
+                    edit
+                })
+            );
+            assert_eq!(work.meter.pressure_keys, 4);
+            let reads = READS.each_ref().map(|n| n.load(Ordering::Relaxed));
+            // Transfer targets have their own ordering, independent of source pressure.
+            assert_eq!(&reads[..5], &[1, 1, 1, 1, 0]);
+            let current = cursor.state.pressure_storage();
+            assert!(current.1 >= 4);
+            assert_eq!(*storage.get_or_insert(current), current);
+        }
+    }
+}
+
+#[test]
 fn reassignment_prioritizes_only_a_vacant_nominated_gap_and_keeps_all_values() {
     let (binding, mut plan) = fixture_with("allocation", |s| {
         s.with_sequence_key(|_: &Plan, row, _| Some(if row == 2 { 4 } else { row }))

@@ -31,6 +31,8 @@ pub enum Phases {
     ConstructionAndSearch,
     /// Traced adaptive search with restartable assignment.
     Adaptive,
+    /// Fixed-step adaptive search over an already assigned plan.
+    BoundedAdaptive,
     /// No configured phases: the default runtime constructs and searches.
     Default,
 }
@@ -54,6 +56,9 @@ fn define_constraints() -> impl ConstraintSet<Plan, HardSoftScore> {
             .filter(|task: &Task| task.resource_idx.is_some())
             .penalize(|task: &Task| {
                 let resource = task.resource_idx.unwrap_or_default() as i64;
+                if resource != 0 && task.id == crate::support::PREVIEW_TASK {
+                    crate::support::ON_PREVIEW.get().unwrap()();
+                }
                 HardSoftScore::of(0, (task.weight * (resource + 3)) % 7)
             })
             .named("placement cost"),
@@ -88,12 +93,31 @@ environment_mode = "full_assert"
 random_seed = 7
 "#;
 
-fn realtime_config(solution: &Plan, _base: SolverConfig) -> SolverConfig {
-    let toml = match solution.phases {
-        Phases::ConstructionOnly => CONSTRUCTION_TOML,
-        Phases::ConstructionAndSearch => SEARCH_TOML,
-        Phases::Default => DEFAULT_TOML,
-        Phases::Adaptive => r#"
+const BOUNDED_TOML: &str = r#"
+environment_mode = "full_assert"
+random_seed = 7
+move_thread_count = "none"
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 512
+[[phases]]
+type = "local_search"
+score_tie_break = "first"
+[phases.termination]
+step_count_limit = 8
+[phases.acceptor]
+type = "hill_climbing"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+selection_order = "original"
+[[phases.move_selector.selectors]]
+type = "swap_move_selector"
+selection_order = "original"
+"#;
+
+const ADAPTIVE_TOML: &str = r#"
 environment_mode = "full_assert"
 random_seed = 7
 move_thread_count = "none"
@@ -111,7 +135,15 @@ type = "union_move_selector"
 type = "change_move_selector"
 [[phases.move_selector.selectors]]
 type = "swap_move_selector"
-"#,
+"#;
+
+fn realtime_config(solution: &Plan, _base: SolverConfig) -> SolverConfig {
+    let toml = match solution.phases {
+        Phases::ConstructionOnly => CONSTRUCTION_TOML,
+        Phases::ConstructionAndSearch => SEARCH_TOML,
+        Phases::Default => DEFAULT_TOML,
+        Phases::BoundedAdaptive => BOUNDED_TOML,
+        Phases::Adaptive => ADAPTIVE_TOML,
     };
     SolverConfig::from_toml_str(toml).expect("real-time fixture config must parse")
 }

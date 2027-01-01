@@ -9,6 +9,9 @@ use super::domain::{Phases, Plan, Resource, Task};
 
 pub(crate) const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 
+pub(crate) static ON_PREVIEW: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+pub(crate) const PREVIEW_TASK: &str = "preview-task";
+
 pub(crate) fn seeded_plan(phases: Phases) -> Plan {
     Plan {
         resources: (0..4)

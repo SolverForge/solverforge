@@ -340,3 +340,95 @@ fn restart_choice_totals(change: impl ProblemChange<Plan> + 'static) -> u64 {
     );
     last.moves_applied
 }
+
+#[test]
+fn fact_change_inside_preview_restarts_and_next_job_matches_fresh_manager() {
+    use std::sync::{Once, OnceLock};
+
+    static MANAGER: SolverManager<Plan> = SolverManager::new();
+    static FRESH: SolverManager<Plan> = SolverManager::new();
+    static JOB: OnceLock<usize> = OnceLock::new();
+    static SUBMIT: Once = Once::new();
+
+    fn assigned() -> Plan {
+        let mut plan = seeded_plan(Phases::BoundedAdaptive);
+        for task in &mut plan.tasks {
+            task.resource_idx = Some(0);
+        }
+        plan
+    }
+
+    fn revised() -> Plan {
+        let mut plan = assigned();
+        plan.tasks.truncate(5);
+        plan.resources.truncate(2);
+        plan
+    }
+
+    // The first task starts on resource zero. Scoring a different placement
+    // before the first commit can only happen inside a local-search trial.
+    support::ON_PREVIEW
+        .set(|| {
+            SUBMIT.call_once(|| {
+                let change = ClosureProblemChange::<Plan, _>::new("shrink ranges", |director| {
+                    let plan = director.working_solution_mut();
+                    assert!(plan.tasks.iter().all(|task| task.resource_idx == Some(0)));
+                    *plan = revised();
+                });
+                MANAGER.add_problem_change(*JOB.wait(), change).unwrap();
+            });
+        })
+        .unwrap();
+
+    let run = |manager: &'static SolverManager<Plan>, interrupt: bool| {
+        let mut input = revised();
+        if interrupt {
+            input = assigned();
+            input.tasks[0].id = support::PREVIEW_TASK.into();
+        }
+        let (job, mut events) = manager.solve(input).unwrap();
+        if interrupt {
+            JOB.set(job).unwrap();
+        }
+        let (solution, metadata) = loop {
+            match events.blocking_recv().unwrap() {
+                SolverEvent::Completed { solution, metadata } => break (solution, metadata),
+                SolverEvent::Failed { error, .. } => panic!("{error}"),
+                SolverEvent::Cancelled { .. } => panic!("unexpected cancellation"),
+                _ => {}
+            }
+        };
+        let telemetry = metadata.telemetry;
+        assert_eq!(telemetry.problem_changes_applied, u64::from(interrupt));
+        let phases: Vec<_> = telemetry
+            .phases
+            .iter()
+            .filter(|phase| phase.phase_type == "Local Search")
+            .collect();
+        assert_eq!(phases.len(), 1 + usize::from(interrupt));
+        if interrupt {
+            assert_eq!(phases[0].moves_applied, 0);
+        }
+        let trace = manager
+            .get_telemetry_detail(job)
+            .unwrap()
+            .candidate_trace
+            .unwrap();
+        manager.delete(job).unwrap();
+        let choices: Vec<_> = trace.search_choices().collect();
+        let siblings = choices.iter().filter(|r| r.final_share.is_some());
+        assert_eq!(siblings.count(), 2);
+        assert!(choices.iter().any(|r| r.new_bests > 0));
+        assert_fully_assigned_and_rescored(&solution, metadata.best_score);
+        assert_eq!(solution.resources, revised().resources);
+        assert_eq!(solution.tasks.len(), 5);
+        assert!(solution.tasks.iter().all(|t| t.resource_idx.unwrap() < 2));
+        (solution.tasks, solution.score, choices)
+    };
+
+    let restarted = run(&MANAGER, true);
+    let next = run(&MANAGER, false);
+    let fresh = run(&FRESH, false);
+    assert_eq!(restarted, fresh);
+    assert_eq!(next, fresh);
+}

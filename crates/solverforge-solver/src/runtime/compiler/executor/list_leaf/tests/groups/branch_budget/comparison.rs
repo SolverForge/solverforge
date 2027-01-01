@@ -2,15 +2,53 @@
 use super::super::super::super::RuntimeListMove;
 use super::*;
 
+// Inserting the three removed stops in fixed order enumerates every final
+// layout once, including repairs that put several stops on one owner.
+fn best_cost(rows: &mut [Vec<usize>], pending: &[usize], cost: &impl Fn(&[usize]) -> i64) -> i64 {
+    let Some((&stop, rest)) = pending.split_first() else {
+        return rows.iter().map(|row| cost(row)).sum();
+    };
+    let mut best = i64::MAX;
+    for owner in 0..rows.len() {
+        for gap in 0..=rows[owner].len() {
+            rows[owner].insert(gap, stop);
+            best = best.min(best_cost(rows, rest, cost));
+            rows[owner].remove(gap);
+        }
+    }
+    best
+}
+
 #[test]
 fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials() {
-    // Regret puts 1 back first (gap 5 or 10 versus 3), forcing 5 and then 3
+    // Regret puts 1 back first (gap 5 or 10 versus 3), forcing both others
     // home. No pair can improve. Only the complete rotation can beat cost 8,
     // and when its first leg costs 10 even that improvement is impossible.
-    for first_leg in [5, 10] {
+    // Mirror the prices, not the emitted move. In the reverse case the best
+    // closure is the last sibling after both intermediate owners change roles.
+    for (first_leg, reverse) in [(5, false), (5, true), (10, false), (10, true)] {
         let mut initial = initial_plan();
         initial.elements.truncate(6);
         initial.routes = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
+        let rotation = if reverse {
+            [[0, 3], [2, 5], [4, 1]]
+        } else {
+            [[0, 5], [2, 1], [4, 3]]
+        };
+        let cost = move |row: &[usize]| match row {
+            [_] | [0, 1] => 0,
+            [2, 3] | [4, 5] => 4,
+            _ if rotation.iter().any(|target| row == target) => {
+                if row[1] == 1 {
+                    first_leg
+                } else {
+                    1
+                }
+            }
+            _ => 100,
+        };
+        let optimum = best_cost(&mut [vec![0], vec![2], vec![4]], &[1, 3, 5], &cost);
+        assert_eq!(optimum, if first_leg == 5 { 7 } else { 8 });
         let penalty = IncrementalUniConstraint::new(
             ConstraintRef::new("", "rotation"),
             ImpactType::Penalty,
@@ -19,15 +57,7 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
                 ChangeSource::Descriptor(0),
             ),
             |_: &ListPlan, _: &Vec<usize>| true,
-            move |row: &Vec<usize>| {
-                SoftScore::of(match row.as_slice() {
-                    [_] | [0, 1] => 0,
-                    [2, 3] | [4, 5] => 4,
-                    [2, 1] => first_leg,
-                    [4, 3] | [0, 5] => 1,
-                    _ => 100,
-                })
-            },
+            move |row: &Vec<usize>| SoftScore::of(cost(row)),
             false,
         );
         let mut d = ScoreDirector::new(initial.clone(), (penalty,));
@@ -59,7 +89,7 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
                 m = RuntimeListMove::new(RuntimeListRecipe::GroupRuin { access, plan });
             }
             assert!(m.is_doable(&d));
-            for limit in [0, 1, 7, CAP] {
+            for limit in (0..8).chain([CAP]) {
                 let mut budget = RepairBudget::new(&|| false, Some(limit));
                 let undo = m.trial(&mut d, &mut budget);
                 let steps = m.placements(&undo).unwrap();
@@ -77,8 +107,9 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
                         assert_eq!(score, before);
                     } else {
                         assert_eq!(budget.record.scores, 8);
-                        assert_eq!(d.working_solution().routes, [[0, 5], [2, 1], [4, 3]]);
+                        assert_eq!(d.working_solution().routes, rotation);
                         assert_eq!(score, SoftScore::of(-first_leg - 2));
+                        assert_eq!(score.max(before), SoftScore::of(-optimum));
                     }
                     assert_eq!(score > before, !regional && first_leg == 5);
                 }

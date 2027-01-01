@@ -9,6 +9,8 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "membership_keys/fact_refresh.rs"]
+mod fact_refresh;
 #[path = "placement_prefix.rs"]
 mod placement_prefix;
 #[path = "target_pressure.rs"]

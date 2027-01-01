@@ -173,13 +173,23 @@ fn commit(
     before: HardSoftScore,
     after: HardSoftScore,
 ) -> Option<bool> {
+    commit_against(h, row, before, after, before)
+}
+
+fn commit_against(
+    h: &mut History<HardSoftScore>,
+    row: usize,
+    before: HardSoftScore,
+    after: HardSoftScore,
+    incumbent: HardSoftScore,
+) -> Option<bool> {
     h.begin_step(before);
     let policy = h.ledger.policies[0].get_or_insert_with(|| Productivity::new(vec![1, 1], 0, 1));
     let lane = policy.reserve().unwrap();
     h.ledger.attempt(0, lane, true, false);
     h.ledger.consume(0, Trial::Retain(0));
     h.region(Some((0, row)));
-    h.committed(0, before, before, after, Some(after));
+    h.committed(0, before, incumbent, after, Some(incumbent.max(after)));
     h.finish_step()
 }
 
@@ -308,16 +318,17 @@ fn dry_search_expands_then_recovers() {
     assert_eq!(winner(dry(2, 0), true), broad);
     assert_eq!(winner(dry(1, 0), false), ordinary);
     assert_eq!(winner(dry(2, 0), false), ordinary);
+    // The same working gain must not refocus search if it only ties the best.
+    let low = HardSoftScore::of(0, -1);
+    let high = HardSoftScore::of(0, 0);
+    let mut rebound = dry(2, 0);
+    assert_eq!(commit(&mut rebound, 0, high, low), None);
+    assert_eq!(commit_against(&mut rebound, 1, low, high, high), None);
+    assert_eq!(rebound.bias(), SearchBias::Escape);
+    assert_eq!(winner(rebound, true), broad);
+
     let mut recovered = dry(2, -1);
-    assert_eq!(
-        commit(
-            &mut recovered,
-            1,
-            HardSoftScore::of(0, -1),
-            HardSoftScore::of(0, 0)
-        ),
-        None
-    );
+    assert_eq!(commit(&mut recovered, 1, low, high), None);
     assert_eq!(recovered.context, Context::Plateau);
     let selected = winner(recovered, true);
     assert_eq!(selected, winner(productive(), true));

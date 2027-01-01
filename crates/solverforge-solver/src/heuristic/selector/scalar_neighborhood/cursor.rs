@@ -1,4 +1,5 @@
 mod change;
+mod draws;
 mod pillar;
 mod ruin;
 mod scan;
@@ -21,11 +22,9 @@ use crate::builder::context::{
 };
 #[cfg(test)]
 use crate::builder::RuntimeScalarSlot;
-use crate::heuristic::selector::move_selector::MoveStreamContext;
+use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 #[cfg(test)]
-use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidateStore, MoveCandidateRef, MoveCursor,
-};
+use crate::heuristic::selector::move_selector::{CandidateStore, MoveCandidateRef, MoveCursor};
 use crate::heuristic::selector::seed::scoped_seed;
 
 use super::r#move::RuntimeScalarMove;
@@ -160,6 +159,7 @@ impl<'a, S: PlanningSolution> BoundScalarLeaf<'a, S> {
         RuntimeScalarNeighborhoodCursor {
             #[cfg(test)]
             store: CandidateStore::new(),
+            retaining: None,
             state,
         }
     }
@@ -271,6 +271,7 @@ where
     // transfers each move directly into its outer candidate store.
     #[cfg(test)]
     store: CandidateStore<S, RuntimeScalarMove<'a, S>>,
+    pub(crate) retaining: Option<usize>,
     state: RuntimeScalarCursorState<'a, S>,
 }
 
@@ -379,7 +380,7 @@ where
             Self::NearbySwap(cursor) => cursor.next_recipe(solution, scan),
             Self::PillarChange(cursor) => cursor.next_recipe(solution, scan),
             Self::PillarSwap(cursor) => cursor.next_recipe(solution, scan),
-            Self::RuinRecreate(cursor) => cursor.next_recipe(solution, scan),
+            Self::RuinRecreate(_) => unreachable!("ruin draws use the sampled source store"),
         }
     }
 }
@@ -398,13 +399,15 @@ where
         }
     }
 
-    pub(crate) fn pull_move<W: Observe>(
+    pub(crate) fn pull_draw<W: Observe>(
         &mut self,
         solution: &S,
         work: &mut W,
-    ) -> Option<RuntimeScalarMove<'a, S>> {
+    ) -> Option<(Option<CandidateId>, Option<RuntimeScalarMove<'a, S>>)> {
         if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
             cursor.prepare(work)?;
+            let (id, recipe) = cursor.next_recipe(solution, &mut Scan::new(work))?;
+            return Some((id, recipe.map(RuntimeScalarMove::from_recipe)));
         }
         // Discovery wrappers around () share sizing's dispatch. A non-stopping
         // observer can still charge probes; keep it on the metered path.
@@ -413,7 +416,18 @@ where
         } else {
             self.state.next_recipe(solution, &mut Scan::new(work))
         };
-        recipe.map(RuntimeScalarMove::from_recipe)
+        Some((None, Some(RuntimeScalarMove::from_recipe(recipe?))))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pull_move<W: Observe>(
+        &mut self,
+        solution: &S,
+        work: &mut W,
+    ) -> Option<RuntimeScalarMove<'a, S>> {
+        let (draw, mov) = self.pull_draw(solution, work)?;
+        assert!(draw.is_none(), "random ruin requires draw IDs");
+        mov
     }
 }
 
@@ -424,19 +438,30 @@ where
     S::Score: Score,
 {
     fn next_candidate(&mut self, solution: &S) -> Option<CandidateId> {
-        self.pull_move(solution, &mut ())
-            .map(|mov| self.store.push(mov))
+        let (draw, mov) = self.pull_draw(solution, &mut ())?;
+        if let Some(mov) = mov {
+            let stored = self.store.push(mov);
+            if let Some(id) = draw {
+                self.bind_draw(id, stored);
+            }
+            return Some(draw.unwrap_or(stored));
+        }
+        draw
     }
 
     fn candidate(
         &self,
         id: CandidateId,
     ) -> Option<MoveCandidateRef<'_, S, RuntimeScalarMove<'a, S>>> {
-        self.store.candidate(id)
+        self.store.candidate(self.draw_source(id)?)
     }
 
     fn take_candidate(&mut self, id: CandidateId) -> RuntimeScalarMove<'a, S> {
-        self.store.take_candidate(id)
+        let (source, last) = self.release_draw(id).expect("live scalar draw");
+        if !last {
+            self.select_source(source);
+        }
+        self.store.take_candidate(source)
     }
 
     fn next_owned_candidate(&mut self, solution: &S) -> Option<RuntimeScalarMove<'a, S>> {
@@ -444,7 +469,8 @@ where
     }
 
     fn release_candidate(&mut self, id: CandidateId) -> bool {
-        self.store.release_candidate(id)
+        self.release_draw(id)
+            .is_some_and(|(source, last)| !last || self.store.release_candidate(source))
     }
 }
 

@@ -115,8 +115,13 @@ where
         let store = &mut self.store;
         match &mut self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => {
-                let mov = cursor.pull_move(solution, work)?;
-                Some(store.push(RuntimeNeighborhoodMove::Scalar(mov)))
+                let (draw, mov) = cursor.pull_draw(solution, work)?;
+                if let Some(mov) = mov {
+                    let stored = store.push(RuntimeNeighborhoodMove::Scalar(mov));
+                    let Some(id) = draw else { return Some(stored) };
+                    cursor.bind_draw(id, stored);
+                }
+                draw
             }
             RuntimeNeighborhoodLeafCursorInner::List(cursor) => {
                 let mov = cursor.pull_with_timing(solution, work, |descriptor| {
@@ -150,6 +155,24 @@ where
                 }
                 Some(candidate)
             }
+        }
+    }
+
+    fn release_draw(&mut self, index: CandidateId) -> Option<(CandidateId, bool)> {
+        match &mut self.inner {
+            RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => cursor.release_draw(index),
+            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                cursor.cursor_mut().release_draw(index)
+            }
+            _ => Some((index, true)),
+        }
+    }
+
+    fn retaining(&mut self) -> Option<&mut Option<usize>> {
+        match &mut self.inner {
+            RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => Some(&mut cursor.retaining),
+            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => Some(&mut cursor.retaining),
+            _ => None,
         }
     }
 }
@@ -189,6 +212,7 @@ where
         index: CandidateId,
     ) -> Option<MoveCandidateRef<'_, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>> {
         let index = match &self.inner {
+            RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => cursor.draw_source(index)?,
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => cursor.source(index)?,
             _ => index,
         };
@@ -196,27 +220,29 @@ where
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> RuntimeNeighborhoodMove<'a, S, V, DM, IDM> {
-        let index = match &mut self.inner {
-            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
-                let (source, last) = cursor.cursor_mut().release_draw(index).expect("live draw");
-                // Cartesian retention moves the unique source into the step arena.
-                // Leave just its coordinate in this opening until the last draw.
-                if let Some(slot) = cursor.retaining.filter(|_| !last) {
-                    let stored = self.store.get_mut(source).unwrap();
-                    if let RuntimeNeighborhoodMove::Draw(i) = stored {
-                        return RuntimeNeighborhoodMove::Draw(*i);
-                    }
-                    return std::mem::replace(stored, RuntimeNeighborhoodMove::Draw(slot));
-                }
-                if !last {
-                    cursor.cursor_mut().select_source(source);
-                }
-                cursor.retaining = None;
-                source
+        let (source, last) = self.release_draw(index).expect("live draw");
+        if last {
+            if let Some(retaining) = self.retaining() {
+                *retaining = None;
             }
-            _ => index,
-        };
-        self.store.take_candidate(index)
+        } else if let Some(slot) = self.retaining().and_then(|slot| *slot) {
+            // Cartesian retention moves the unique source into the step arena.
+            // Leave just its coordinate in this opening until the last draw.
+            let stored = self.store.get_mut(source).unwrap();
+            if let RuntimeNeighborhoodMove::Draw(i) = stored {
+                return RuntimeNeighborhoodMove::Draw(*i);
+            }
+            return std::mem::replace(stored, RuntimeNeighborhoodMove::Draw(slot));
+        } else {
+            match &mut self.inner {
+                RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => cursor.select_source(source),
+                RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
+                    cursor.cursor_mut().select_source(source)
+                }
+                _ => unreachable!("only draw schedules can share a source"),
+            }
+        }
+        self.store.take_candidate(source)
     }
 
     fn apply_owned_candidate<D: Director<S>>(
@@ -229,13 +255,8 @@ where
     }
 
     fn release_candidate(&mut self, index: CandidateId) -> bool {
-        if let RuntimeNeighborhoodLeafCursorInner::Provider(cursor) = &mut self.inner {
-            return cursor
-                .cursor_mut()
-                .release_draw(index)
-                .is_some_and(|(source, last)| !last || self.store.release_candidate(source));
-        }
-        self.store.release_candidate(index)
+        self.release_draw(index)
+            .is_some_and(|(source, last)| !last || self.store.release_candidate(source))
     }
 
     fn selector_index(&self, _index: CandidateId) -> Option<usize> {
@@ -341,18 +362,14 @@ where
         slot: usize,
     ) -> (RuntimeNeighborhoodMove<'a, S, V, DM, IDM>, bool) {
         let index = self.inner.selector_index(id).unwrap();
-        if let RuntimeNeighborhoodLeafCursorInner::Provider(cursor) =
-            &mut self.inner.child_cursors_mut()[index].inner
-        {
-            cursor.retaining = Some(slot);
+        if let Some(retaining) = self.inner.child_cursors_mut()[index].retaining() {
+            *retaining = Some(slot);
         }
         let mov = self.inner.take_candidate(id);
-        let pinned = match &mut self.inner.child_cursors_mut()[index].inner {
-            RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => {
-                cursor.retaining.take().is_some()
-            }
-            _ => false,
-        };
+        let pinned = self.inner.child_cursors_mut()[index]
+            .retaining()
+            .and_then(Option::take)
+            .is_some();
         (mov, pinned)
     }
 }

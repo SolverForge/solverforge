@@ -222,15 +222,28 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
                 continue;
             }
             control.stop = None;
-            let mut actual = Vec::new();
-            while let Some(mov) = cursor.pull_move(director.working_solution(), &mut control) {
-                let RuntimeScalarRecipe::RuinRecreate { entity_indices, .. } = mov.into_recipe()
-                else {
-                    unreachable!()
-                };
-                actual.push(entity_indices);
+            use crate::heuristic::r#move::Move;
+            let mut sources = Vec::new();
+            for rows in expected {
+                let (draw, mov) = cursor
+                    .pull_draw(director.working_solution(), &mut control)
+                    .unwrap();
+                if let Some(mov) = mov {
+                    let id = super::CandidateId::new(sources.len());
+                    if let Some(draw) = draw {
+                        cursor.bind_draw(draw, id);
+                    }
+                    sources.push(mov);
+                }
+                let index = draw.map_or_else(
+                    || sources.len() - 1,
+                    |id| cursor.draw_source(id).unwrap().index(),
+                );
+                assert_eq!(sources[index].entity_indices(), rows);
             }
-            assert!(actual.iter().eq(expected));
+            assert!(cursor
+                .pull_draw(director.working_solution(), &mut control)
+                .is_none());
             cursor.reclaim_stream(&mut state);
             let super::super::ScalarNeighborhoodStreamState::Ruin(stream) = &state else {
                 unreachable!()
@@ -241,6 +254,56 @@ fn ruin_opening_retries_and_reopens_in_seed_order() {
             );
         }
     }
+}
+
+#[test]
+fn random_ruin_moves_the_first_permutation_once_and_retires_its_aliases() {
+    use crate::heuristic::r#move::Move;
+    use crate::heuristic::selector::move_selector::{CandidateId, MoveCursor};
+    let director = scalar_director(vec![Some(1); 17], vec![1]);
+    let leaf = leaf(17, 17, 32);
+    let mut state = leaf.view().new_stream_state();
+    let context = MoveStreamContext::new(4, 321, None).with_selection_order(SelectionOrder::Random);
+    let mut cursor = leaf
+        .view()
+        .open_cursor_with_stream_state(&mut state, &director, context);
+    let super::super::RuntimeScalarCursorState::RuinRecreate(ruin) = &mut cursor.state else {
+        unreachable!()
+    };
+    ruin.prepare(&mut ()).unwrap();
+    let source = ruin
+        .schedule
+        .iter()
+        .position(|draw| draw.remaining > 1)
+        .unwrap();
+    let expected = ruin.batches[source].as_ptr();
+    let mut offsets = ruin
+        .schedule
+        .iter()
+        .enumerate()
+        .filter_map(|(i, draw)| (draw.source == Some(source)).then_some(CandidateId::new(i)));
+    let first = offsets.next().unwrap();
+    let second = offsets.next().unwrap();
+    for _ in 0..=first.index() {
+        cursor.next_candidate(director.working_solution()).unwrap();
+    }
+    assert_eq!(
+        cursor.candidate(first).unwrap().entity_indices().as_ptr(),
+        expected
+    );
+    assert!(cursor.candidate(second).is_none());
+    assert!(!cursor.release_candidate(second));
+    for _ in first.index()..second.index() {
+        cursor.next_candidate(director.working_solution()).unwrap();
+    }
+    assert_eq!(
+        cursor.candidate(second).unwrap().entity_indices().as_ptr(),
+        expected
+    );
+    let winner = cursor.take_candidate(second);
+    assert_eq!(winner.entity_indices().as_ptr(), expected);
+    assert!(cursor.candidate(first).is_none());
+    assert!(!cursor.release_candidate(first));
 }
 
 #[test]

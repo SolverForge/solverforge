@@ -8,6 +8,7 @@ use crate::builder::selector::types::SelectorCompositionNode as Node;
 use crate::runtime::provider_cursor_tests::draws::{draws, pair_fixture};
 use std::sync::atomic::Ordering;
 
+mod ruin;
 mod stale_sibling;
 
 #[test]

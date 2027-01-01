@@ -1,4 +1,5 @@
 use super::super::spec::RuntimeScalarRecipe;
+use super::{draws::Draw, CandidateId};
 use super::{
     slot_identity, BoundScalarLeaf, MoveStreamContext, Observe, ScalarNeighborhoodSpec,
     ScalarRuinStreamState, Scan,
@@ -143,9 +144,9 @@ pub(super) struct RuinRecreateCursor<'a, S> {
     min: usize,
     max: usize,
     len: usize,
-    offset: usize,
+    pub(super) offset: usize,
     batches: Vec<Vec<usize>>,
-    last_use: Vec<usize>,
+    pub(super) schedule: Vec<Draw>,
     snapshot: Option<Vec<Eligibility>>,
     value_candidate_limit: Option<usize>,
     recreate_heuristic_type: RecreateHeuristicType,
@@ -185,7 +186,7 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             len,
             offset: 0,
             batches: Vec::new(),
-            last_use: Vec::new(),
+            schedule: Vec::new(),
             snapshot: None,
             value_candidate_limit,
             recreate_heuristic_type,
@@ -213,22 +214,21 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
         if self.offset == self.len {
             return None;
         }
-        // A random order may omit some sources and repeat others. Keep the
-        // last destination so only repeated yields need a duplicate payload.
-        if self.context.selection_order() == SelectionOrder::Random && self.last_use.is_empty() {
+        if self.context.selection_order() == SelectionOrder::Random && self.schedule.is_empty() {
             let mut scan = Scan::new(&mut *work);
             scan.check()?;
-            let mut last = Vec::with_capacity(self.len);
-            last.push(usize::MAX);
-            for _ in 1..self.len {
+            let mut schedule = Vec::with_capacity(self.len);
+            for _ in 0..self.len {
                 scan.check()?;
-                last.push(usize::MAX);
+                schedule.push(Draw::default());
             }
             for offset in 0..self.len {
                 scan.probe()?;
-                last[self.source(offset)] = offset;
+                let source = self.source(offset);
+                schedule[offset].source = Some(source);
+                schedule[source].remaining += 1;
             }
-            self.last_use = last;
+            self.schedule = schedule;
         }
         if self.batches.len() == self.len {
             return Some(());
@@ -245,7 +245,11 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
             self.batches.reserve_exact(self.len);
         }
         while self.batches.len() < self.len {
-            if self.last_use.get(self.batches.len()) == Some(&usize::MAX) {
+            if self
+                .schedule
+                .get(self.batches.len())
+                .is_some_and(|s| s.remaining == 0)
+            {
                 draws.next(self.min, self.max, work, |_, _, _| {})?;
                 self.batches.push(Vec::new());
                 continue;
@@ -278,7 +282,7 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
         &mut self,
         solution: &S,
         scan: &mut Scan<impl Observe>,
-    ) -> Option<RuntimeScalarRecipe<'a, S>> {
+    ) -> Option<(Option<CandidateId>, Option<RuntimeScalarRecipe<'a, S>>)> {
         if self.snapshot.is_none() {
             let count = self.slot.entity_count(solution);
             let mut rows = Vec::with_capacity(count);
@@ -304,10 +308,25 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
         }
         let snapshot = self.snapshot.as_ref()?;
         while self.offset < self.len {
-            let source = self.source(self.offset);
-            let batch = &self.batches[source];
-            // A rejected batch costs a repair probe, not another scheduler turn.
+            // The assignment and domain snapshot is immutable throughout this opening.
             scan.probe()?;
+            let draw = (!self.schedule.is_empty()).then(|| CandidateId::new(self.offset));
+            let source = if let Some(id) = draw {
+                let source = self.schedule[id.index()].source.expect("pending draw");
+                let entry = &self.schedule[source];
+                if entry.remaining == 0 {
+                    self.offset += 1;
+                    continue;
+                }
+                if entry.stored.is_some() {
+                    self.offset += 1;
+                    return Some((draw, None));
+                }
+                source
+            } else {
+                self.source(self.offset)
+            };
+            let batch = &self.batches[source];
             let mut has_assigned = false;
             for &entity in batch {
                 if scan.read(|| snapshot[entity] != Eligibility::Unassigned)? {
@@ -326,30 +345,24 @@ impl<'a, S: PlanningSolution> RuinRecreateCursor<'a, S> {
                     }
                 }
             }
-            let last = self.last_use.is_empty() || self.last_use[source] == self.offset;
+            self.offset += 1;
             if !has_assigned || !required_recreatable {
-                if last {
-                    self.batches[source] = Vec::new();
+                self.batches[source] = Vec::new();
+                if let Some(entry) = self.schedule.get_mut(source) {
+                    entry.remaining = 0;
                 }
-                self.offset += 1;
                 continue;
             }
-            let entity_indices = if last {
-                std::mem::take(&mut self.batches[source])
-            } else {
-                // Only repeated, emitted draws need a second owned payload.
-                batch
-                    .iter()
-                    .map(|&entity| scan.read(|| entity))
-                    .collect::<Option<Vec<_>>>()?
-            };
-            self.offset += 1;
-            return Some(RuntimeScalarRecipe::RuinRecreate {
-                slot: self.slot,
-                entity_indices,
-                value_candidate_limit: self.value_candidate_limit,
-                recreate_heuristic_type: self.recreate_heuristic_type,
-            });
+            let entity_indices = std::mem::take(&mut self.batches[source]);
+            return Some((
+                draw,
+                Some(RuntimeScalarRecipe::RuinRecreate {
+                    slot: self.slot,
+                    entity_indices,
+                    value_candidate_limit: self.value_candidate_limit,
+                    recreate_heuristic_type: self.recreate_heuristic_type,
+                }),
+            ));
         }
         None
     }

@@ -33,39 +33,16 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
         SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
         |_, _| 3,
     );
-    let access = StaticListRuinAccess {
-        entity_count: |_: &Plan| 3,
-        list_len: |s, i| s.routes[i].len(),
-        list_get: |s, i, p| s.routes[i].get(p).copied(),
-        list_remove: |s, i, p| s.routes[i].remove(p),
-        list_insert: |s, i, p, v| s.routes[i].insert(p, v),
-        element_owner_fn: None,
-        precedence_element_count: None,
-        precedence_index_to_element: None,
-        precedence_successors_fn: None,
-        variable_name: "routes",
-        descriptor_index: 0,
-        list_field: None,
-    };
-    let plan = GroupRuinPlan {
-        removed: (0..8).map(|p| (0, p)).chain([(1, 0), (1, 1)]).collect(),
-        unit_ends: smallvec![8, 10],
-        bounds: JointBounds::from_config(None, None),
-        regional: false,
-        eliminate: false,
-        widen: false,
-        chain: true,
-        skip_empty_destinations: false,
-    };
+    let (access, plan) = fixture();
     let mut values = (0..10).map(Some).collect();
     let mut trail = Trail {
         values: &mut values,
         placed: RuinUndo::new(),
         winner: Winner::default(),
     };
-    trail.push(&access, &mut d, 1, 0, 1..9);
+    assert!(trail.push(&access, &mut d, 1, 0, 1..9, &mut ()));
     for start in [1, 0] {
-        trail.push(&access, &mut d, 2, 8, start..start + 2);
+        assert!(trail.push(&access, &mut d, 2, 8, start..start + 2, &mut ()));
         if start == 0 {
             assert!(trail.winner.prefers(&trail.placed, 0));
         }
@@ -78,11 +55,11 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
     trail.rewind(&access, &mut d, 0);
     assert!(trail.winner.suffix.spilled());
     let backing = trail.winner.suffix.as_ptr();
-    trail.push(&access, &mut d, 1, 0, 0..8);
-    trail.push(&access, &mut d, 0, 8, 0..2);
+    assert!(trail.push(&access, &mut d, 1, 0, 0..8, &mut ()));
+    assert!(trail.push(&access, &mut d, 0, 8, 0..2, &mut ()));
     assert!(!trail.winner.prefers(&trail.placed, 0));
     trail.rewind(&access, &mut d, 8);
-    trail.push(&access, &mut d, 2, 8, 1..3);
+    assert!(trail.push(&access, &mut d, 2, 8, 1..3, &mut ()));
     assert!(trail.winner.prefers(&trail.placed, 0));
     trail.rewind(&access, &mut d, 0);
     let undo = trail.replay(&access, &plan, &mut d, &mut ());
@@ -101,4 +78,94 @@ fn sibling_winners_share_the_live_prefix_and_replay_returns_the_spilled_trail() 
         d.working_solution().routes,
         [(0..8).collect::<Vec<_>>(), vec![8, 9, 20], vec![30]]
     );
+}
+
+thread_local! {
+    static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn fixture() -> (StaticListRuinAccess<Plan, usize>, GroupRuinPlan) {
+    let access = StaticListRuinAccess {
+        entity_count: |_: &Plan| 3,
+        list_len: |s, i| s.routes[i].len(),
+        list_get: |s, i, p| s.routes[i].get(p).copied(),
+        list_remove: |s, i, p| {
+            WRITES.set(WRITES.get() + 1);
+            s.routes[i].remove(p)
+        },
+        list_insert: |s, i, p, v| {
+            WRITES.set(WRITES.get() + 1);
+            s.routes[i].insert(p, v)
+        },
+        element_owner_fn: None,
+        precedence_element_count: None,
+        precedence_index_to_element: None,
+        precedence_successors_fn: None,
+        variable_name: "routes",
+        descriptor_index: 0,
+        list_field: None,
+    };
+    let plan = GroupRuinPlan {
+        removed: (0..8).map(|p| (0, p)).chain([(1, 0), (1, 1)]).collect(),
+        unit_ends: smallvec![8, 10],
+        bounds: JointBounds::from_config(None, None),
+        regional: false,
+        eliminate: false,
+        widen: false,
+        chain: true,
+        skip_empty_destinations: false,
+    };
+    (access, plan)
+}
+
+#[test]
+fn interrupted_member_writes_restore_the_exact_prefix_across_owners() {
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    let (access, mut plan) = fixture();
+    let original = [(0..8).collect::<Vec<_>>(), vec![8, 9, 20], vec![30]];
+    let mut d = ScoreDirector::simple(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+        |_, _| 3,
+    );
+    let baseline = d.calculate_score();
+    for chain in [false, true] {
+        plan.chain = chain;
+        let mut full = RepairBudget::new(&|| false, None);
+        WRITES.set(0);
+        let steps = group_ruin_trial(&access, &plan, &[0, 1], &mut d, &mut full);
+        assert_eq!(steps.len(), 10);
+        let total = WRITES.get();
+        group_ruin_undo_move(&access, &plan, &steps, &mut d);
+        // Stop once inside removal, first trial and final reconstruction.
+        for cut in (1..10).chain(11..18).chain(if chain {
+            total - 9..=total
+        } else {
+            total - 1..=total
+        }) {
+            WRITES.set(0);
+            let stop = || WRITES.get() == cut;
+            let mut budget = RepairBudget::new(&stop, None);
+            let result = group_ruin_trial(&access, &plan, &[0, 1], &mut d, &mut budget);
+            assert!(
+                budget.interrupted && result.is_empty(),
+                "chain={chain}, cut={cut}"
+            );
+            if cut < 10 {
+                assert_eq!(WRITES.get(), 2 * cut);
+                assert_eq!((budget.record.edits, budget.record.scores), (1, 0));
+            } else if cut < 18 {
+                assert_eq!(budget.record.scores, 0);
+            } else {
+                assert_eq!(budget.record.scores, full.record.scores);
+            }
+            assert_eq!(d.working_solution().routes, original);
+            assert_eq!(d.calculate_score(), baseline);
+        }
+    }
 }

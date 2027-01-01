@@ -38,7 +38,8 @@ pub(crate) fn replay_placements<S: PlanningSolution, A: ListRuinAccess<S>, D: Di
     director: &mut D,
 ) {
     assert_eq!(removed.len(), placements.len());
-    let mut values = remove_members(access, removed, director);
+    let mut values = remove_members(access, removed, director, &mut ())
+        .expect("committed replay cannot be interrupted");
     insert_members(access, units, placements, director, &mut values);
 }
 
@@ -72,7 +73,8 @@ pub(super) fn remove_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
     access: &A,
     removed: &[(usize, usize)],
     score_director: &mut D,
-) -> SmallVec<[Option<A::Element>; 8]> {
+    control: &mut impl super::Control,
+) -> Option<SmallVec<[Option<A::Element>; 8]>> {
     let descriptor_index = access.descriptor_index();
     // Remove every member, later positions of an entity first.
     let mut order: SmallVec<[usize; 8]> = (0..removed.len()).collect();
@@ -85,7 +87,24 @@ pub(super) fn remove_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
     });
     let mut values: SmallVec<[Option<A::Element>; 8]> = (0..removed.len()).map(|_| None).collect();
     let mut current_entity = None;
-    for index in order {
+    for (count, &index) in order.iter().enumerate() {
+        if !control.poll() {
+            if let Some(entity) = current_entity {
+                score_director.after_variable_changed(descriptor_index, entity);
+            }
+            // Only the removed prefix belongs to the trial. Its reverse
+            // already restores each owner's original positions in order.
+            let originals = order[..count].iter().rev().map(|&i| {
+                let (owner, position) = removed[i];
+                (
+                    owner,
+                    position,
+                    values[i].take().expect("removed prefix member"),
+                )
+            });
+            super::ruin::insert_originals(access, originals, score_director);
+            return None;
+        }
         let (entity, position) = removed[index];
         if current_entity != Some(entity) {
             if let Some(previous) = current_entity {
@@ -101,7 +120,7 @@ pub(super) fn remove_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
         score_director.after_variable_changed(descriptor_index, entity);
     }
 
-    values
+    Some(values)
 }
 /// Regret can place the units in a different order than they were removed.
 pub(super) fn unit_len(ends: &[u16], first: usize) -> usize {

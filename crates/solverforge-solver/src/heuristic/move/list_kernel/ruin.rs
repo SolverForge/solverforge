@@ -1,5 +1,8 @@
 //! Shared ruin-and-recreate mutation mechanics.
 
+#[cfg(test)]
+mod tests;
+
 use smallvec::{smallvec, SmallVec};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
@@ -167,25 +170,27 @@ where
         let descriptor_index = access.descriptor_index();
         let mut remaining = Remaining::with_capacity(sources.position_count());
         for (source, indices) in sources {
-            score_director.before_variable_changed(descriptor_index, source);
             let first = remaining.len();
+            score_director.before_variable_changed(descriptor_index, source);
             for (offset, &index) in indices.iter().enumerate().rev() {
                 if !control.edit() {
-                    score_director.after_variable_changed(descriptor_index, source);
-                    restore_remaining_elements(
-                        access,
-                        &RuinUndo::new(),
-                        &mut remaining,
-                        score_director,
-                    );
-                    return RuinUndo::new();
+                    break;
                 }
                 let value =
                     access.list_remove(score_director.working_solution_mut(), source, index);
                 remaining.push((first + offset, source, index, Some(value)));
             }
-            remaining[first..].reverse();
             score_director.after_variable_changed(descriptor_index, source);
+            let run = &mut remaining[first..];
+            if run.len() != indices.len() || !order_removed_run(run, control) {
+                restore_remaining_elements(
+                    access,
+                    &RuinUndo::new(),
+                    &mut remaining,
+                    score_director,
+                );
+                return RuinUndo::new();
+            }
         }
         recreate(
             access,
@@ -196,6 +201,25 @@ where
             control,
         )
     })
+}
+
+// Removal visits positions backwards; recreate breaks ties in source order.
+// Empty runs have no edit poll, and long runs need polls during reversal.
+fn order_removed_run<T>(run: &mut [T], control: &mut impl super::Control) -> bool {
+    if run.is_empty() {
+        return control.poll();
+    }
+    if run.len() <= 8 {
+        run.reverse();
+        return true;
+    }
+    for i in 0..run.len() / 2 {
+        if !control.poll() {
+            return false;
+        }
+        run.swap(i, run.len() - 1 - i);
+    }
+    true
 }
 
 /// Whether a ruin-and-recreate application that returned `placements` put
@@ -363,7 +387,7 @@ pub(super) fn restore_values<S, A, D>(
     insert_originals(access, values, score_director);
 }
 
-fn insert_originals<S, A, D>(
+pub(super) fn insert_originals<S, A, D>(
     access: &A,
     values: impl IntoIterator<Item = (usize, usize, A::Element)>,
     score_director: &mut D,

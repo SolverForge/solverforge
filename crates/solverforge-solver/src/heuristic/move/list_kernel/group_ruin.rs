@@ -136,7 +136,11 @@ where
     if !control.edit() {
         return RuinUndo::new();
     }
-    let mut values = super::replay::remove_members(access, &plan.removed, score_director);
+    let Some(mut values) =
+        super::replay::remove_members(access, &plan.removed, score_director, control)
+    else {
+        return RuinUndo::new();
+    };
 
     if BOUNDED && plan.chain {
         return chain::transfer(
@@ -230,15 +234,21 @@ where
             };
             (unit, choice)
         };
-        if !control.edit() {
+        if !control.edit()
+            || (plan.bounds.max_member_gap().is_some()
+                && unit_index + 1 < plan.unit_ends.len()
+                && !gaps.insert(choice.entity, &choice.positions, control))
+        {
             restore_unplaced(access, plan, &placements, &mut values, score_director);
             return RuinUndo::new();
         }
-        if plan.bounds.max_member_gap().is_some() && unit_index + 1 < plan.unit_ends.len() {
-            gaps.insert(choice.entity, &choice.positions);
-        }
         score_director.before_variable_changed(descriptor_index, choice.entity);
         for (removed_index, &position) in unit.zip(choice.positions.iter()) {
+            if !control.poll() {
+                score_director.after_variable_changed(descriptor_index, choice.entity);
+                restore_unplaced(access, plan, &placements, &mut values, score_director);
+                return RuinUndo::new();
+            }
             access.list_insert(
                 score_director.working_solution_mut(),
                 choice.entity,

@@ -57,10 +57,17 @@ impl<E> Trail<'_, E> {
         owner: usize,
         first: usize,
         positions: impl Iterator<Item = usize>,
-    ) {
+        control: &mut impl Control,
+    ) -> bool {
+        let mark = self.placed.len();
         let descriptor = access.descriptor_index();
         d.before_variable_changed(descriptor, owner);
         for (index, pos) in (first..).zip(positions) {
+            if !control.poll() {
+                d.after_variable_changed(descriptor, owner);
+                self.rewind(access, d, mark);
+                return false;
+            }
             access.list_insert(
                 d.working_solution_mut(),
                 owner,
@@ -70,6 +77,7 @@ impl<E> Trail<'_, E> {
             self.placed.push((owner, pos, index));
         }
         d.after_variable_changed(descriptor, owner);
+        true
     }
     fn rewind<S: PlanningSolution, A: ListRuinAccess<S, Element = E>, D: Director<S>>(
         &mut self,
@@ -153,14 +161,18 @@ impl<E> Trail<'_, E> {
         let mut applied = 0;
         if !self.placed.is_empty() && control.poll() {
             let descriptor = access.descriptor_index();
-            for unit in plan.units() {
+            'replay: for unit in plan.units() {
                 if !control.edit() {
                     break;
                 }
                 let owner = self.placed[unit.start].0;
-                applied = unit.end;
                 d.before_variable_changed(descriptor, owner);
                 for &(_, pos, index) in &self.placed[unit] {
+                    if !control.poll() {
+                        d.after_variable_changed(descriptor, owner);
+                        break 'replay;
+                    }
+                    applied += 1;
                     let value = self.values[index].take().expect("pending member");
                     access.list_insert(d.working_solution_mut(), owner, pos, value);
                 }
@@ -290,11 +302,22 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             };
             if let Some(start) = reserved {
                 covered |= start == vacancy;
-                trail.push(access, d, owner, unit.start, start..start + width);
+                if !trail.push(access, d, owner, unit.start, start..start + width, control) {
+                    return false;
+                }
             } else {
                 let positions = placements.next().expect("counted intermediate placement");
                 covered |= positions.iter().copied().eq(vacancy..vacancy + width);
-                trail.push(access, d, owner, unit.start, positions.iter().copied());
+                if !trail.push(
+                    access,
+                    d,
+                    owner,
+                    unit.start,
+                    positions.iter().copied(),
+                    control,
+                ) {
+                    return false;
+                }
             }
             let share = self.remaining.div_ceil(count - rank);
             let reserve = self.remaining - share;
@@ -355,10 +378,21 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             }
             match placement {
                 Closure::Contiguous(start) => {
-                    trail.push(access, d, owner, unit.start, start..start + width);
+                    if !trail.push(access, d, owner, unit.start, start..start + width, control) {
+                        return false;
+                    }
                 }
                 Closure::Joint(positions) => {
-                    trail.push(access, d, owner, unit.start, positions.iter().copied());
+                    if !trail.push(
+                        access,
+                        d,
+                        owner,
+                        unit.start,
+                        positions.iter().copied(),
+                        control,
+                    ) {
+                        return false;
+                    }
                 }
             }
             let allowed = control.score();

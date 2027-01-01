@@ -6,32 +6,72 @@ use crate::list_groups::{search_eligible_placement, Placement};
 #[derive(Default)]
 pub(super) struct PlacedGaps(SmallVec<[(usize, usize, usize); 4]>);
 
-fn shifted(mut point: usize, positions: &[usize]) -> usize {
+fn shifted(
+    mut left: usize,
+    mut right: usize,
+    positions: &[usize],
+    control: &mut impl super::super::Control,
+) -> Option<(usize, usize)> {
     for &pos in positions {
-        if pos > point {
+        if !control.poll() {
+            return None;
+        }
+        if pos > right {
             break;
         }
-        point += 1;
+        left += usize::from(pos <= left);
+        right += 1;
     }
-    point
+    Some((left, right))
 }
 
 impl PlacedGaps {
-    pub(super) fn insert(&mut self, owner: usize, positions: &[usize]) {
+    // On interruption the caller discards the entire repair, including these gaps.
+    pub(super) fn insert(
+        &mut self,
+        owner: usize,
+        positions: &[usize],
+        control: &mut impl super::super::Control,
+    ) -> bool {
         for (e, left, right) in &mut self.0 {
+            if !control.poll() {
+                return false;
+            }
             if *e == owner {
-                *left = shifted(*left, positions);
-                *right = shifted(*right, positions);
+                let Some(pair) = shifted(*left, *right, positions, control) else {
+                    return false;
+                };
+                (*left, *right) = pair;
             }
         }
-        self.0
-            .extend(positions.windows(2).map(|p| (owner, p[0], p[1])));
+        for pair in positions.windows(2) {
+            if !control.poll() {
+                return false;
+            }
+            self.0.push((owner, pair[0], pair[1]));
+        }
+        true
     }
 
-    fn allows(&self, owner: usize, positions: &[usize], max_gap: usize) -> bool {
-        self.0.iter().all(|&(e, left, right)| {
-            e != owner || shifted(right, positions) - shifted(left, positions) - 1 <= max_gap
-        })
+    fn allows(
+        &self,
+        owner: usize,
+        positions: &[usize],
+        max_gap: usize,
+        control: &mut impl super::super::Control,
+    ) -> Option<bool> {
+        for &(e, left, right) in &self.0 {
+            if !control.poll() {
+                return None;
+            }
+            if e == owner {
+                let (left, right) = shifted(left, right, positions, control)?;
+                if right - left - 1 > max_gap {
+                    return Some(false);
+                }
+            }
+        }
+        Some(true)
     }
 }
 
@@ -63,10 +103,14 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             if !control.edit() {
                 return Placement::Stop;
             }
-            let crosses_gap = plan
-                .bounds
-                .max_member_gap()
-                .is_some_and(|gap| !gaps.allows(entity, positions, gap));
+            let crosses_gap = if let Some(gap) = plan.bounds.max_member_gap() {
+                let Some(allowed) = gaps.allows(entity, positions, gap, control) else {
+                    return Placement::Stop;
+                };
+                !allowed
+            } else {
+                false
+            };
             // A contiguous probe can split a previous pair even if the best
             // non-contiguous placement on this owner respects every gap.
             if crosses_gap && !ranking {
@@ -116,37 +160,50 @@ impl<E> JointTrial<'_, E> {
         if self.entity != Some(entity) {
             self.take_out(access, score_director);
         }
-        let shared = self
-            .positions
-            .iter()
-            .zip(positions)
-            .take_while(|(inserted, wanted)| inserted == wanted)
-            .count();
+        let mut shared = 0;
+        for (inserted, wanted) in self.positions.iter().zip(positions) {
+            if !control.poll() {
+                return None;
+            }
+            if inserted != wanted {
+                break;
+            }
+            shared += 1;
+        }
         let descriptor_index = access.descriptor_index();
-        score_director.before_variable_changed(descriptor_index, entity);
-        // Later members sit at higher positions, so they leave first.
-        for member in (shared..self.positions.len()).rev() {
-            self.members[member] = Some(access.list_remove(
-                score_director.working_solution_mut(),
-                entity,
-                self.positions[member],
-            ));
-        }
-        self.positions.truncate(shared);
-        for (member, &position) in positions.iter().enumerate().skip(shared) {
-            access.list_insert(
-                score_director.working_solution_mut(),
-                entity,
-                position,
-                self.members[member]
-                    .take()
-                    .expect("a member outside the list is held"),
-            );
-            self.positions.push(position);
-        }
-        score_director.after_variable_changed(descriptor_index, entity);
         self.entity = Some(entity);
-        control.score().then(|| score_director.calculate_score())
+        score_director.before_variable_changed(descriptor_index, entity);
+        // Keep the live prefix exact so take_out can unwind either partial loop.
+        let complete = 'change: {
+            while self.positions.len() > shared {
+                if !control.poll() {
+                    break 'change false;
+                }
+                let position = self.positions.pop().expect("nonempty suffix");
+                self.members[self.positions.len()] = Some(access.list_remove(
+                    score_director.working_solution_mut(),
+                    entity,
+                    position,
+                ));
+            }
+            for (member, &position) in positions.iter().enumerate().skip(shared) {
+                if !control.poll() {
+                    break 'change false;
+                }
+                access.list_insert(
+                    score_director.working_solution_mut(),
+                    entity,
+                    position,
+                    self.members[member]
+                        .take()
+                        .expect("a member outside the list is held"),
+                );
+                self.positions.push(position);
+            }
+            true
+        };
+        score_director.after_variable_changed(descriptor_index, entity);
+        (complete && control.score()).then(|| score_director.calculate_score())
     }
 
     /// Takes every inserted member out of the list.
@@ -175,3 +232,6 @@ impl<E> JointTrial<'_, E> {
         self.positions.clear();
     }
 }
+
+#[cfg(test)]
+mod tests;

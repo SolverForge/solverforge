@@ -75,7 +75,7 @@ use super::{CompositionNodeId, SequentialMoveCarrier, StatefulComposedFlat};
 
 struct ActiveCartesianRow {
     left: Handle,
-    left_signature: Option<MoveTabuSignature>,
+    leaf_signature: Option<MoveTabuSignature>,
     right_open: bool,
 }
 #[derive(Clone, Copy, Default)]
@@ -259,7 +259,10 @@ impl SelectorCompositionCartesianCursor {
                                 };
                                 Some((
                                     combined_entity_indices(arena.entity_parts(left), parts),
-                                    active.left_signature.as_ref().map(|left_signature| {
+                                    self.context.requires_move_signatures().then(|| {
+                                        let left_signature = arena
+                                            .prefix_signature(left, active.leaf_signature.as_ref())
+                                            .expect("live prefix must have a preview signature");
                                         compose_sequential_tabu_signature(
                                             "cartesian_product",
                                             left_signature,
@@ -303,7 +306,7 @@ impl SelectorCompositionCartesianCursor {
             }
             scan.probe();
             let left_id = arena.pull_at(self.left, director, resources, scan)?;
-            let (left_is_doable, left_signature) = {
+            let (left_is_doable, leaf_signature) = {
                 // Taking a winner can consume a sample with another draw scheduled.
                 let Some(left) = arena.candidate_at(self.left, left_id) else {
                     arena.release_at(self.left, left_id);
@@ -311,8 +314,12 @@ impl SelectorCompositionCartesianCursor {
                 };
                 scan.probe();
                 let doable = left.is_doable_with_working_preview(director);
-                let signature = (doable && self.context.requires_move_signatures())
-                    .then(|| left.tabu_signature(director).into_owned());
+                // Nested products already retain their preview identity. Only
+                // a leaf needs a signature computed against this director.
+                let signature = (doable
+                    && self.context.requires_move_signatures()
+                    && matches!(left, MoveCandidateRef::Borrowed(_)))
+                .then(|| left.tabu_signature(director).into_owned());
                 (doable, signature)
             };
             if !left_is_doable {
@@ -322,7 +329,7 @@ impl SelectorCompositionCartesianCursor {
             let left = arena.retain_at(self.left, left_id);
             self.active_row = Some(ActiveCartesianRow {
                 left,
-                left_signature,
+                leaf_signature,
                 right_open: false,
             });
         }

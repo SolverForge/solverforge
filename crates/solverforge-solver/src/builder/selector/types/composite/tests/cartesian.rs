@@ -215,9 +215,21 @@ fn winner_transfers_preview_signature_without_draining_siblings() {
             .next_candidate_with_resources(&mut director, &mut ())
             .unwrap()
     });
-    let [original, other] = [id, sibling].map(|key| {
+    use crate::heuristic::r#move::metadata::compose_sequential_tabu_signature;
+    let prefix = compose_sequential_tabu_signature(
+        "cartesian_product",
+        &grouped_row_move(0, 1).tabu_signature(&director),
+        &grouped_row_move(1, 2).tabu_signature(&director),
+    );
+    let [original, other] = [(id, 3), (sibling, 4)].map(|(key, row)| {
         let candidate = cursor.candidate(key).unwrap();
         let signature = candidate.tabu_signature(&director);
+        let expected = compose_sequential_tabu_signature(
+            "cartesian_product",
+            &prefix,
+            &grouped_row_move(2, row).tabu_signature(&director),
+        );
+        assert_eq!(signature.as_ref(), &expected);
         assert!(signature.move_id.spilled());
         signature.move_id().as_ptr()
     });

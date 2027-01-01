@@ -116,6 +116,17 @@ where
         };
         Handle::Pair(arena.products.insert(Product { pair, count }, 1))
     }
+    pub(in super::super) fn prefix_signature<'b>(
+        &'b self,
+        h: Handle,
+        leaf: Option<&'b MoveTabuSignature>,
+    ) -> Option<&'b MoveTabuSignature> {
+        match h {
+            Handle::Leaf(_) => leaf,
+            Handle::Pair(i) => self.retained.products.get(i)?.pair.tabu_signature.as_ref(),
+        }
+    }
+
     pub(in super::super) fn entity_parts(&self, h: Handle) -> (&[usize], &[usize]) {
         match h {
             Handle::Leaf(i) => self.retained.moves.get(i).unwrap().entity_parts(),

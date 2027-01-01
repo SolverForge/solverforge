@@ -193,15 +193,28 @@ where
     }
 }
 
-fn candidate_values<S>(
+fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>(
     slot: ScalarSlotRef<'_, S>,
-    solution: &S,
     entity: usize,
     limit: Option<usize>,
-) -> Vec<usize> {
-    let mut values = Vec::new();
-    slot.extend_candidate_values(solution, entity, limit, &mut values);
-    values
+    phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
+) -> Option<super::placement::Values> {
+    let mut values = super::placement::Values::default();
+    let source = slot.construction_candidates(
+        phase_scope.score_director().working_solution(),
+        entity,
+        limit,
+    );
+    if values
+        .refill(source, || phase_scope.solver_scope().work_should_stop())
+        .is_none()
+    {
+        phase_scope
+            .solver_scope_mut()
+            .should_terminate_construction();
+        return None;
+    }
+    Some(values)
 }
 
 fn evaluate<S, D, ProgressCb, M>(

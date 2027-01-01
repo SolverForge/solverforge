@@ -6,6 +6,7 @@ use std::fmt;
 
 use solverforge_core::domain::{DynamicScalarVariableSlot, EntityClassId, VariableId};
 
+use super::scalar::variable::CandidateValues;
 use super::{ScalarVariableSlot, ValueSource};
 
 /// Immutable scalar slot identity used by compiler errors, provider
@@ -169,24 +170,19 @@ impl<S> ScalarSlotRef<'_, S> {
         }
     }
 
-    /// Appends the candidates [`Self::visit_candidate_values`] visits to
-    /// `values` in one bulk copy, so a caller refilling its own buffer
-    /// allocates at most once.
-    pub(crate) fn extend_candidate_values(
+    /// Bind once before construction trials mutate the solution. A numeric
+    /// domain needs only its bounds; slice providers lend their live prefix.
+    pub(crate) fn construction_candidates<'a>(
         &self,
-        solution: &S,
-        entity_index: usize,
+        solution: &'a S,
+        entity: usize,
         limit: Option<usize>,
-        values: &mut Vec<usize>,
-    ) {
+    ) -> CandidateValues<'a> {
         match self {
-            Self::Static(slot) => {
-                slot.extend_candidate_values_for_entity(solution, entity_index, limit, values);
-            }
+            Self::Static(slot) => slot.candidate_values_of(solution, entity, limit),
             Self::Dynamic(slot) => {
-                let candidates = slot.candidate_values(solution, entity_index);
-                let limit = limit.unwrap_or(usize::MAX).min(candidates.len());
-                values.extend_from_slice(&candidates[..limit]);
+                let values = slot.candidate_values(solution, entity);
+                CandidateValues::Slice(&values[..limit.unwrap_or(usize::MAX).min(values.len())])
             }
         }
     }

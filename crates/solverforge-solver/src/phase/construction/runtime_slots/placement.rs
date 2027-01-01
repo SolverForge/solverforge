@@ -198,61 +198,20 @@ impl RuntimeScalarConstructionPlacer {
     ) -> BoundScalarPlacer<'slots, T> {
         BoundScalarPlacer { plan: self, slots }
     }
-
-    fn ordered_entity_indices<S: PlanningSolution, D: Director<S>>(
-        &self,
-        slot: ScalarSlotRef<'_, S>,
-        score_director: &D,
-    ) -> Vec<usize> {
-        let mut indices =
-            (0..slot.entity_count(score_director.working_solution())).collect::<Vec<_>>();
-        if self.entity_order == EntityOrder::Canonical {
-            return indices;
-        }
-        indices.sort_by(|left, right| {
-            let left_key = slot
-                .construction_entity_order_key(score_director.working_solution(), *left)
-                .expect("validated runtime scalar construction must provide an entity order key");
-            let right_key = slot
-                .construction_entity_order_key(score_director.working_solution(), *right)
-                .expect("validated runtime scalar construction must provide an entity order key");
-            match self.entity_order {
-                EntityOrder::Canonical => left.cmp(right),
-                EntityOrder::AscendingKey => left_key.cmp(&right_key).then(left.cmp(right)),
-                EntityOrder::DescendingKey => right_key.cmp(&left_key).then(left.cmp(right)),
-            }
-        });
-        indices
-    }
-
-    /// Refills `values` with the entity's candidate values in placement
-    /// order. Ascending-key order sorts stably, so equal keys keep the order
-    /// the slot offered them in.
-    fn ordered_values<S: PlanningSolution>(
-        &self,
-        slot: ScalarSlotRef<'_, S>,
-        solution: &S,
-        entity_index: usize,
-        values: &mut Vec<usize>,
-    ) {
-        values.clear();
-        slot.extend_candidate_values(solution, entity_index, self.value_candidate_limit, values);
-        if self.value_order == ValueOrder::AscendingKey {
-            values.sort_by_cached_key(|value| {
-                slot.construction_value_order_key(solution, entity_index, *value)
-                    .expect("validated runtime scalar queue construction must provide a value order key")
-            });
-        }
-    }
 }
+
+mod entities;
+use entities::Entities;
+
+mod values;
+pub(super) use values::Values;
 
 pub(crate) struct RuntimeScalarCandidateCursor<'slots, S>
 where
     S: PlanningSolution,
 {
     store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
-    values: Vec<usize>,
-    next_value: usize,
+    values: Values,
     taken: bool,
     slot: ScalarSlotRef<'slots, S>,
     entity_index: usize,
@@ -264,8 +223,7 @@ where
     S: PlanningSolution,
 {
     fn next_candidate(&mut self, _solution: &S) -> Option<CandidateId> {
-        let value = *self.values.get(self.next_value)?;
-        self.next_value += 1;
+        let value = self.values.next()?;
         Some(self.store.push(RuntimeScalarConstructionMove::new(
             self.slot,
             self.entity_index,
@@ -299,11 +257,11 @@ where
     next_slot_index: usize,
     deferred: bool,
     active_slot: Option<(ScalarSlotRef<'slots, S>, usize)>,
-    entity_indices: std::vec::IntoIter<usize>,
+    entity_indices: Entities,
     /// The candidate store and value buffer of the last recycled placement,
     /// reused by the next one so placements do not reallocate them.
     spare_store: CandidateStore<S, RuntimeScalarConstructionMove<'slots, S>>,
-    spare_values: Vec<usize>,
+    spare_values: Values,
 }
 
 impl<'slots, S, T: ScalarTable<S> + ?Sized>
@@ -312,6 +270,8 @@ where
     S: PlanningSolution,
     S::Score: Score,
 {
+    const STOP_POLL_INTERVAL: usize = 1;
+
     type Cursor<'a>
         = RuntimeScalarConstructionCursor<'slots, S, T>
     where
@@ -324,9 +284,9 @@ where
             next_slot_index: 0,
             deferred: false,
             active_slot: None,
-            entity_indices: Vec::new().into_iter(),
+            entity_indices: Entities::default(),
             spare_store: CandidateStore::new(),
-            spare_values: Vec::new(),
+            spare_values: Values::default(),
         }
     }
 }
@@ -354,7 +314,7 @@ where
         ShouldStop: FnMut() -> bool,
     {
         while !should_stop() {
-            let Some(entity_index) = self.entity_indices.next() else {
+            let Some(entity_index) = self.entity_indices.peek() else {
                 let slot_index = self.next_slot_index;
                 let ScalarOrMixedSlotOrder::Scalar {
                     construction_slot_index,
@@ -363,12 +323,19 @@ where
                     panic!("descriptor-placement scalar construction cannot contain list order entries");
                 };
                 let slot = self.slots.at(slot_index, construction_slot_index);
+                let solution = score_director.working_solution();
+                self.entity_indices.prepare(
+                    self.plan.entity_order,
+                    slot.entity_count(solution),
+                    |index| {
+                        slot.construction_entity_order_key(solution, index)
+                            .expect("validated runtime scalar construction must provide an entity order key")
+                    },
+                    &mut should_stop,
+                )?;
+                // Publish only a complete order; retry an interrupted slot in place.
                 self.next_slot_index += 1;
                 self.active_slot = Some((slot, construction_slot_index));
-                self.entity_indices = self
-                    .plan
-                    .ordered_entity_indices(slot, score_director)
-                    .into_iter();
                 continue;
             };
             let (slot, construction_slot_index) = self
@@ -376,10 +343,24 @@ where
                 .expect("runtime scalar construction must retain an active slot");
             let solution = score_director.working_solution();
             if slot.current_value(solution, entity_index).is_some() {
+                self.entity_indices.advance();
                 continue;
             }
-            self.plan
-                .ordered_values(slot, solution, entity_index, &mut self.spare_values);
+            let source = slot.construction_candidates(
+                solution,
+                entity_index,
+                self.plan.value_candidate_limit,
+            );
+            if self.plan.value_order == ValueOrder::AscendingKey {
+                self.spare_values.rank(source, |value| {
+                    slot.construction_value_order_key(solution, entity_index, value)
+                        .expect("validated runtime scalar queue construction must provide a value order key")
+                }, &mut should_stop)?;
+            } else {
+                self.spare_values.refill(source, &mut should_stop)?;
+            }
+            // An interrupted refill must not consume this entity on retry.
+            self.entity_indices.advance();
             if self.spare_values.is_empty() {
                 self.deferred = true;
                 continue;
@@ -389,7 +370,6 @@ where
                 RuntimeScalarCandidateCursor {
                     store: std::mem::take(&mut self.spare_store),
                     values: std::mem::take(&mut self.spare_values),
-                    next_value: 0,
                     taken: false,
                     slot,
                     entity_index,
@@ -425,7 +405,7 @@ where
         } else if self.deferred || self.plan.live_refresh {
             self.next_slot_index = 0;
             self.active_slot = None;
-            self.entity_indices = Vec::new().into_iter();
+            self.entity_indices.clear();
             self.deferred = false;
         }
         store.reset();

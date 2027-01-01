@@ -254,7 +254,7 @@ impl<S> ScalarVariableSlot<S> {
         }
     }
 
-    pub(super) fn candidate_values_of<'a>(
+    pub(in crate::builder::context) fn candidate_values_of<'a>(
         &self,
         solution: &'a S,
         entity_index: usize,

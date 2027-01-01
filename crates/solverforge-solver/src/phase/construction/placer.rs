@@ -277,6 +277,10 @@ where
     S: PlanningSolution,
     M: Move<S>,
 {
+    // Fine-grained discovery batches checks here. Cursors that already poll
+    // by chunk must forward every check to the phase.
+    const STOP_POLL_INTERVAL: usize = crate::phase::control::CONTROL_POLL_INTERVAL;
+
     type Cursor<'a>: EntityPlacerCursor<S, M> + 'a
     where
         Self: 'a;

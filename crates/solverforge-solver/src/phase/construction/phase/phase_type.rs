@@ -21,10 +21,6 @@ where
     _phantom: PhantomData<fn() -> (S, M)>,
 }
 
-/// Candidate-enumeration calls between wall-clock stop checks in the
-/// grouped-scalar placement machinery.
-const STOP_POLL_INTERVAL: u64 = 64;
-
 impl<S, M, P, Fo> ConstructionHeuristicPhase<S, M, P, Fo>
 where
     S: PlanningSolution,
@@ -96,15 +92,18 @@ where
                 // construction at scale. A batcher forwards at most once
                 // per poll window, keeping the verdict latched so a stop
                 // seen on any forwarded call stays sticky for the window.
-                let mut stop_polls = 0u64;
+                let mut stop_polls = 0usize;
                 let mut stop_latched = false;
                 let next_placement = placement_cursor.next_placement(
                     phase_scope.score_director(),
                     |placement| placement_completed(placement, phase_scope.solver_scope()),
                     || {
                         stop_polls += 1;
-                        if !stop_latched && stop_polls.is_multiple_of(STOP_POLL_INTERVAL) {
-                            stop_latched = phase_scope.solver_scope().work_should_stop();
+                        if !stop_latched && stop_polls.is_multiple_of(P::STOP_POLL_INTERVAL) {
+                            stop_latched = !matches!(
+                                phase_scope.solver_scope().pending_control(),
+                                crate::scope::PendingControl::Continue
+                            );
                         }
                         placement_generation_interrupted |= stop_latched;
                         stop_latched

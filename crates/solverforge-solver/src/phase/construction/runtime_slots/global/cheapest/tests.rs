@@ -65,7 +65,10 @@ fn global_cheapest_stops_at_the_trial_limit_without_rescoring_the_winner() {
             "row",
             |s, i, _| s.queens[i].row.map(|row| row as usize),
             |s, i, _, row| s.queens[i].row = row.map(|row| row as i64),
-            ValueSource::CountableRange { from: 0, to: 4 },
+            ValueSource::CountableRange {
+                from: 0,
+                to: usize::MAX,
+            },
             false,
         ))]);
     let config = ConstructionHeuristicConfig {

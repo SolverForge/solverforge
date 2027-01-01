@@ -23,6 +23,111 @@ fn queen_row() -> ScalarVariableSlot<NQueensSolution> {
 }
 
 #[test]
+fn queue_interrupts_a_huge_domain_before_publishing_a_partial_ranking() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+    let mut slot = queen_row().with_construction_value_order_key(|_, _, _, value| {
+        let count = KEYS.get();
+        assert_eq!(value, 7 + count);
+        assert!(count < GENERATION_POLL_INTERVAL);
+        KEYS.set(count + 1);
+        CANCEL.store(true, Ordering::Relaxed);
+        Some(0)
+    });
+    slot.value_source = ValueSource::CountableRange {
+        from: 7,
+        to: usize::MAX,
+    };
+    let model: crate::RuntimeModel<NQueensSolution, usize, (), ()> =
+        crate::RuntimeModel::new(vec![crate::VariableSlot::Scalar(slot)]);
+    let config = ConstructionHeuristicConfig {
+        construction_heuristic_type: ConstructionHeuristicType::AllocateToValueFromQueue,
+        value_candidate_limit: None,
+        ..Default::default()
+    };
+    let plan = descriptor_placer(
+        &config,
+        vec![ScalarOrMixedSlotOrder::Scalar {
+            construction_slot_index: 0,
+        }],
+    );
+    let director = ScoreDirector::simple(
+        NQueensSolution::uninitialized(1),
+        create_nqueens_descriptor(),
+        |s, _| s.queens.len(),
+    );
+    let mut cursor = plan.bind(model.providers()).open_cursor(&director);
+    let mut stopped = false;
+    assert!(cursor
+        .next_placement(
+            &director,
+            |_| panic!("partial placement"),
+            || {
+                assert!(!stopped);
+                stopped = KEYS.get() != 0;
+                stopped
+            }
+        )
+        .is_none());
+    assert!(stopped);
+    assert_eq!(KEYS.get(), GENERATION_POLL_INTERVAL);
+
+    // The phase must not batch an already chunked callback a second time.
+    KEYS.set(0);
+    CANCEL.store(false, Ordering::Relaxed);
+    let mut scope = crate::scope::SolverScope::new(director).with_terminate(Some(&CANCEL));
+    scope.initialize_working_solution_as_best();
+    assert!(super::placement::solve_descriptor_placement(
+        &config,
+        model.providers(),
+        vec![ScalarOrMixedSlotOrder::Scalar {
+            construction_slot_index: 0
+        }],
+        &mut scope,
+    ));
+    assert_eq!(KEYS.get(), GENERATION_POLL_INTERVAL);
+    assert_eq!(scope.working_solution().queens[0].row, None);
+}
+
+#[test]
+fn queue_ranks_the_provider_prefix_once_and_keeps_source_ties() {
+    use std::cell::Cell;
+    thread_local! {
+        static CALLS: Cell<usize> = const { Cell::new(0) };
+        static KEYS: Cell<usize> = const { Cell::new(0) };
+    }
+    let slot = queen_row()
+        .with_candidate_values(|_, _, _| {
+            CALLS.set(CALLS.get() + 1);
+            &[7, 3, 5, 1]
+        })
+        .with_construction_value_order_key(|_, _, _, value| {
+            KEYS.set(KEYS.get() + 1);
+            Some(if value == 5 { 0 } else { 1 })
+        });
+    let solution = NQueensSolution::uninitialized(1);
+    let slot = ScalarSlotRef::Static(&slot);
+    let mut values = super::placement::Values::default();
+    values
+        .rank(
+            slot.construction_candidates(&solution, 0, Some(3)),
+            |value| {
+                slot.construction_value_order_key(&solution, 0, value)
+                    .unwrap()
+            },
+            || panic!("short domain"),
+        )
+        .unwrap();
+    assert!(values.eq([5, 7, 3]));
+    assert_eq!((CALLS.get(), KEYS.get()), (1, 3));
+}
+
+#[test]
 fn descriptor_winners_borrow_frozen_slots_after_recycling() {
     let slot = || crate::VariableSlot::Scalar(queen_row());
     let model: crate::RuntimeModel<NQueensSolution, usize, (), ()> =

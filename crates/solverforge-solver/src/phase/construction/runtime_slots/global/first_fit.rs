@@ -57,12 +57,11 @@ where
                     {
                         continue;
                     }
-                    let values = candidate_values(
-                        slot,
-                        phase_scope.score_director().working_solution(),
-                        entity_index,
-                        value_limit,
-                    );
+                    let Some(values) =
+                        candidate_values(slot, entity_index, value_limit, phase_scope)
+                    else {
+                        return Iteration::None;
+                    };
                     if values.is_empty() {
                         if slot.allows_unassigned() {
                             complete_scalar(slot_id, false, phase_scope);
@@ -72,7 +71,7 @@ where
                     }
                     let baseline = keep_current_allowed(slot.allows_unassigned(), obligation)
                         .then(|| phase_scope.calculate_score());
-                    for (value_index, value) in values.into_iter().enumerate() {
+                    for (value_index, value) in values.enumerate() {
                         if phase_scope
                             .solver_scope_mut()
                             .should_terminate_construction()

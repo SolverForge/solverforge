@@ -164,19 +164,18 @@ impl<'a> UnionScheduler<'a> {
         while let Some(index) = next {
             let start = work.ledger().map(|w| w.meter);
             let result = pull(arena, index, work);
-            // A cancelled child has not exhausted its stream.
-            if result.is_none() && work.stopped() {
-                return None;
-            }
+            // Cancellation ends the pull, not the child's stream. Charge the
+            // probes already made before returning without retiring the lane.
+            let cancelled = result.is_none() && work.stopped();
             if let Some(w) = work.ledger() {
-                if w.deferred {
+                if w.deferred && !cancelled {
                     w.carried[node].add_since(w.meter, start.unwrap());
                     w.resume[node] = Some(index);
                     return None;
                 }
                 w.attempt(node, index, result.is_some(), false);
                 w.charge(node, index, start.unwrap());
-                if result.is_none() {
+                if result.is_none() && !cancelled {
                     if let Some(Some(policy)) = w.policies.get_mut(node) {
                         // The policy owns the weights and live turns for this step.
                         policy.exhausted(index);
@@ -184,6 +183,9 @@ impl<'a> UnionScheduler<'a> {
                         continue;
                     }
                 }
+            }
+            if cancelled {
+                return None;
             }
             if let Some(id) = result {
                 return Some((index, id));

@@ -136,6 +136,9 @@ where
                 &mut state,
             );
             window.push(slot);
+            if interrupted {
+                break;
+            }
             if limited
                 && match candidate {
                     MoveCandidateRef::Borrowed(m) => C::is_repair(m),
@@ -148,7 +151,9 @@ where
         }
         if window.is_empty() {
             if let Some(w) = work.ledger() {
-                w.close_window(exhausted);
+                // Slot zero was requested by the decider. Even an interrupted
+                // scan that yielded nothing pays for its attempted pulls.
+                w.close_window(exhausted || state.interrupted);
             }
             break;
         }

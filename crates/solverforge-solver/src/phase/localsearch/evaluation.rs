@@ -133,6 +133,7 @@ mod test_trials;
 #[cfg(test)]
 pub(crate) use test_trials::{controlled_trial, recorded_trial, run_trial};
 
+#[cfg(test)]
 #[inline]
 fn checked_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> bool>(
     mov: &MoveCandidateRef<'_, S, M>,

@@ -18,8 +18,7 @@ use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::decorator::ResourceVecUnionMoveCursor;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, CandidatePosition, CandidateStore, MoveCandidateRef, MoveCursor,
-    ResourceMoveCursor,
+    CandidateId, CandidatePosition, CandidateStore, MoveCursor, ResourceMoveCursor,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarNeighborhoodCursor;
@@ -194,7 +193,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
     type View<'v>
-        = MoveCandidateRef<'v, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>
+        = &'v RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
     where
         Self: 'v,
         RuntimeNeighborhoodMove<'a, S, V, DM, IDM>: 'v;
@@ -216,16 +215,13 @@ where
         self.push_next(director, resources, work)
     }
 
-    fn candidate(
-        &self,
-        index: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>> {
+    fn candidate(&self, index: CandidateId) -> Option<Self::View<'_>> {
         let index = match &self.inner {
             RuntimeNeighborhoodLeafCursorInner::Scalar(cursor) => cursor.draw_source(index)?,
             RuntimeNeighborhoodLeafCursorInner::Provider(cursor) => cursor.source(index)?,
             _ => index,
         };
-        self.store.candidate(index)
+        self.store.get(index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> RuntimeNeighborhoodMove<'a, S, V, DM, IDM> {
@@ -394,7 +390,7 @@ where
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
     type View<'v>
-        = MoveCandidateRef<'v, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>
+        = &'v RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
     where
         Self: 'v,
         RuntimeNeighborhoodMove<'a, S, V, DM, IDM>: 'v;
@@ -447,10 +443,7 @@ where
         }
     }
 
-    fn candidate(
-        &self,
-        index: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>> {
+    fn candidate(&self, index: CandidateId) -> Option<Self::View<'_>> {
         self.inner.candidate(index)
     }
 

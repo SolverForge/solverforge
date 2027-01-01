@@ -21,6 +21,32 @@ pub trait TrialView<'v, S: PlanningSolution, M: Move<S> + 'v>: Move<S> {
     ) -> TrialOutcome<S::Score>;
 }
 
+impl<'v, S: PlanningSolution, M: Move<S>> TrialView<'v, S, M> for &'v M {
+    fn from_winner(mov: &'v M) -> Self {
+        mov
+    }
+
+    fn into_leaf(self) -> &'v M {
+        self
+    }
+
+    fn terminal(&self) -> &M {
+        self
+    }
+
+    fn apply_prefix<D: Director<S>>(&self, _: &mut D) {}
+
+    #[inline]
+    fn evaluate<D: Director<S>, C: ResourceMoveCursor<S, M, R>, R, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        reference: S::Score,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> TrialOutcome<S::Score> {
+        interval::leaf_trial::<S, D, M, C, R, F>(self, director, reference, budget)
+    }
+}
+
 impl<'v, S: PlanningSolution, M: Move<S> + 'v> TrialView<'v, S, M> for MoveCandidateRef<'v, S, M> {
     fn from_winner(mov: &'v M) -> Self {
         Self::Borrowed(mov)
@@ -52,6 +78,19 @@ impl<'v, S: PlanningSolution, M: Move<S> + 'v> TrialView<'v, S, M> for MoveCandi
         reference: S::Score,
         budget: &mut RepairBudget<'_, F>,
     ) -> TrialOutcome<S::Score> {
-        interval::cursor_trial::<S, D, M, C, R, F>(self, director, reference, budget)
+        match self {
+            Self::Borrowed(mov) => {
+                interval::leaf_trial::<S, D, M, C, R, F>(mov, director, reference, budget)
+            }
+            Self::Sequential(pair) => sequential::sequential_trial(
+                pair,
+                director,
+                reference,
+                C::trial_doable,
+                C::trial,
+                C::undo_trial,
+                budget,
+            ),
+        }
     }
 }

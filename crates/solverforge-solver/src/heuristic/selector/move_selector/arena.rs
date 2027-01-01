@@ -160,8 +160,11 @@ where
     }
 
     pub(crate) fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
-        let position = self.position(id)?;
-        self.live.get(position).map(MoveCandidateRef::Borrowed)
+        self.get(id).map(MoveCandidateRef::Borrowed)
+    }
+
+    pub(crate) fn get(&self, id: CandidateId) -> Option<&M> {
+        self.live.get(self.position(id)?)
     }
 
     pub(crate) fn get_mut(&mut self, id: CandidateId) -> Option<&mut M> {
@@ -317,7 +320,7 @@ where
         while self.next_index < self.store.len() {
             let id = CandidateId::new(self.next_index);
             self.next_index += 1;
-            if self.store.candidate(id).is_some() {
+            if self.store.get(id).is_some() {
                 return Some(id);
             }
         }

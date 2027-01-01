@@ -2,8 +2,9 @@ use super::*;
 
 /// The first legal endpoint consumes the outer score. Only subsequent
 /// endpoints spend the inner allowance, including on interrupted trials.
-pub(crate) fn cursor_trial<S, D, M, C, Resources, F: Fn() -> bool>(
-    mov: &MoveCandidateRef<'_, S, M>,
+#[inline]
+pub(super) fn leaf_trial<S, D, M, C, Resources, F: Fn() -> bool>(
+    candidate: &M,
     director: &mut D,
     reference: S::Score,
     budget: &mut RepairBudget<'_, F>,
@@ -14,20 +15,17 @@ where
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
-    let candidate = match mov {
-        MoveCandidateRef::Borrowed(m) if C::is_interval(m) => *m,
-        _ => {
-            return checked_trial(
-                mov,
-                director,
-                reference,
-                C::trial_doable,
-                C::trial,
-                C::undo_trial,
-                budget,
-            )
-        }
-    };
+    if !C::is_interval(candidate) {
+        return single_trial(
+            candidate,
+            director,
+            reference,
+            C::trial_doable,
+            C::trial,
+            C::undo_trial,
+            budget,
+        );
+    }
     // The transaction checks pins in order: a pinned suffix cannot invalidate
     // a shorter, independently legal exchange.
     if budget.limit == Some(0) {

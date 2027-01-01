@@ -5,6 +5,7 @@ use super::super::super::lower::{RuntimeNeighborhoodComposition, RuntimeNeighbor
 use super::*;
 use crate::builder::selector::types::SelectorCompositionNode as Node;
 
+use crate::heuristic::selector::move_selector::MoveCandidateRef;
 use crate::runtime::provider_cursor_tests::draws::{draws, pair_fixture};
 use std::sync::atomic::Ordering;
 

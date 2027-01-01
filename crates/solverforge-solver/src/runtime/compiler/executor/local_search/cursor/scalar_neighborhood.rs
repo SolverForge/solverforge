@@ -261,6 +261,32 @@ fn row_domain_is_charged_at_load_not_again_at_yield() {
 }
 
 #[test]
+fn flat_candidate_borrows_the_stored_leaf_move() {
+    let mut director = scalar_director(vec![Some(0), Some(1)], vec![0, 1, 2]);
+    let registry = crate::RuntimeModel::new(Vec::new()).into_providers();
+    let mut provider_state = ProviderExecutionState::default();
+    let mut resources = provider_state.bind(&registry, Default::default());
+    let leaf = leaf(Spec::Change {
+        value_candidate_limit: None,
+    });
+    let mut cursor = open(&leaf, &director);
+    let id = cursor
+        .next_candidate_with_resources(&mut director, &mut resources)
+        .unwrap();
+    let child = &cursor.inner.child_cursors_mut()[0];
+    let first = CandidateId::new(0);
+    let stored = child.store.get(first).unwrap();
+    assert!(std::ptr::eq(stored, child.candidate(first).unwrap()));
+    let address = std::ptr::from_ref(stored);
+    let candidate = cursor.candidate(id).unwrap();
+    assert_eq!(address, std::ptr::from_ref(candidate));
+    let identity = candidate.candidate_trace_identity().unwrap();
+    let winner = cursor.take_candidate(id);
+    assert_eq!(winner.candidate_trace_identity(), Some(identity));
+    assert!(cursor.candidate(id).is_none());
+}
+
+#[test]
 fn interrupted_generation_retries_the_same_seeded_stream() {
     let mut director = scalar_director(vec![Some(0), Some(0), Some(1), Some(1)], vec![0, 1, 2]);
     let registry = crate::RuntimeModel::new(Vec::new()).into_providers();

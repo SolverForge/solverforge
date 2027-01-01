@@ -69,6 +69,78 @@ fn construct(
 }
 
 #[test]
+fn grouped_admission_stops_inside_an_assigned_list_before_trial() {
+    use std::sync::atomic::AtomicBool;
+
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = SOURCE_KEY_TEST_LOCK.lock().unwrap();
+    let mut variable = keyed_variable().with_element_group_fn(Some(|_, value, members| {
+        if value.key >= 256 {
+            members.extend([KeyedPayload::new(256), KeyedPayload::new(257)]);
+        }
+    }));
+    variable.list_get = |plan, entity, position| {
+        if READS.fetch_add(1, Ordering::SeqCst) == 7 {
+            CANCEL.store(true, Ordering::SeqCst);
+        }
+        keyed_list_get(plan, entity, position)
+    };
+    let fixture = ListFixture::from_static(variable, 0);
+    let slot = fixture.access();
+    for regret in [false, true] {
+        let plan = KeyedPlan {
+            score: None,
+            elements: (0..258).map(KeyedPayload::new).collect(),
+            routes: vec![(0..256).map(KeyedPayload::new).collect()],
+        };
+        let (mut source, pending) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
+        assert_eq!(pending, [256, 257]);
+        let descriptor = SolutionDescriptor::new("KeyedPlan", TypeId::of::<KeyedPlan>());
+        let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
+        CANCEL.store(false, Ordering::SeqCst);
+        READS.store(0, Ordering::SeqCst);
+        let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+        scope.start_solving();
+        let scores = scope.stats().score_calculations();
+        let control = StepControlPolicy::ObserveConfigLimits;
+        let bounds = JointBounds::default();
+        if regret {
+            super::super::execute_runtime_list_regret_insertion(
+                &slot,
+                &mut source,
+                &pending,
+                bounds,
+                control,
+                &mut scope,
+            )
+        } else {
+            super::super::execute_runtime_list_cheapest_insertion(
+                &slot,
+                &mut source,
+                &pending,
+                bounds,
+                control,
+                &mut scope,
+            )
+        }
+        .unwrap();
+        assert_eq!(READS.load(Ordering::SeqCst), 8);
+        assert_eq!(
+            scope.terminal_reason(),
+            crate::SolverTerminalReason::Cancelled
+        );
+        assert_eq!(scope.stats().score_calculations(), scores);
+        let plan = scope.working_solution();
+        assert!(plan.routes[0].iter().map(|v| v.key).eq(0..256));
+        assert_eq!(
+            unassigned_from_current_assignment(&slot, &source, plan).unwrap(),
+            pending
+        );
+    }
+}
+
+#[test]
 fn singleton_loses_urgency_when_its_owner_gains_a_second_position() {
     // All three start as singletons. After 0 commits, 1 has two equal
     // placements. A stale singleton would beat 2 on declaration order.

@@ -42,7 +42,10 @@ where
 {
     let solution = solver_scope.working_solution();
     if let Some(groups) = slot.bound_element_groups(solution, source_index) {
-        let placement = slot.locate_group_members(&groups, solution);
+        let Some(placement) = super::access::group_placement(slot, &groups, solver_scope) else {
+            control_policy.should_terminate_construction(solver_scope);
+            return Ok(());
+        };
         run_cheapest_grouped(
             slot,
             source_index,

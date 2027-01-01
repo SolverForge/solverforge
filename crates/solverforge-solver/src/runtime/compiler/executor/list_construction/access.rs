@@ -3,12 +3,45 @@
 use std::fmt;
 
 use solverforge_core::domain::PlanningSolution;
+use solverforge_scoring::Director;
 
 use crate::builder::context::list_access::ListAccess;
 use crate::builder::context::{RuntimeListElement, RuntimeListSlot, RuntimeListSourceIndex};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
+use crate::list_groups::{ListElementGroups, ListGroupPlacement};
 use crate::list_placement::OwnerRestriction;
 use crate::manager::ScoredListConstructionAccess;
+use crate::scope::{ProgressCallback, SolverScope};
+use crate::stats::choice::Observe;
+
+struct AdmissionControl<F>(F);
+
+impl<F: Fn() -> bool> Observe for AdmissionControl<F> {
+    fn stopped(&mut self) -> bool {
+        (self.0)()
+    }
+}
+
+pub(super) fn group_placement<S, V, DM, IDM, D, C>(
+    slot: &RuntimeListSlot<'_, S, V, DM, IDM>,
+    groups: &ListElementGroups,
+    scope: &SolverScope<'_, S, D, C>,
+) -> Option<ListGroupPlacement>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    D: Director<S>,
+    C: ProgressCallback<S>,
+{
+    let solution = scope.working_solution();
+    if !scope.config_control_polling_required() {
+        return Some(slot.locate_group_members(groups, solution));
+    }
+    let mut control = AdmissionControl(|| scope.work_should_stop());
+    slot.scan_group_members(groups, solution, &mut control)
+}
 
 /// The one compiled-slot implementation for cheapest and regret insertion.
 ///

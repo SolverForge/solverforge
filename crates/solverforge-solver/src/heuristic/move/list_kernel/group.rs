@@ -15,6 +15,7 @@ use crate::heuristic::r#move::metadata::{
 };
 use crate::heuristic::r#move::MoveTabuSignature;
 use crate::list_groups::JointPositions;
+use crate::list_placement::OwnerRestriction;
 use crate::stats::CandidateTraceIdentity;
 
 use super::{ListChangeAccess, ListMoveAccess};
@@ -47,11 +48,16 @@ pub(crate) struct GroupChangeCoordinates<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct GroupSwapCoordinates<'a> {
     pub(crate) first_entity: usize,
-    /// Positions of the first group's members, in declared order.
-    pub(crate) first_positions: &'a [usize],
     pub(crate) second_entity: usize,
-    /// Positions of the second group's members, in declared order.
-    pub(crate) second_positions: &'a [usize],
+    positions: SwapPositions<'a>,
+}
+
+type SwapOpening = Vec<Option<(usize, JointPositions, OwnerRestriction)>>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum SwapPositions<'a> {
+    Shared(&'a JointPositions, &'a JointPositions),
+    Exclusive(SwapOpening),
 }
 
 /// Borrowed coordinates for one group relocation in declared member order.

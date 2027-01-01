@@ -1,6 +1,6 @@
 //! Streamed group change and group swap cursors.
 //!
-//! Both cursors read one frozen per-step snapshot of the assigned groups:
+//! Each opening captures a snapshot of the assigned groups:
 //! each group's member coordinates in declared order and the owners every
 //! member allows. They choose coordinates only; emitters build the moves.
 
@@ -95,11 +95,8 @@ pub(crate) struct GroupSnapshot {
     pub(crate) restriction: OwnerRestriction,
 }
 
-struct SwapSnapshot {
-    owner: usize,
-    positions: JointPositions,
-    restriction: OwnerRestriction,
-}
+/// Owner, declared member positions and permitted destinations.
+type SwapSnapshot = (usize, JointPositions, OwnerRestriction);
 
 impl GroupSnapshot {
     fn into_swap(self, work: &mut impl Observe) -> Result<Option<SwapSnapshot>, ()> {
@@ -118,11 +115,7 @@ impl GroupSnapshot {
                 positions.push(position);
             }
         }
-        Ok(Some(SwapSnapshot {
-            owner,
-            positions,
-            restriction: self.restriction,
-        }))
+        Ok(Some((owner, positions, self.restriction)))
     }
 }
 
@@ -367,6 +360,7 @@ where
     groups: SnapshotTable<'a, Vec<Option<SwapSnapshot>>>,
     context: MoveStreamContext,
     salt: u64,
+    slot_count: usize,
     first_offset: usize,
     second_offset: usize,
 }
@@ -383,6 +377,7 @@ where
         descriptor_index: usize,
         work: &mut impl Observe,
     ) -> Option<Self> {
+        let slot_count = groups.len();
         let groups = groups
             .into_iter()
             .map(|group| group.into_swap(work))
@@ -394,6 +389,7 @@ where
             groups: SnapshotTable::Local(groups),
             context,
             salt: GROUP_SALT ^ PARTNER_SALT ^ descriptor_index as u64,
+            slot_count,
             first_offset: 0,
             second_offset: 0,
         })
@@ -405,15 +401,30 @@ where
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
         let (first, second) = self.next_pair(work)?;
+        if self.slot_count == 2 && self.only_draw() {
+            if let SnapshotTable::Local(groups) = &mut self.groups {
+                let pair = GroupSwapCoordinates::exclusive(std::mem::take(groups));
+                return Some(self.emitter.emit_group_swap(pair));
+            }
+        }
         let groups = self.groups.freeze(&mut writers.swaps);
-        let a = groups[first].as_ref().expect("eligible first group");
-        let b = groups[second].as_ref().expect("eligible second group");
-        Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
-            first_entity: a.owner,
-            first_positions: &a.positions,
-            second_entity: b.owner,
-            second_positions: &b.positions,
-        }))
+        let (a, left, _) = groups[first].as_ref().expect("eligible first group");
+        let (b, right, _) = groups[second].as_ref().expect("eligible second group");
+        let pair = GroupSwapCoordinates::shared(*a, left, *b, right);
+        Some(self.emitter.emit_group_swap(pair))
+    }
+
+    // With two slots only (0, 1) can pass. Random draws can repeat on
+    // either axis; the partner salt for group 0 is independent of its rank.
+    fn only_draw(&self) -> bool {
+        self.context.selection_order() != solverforge_config::SelectionOrder::Random
+            || (ordered_index(1 - self.first_offset, 2, self.context, self.salt) != 0
+                && ordered_index(
+                    2 - self.second_offset,
+                    2,
+                    self.context,
+                    self.salt.wrapping_mul(MIX),
+                ) != 1)
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
@@ -422,7 +433,8 @@ where
 
     fn next_pair(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
         let groups = self.groups.table();
-        let count = groups.len();
+        // Even after transfer, poll and charge the unvisited ranks as usual.
+        let count = self.slot_count;
         while self.first_offset < count {
             let first = ordered_index(self.first_offset, count, self.context, self.salt);
             while self.second_offset < count {
@@ -434,17 +446,16 @@ where
                     (self.salt ^ first as u64).wrapping_mul(MIX),
                 );
                 self.second_offset += 1;
-                // Each unordered pair once, from its lower group index.
+                // Only the lower group index can initiate the swap.
                 if second <= first {
                     continue;
                 }
-                let (Some(a), Some(b)) = (&groups[first], &groups[second]) else {
+                let (Some((a, left, allow_a)), Some((b, right, allow_b))) =
+                    (&groups[first], &groups[second])
+                else {
                     continue;
                 };
-                if a.owner == b.owner
-                    || a.positions.len() != b.positions.len()
-                    || !a.restriction.allows(b.owner)
-                    || !b.restriction.allows(a.owner)
+                if a == b || left.len() != right.len() || !allow_a.allows(*b) || !allow_b.allows(*a)
                 {
                     continue;
                 }

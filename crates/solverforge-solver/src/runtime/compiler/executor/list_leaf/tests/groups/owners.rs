@@ -97,6 +97,53 @@ fn every_relocation_borrows_original_spilled_sources_after_cursor_drop() {
 }
 
 #[test]
+fn sole_swap_replays_after_later_openings_without_step_storage() {
+    use crate::heuristic::selector::list_kernel::GroupWriters;
+
+    fn halves(_: &ListPlan, value: &usize, members: &mut Vec<usize>) {
+        let first = value / 4 * 4;
+        members.extend(first..first + 4);
+    }
+
+    let fixture = selector(
+        ListLeafKind::GroupSwap,
+        MoveSelectorConfig::ListGroupSwapMoveSelector(Default::default()),
+        grouped_slot(halves),
+    );
+    let mut d = director(initial_plan());
+    let mut winner = None;
+    for _ in 0..12 {
+        let mut cursor = fixture.selector.open_cursor(&fixture.providers, &d);
+        let candidate = cursor
+            .pull_with_timing(
+                d.working_solution(),
+                &mut (),
+                |_| None,
+                &mut GroupWriters::empty(),
+            )
+            .unwrap();
+        drop(cursor);
+        assert!(candidate.is_doable(&d));
+        let undo = candidate.do_move(&mut d);
+        assert_eq!(
+            d.working_solution().routes,
+            [vec![4, 5, 6, 7], vec![0, 1, 2, 3]]
+        );
+        candidate.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial_plan().routes);
+        winner.get_or_insert(candidate);
+    }
+    let winner = winner.unwrap();
+    let undo = winner.do_move(&mut d);
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![4, 5, 6, 7], vec![0, 1, 2, 3]]
+    );
+    winner.undo_move(&mut d, undo);
+    assert_eq!(d.working_solution().routes, initial_plan().routes);
+}
+
+#[test]
 fn exchanges_share_both_groups_positions_after_cursor_drop() {
     let fixture = selector(
         ListLeafKind::GroupSwap,
@@ -114,10 +161,11 @@ fn exchanges_share_both_groups_positions_after_cursor_drop() {
     drop(cursor);
     let mut positions = [None; 4];
     let mut visits = [0; 4];
-    for swap in swaps {
-        let RuntimeListRecipe::GroupSwap { coordinates, .. } = swap.into_recipe() else {
+    for swap in &swaps {
+        let RuntimeListRecipe::GroupSwap { coordinates, .. } = swap.recipe() else {
             panic!("expected a group swap");
         };
+        let coordinates = coordinates.view();
         for (entity, slots) in [
             (coordinates.first_entity, coordinates.first_positions),
             (coordinates.second_entity, coordinates.second_positions),

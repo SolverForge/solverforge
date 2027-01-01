@@ -97,14 +97,15 @@ fn random_swap_draws_borrow_both_spilled_snapshots_at_original_ranks() {
             assert!(cursor.groups.table()[slot].is_none());
         }
         let pointers = [0, 2, 4].map(|slot| {
-            let snapshot = cursor.groups.table()[slot].as_ref().unwrap();
-            assert!(snapshot.positions.spilled());
-            snapshot.positions.as_ptr()
+            let (_, slots, _) = cursor.groups.table()[slot].as_ref().unwrap();
+            assert!(slots.spilled());
+            slots.as_ptr()
         });
         let mut stores = GroupStores::default();
         let mut writers = stores.writer();
         for &(first, second, probes) in expected {
-            let view = cursor.pull(&mut work, &mut writers).unwrap();
+            let pair = cursor.pull(&mut work, &mut writers).unwrap();
+            let view = pair.view();
             assert_eq!((view.first_entity, view.second_entity), (first, second));
             assert_eq!(view.first_positions, positions[first]);
             assert_eq!(view.second_positions, positions[second]);
@@ -114,6 +115,71 @@ fn random_swap_draws_borrow_both_spilled_snapshots_at_original_ranks() {
         }
         assert!(cursor.pull(&mut work, &mut writers).is_none());
         assert_eq!(work.cost.probes, 64);
+    }
+}
+
+#[test]
+fn sole_swap_transfers_inline_and_spilled_slots_without_a_writer() {
+    for (order, seed) in [
+        (SelectionOrder::Original, 0),
+        (SelectionOrder::Shuffled, 9),
+        (SelectionOrder::Random, 11),
+        (SelectionOrder::Random, 6),
+    ] {
+        let context = MoveStreamContext::new(0, seed, None).with_selection_order(order);
+        for size in [2, 6] {
+            let groups = vec![group(1, (0..size).rev()), group(0, 0..size)];
+            let mut cursor = GroupSwapCursor::new(BorrowOnly, groups, context, 0, &mut ()).unwrap();
+            let original = [0, 1].map(|i| cursor.groups.table()[i].as_ref().unwrap().1.as_ptr());
+            let mut writers = super::GroupWriters::empty();
+            let mut work = Work {
+                stop_at: 1,
+                ..Work::default()
+            };
+            assert!(cursor.pull(&mut work, &mut writers).is_none());
+            assert_eq!(work.cost.probes, 0);
+            let pair = cursor.pull(&mut work, &mut writers).unwrap();
+            assert!(cursor.groups.table().is_empty());
+            if work.cost.probes < 4 {
+                work.stop_at = work.polls + 1;
+                let probes = work.cost.probes;
+                assert!(cursor.pull(&mut work, &mut writers).is_none());
+                assert_eq!(work.cost.probes, probes);
+            }
+            assert!(cursor.pull(&mut work, &mut writers).is_none());
+            assert_eq!(work.cost.probes, 4);
+            drop(cursor);
+            let view = pair.view();
+            assert_eq!((view.first_entity, view.second_entity), (1, 0));
+            assert_eq!(view.first_positions.as_ptr(), original[0]);
+            assert_eq!(view.second_positions.as_ptr(), original[1]);
+            assert!(view.first_positions.iter().copied().eq((0..size).rev()));
+            assert!(view.second_positions.iter().copied().eq(0..size));
+        }
+    }
+}
+
+#[test]
+fn two_slot_random_swaps_share_repeated_outer_and_partner_draws() {
+    for (seed, ranks) in [(1, [1, 2]), (13, [1, 3])] {
+        let context =
+            MoveStreamContext::new(0, seed, None).with_selection_order(SelectionOrder::Random);
+        let groups = vec![group(0, [0]), group(1, [1])];
+        let mut cursor = GroupSwapCursor::new(BorrowOnly, groups, context, 0, &mut ()).unwrap();
+        let mut stores = GroupStores::default();
+        let mut writers = stores.writer();
+        let mut work = Work::default();
+        let draws = ranks.map(|rank| {
+            let pair = cursor.pull(&mut work, &mut writers).unwrap();
+            assert_eq!(work.cost.probes, rank);
+            pair
+        });
+        assert!(cursor.pull(&mut work, &mut writers).is_none());
+        assert_eq!(work.cost.probes, 4);
+        drop(cursor);
+        let [a, b] = draws.each_ref().map(|pair| pair.view());
+        assert!(std::ptr::eq(a.first_positions, b.first_positions));
+        assert!(std::ptr::eq(a.second_positions, b.second_positions));
     }
 }
 

@@ -12,7 +12,7 @@ use crate::stats::CandidateTraceIdentity;
 use super::super::{ListChangeAccess, ListMoveAccess};
 use super::{
     entities_are_free, entity_tokens, notify_after, notify_before, value_tokens,
-    GroupSwapCoordinates,
+    GroupSwapCoordinates, JointPositions, SwapOpening, SwapPositions,
 };
 
 #[cfg(test)]
@@ -27,13 +27,44 @@ pub(crate) struct GroupSwapView<'a> {
     pub(crate) second_positions: &'a [usize],
 }
 
-impl GroupSwapCoordinates<'_> {
+impl<'a> GroupSwapCoordinates<'a> {
+    pub(crate) fn shared(
+        first_entity: usize,
+        first: &'a JointPositions,
+        second_entity: usize,
+        second: &'a JointPositions,
+    ) -> Self {
+        Self {
+            first_entity,
+            second_entity,
+            positions: SwapPositions::Shared(first, second),
+        }
+    }
+
+    pub(crate) fn exclusive(pair: SwapOpening) -> Self {
+        let [Some((first, _, _)), Some((second, _, _))] = pair.as_slice() else {
+            unreachable!("only a complete pair can leave the cursor")
+        };
+        Self {
+            first_entity: *first,
+            second_entity: *second,
+            positions: SwapPositions::Exclusive(pair),
+        }
+    }
+
     pub(crate) fn view(&self) -> GroupSwapView<'_> {
+        let (first_positions, second_positions) = match &self.positions {
+            SwapPositions::Shared(first, second) => (*first, *second),
+            SwapPositions::Exclusive(pair) => (
+                &pair[0].as_ref().expect("first group").1,
+                &pair[1].as_ref().expect("second group").1,
+            ),
+        };
         GroupSwapView {
             first_entity: self.first_entity,
-            first_positions: self.first_positions,
+            first_positions,
             second_entity: self.second_entity,
-            second_positions: self.second_positions,
+            second_positions,
         }
     }
 }

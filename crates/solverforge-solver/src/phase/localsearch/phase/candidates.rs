@@ -6,9 +6,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, ResourceMoveCursor,
-};
+use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
 use crate::phase::control::{
     should_interrupt_before_candidate, should_interrupt_before_evaluation, CONTROL_POLL_INTERVAL,
 };
@@ -16,7 +14,7 @@ use crate::phase::localsearch::evaluation::{account_trial, pull_candidate, trial
 use crate::phase::localsearch::parallel::{
     evaluate_window, remaining_evaluation_budget, EvaluatorPool, MAX_PARALLEL_EVALUATION_WINDOW,
 };
-use crate::phase::localsearch::{Acceptor, LocalSearchForager};
+use crate::phase::localsearch::{Acceptor, LocalSearchForager, TrialView};
 use crate::scope::{ProgressCallback, StepScope};
 use crate::stats::CandidateTracePullToken;
 
@@ -144,12 +142,7 @@ where
             if interrupted {
                 break;
             }
-            if limited
-                && match candidate {
-                    MoveCandidateRef::Borrowed(m) => C::is_repair(m),
-                    MoveCandidateRef::Sequential(pair) => C::is_repair(pair.second()),
-                }
-            {
+            if limited && C::is_repair(candidate.terminal()) {
                 on_demand = true;
                 break;
             }
@@ -208,7 +201,7 @@ where
                 director,
                 evaluators,
                 &mut results,
-                crate::phase::localsearch::evaluation::cursor_trial::<S, D, M, C, Resources, _>,
+                |mov, d, score, budget| mov.evaluate::<D, C, Resources, _>(d, score, budget),
             );
         }
         if let Some(w) = work.ledger() {

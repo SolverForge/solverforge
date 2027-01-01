@@ -21,6 +21,7 @@ pub(crate) use acceptor::{
 #[doc(hidden)]
 pub(crate) use cursor_source::SelectorCursorSource;
 pub(crate) use cursor_source::{CursorResources, MoveCursorSource};
+pub(crate) use evaluation::TrialView;
 pub(crate) use forager::{
     AcceptedCountForager, BestScoreForager, FirstAcceptedForager, FirstBestScoreImprovingForager,
     FirstLastStepScoreImprovingForager, ForagerDecision, LocalSearchForager,

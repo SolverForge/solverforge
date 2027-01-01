@@ -64,6 +64,12 @@ impl<const REVERSE: bool> MoveCursorSource<NQueensSolution, QueenMove> for Sourc
 }
 
 impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for Cursor<REVERSE> {
+    type View<'v>
+        = MoveCandidateRef<'v, NQueensSolution, QueenMove>
+    where
+        Self: 'v,
+        QueenMove: 'v;
+
     fn next_candidate_with_resources<D: Director<NQueensSolution>>(
         &mut self,
         _: &mut D,

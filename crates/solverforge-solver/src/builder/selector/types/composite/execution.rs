@@ -355,6 +355,12 @@ where
         self.inner_mut().pull_observed(director, resources, work)
     }
 
+    type View<'v>
+        = MoveCandidateRef<'v, S, M>
+    where
+        Self: 'v,
+        M: 'v;
+
     fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
         self.inner().candidate(index)
     }

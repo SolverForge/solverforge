@@ -193,6 +193,12 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    type View<'v>
+        = MoveCandidateRef<'v, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>
+    where
+        Self: 'v,
+        RuntimeNeighborhoodMove<'a, S, V, DM, IDM>: 'v;
+
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
@@ -387,6 +393,12 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    type View<'v>
+        = MoveCandidateRef<'v, S, RuntimeNeighborhoodMove<'a, S, V, DM, IDM>>
+    where
+        Self: 'v,
+        RuntimeNeighborhoodMove<'a, S, V, DM, IDM>: 'v;
+
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,

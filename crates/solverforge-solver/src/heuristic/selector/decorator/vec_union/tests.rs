@@ -301,6 +301,12 @@ impl ResourceTestCursor {
 }
 
 impl ResourceMoveCursor<TestSolution, TestMove, Vec<&'static str>> for ResourceTestCursor {
+    type View<'v>
+        = MoveCandidateRef<'v, TestSolution, TestMove>
+    where
+        Self: 'v,
+        TestMove: 'v;
+
     fn next_candidate_with_resources<D: Director<TestSolution>>(
         &mut self,
         director: &mut D,

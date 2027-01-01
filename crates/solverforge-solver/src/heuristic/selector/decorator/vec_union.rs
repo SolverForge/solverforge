@@ -7,11 +7,11 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::Move;
-#[cfg(test)]
-use crate::heuristic::selector::move_selector::MoveCursor;
 use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+    CandidateId, MoveStreamContext, ResourceMoveCursor,
 };
+#[cfg(test)]
+use crate::heuristic::selector::move_selector::{MoveCandidateRef, MoveCursor};
 
 /// Applies the canonical union child-context rule without retaining a frozen
 /// `VecUnionSelector` declaration.
@@ -393,6 +393,12 @@ where
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
+    type View<'v>
+        = C::View<'v>
+    where
+        Self: 'v,
+        M: 'v;
+
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
@@ -425,9 +431,14 @@ where
         Some(global_id)
     }
 
-    fn candidate(&self, index: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
+    fn candidate(&self, index: CandidateId) -> Option<Self::View<'_>> {
         let (cursor_index, child_index) = self.discovered.resolve(index)?;
         self.cursors[cursor_index].candidate(child_index)
+    }
+
+    fn take_retained_signature(&mut self, index: CandidateId) -> Option<crate::MoveTabuSignature> {
+        let (cursor_index, child_index) = self.discovered.resolve(index)?;
+        self.cursors[cursor_index].take_retained_signature(child_index)
     }
 
     fn take_candidate(&mut self, index: CandidateId) -> M {

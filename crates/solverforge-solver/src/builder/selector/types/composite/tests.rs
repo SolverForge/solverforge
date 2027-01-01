@@ -280,6 +280,7 @@ fn observe<C: ResourceMoveCursor<NQueensSolution, TestMove, ()>, D: Director<NQu
             get_queen_row(director.working_solution(), entity, 0).unwrap(),
         ));
         candidate.undo_move(director, undo);
+        drop(candidate);
         assert!(cursor.release_candidate(id));
         assert!(cursor.candidate(id).is_none());
     }

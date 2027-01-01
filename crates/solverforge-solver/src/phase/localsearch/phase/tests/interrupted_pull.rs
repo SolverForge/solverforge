@@ -15,6 +15,12 @@ struct Interrupt<'a> {
 }
 
 impl ResourceMoveCursor<TestSolution, NoopMove, ()> for Interrupt<'_> {
+    type View<'v>
+        = MoveCandidateRef<'v, TestSolution, NoopMove>
+    where
+        Self: 'v,
+        NoopMove: 'v;
+
     fn next_candidate_with_resources<D: Director<TestSolution>>(
         &mut self,
         _: &mut D,

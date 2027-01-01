@@ -68,6 +68,12 @@ impl MoveCursorSource<NQueensSolution, Interval> for Source {
 }
 
 impl ResourceMoveCursor<NQueensSolution, Interval, ()> for Cursor {
+    type View<'v>
+        = MoveCandidateRef<'v, NQueensSolution, Interval>
+    where
+        Self: 'v,
+        Interval: 'v;
+
     fn is_interval(m: &Interval) -> bool {
         m.prefix_ends().is_some()
     }

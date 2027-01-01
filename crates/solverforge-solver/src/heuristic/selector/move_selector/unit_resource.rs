@@ -20,11 +20,21 @@ where
     M: Move<S>,
     C: MoveCursor<S, M>,
 {
-    fn next_candidate_with_resources<D: Director<S>>(&mut self, director: &mut D, _resources: &mut ()) -> Option<CandidateId> {
+    type View<'v>
+        = MoveCandidateRef<'v, S, M>
+    where
+        Self: 'v,
+        M: 'v;
+
+    fn next_candidate_with_resources<D: Director<S>>(
+        &mut self,
+        director: &mut D,
+        _resources: &mut (),
+    ) -> Option<CandidateId> {
         self.inner.next_candidate(director.working_solution())
     }
 
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
+    fn candidate(&self, id: CandidateId) -> Option<Self::View<'_>> {
         self.inner.candidate(id)
     }
 

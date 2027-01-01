@@ -100,6 +100,12 @@ where
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
+    type View<'v>
+        = C::View<'v>
+    where
+        Self: 'v,
+        M: 'v;
+
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
@@ -115,8 +121,12 @@ where
         Some(id)
     }
 
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
+    fn candidate(&self, id: CandidateId) -> Option<Self::View<'_>> {
         self.inner.candidate(id)
+    }
+
+    fn take_retained_signature(&mut self, id: CandidateId) -> Option<crate::MoveTabuSignature> {
+        self.inner.take_retained_signature(id)
     }
 
     fn take_candidate(&mut self, id: CandidateId) -> M {

@@ -16,9 +16,12 @@ use crate::scope::{ProgressCallback, StepScope};
 /// Last operation reached by a discarded trial. This separates outright
 /// refusal from an applied-and-undone no-op or a scored list reversal.
 #[derive(Clone, Copy)]
-pub(crate) enum Discard {
+pub enum Discard {
+    /// Failed a precondition before applying the first edit.
     BeforeApply,
+    /// No complete change survived the preview.
     Unchanged,
+    /// A score-neutral reversal was filtered after scoring.
     Reversal,
 }
 
@@ -32,9 +35,17 @@ pub(crate) enum CandidateEvaluation<Sc> {
 
 /// Director-only result of one trial transaction. Statistics are recorded by
 /// `account_trial` on the thread that owns the step scope.
-pub(crate) enum TrialOutcome<Sc> {
-    Interrupted { scored: bool, applied: bool },
+pub enum TrialOutcome<Sc> {
+    /// The stop condition fired before admission.
+    Interrupted {
+        /// Whether the outer score calculation ran.
+        scored: bool,
+        /// Whether the trial applied any move before rollback.
+        applied: bool,
+    },
+    /// The candidate cannot enter acceptance.
     NotDoable(Discard),
+    /// The score offered for acceptance.
     Scored(Sc),
 }
 
@@ -80,10 +91,11 @@ impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Ob
 
 mod interval;
 mod sequential;
-pub(crate) use interval::cursor_trial;
+mod view;
+pub(crate) use view::TrialView;
 
 pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
-    mov: &MoveCandidateRef<'_, S, M>,
+    mov: &C::View<'_>,
     scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     reference: S::Score,
 ) -> (
@@ -101,7 +113,7 @@ where
     let limit = solver.remaining_trial_scores();
     let (d, stop) = solver.trial_parts();
     let mut budget = RepairBudget::new(&stop, limit);
-    let result = cursor_trial::<S, D, M, C, Resources, _>(mov, d, reference, &mut budget);
+    let result = mov.evaluate::<D, C, Resources, _>(d, reference, &mut budget);
     (result, budget.record)
 }
 

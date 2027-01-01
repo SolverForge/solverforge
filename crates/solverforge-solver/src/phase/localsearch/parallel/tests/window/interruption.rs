@@ -56,6 +56,12 @@ impl MoveCursorSource<NQueensSolution, Interval> for Intervals {
 }
 
 impl ResourceMoveCursor<NQueensSolution, Interval, ()> for Cursor {
+    type View<'v>
+        = MoveCandidateRef<'v, NQueensSolution, Interval>
+    where
+        Self: 'v,
+        Interval: 'v;
+
     fn is_interval(_: &Interval) -> bool {
         true
     }
@@ -332,6 +338,12 @@ impl MoveCursorSource<NQueensSolution, QueenMove> for Pair {
 }
 
 impl ResourceMoveCursor<NQueensSolution, QueenMove, ()> for PairCursor {
+    type View<'v>
+        = MoveCandidateRef<'v, NQueensSolution, QueenMove>
+    where
+        Self: 'v,
+        QueenMove: 'v;
+
     fn is_repair(_: &QueenMove) -> bool {
         true
     }

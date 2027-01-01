@@ -398,12 +398,8 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
     }
 }
 
-/// A cursor whose next pull lends the live working director plus one
-/// explicitly owned execution resource.
-///
-/// Unlike [`MoveCursor`], this private contract lets recursive composition
-/// lend the solve-owned reason arena only to the scheduled child during its
-/// pull. Leaves cannot retain the arena or invoke providers eagerly.
+/// Unlike [`MoveCursor`], recursive composition lends the working director
+/// and solve-owned reason arena only to the scheduled child during its pull.
 pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
     /// Resolves the owned winning interval before effects or replay.
     fn select_prefix(_mov: &mut M, _end: usize) {
@@ -457,8 +453,7 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
         unreachable!("cursor does not produce repair records")
     }
 
-    /// Discovers the next candidate, lending `resources` to the child that
-    /// produces it; `None` once the stream is exhausted.
+    /// Discovers the next candidate, or `None` on exhaustion.
     fn next_candidate_with_resources<D: Director<S>>(
         &mut self,
         director: &mut D,
@@ -475,8 +470,13 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
         self.next_candidate_with_resources(director, resources)
     }
 
+    /// Trial data borrowed until the next cursor mutation.
+    type View<'v>: crate::phase::localsearch::TrialView<'v, S, M>
+    where
+        Self: 'v,
+        M: 'v;
     /// Borrows the live candidate `id`.
-    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>>;
+    fn candidate(&self, id: CandidateId) -> Option<Self::View<'_>>;
 
     /// Transfers the winner's preview signature once, after the last tabu check.
     fn take_retained_signature(&mut self, _id: CandidateId) -> Option<crate::MoveTabuSignature> {

@@ -9,14 +9,12 @@ use solverforge_scoring::Director;
 
 use super::StepSource;
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{
-    MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
-};
+use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
 use crate::phase::control::{
     settle_search_interrupt, should_interrupt_after_step, should_interrupt_before_candidate,
     StepInterrupt,
 };
-use crate::phase::localsearch::{Acceptor, CursorResources, LocalSearchForager};
+use crate::phase::localsearch::{Acceptor, CursorResources, LocalSearchForager, TrialView};
 use crate::scope::{PendingControl, PhaseScope, ProgressCallback, StepScope};
 use crate::stats::{AppliedMoveTelemetry, CandidateTraceDisposition};
 use std::borrow::BorrowMut;
@@ -198,7 +196,7 @@ where
             accepted_move_signature = cursor.take_retained_signature(selected_index);
         }
         let selected_move = match &prefix {
-            Some(mov) => MoveCandidateRef::Borrowed(mov),
+            Some(mov) => TrialView::from_winner(mov),
             None => cursor
                 .candidate(selected_index)
                 .expect("selected candidate id must remain borrowable until commit"),
@@ -224,14 +222,8 @@ where
         evaluator.step_selected(
             |director| {
                 if let Some(steps) = &placements {
-                    let mov = match &selected_move {
-                        MoveCandidateRef::Borrowed(mov) => *mov,
-                        MoveCandidateRef::Sequential(pair) => {
-                            pair.apply_before_last(director);
-                            pair.second()
-                        }
-                    };
-                    Source::Cursor::replay(mov, steps, director);
+                    selected_move.apply_prefix(director);
+                    Source::Cursor::replay(selected_move.terminal(), steps, director);
                 } else {
                     selected_move.do_move(director);
                 }
@@ -289,6 +281,7 @@ where
             }
             work.region(region);
         }
+        drop(selected_move);
         step_scope.apply_committed_change(|score_director| {
             if let Some(winner) = prefix {
                 winner.do_move(score_director);

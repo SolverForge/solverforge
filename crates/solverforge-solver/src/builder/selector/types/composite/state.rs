@@ -384,13 +384,15 @@ where
     ) -> Option<MoveCandidateRef<'_, S, M>> {
         match self.nodes[node.index()].as_ref()? {
             CursorNode::Flat => {
-                let candidate = self.flats[node.index()].as_ref()?.candidate(id)?;
-                if let MoveCandidateRef::Borrowed(m) = candidate {
-                    if let Some(index) = m.retained_index() {
-                        return self.view(Handle::Leaf(index));
-                    }
+                use crate::phase::localsearch::TrialView;
+                let m = self.flats[node.index()]
+                    .as_ref()?
+                    .candidate(id)?
+                    .into_leaf();
+                if let Some(index) = m.retained_index() {
+                    return self.view(Handle::Leaf(index));
                 }
-                Some(candidate)
+                Some(MoveCandidateRef::Borrowed(m))
             }
             CursorNode::Limited { child, .. } => self.candidate_at(*child, id),
             CursorNode::Union(cursor) => {
@@ -442,6 +444,11 @@ where
             },
         )
     }
+    type View<'v>
+        = MoveCandidateRef<'v, S, M>
+    where
+        Self: 'v,
+        M: 'v;
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
         self.candidate_at(self.selector.root(), id)
     }

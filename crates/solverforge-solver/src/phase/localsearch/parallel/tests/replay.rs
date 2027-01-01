@@ -190,6 +190,12 @@ impl MoveCursorSource<Plan, Repair> for Source {
 }
 
 impl ResourceMoveCursor<Plan, Repair, ()> for Cursor {
+    type View<'v>
+        = MoveCandidateRef<'v, Plan, Repair>
+    where
+        Self: 'v,
+        Repair: 'v;
+
     fn is_repair(_: &Repair) -> bool {
         true
     }

@@ -187,6 +187,91 @@ fn combined_exchange_matches_every_legal_assignment_after_each_interruption() {
 }
 
 #[test]
+fn pinned_residual_rejects_the_cut_but_not_the_next_atomic_exchange() {
+    for pinned in [false, true] {
+        let (mut plan, group) = fixture::<0>();
+        if pinned {
+            plan.sequences[6] = usize::MAX;
+        }
+        let mut state = ScalarAssignmentState::new(&group, &plan);
+        state.guide_penalties = true;
+        let before = state.index_snapshot();
+        let mut opts = options(0);
+        opts.value_candidate_limit = None;
+        opts.max_rematch_size = 8;
+        let index = assigned_value_sequence_index(&state, opts);
+        // Rank three joins days four and five. The forbidden edge to day six
+        // requires a third edit, outside the two-day cut.
+        let mut cursor = IntervalCursor::new(opts, &index, 3);
+        let mut draw = || {
+            let trial = cursor.next(&index, &group, &plan, &mut state, &mut || false)?;
+            assert_eq!(state.index_snapshot(), before);
+            Some(
+                trial
+                    .prefix_ends()
+                    .unwrap()
+                    .iter()
+                    .map(|&end| resolve(&trial, end))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        if !pinned {
+            let mut repaired = BASE;
+            repaired[4..=5].fill(Some(1));
+            repaired[6] = Some(0);
+            assert_eq!(draw().unwrap(), [repaired]);
+        }
+        let mut ordinary = BASE;
+        ordinary[3] = Some(0);
+        let first = draw().unwrap();
+        assert_eq!(first[0], ordinary);
+        let actual: BTreeSet<_> = std::iter::once(first)
+            .chain(std::iter::from_fn(draw))
+            .flatten()
+            .collect();
+        let mut expected = exhaustive(0);
+        if pinned {
+            expected.retain(|rows| rows[6] == BASE[6]);
+        }
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn dispatch_skips_pinned_windows_without_exhausting_the_family() {
+    use crate::phase::construction::grouped_scalar::assignment_block::ValueWindowCursor;
+
+    let (mut plan, group) = fixture::<0>();
+    // The first feasible swap spans days one and two, after history.
+    plan.sequences[1] = usize::MAX;
+    let opts = options(0).with_max_moves(usize::MAX);
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let before = state.index_snapshot();
+    let index = assigned_value_sequence_index(&state, opts);
+    let raw = ValueWindowCursor::new(opts, &index)
+        .next(&index, &group, &plan, &mut state, &mut || false)
+        .unwrap();
+    assert_eq!(
+        endpoint(&raw, raw.edits().len()),
+        [(1, Some(1)), (2, Some(0))]
+    );
+
+    let mut cursor = ScalarAssignmentMoveCursor::with_pooled_state(opts, state);
+    let legal = exhaustive(0);
+    let mut found = false;
+    while let Some(trial) = cursor.next_move_with_control(&group, &plan, &mut || false) {
+        let rows = resolve(&trial, trial.edits().len());
+        assert_eq!(rows[..2], BASE[..2]);
+        if trial.telemetry_label() == raw.telemetry_label() {
+            assert!(legal.contains(&rows));
+            found = true;
+        }
+    }
+    assert!(found);
+    assert_eq!(cursor.into_state().index_snapshot(), before);
+}
+
+#[test]
 fn shared_exchange_endpoint_has_one_producer_across_all_families() {
     let (plan, group) = fixture::<0>();
     let mut opts = options(0).with_max_moves(usize::MAX);

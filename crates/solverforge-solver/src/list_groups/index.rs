@@ -1,5 +1,6 @@
 //! Declared element groups of one list variable, keyed by element source key.
 
+use crate::stats::choice::Observe;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 
@@ -22,16 +23,30 @@ impl ListElementGroups {
     /// borrow it; `members_of` appends owned group members. Panics when
     /// two elements disagree about a group, because moves keyed on one
     /// answer would then split or duplicate members of the other.
+    #[cfg(test)]
     pub(crate) fn from_hook<E, T: Borrow<E>>(
+        element_count: usize,
+        element_at: impl FnMut(usize) -> Option<T>,
+        key_of: impl FnMut(&E) -> usize,
+        members_of: impl FnMut(&E, &mut Vec<E>),
+    ) -> Self {
+        Self::scan_from_hook(element_count, element_at, key_of, members_of, &mut ())
+            .expect("uninterrupted scan")
+    }
+    pub(crate) fn scan_from_hook<E, T: Borrow<E>>(
         element_count: usize,
         mut element_at: impl FnMut(usize) -> Option<T>,
         mut key_of: impl FnMut(&E) -> usize,
         mut members_of: impl FnMut(&E, &mut Vec<E>),
-    ) -> Self {
+        work: &mut impl Observe,
+    ) -> Option<Self> {
         let mut groups = Self::default();
         let mut scratch = Vec::new();
         let mut keys = Vec::new();
         for index in 0..element_count {
+            if work.stopped() {
+                return None;
+            }
             let Some(element) = element_at(index) else {
                 continue;
             };
@@ -40,13 +55,28 @@ impl ListElementGroups {
             scratch.clear();
             members_of(element, &mut scratch);
             keys.clear();
-            keys.extend(scratch.iter().map(&mut key_of));
-            if let Some(&group) = groups.group_by_key.get(&key) {
+            let declared = groups
+                .group_by_key
+                .get(&key)
+                .map(|&group| groups.members(group));
+            let mut agrees = declared.is_none_or(|members| members.len() == scratch.len());
+            let mut contains_key = false;
+            for member in &scratch {
+                if work.stopped() {
+                    return None;
+                }
+                let member_key = key_of(member);
+                contains_key |= member_key == key;
+                agrees &=
+                    declared.is_none_or(|members| members.get(keys.len()) == Some(&member_key));
+                keys.push(member_key);
+            }
+            if let Some(members) = declared {
                 assert!(
-                    keys.as_slice() == groups.members(group),
+                    agrees,
                     "element group of element {key} lists members {keys:?}, but another member \
                      declared {:?}",
-                    groups.members(group)
+                    members
                 );
                 continue;
             }
@@ -59,28 +89,32 @@ impl ListElementGroups {
                 continue;
             }
             assert!(
-                keys.contains(&key),
+                contains_key,
                 "element group of element {key} does not contain it: {keys:?}"
             );
             let group = groups.member_offsets.len().saturating_sub(1);
             if groups.member_offsets.is_empty() {
                 groups.member_offsets.push(0);
             }
-            for (position, &member) in keys.iter().enumerate() {
+            groups.member_keys.reserve(keys.len());
+            for &member in &keys {
+                if work.stopped() {
+                    return None;
+                }
+                let previous = groups.group_by_key.insert(member, group);
                 assert!(
-                    !keys[..position].contains(&member),
+                    previous != Some(group),
                     "element group of element {key} lists member {member} twice"
                 );
-                let previous = groups.group_by_key.insert(member, group);
                 assert!(
                     previous.is_none(),
                     "element {member} belongs to two element groups"
                 );
+                groups.member_keys.push(member);
             }
-            groups.member_keys.extend_from_slice(&keys);
             groups.member_offsets.push(groups.member_keys.len());
         }
-        groups
+        Some(groups)
     }
 
     /// Whether no group has two or more members.
@@ -126,15 +160,32 @@ pub(crate) struct ListGroupPlacement {
 
 impl ListGroupPlacement {
     /// Scans every list once, through `key_at`, to locate each member.
+    #[cfg(test)]
     pub(crate) fn locate(
+        groups: &ListElementGroups,
+        entity_count: usize,
+        list_len: impl FnMut(usize) -> usize,
+        key_at: impl FnMut(usize, usize) -> Option<usize>,
+    ) -> Self {
+        Self::scan_locate(groups, entity_count, list_len, key_at, &mut ())
+            .expect("uninterrupted scan")
+    }
+    pub(crate) fn scan_locate(
         groups: &ListElementGroups,
         entity_count: usize,
         mut list_len: impl FnMut(usize) -> usize,
         mut key_at: impl FnMut(usize, usize) -> Option<usize>,
-    ) -> Self {
+        work: &mut impl Observe,
+    ) -> Option<Self> {
         let mut member_positions = vec![None; groups.member_count()];
         for entity in 0..entity_count {
+            if work.stopped() {
+                return None;
+            }
             for position in 0..list_len(entity) {
+                if work.stopped() {
+                    return None;
+                }
                 let Some(key) = key_at(entity, position) else {
                     continue;
                 };
@@ -142,15 +193,25 @@ impl ListGroupPlacement {
                     continue;
                 };
                 let offset = groups.member_offset(group);
-                let member = groups
-                    .members(group)
-                    .iter()
-                    .position(|&member| member == key)
-                    .expect("a grouped key is one of its group's members");
+                let mut member = 0;
+                for chunk in groups.members(group).chunks(64) {
+                    if work.stopped() {
+                        return None;
+                    }
+                    if let Some(i) = chunk.iter().position(|&member| member == key) {
+                        member += i;
+                        break;
+                    }
+                    member += chunk.len();
+                }
+                assert!(
+                    member < groups.members(group).len(),
+                    "a grouped key is one of its group's members"
+                );
                 member_positions[offset + member] = Some((entity, position));
             }
         }
-        Self { member_positions }
+        Some(Self { member_positions })
     }
 
     /// The `(entity, position)` of a group's `member`-th member.
@@ -164,6 +225,7 @@ impl ListGroupPlacement {
     }
 
     /// Whether every member of a group is assigned.
+    #[cfg(test)]
     pub(crate) fn group_is_assigned(&self, groups: &ListElementGroups, group: usize) -> bool {
         let offset = groups.member_offset(group);
         self.member_positions[offset..offset + groups.members(group).len()]

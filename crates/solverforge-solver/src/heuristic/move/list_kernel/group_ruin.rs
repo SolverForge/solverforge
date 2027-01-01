@@ -111,14 +111,18 @@ where
     // need a row for every unit just to store Unrestricted.
     let mut restrictions = SmallVec::<[OwnerRestriction; 8]>::new();
     if plan.chain || access.has_owner_binding() {
-        restrictions.extend(plan.units().map(|unit| {
-            unit_restriction(
+        for unit in plan.units() {
+            let Some(restriction) = unit_restriction(
                 access,
                 score_director.working_solution(),
                 entity_count,
                 &plan.removed[unit],
-            )
-        }));
+                control,
+            ) else {
+                return RuinUndo::new();
+            };
+            restrictions.push(restriction);
+        }
     }
 
     if BOUNDED

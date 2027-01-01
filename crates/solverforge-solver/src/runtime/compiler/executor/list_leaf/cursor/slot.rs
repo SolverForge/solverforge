@@ -1,3 +1,4 @@
+use crate::list_groups::member_gap;
 use rand::rngs::SmallRng;
 use rand::SeedableRng;
 use solverforge_core::domain::PlanningSolution;
@@ -32,7 +33,7 @@ use super::probe::{
 };
 
 mod open;
-pub(super) use open::{open_ruin, open_slot_cursor};
+pub(super) use open::open_slot_cursor;
 
 pub(super) enum RuntimeListSlotCursor<'a, S, V, DM, IDM>
 where
@@ -280,4 +281,79 @@ where
             Self::Empty => false,
         }
     }
+}
+
+pub(super) fn open_pending<'a, S, V, DM, IDM>(
+    spec: RuntimeListNeighborhoodSpec,
+    move_access: RuntimeListSlot<'a, S, V, DM, IDM>,
+    solution: &S,
+    context: MoveStreamContext,
+    patterns: &'a [KOptReconnection],
+    seed: Option<u64>,
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<RuntimeListSlotCursor<'a, S, V, DM, IDM>>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + std::fmt::Debug + 'static,
+    DM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + std::fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    let slot = &move_access;
+    let descriptor_index = slot.descriptor_index();
+    let cursor = match spec {
+        RuntimeListNeighborhoodSpec::Ruin { .. } => open::open_ruin(
+            spec,
+            move_access,
+            solution,
+            |entity| S::HAS_PINNED_ENTITIES && solution.is_entity_pinned(descriptor_index, entity),
+            context,
+            seed.expect("ruin seed"),
+            work,
+        )?,
+        RuntimeListNeighborhoodSpec::GroupChange {
+            max_member_distance,
+        } => {
+            let entity_lens = super::groups::list_lengths(slot, solution, work)?;
+            RuntimeListSlotCursor::GroupChange(GroupChangeCursor::new(
+                RuntimeListEmitter::new(move_access, false),
+                runtime_group_snapshots(slot, solution, work)?,
+                entity_lens,
+                context,
+                max_member_distance.map(member_gap),
+                descriptor_index,
+            ))
+        }
+        RuntimeListNeighborhoodSpec::GroupSwap => {
+            RuntimeListSlotCursor::GroupSwap(GroupSwapCursor::new(
+                RuntimeListEmitter::new(move_access, false),
+                runtime_group_snapshots(slot, solution, work)?,
+                context,
+                descriptor_index,
+                work,
+            )?)
+        }
+        _ => {
+            let mut durations = (matches!(spec, RuntimeListNeighborhoodSpec::Precedence)
+                && slot.precedence_policy().is_explicit())
+            .then(Vec::new);
+            let graph = super::precedence::runtime_precedence_graph(
+                slot,
+                solution,
+                durations.as_mut(),
+                work,
+            )
+            .ok()?;
+            return Some(open_slot_cursor(
+                spec,
+                move_access,
+                solution,
+                context,
+                patterns,
+                graph,
+                durations,
+            ));
+        }
+    };
+    (!work.stopped()).then_some(cursor)
 }

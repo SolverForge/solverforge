@@ -370,7 +370,8 @@ pub(super) fn runtime_ruin_source_pool<S, V, DM, IDM>(
     solution: &S,
     max_source_list_len: Option<usize>,
     is_pinned: Option<&impl Fn(usize) -> bool>,
-) -> RuinSourcePool
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<RuinSourcePool>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
@@ -379,12 +380,22 @@ where
 {
     let explicit = slot.ownership_policy().is_explicit();
     match slot {
-        RuntimeListSlot::Static { slot, .. } => {
-            ruin_source_pool(*slot, solution, max_source_list_len, is_pinned, explicit)
-        }
-        RuntimeListSlot::Dynamic(slot) => {
-            ruin_source_pool(&**slot, solution, max_source_list_len, is_pinned, explicit)
-        }
+        RuntimeListSlot::Static { slot, .. } => ruin_source_pool(
+            *slot,
+            solution,
+            max_source_list_len,
+            is_pinned,
+            explicit,
+            work,
+        ),
+        RuntimeListSlot::Dynamic(slot) => ruin_source_pool(
+            &**slot,
+            solution,
+            max_source_list_len,
+            is_pinned,
+            explicit,
+            work,
+        ),
     }
 }
 
@@ -394,37 +405,49 @@ fn ruin_source_pool<S>(
     max_source_list_len: Option<usize>,
     is_pinned: Option<&impl Fn(usize) -> bool>,
     explicit: bool,
-) -> RuinSourcePool {
+    work: &mut impl crate::stats::choice::Observe,
+) -> Option<RuinSourcePool> {
     let entity_count = slot.entity_count(solution);
-    let non_empty = (0..entity_count)
-        .filter_map(|entity| {
-            let length = slot.list_len(solution, entity);
-            (length > 0
-                && max_source_list_len.is_none_or(|maximum| length <= maximum)
-                && !is_pinned.is_some_and(|check| check(entity)))
-            .then_some((entity, length))
-        })
-        .collect::<Vec<_>>();
-    if !explicit {
-        return RuinSourcePool::Unrestricted(non_empty);
+    let mut non_empty = Vec::new();
+    for entity in 0..entity_count {
+        if work.stopped() {
+            return None;
+        }
+        let length = slot.list_len(solution, entity);
+        if length > 0
+            && max_source_list_len.is_none_or(|maximum| length <= maximum)
+            && !is_pinned.is_some_and(|check| check(entity))
+        {
+            non_empty.push((entity, length));
+        }
     }
-    RuinSourcePool::OwnerRestricted(
-        non_empty
-            .into_iter()
-            .filter_map(|(entity, length)| {
-                let positions = (0..length)
-                    .filter(|&position| {
-                        owner_at(slot, solution, entity_count, entity, position, true, None)
-                            .is_some_and(|restriction| match is_pinned {
-                                Some(check) => restriction
-                                    .candidates(entity_count)
-                                    .any(|owner| !check(owner)),
-                                None => restriction.candidates(entity_count).next().is_some(),
-                            })
-                    })
-                    .collect::<SmallVec<[usize; 8]>>();
-                (!positions.is_empty()).then_some((entity, positions))
-            })
-            .collect(),
-    )
+    if !explicit {
+        return Some(RuinSourcePool::Unrestricted(non_empty));
+    }
+    let mut restricted = Vec::new();
+    for (entity, length) in non_empty {
+        let mut positions = SmallVec::<[usize; 8]>::new();
+        for position in 0..length {
+            if work.stopped() {
+                return None;
+            }
+            if let Some(restriction) =
+                owner_at(slot, solution, entity_count, entity, position, true, None)
+            {
+                for owner in restriction.candidates(entity_count) {
+                    if work.stopped() {
+                        return None;
+                    }
+                    if !is_pinned.is_some_and(|check| check(owner)) {
+                        positions.push(position);
+                        break;
+                    }
+                }
+            }
+        }
+        if !positions.is_empty() {
+            restricted.push((entity, positions));
+        }
+    }
+    Some(RuinSourcePool::OwnerRestricted(restricted))
 }

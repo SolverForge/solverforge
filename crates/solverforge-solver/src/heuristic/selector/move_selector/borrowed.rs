@@ -433,6 +433,14 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
     fn is_repair(_mov: &M) -> bool {
         false
     }
+    /// Checks legality with the same stop decision as the trial.
+    fn trial_doable<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        _budget: &mut RepairBudget<'_, F>,
+    ) -> bool {
+        mov.is_doable_with_working_preview(director)
+    }
     /// Trials a move with evaluator-owned repair control.
     fn trial<D: Director<S>, F: Fn() -> bool>(
         mov: &M,

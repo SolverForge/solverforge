@@ -105,20 +105,20 @@ fn elimination_needs_two_unpinned_occupied_owners() {
     plan.routes.push(vec![]);
     for pinned in [0, 1] {
         assert_eq!(
-            elimination_source(&slot, &plan, |e| e == pinned, 0, 5, Ordinary),
+            elimination_source(&slot, &plan, |e| e == pinned, 0, 5, Ordinary, &mut ()).unwrap(),
             None
         );
     }
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 0, 3, Ordinary),
+        elimination_source(&slot, &plan, |_| false, 0, 3, Ordinary, &mut ()).unwrap(),
         None
     );
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 2, 5, Ordinary),
+        elimination_source(&slot, &plan, |_| false, 2, 5, Ordinary, &mut ()).unwrap(),
         Some((1, 4, false))
     );
     assert_eq!(
-        elimination_source(&slot, &plan, |_| false, 2, 5, Focus(0, 0)),
+        elimination_source(&slot, &plan, |_| false, 2, 5, Focus(0, 0), &mut ()).unwrap(),
         Some((0, 4, false))
     );
 }

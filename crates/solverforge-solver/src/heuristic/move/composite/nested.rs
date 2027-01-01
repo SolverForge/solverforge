@@ -39,15 +39,23 @@ impl<'a, S: PlanningSolution, M: Move<S>> SequentialCompositeMoveRef<'a, S, M> {
         self.branch(i).is_some()
     }
     pub(crate) fn check_side<D: Director<S>>(&self, i: usize, d: &mut D) -> bool {
+        self.check_side_with(i, d, |m, d| m.is_doable_with_working_preview(d))
+    }
+    pub(crate) fn check_side_with<D: Director<S>>(
+        &self,
+        i: usize,
+        d: &mut D,
+        mut check: impl FnMut(&M, &mut D) -> bool,
+    ) -> bool {
         let Some(side) = self.branch(i) else {
-            return [self.first, self.second][i].is_doable_with_working_preview(d);
+            return check([self.first, self.second][i], d);
         };
         let mark = d.snapshot_score_state();
         let last = side.count() - 1;
         let mut trail = Vec::with_capacity(last);
         let ok = side
             .visit(&mut |m| {
-                m.is_doable_with_working_preview(d).then_some(())?;
+                check(m, d).then_some(())?;
                 if trail.len() < last {
                     trail.push(m.do_move(d));
                 }

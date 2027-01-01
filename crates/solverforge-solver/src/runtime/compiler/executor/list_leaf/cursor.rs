@@ -85,20 +85,7 @@ where
             .enumerate()
             .map(|(slot_index, access)| {
                 let slot = access.bind(providers);
-                if self.plan.spec.uses_route_graph() && slot.precedence_policy().has_successors() {
-                    pending.push(PendingSlot {
-                        selector: self,
-                        providers,
-                        context,
-                        index: slot_index,
-                        positions: pools
-                            .get_mut(slot_index)
-                            .map(std::mem::take)
-                            .unwrap_or_default(),
-                    });
-                    return RuntimeListSlotCursor::Empty;
-                }
-                if let Some(rng) = ruin_rngs.get_mut(slot_index) {
+                let ruin_seed = ruin_rngs.get_mut(slot_index).map(|rng| {
                     let seed =
                         rng.random::<u64>() ^ context.offset_seed(0x7157_8011_C0DE_0001) as u64;
                     #[cfg(test)]
@@ -107,20 +94,30 @@ where
                             t.seeds.push(seed);
                         }
                     });
-                    return slot::open_ruin(
+                    seed
+                });
+                // Draw once at open, but defer scans until the pull has live control.
+                if ruin_seed.is_some()
+                    || matches!(
                         self.plan.spec,
-                        slot,
-                        score_director.working_solution(),
-                        |entity| {
-                            crate::pinning::entity_is_pinned(
-                                score_director,
-                                slot.descriptor_index(),
-                                entity,
-                            )
-                        },
+                        RuntimeListNeighborhoodSpec::GroupChange { .. }
+                            | RuntimeListNeighborhoodSpec::GroupSwap
+                    )
+                    || (self.plan.spec.uses_route_graph()
+                        && slot.precedence_policy().has_successors())
+                {
+                    pending.push(PendingSlot {
+                        selector: self,
+                        providers,
                         context,
-                        seed,
-                    );
+                        ruin_seed,
+                        index: slot_index,
+                        positions: pools
+                            .get_mut(slot_index)
+                            .map(std::mem::take)
+                            .unwrap_or_default(),
+                    });
+                    return RuntimeListSlotCursor::Empty;
                 }
                 open_slot_cursor(
                     self.plan.spec,
@@ -334,18 +331,23 @@ where
                 .count()
                 .saturating_mul(moves_per_step),
             RuntimeListNeighborhoodSpec::GroupChange { .. }
-            | RuntimeListNeighborhoodSpec::GroupSwap => self
-                .open_cursor(providers, score_director)
-                .inner
-                .child_cursors_mut()
-                .iter_mut()
-                .map(|slot| match slot {
-                    RuntimeListSlotCursor::GroupChange(cursor) => cursor.remaining_count(),
-                    RuntimeListSlotCursor::GroupSwap(cursor) => cursor.remaining_count(),
-                    RuntimeListSlotCursor::Empty => 0,
-                    _ => unreachable!("group leaves only open group cursors"),
-                })
-                .sum(),
+            | RuntimeListNeighborhoodSpec::GroupSwap => {
+                let mut cursor = self.open_cursor(providers, score_director);
+                cursor
+                    .prepare(score_director.working_solution(), &mut ())
+                    .expect("uninterrupted sizing");
+                cursor
+                    .inner
+                    .child_cursors_mut()
+                    .iter_mut()
+                    .map(|slot| match slot {
+                        RuntimeListSlotCursor::GroupChange(cursor) => cursor.remaining_count(),
+                        RuntimeListSlotCursor::GroupSwap(cursor) => cursor.remaining_count(),
+                        RuntimeListSlotCursor::Empty => 0,
+                        _ => unreachable!("group leaves only open group cursors"),
+                    })
+                    .sum()
+            }
             _ => {
                 let solution = score_director.working_solution();
                 let mut cursor = self.open_cursor(providers, score_director);
@@ -364,6 +366,7 @@ struct PendingSlot<'a, S, V, DM, IDM> {
     selector: &'a RuntimeListNeighborhoodSelector<S, V, DM, IDM>,
     context: MoveStreamContext,
     index: usize,
+    ruin_seed: Option<u64>,
     positions: Vec<CandidatePosition>,
 }
 
@@ -392,7 +395,7 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    // Finish graph inputs before drawing a union turn. A cancelled slot remains
+    // Finish slot inputs before drawing a union turn. A cancelled slot remains
     // pending; completed siblings retain their graphs and candidate pools.
     fn prepare(
         &mut self,
@@ -403,22 +406,15 @@ where
             let selector = pending.selector;
             let index = pending.index;
             let slot = selector.plan.slots[index].bind(pending.providers);
-            let mut durations =
-                (matches!(selector.plan.spec, RuntimeListNeighborhoodSpec::Precedence)
-                    && slot.precedence_policy().is_explicit())
-                .then(Vec::new);
-            let graph =
-                precedence::runtime_precedence_graph(&slot, solution, durations.as_mut(), work)
-                    .ok()?;
-            let mut cursor = open_slot_cursor(
+            let mut cursor = slot::open_pending(
                 selector.plan.spec,
                 slot,
                 solution,
                 pending.context,
                 &selector.plan.kopt_patterns,
-                graph,
-                durations,
-            );
+                pending.ruin_seed,
+                work,
+            )?;
             if let Some(store) = cursor.store_mut() {
                 *store = CandidateStore::with_position_pool(std::mem::take(&mut pending.positions));
             }

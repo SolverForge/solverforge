@@ -97,7 +97,7 @@ impl<S, V, DM, IDM> fmt::Debug for RuntimeListMove<'_, S, V, DM, IDM> {
     }
 }
 
-impl<S, V, DM, IDM> Move<S> for RuntimeListMove<'_, S, V, DM, IDM>
+impl<S, V, DM, IDM> RuntimeListMove<'_, S, V, DM, IDM>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score,
@@ -105,9 +105,11 @@ where
     DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
 {
-    type Undo = RuntimeListMoveUndo;
-
-    fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
+    pub(crate) fn check_legality<D: Director<S>>(
+        &self,
+        score_director: &D,
+        control: &mut impl crate::heuristic::r#move::list_kernel::Control,
+    ) -> bool {
         match &self.recipe {
             RuntimeListRecipe::Change {
                 access,
@@ -161,16 +163,30 @@ where
             RuntimeListRecipe::Repartition { access, plan } => {
                 ruin_move!(*access, repartition_is_doable, plan, score_director)
             }
-            RuntimeListRecipe::GroupRuin { access, plan } => {
-                ruin_move!(
-                    *access,
-                    group_ruin_is_doable,
-                    plan,
-                    self.owners(),
-                    score_director
-                )
-            }
+            RuntimeListRecipe::GroupRuin { access, plan } => ruin_move!(
+                *access,
+                group_ruin_is_doable,
+                plan,
+                self.owners(),
+                score_director,
+                control
+            ),
         }
+    }
+}
+
+impl<S, V, DM, IDM> Move<S> for RuntimeListMove<'_, S, V, DM, IDM>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
+{
+    type Undo = RuntimeListMoveUndo;
+
+    fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
+        self.check_legality(score_director, &mut ())
     }
 
     fn do_move<D: Director<S>>(&self, score_director: &mut D) -> Self::Undo {

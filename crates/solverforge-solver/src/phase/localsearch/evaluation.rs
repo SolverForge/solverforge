@@ -116,40 +116,34 @@ impl<Sc> TrialOutcome<Sc> {
     }
 }
 
-/// A Cartesian trial validates the right child against the live left edit.
-/// Do not apply the left twice, or poll while unwinding a partial pair.
 #[cfg(test)]
-#[inline]
-pub(crate) fn controlled_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
-    mov: &MoveCandidateRef<'_, S, M>,
-    director: &mut D,
-    reference: S::Score,
-    stop: &impl Fn() -> bool,
-) -> TrialOutcome<S::Score> {
-    recorded_trial(
-        mov,
-        director,
-        reference,
-        |m, d, _| m.do_move(d),
-        |m, d, u, _| m.undo_move(d, u),
-        &mut RepairBudget::new(stop, None),
-    )
-}
+mod test_trials;
+#[cfg(test)]
+pub(crate) use test_trials::{controlled_trial, recorded_trial, run_trial};
 
 #[inline]
-pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> bool>(
+fn checked_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> bool>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
     reference: S::Score,
+    check: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> bool,
     apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
     rollback: impl FnOnce(&M, &mut D, M::Undo, &mut Option<RuinUndo>),
     budget: &mut RepairBudget<'_, F>,
 ) -> TrialOutcome<S::Score> {
     let MoveCandidateRef::Sequential(pair) = mov else {
-        return single_trial(mov, director, reference, apply, rollback, budget);
+        return single_trial(mov, director, reference, check, apply, rollback, budget);
     };
     let stop = budget.stop;
-    if move_changes_pinned(mov, director) || !pair.check_side(0, director) {
+    if move_changes_pinned(mov, director)
+        || !pair.check_side_with(0, director, |m, d| check(m, d, budget))
+    {
+        if budget.interrupted {
+            return TrialOutcome::Interrupted {
+                scored: false,
+                applied: false,
+            };
+        }
         return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
     if stop() {
@@ -174,7 +168,13 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
                     applied: true,
                 };
             }
-            if !pair.check_side(1, d) {
+            if !pair.check_side_with(1, d, |m, d| check(m, d, budget)) {
+                if budget.interrupted {
+                    return TrialOutcome::Interrupted {
+                        scored: false,
+                        applied: true,
+                    };
+                }
                 return TrialOutcome::NotDoable(Discard::Unchanged);
             }
             let parent = d.snapshot_score_state();
@@ -242,32 +242,12 @@ pub(crate) fn recorded_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F:
     }
 }
 
-/// Runs the trial transaction on `director`: the pinned/doable check, then
-/// apply, score, undo and restore. A trial that left the solution unchanged
-/// is not doable and is not scored. Touches nothing but the director, so it
-/// can run on an evaluator replica.
-#[inline]
-#[cfg(test)]
-pub(crate) fn run_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
-    mov: &MoveCandidateRef<'_, S, M>,
-    director: &mut D,
-    reference: S::Score,
-) -> TrialOutcome<S::Score> {
-    single_trial(
-        mov,
-        director,
-        reference,
-        |m, d, _| m.do_move(d),
-        |m, d, u, _| m.undo_move(d, u),
-        &mut RepairBudget::new(&|| false, None),
-    )
-}
-
 #[inline]
 fn single_trial<S, D, M, F: Fn() -> bool>(
     mov: &MoveCandidateRef<'_, S, M>,
     director: &mut D,
     reference_score: S::Score,
+    check: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> bool,
     apply: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> M::Undo,
     rollback: impl FnOnce(&M, &mut D, M::Undo, &mut Option<RuinUndo>),
     budget: &mut RepairBudget<'_, F>,
@@ -277,14 +257,20 @@ where
     D: Director<S>,
     M: Move<S>,
 {
-    if move_changes_pinned(mov, director) || !mov.is_doable_with_working_preview(director) {
+    let MoveCandidateRef::Borrowed(mov) = *mov else {
+        unreachable!("pairs have their own preview transaction")
+    };
+    if move_changes_pinned(mov, director) || !check(mov, director, budget) {
+        if budget.interrupted {
+            return TrialOutcome::Interrupted {
+                scored: false,
+                applied: false,
+            };
+        }
         return TrialOutcome::NotDoable(Discard::BeforeApply);
     }
 
     let score_state = director.snapshot_score_state();
-    let MoveCandidateRef::Borrowed(mov) = *mov else {
-        unreachable!("pairs have their own preview transaction")
-    };
     let undo = apply(mov, director, budget);
     let repair = budget.has_placements;
     if repair && !mov.left_solution_unchanged(&undo) && budget.limit == Some(budget.record.scores) {

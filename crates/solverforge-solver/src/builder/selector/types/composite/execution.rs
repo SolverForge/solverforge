@@ -320,6 +320,13 @@ where
     fn is_repair(mov: &M) -> bool {
         mov.is_repair()
     }
+    fn trial_doable<D: Director<S>, F: Fn() -> bool>(
+        mov: &M,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> bool {
+        mov.trial_doable(director, budget)
+    }
     fn trial<D: Director<S>, F: Fn() -> bool>(
         mov: &M,
         director: &mut D,

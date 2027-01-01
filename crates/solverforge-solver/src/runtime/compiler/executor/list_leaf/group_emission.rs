@@ -81,11 +81,20 @@ impl<'a, S, V, DM, IDM> GroupedRuinEmitter<'a, S, V, DM, IDM> {
         placement: ListGroupPlacement,
         list_lens: &[usize],
         bounds: JointBounds,
-    ) -> Self {
-        let mut group_at: Vec<Vec<u32>> =
-            list_lens.iter().map(|&len| vec![u32::MAX; len]).collect();
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<Self> {
+        let mut group_at = Vec::with_capacity(list_lens.len());
+        for &len in list_lens {
+            if work.stopped() {
+                return None;
+            }
+            group_at.push(vec![u32::MAX; len]);
+        }
         for group in 0..groups.group_count() {
             for member in 0..groups.members(group).len() {
+                if work.stopped() {
+                    return None;
+                }
                 if let Some((entity, position)) = placement.member_position(&groups, group, member)
                 {
                     group_at[entity][position] =
@@ -93,13 +102,13 @@ impl<'a, S, V, DM, IDM> GroupedRuinEmitter<'a, S, V, DM, IDM> {
                 }
             }
         }
-        Self {
+        Some(Self {
             inner,
             groups,
             placement,
             group_at,
             bounds,
-        }
+        })
     }
 }
 

@@ -51,12 +51,19 @@ pub(crate) struct GroupSnapshot {
 
 impl GroupSnapshot {
     /// The one owner holding every member, if there is one.
-    fn owner(&self) -> Option<usize> {
-        let (owner, _) = *self.members.first()?;
-        self.members
-            .iter()
-            .all(|&(entity, _)| entity == owner)
-            .then_some(owner)
+    fn owner(&self, work: &mut impl crate::stats::choice::Observe) -> Result<Option<usize>, ()> {
+        let Some(&(owner, _)) = self.members.first() else {
+            return Ok(None);
+        };
+        for chunk in self.members.chunks(64) {
+            if work.stopped() {
+                return Err(());
+            }
+            if chunk.iter().any(|&(entity, _)| entity != owner) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(owner))
     }
 
     fn positions(&self) -> JointPositions {
@@ -296,9 +303,14 @@ where
         groups: Vec<GroupSnapshot>,
         context: MoveStreamContext,
         descriptor_index: usize,
-    ) -> Self {
-        let owners = groups.iter().map(GroupSnapshot::owner).collect();
-        Self {
+        work: &mut impl crate::stats::choice::Observe,
+    ) -> Option<Self> {
+        let owners = groups
+            .iter()
+            .map(|group| group.owner(work))
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some(Self {
             store: CandidateStore::new(),
             emitter,
             groups,
@@ -307,7 +319,7 @@ where
             salt: GROUP_SALT ^ PARTNER_SALT ^ descriptor_index as u64,
             first_offset: 0,
             second_offset: 0,
-        }
+        })
     }
 
     fn next_move(&mut self) -> Option<E::Move> {

@@ -27,6 +27,16 @@ where
             _ => false,
         }
     }
+    fn trial_doable<D: Director<S>, F: Fn() -> bool>(
+        &self,
+        director: &mut D,
+        budget: &mut RepairBudget<'_, F>,
+    ) -> bool {
+        match self {
+            Self::List(mov) => mov.check_legality(director, budget),
+            _ => self.is_doable_with_working_preview(director),
+        }
+    }
     fn trial<D: Director<S>, F: Fn() -> bool>(
         &self,
         director: &mut D,

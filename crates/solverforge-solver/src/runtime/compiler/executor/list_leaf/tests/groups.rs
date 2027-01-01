@@ -431,6 +431,7 @@ fn chain_bound_preserves_the_ordinary_seeded_stream() {
         .is_none());
 }
 mod branch_budget;
+mod cancellation;
 #[path = "groups/deeper.rs"]
 mod deeper;
 mod plateau;

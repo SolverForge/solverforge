@@ -137,6 +137,33 @@ fn hill_climbing_accepts_only_improving_moves() {
 }
 
 #[test]
+fn hard_change_anchors_the_winner_not_the_first_accepted_trial() {
+    fn check(mut a: impl Acceptor<HardSoftSolution>, adaptive: bool, reanchors: bool) {
+        if adaptive {
+            a.enable_adaptive_history();
+        }
+        let start = HardSoftScore::of(-1, i64::MAX);
+        let runner_up = HardSoftScore::of(0, i64::MIN);
+        let between = HardSoftScore::of(0, i64::MIN + 1);
+        let winner = HardSoftScore::of(0, i64::MIN + 2);
+        a.phase_started(&start);
+        assert!(a.is_accepted(&start, &runner_up, None));
+        assert!(a.is_accepted(&start, &winner, None));
+        a.step_ended(&winner, None);
+        assert_eq!(a.is_accepted(&winner, &between, None), !reanchors);
+    }
+
+    for adaptive in [false, true] {
+        check(LateAcceptanceAcceptor::new(8), adaptive, true);
+        check(
+            DiversifiedLateAcceptanceAcceptor::new(8),
+            adaptive,
+            adaptive,
+        );
+    }
+}
+
+#[test]
 fn late_acceptance_uses_late_score_threshold() {
     let mut acceptor = LateAcceptanceAcceptor::<DummySolution>::new(5);
     acceptor.phase_started(&SoftScore::of(-10));

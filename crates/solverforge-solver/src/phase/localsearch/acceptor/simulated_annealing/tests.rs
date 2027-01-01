@@ -3,6 +3,8 @@ use crate::phase::localsearch::HillClimbingAcceptor;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::{HardSoftScore, SoftScore};
 
+mod boundaries;
+
 #[derive(Clone, Debug)]
 struct SimpleSol {
     score: Option<SoftScore>,

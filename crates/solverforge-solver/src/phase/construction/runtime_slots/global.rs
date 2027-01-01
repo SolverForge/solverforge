@@ -200,21 +200,31 @@ fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCal
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
     values: &mut super::placement::Values,
 ) -> Option<()> {
-    let source = slot.construction_candidates(
-        phase_scope.score_director().working_solution(),
-        entity,
-        limit,
-    );
-    if values
-        .refill(source, || phase_scope.solver_scope().work_should_stop())
-        .is_none()
-    {
-        phase_scope
+    loop {
+        let source = slot.construction_candidates(
+            phase_scope.score_director().working_solution(),
+            entity,
+            limit,
+        );
+        if values
+            .refill(source, || {
+                !matches!(
+                    phase_scope.solver_scope().pending_control(),
+                    crate::scope::PendingControl::Continue
+                )
+            })
+            .is_some()
+        {
+            return Some(());
+        }
+        // A settled pause discards the partial snapshot, not this entity.
+        if phase_scope
             .solver_scope_mut()
-            .should_terminate_construction();
-        return None;
+            .should_terminate_construction()
+        {
+            return None;
+        }
     }
-    Some(())
 }
 
 fn evaluate<S, D, ProgressCb, M>(

@@ -4,6 +4,49 @@ use crate::test_utils::{create_nqueens_descriptor, NQueensSolution};
 use solverforge_scoring::ScoreDirector;
 
 #[test]
+fn global_snapshot_yields_to_pending_change_before_any_trial() {
+    use crate::manager::SolverRuntime;
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    use crate::realtime::problem_change::ClosureProblemChange;
+    let runtime = SolverRuntime::detached();
+    let mut scope = SolverScope::new(crate::test_utils::create_simple_nqueens_director(1))
+        .with_runtime(Some(runtime));
+    scope.start_solving();
+    let mut phase = PhaseScope::new(&mut scope, 0);
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Queen",
+        |s: &NQueensSolution| s.queens.len(),
+        "row",
+        |s, i, _| s.queens[i].row.map(|row| row as usize),
+        |_, _, _, _| panic!("unexpected trial"),
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0; GENERATION_POLL_INTERVAL + 1],
+        },
+        false,
+    );
+    runtime
+        .submit_problem_change_for_test(Box::new(ClosureProblemChange::<NQueensSolution, _>::new(
+            "queued",
+            |_| panic!("only the runner drains changes"),
+        )))
+        .unwrap();
+    let mut values = Default::default();
+    assert!(candidate_values(
+        ScalarSlotRef::Static(&slot),
+        0,
+        None,
+        &mut phase,
+        &mut values
+    )
+    .is_none());
+    assert!(values.is_empty());
+    assert!(phase.solver_scope().yielded_to_parent());
+    assert_eq!(phase.solver_scope().stats().moves_evaluated(), 0);
+}
+
+#[test]
 fn optional_completion_spends_the_last_step_before_the_pending_winner() {
     use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
     let slot = ScalarVariableSlot::new(

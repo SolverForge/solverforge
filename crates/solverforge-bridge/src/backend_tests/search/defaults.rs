@@ -246,7 +246,7 @@ fn adaptive_scalar_defaults_publish_the_best_selected_edits() {
         let work = trace
             .search_choices()
             .filter(|r| r.final_share.is_some())
-            .map(|r| (r.lane, r.commits, r.work, r.final_share))
+            .map(|r| (r.lane, r.commits, r.new_bests, r.work, r.final_share))
             .collect::<Vec<_>>();
         let edits = trace
             .pulls
@@ -255,7 +255,8 @@ fn adaptive_scalar_defaults_publish_the_best_selected_edits() {
             .map(|p| (p.selector_index.unwrap(), p.identity.unwrap()))
             .collect::<Vec<_>>();
         assert_eq!(work.len(), 2);
-        assert!(work.iter().all(|(_, commits, _, _)| *commits > 0));
+        let mut commits = [0_u64; 2];
+        let mut new_bests = [0_u64; 2];
         // Replay the selected changes and swaps from first fit. Later accepted
         // losses must not replace the incumbent returned to the caller.
         let mut current = [Some(0); 8];
@@ -279,9 +280,16 @@ fn adaptive_scalar_defaults_publish_the_best_selected_edits() {
                 }
                 _ => panic!("unexpected lane or operation"),
             }
+            commits[*lane] += 1;
             if preferred_score(&current) > preferred_score(&best) {
+                new_bests[*lane] += 1;
                 best = current;
             }
+        }
+        for (lane, &(reported_lane, applied, gains, _, _)) in work.iter().enumerate() {
+            assert_eq!(reported_lane, lane);
+            assert!(commits[lane] > 0);
+            assert_eq!((applied, gains), (commits[lane], new_bests[lane]));
         }
         assert_eq!(best, [Some(3); 8]);
         assert_eq!(values, best);

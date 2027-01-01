@@ -258,6 +258,63 @@ fn candidate_count_stays_static_and_only_live_nested_choices_enable_adaptation()
 }
 
 #[test]
+fn ordered_descent_cannot_adapt_even_with_an_eligible_union_neighborhood() {
+    use solverforge_config::{LocalSearchType, SearchPolicy};
+
+    let adaptive = Some(SearchPolicy::Adaptive);
+    let compile = |request, sibling| {
+        let mut phases = vec![PhaseConfig::LocalSearch(LocalSearchConfig {
+            search_policy: request,
+            local_search_type: LocalSearchType::VariableNeighborhoodDescent,
+            neighborhoods: vec![fixed_union(vec![1, 1])],
+            ..Default::default()
+        })];
+        if sibling {
+            phases.push(PhaseConfig::LocalSearch(LocalSearchConfig {
+                move_selector: Some(fixed_union(vec![1, 1])),
+                ..Default::default()
+            }));
+        }
+        let config = SolverConfig {
+            search_policy: adaptive,
+            phases,
+            ..Default::default()
+        };
+        let context = SearchContext::new(
+            descriptor(),
+            model(PrecedenceShape::Absent),
+            config.resolved_random_seed(),
+        )
+        .unwrap();
+        compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+    };
+    for (request, sibling, path) in [
+        (adaptive, true, "phases[0].search_policy"),
+        (None, false, "search_policy"),
+    ] {
+        let error = compile(request, sibling).expect_err("descent is ordered");
+        assert_eq!(error.path, path);
+        assert!(matches!(
+            error.kind,
+            RuntimeCompileErrorKind::LocalSearchShape { message } if message.contains("static")
+        ));
+    }
+
+    let graph = compile(None, true).unwrap();
+    assert!(matches!(
+        &graph.phases[0],
+        CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::VariableNeighborhoodDescent { .. })
+    ));
+    assert!(matches!(
+        &graph.phases[1],
+        CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
+            resolved_policy: Some(SearchPolicy::Adaptive),
+            ..
+        })
+    ));
+}
+
+#[test]
 fn fixed_union_weights_that_are_all_zero_are_rejected() {
     let error = compile(PrecedenceShape::Absent, fixed_union(vec![0, 0]))
         .expect_err("a union without a live child is rejected");

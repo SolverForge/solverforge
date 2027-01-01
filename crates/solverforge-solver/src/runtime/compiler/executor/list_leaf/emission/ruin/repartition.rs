@@ -189,6 +189,7 @@ impl Region {
             order: SmallVec::new(),
         };
         let mut offsets = [u8::MAX; SIZE];
+        let mut changed = 0u16;
         let mut start = 0;
         let mut count = 0;
         for (i, row) in rows.iter().enumerate() {
@@ -200,16 +201,21 @@ impl Region {
                     count += 1;
                 }
                 plan.before.push(count);
-                plan.order.extend_from_slice(row);
-                plan.after.push(plan.order.len() as u8);
+                changed |= 1 << i;
             }
             start = end;
         }
         if plan.owners.len() < 2 {
             return None;
         }
-        for id in &mut plan.order {
-            *id = offsets[*id as usize];
+        // Later owners can donate to earlier ones. Finalize the compact
+        // source offsets first, then write each destination exactly once.
+        while changed != 0 {
+            let row = &rows[changed.trailing_zeros() as usize];
+            changed &= changed - 1;
+            plan.order
+                .extend(row.iter().map(|&id| offsets[id as usize]));
+            plan.after.push(plan.order.len() as u8);
         }
         Some(plan)
     }

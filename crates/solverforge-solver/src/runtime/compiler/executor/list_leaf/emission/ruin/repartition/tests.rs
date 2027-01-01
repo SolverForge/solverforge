@@ -2,6 +2,27 @@ use super::*;
 use crate::stats::choice::Cost;
 use crate::{DefaultCrossEntityDistanceMeter as Meter, ListVariableSlot};
 
+#[test]
+fn compact_plan_skips_untouched_owners_and_keeps_empty_destinations() {
+    let region = Region {
+        owners: smallvec::smallvec![1, 3, 5, 7],
+        depots: SmallVec::new(),
+        nodes: SmallVec::new(),
+        ends: smallvec::smallvec![1, 3, 4, 6],
+    };
+    let rows: Rows = smallvec::smallvec![
+        smallvec::smallvec![5, 3],
+        smallvec::smallvec![1, 2],
+        Row::new(),
+        smallvec::smallvec![0, 4],
+    ];
+    let plan = region.plan(&rows).unwrap();
+    assert_eq!(&plan.owners[..], &[1, 5, 7]);
+    assert_eq!(&plan.before[..], &[1, 2, 4]);
+    assert_eq!(&plan.after[..], &[2, 2, 4]);
+    assert_eq!(&plan.order[..], &[3, 1, 0, 2]);
+}
+
 #[derive(Default)]
 struct Work {
     cost: Cost,

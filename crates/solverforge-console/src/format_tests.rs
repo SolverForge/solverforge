@@ -69,6 +69,14 @@ fn format_score_handles_hard_soft_and_simple_scores() {
 }
 
 #[test]
+fn format_score_colors_the_full_soft_score_range() {
+    let negative = i64::MIN.to_string();
+    let positive = i64::MAX.to_string();
+    assert_eq!(format_score(&negative), negative.bright_red().to_string());
+    assert_eq!(format_score(&positive), positive.bright_green().to_string());
+}
+
+#[test]
 fn format_event_renders_progress_and_trace_steps() {
     let progress = EventVisitor {
         event: Some("progress".to_string()),

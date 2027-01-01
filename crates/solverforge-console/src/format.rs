@@ -335,7 +335,7 @@ fn format_score(score: &str) -> String {
         }
     }
 
-    if let Ok(n) = score.parse::<i32>() {
+    if let Ok(n) = score.parse::<i64>() {
         if n < 0 {
             return score.bright_red().to_string();
         } else if n > 0 {

@@ -1,4 +1,3 @@
-
 #[test]
 fn test_construction_phase_reports_one_best_solution_on_improvement() {
     let director = create_simple_nqueens_director(4);
@@ -24,6 +23,60 @@ fn test_construction_phase_reports_one_best_solution_on_improvement() {
     phase.solve(&mut solver_scope);
 
     assert_eq!(best_events.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn better_partial_score_stays_unpublished_until_the_completion_handoff() {
+    let director =
+        ConstructionPauseDirector::new(ConstructionPauseSolution::with_entity_count(2, None));
+    let (send, received) = std::sync::mpsc::channel();
+    let mut scope = SolverScope::new_with_callback(
+        director,
+        move |progress: crate::scope::SolverProgressRef<'_, ConstructionPauseSolution>| {
+            if progress.kind == crate::scope::SolverProgressKind::BestSolution {
+                let solution = progress.solution.unwrap();
+                send.send((
+                    solution.entities[0].value,
+                    solution.entities[1].value,
+                    progress.best_score.copied(),
+                ))
+                .unwrap();
+            }
+        },
+        None,
+        None,
+    );
+    scope.defer_best_solution_publication();
+    scope.initialize_working_solution_as_best();
+    let limit = solverforge_config::TerminationConfig {
+        step_count_limit: Some(1),
+        ..Default::default()
+    };
+    scope.with_phase_termination(Some(&limit), None, |scope| {
+        ConstructionHeuristicPhase::new(
+            ScoredConstructionPlacer::new(vec![1], false),
+            FirstFitForager::new(),
+        )
+        .solve(scope);
+    });
+    assert_eq!(scope.working_solution().entities[0].value, Some(1));
+    assert_eq!(scope.working_solution().entities[1].value, None);
+    assert_eq!(scope.current_score(), Some(&SoftScore::of(1)));
+    assert!(received.try_recv().is_err());
+
+    ConstructionHeuristicPhase::new(
+        ScoredConstructionPlacer::new(vec![-2], false),
+        FirstFitForager::new(),
+    )
+    .solve(&mut scope);
+    assert_eq!(scope.current_score(), Some(&SoftScore::of(-1)));
+    assert!(received.try_recv().is_err());
+    scope.publish_current_solution_as_best();
+    assert_eq!(
+        received.try_recv().unwrap(),
+        (Some(1), Some(-2), Some(SoftScore::of(-1)))
+    );
+    assert!(received.try_recv().is_err());
 }
 
 #[test]

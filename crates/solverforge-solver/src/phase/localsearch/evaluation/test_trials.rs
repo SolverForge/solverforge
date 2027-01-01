@@ -47,13 +47,5 @@ pub(crate) fn run_trial<S: PlanningSolution, D: Director<S>, M: Move<S>>(
     director: &mut D,
     reference: S::Score,
 ) -> TrialOutcome<S::Score> {
-    single_trial(
-        mov,
-        director,
-        reference,
-        |m, d, _| m.is_doable_with_working_preview(d),
-        |m, d, _| m.do_move(d),
-        |m, d, u, _| m.undo_move(d, u),
-        &mut RepairBudget::new(&|| false, None),
-    )
+    controlled_trial(mov, director, reference, &|| false)
 }

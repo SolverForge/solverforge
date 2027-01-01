@@ -128,8 +128,13 @@ where
                 exhausted = !interrupted && !work.ledger().is_some_and(|w| w.deferred);
                 break;
             };
-            let (slot, candidate) = record_generated_candidate(
-                &*cursor,
+            let selector_index = cursor.selector_index(candidate_id);
+            let candidate = cursor
+                .candidate(candidate_id)
+                .expect("discovered candidate id must remain borrowable");
+            let slot = record_generated_candidate(
+                &candidate,
+                selector_index,
                 candidate_id,
                 generation_started,
                 step_scope,

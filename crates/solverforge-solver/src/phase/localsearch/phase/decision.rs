@@ -10,9 +10,7 @@ use solverforge_scoring::Director;
 use tracing::trace;
 
 use crate::heuristic::r#move::Move;
-use crate::heuristic::selector::move_selector::{
-    CandidateId, MoveCandidateRef, ResourceMoveCursor,
-};
+use crate::heuristic::selector::move_selector::{CandidateId, ResourceMoveCursor};
 use crate::phase::localsearch::evaluation::{record_evaluated_elapsed, CandidateEvaluation};
 use crate::phase::localsearch::{Acceptor, ForagerDecision, LocalSearchForager};
 use crate::scope::{ProgressCallback, StepScope};
@@ -33,31 +31,27 @@ pub(in crate::phase::localsearch) struct WindowSlot {
 
 /// Records one pulled candidate: trace pull, generation counters and
 /// telemetry, and the periodic progress poll.
-pub(super) fn record_generated_candidate<'a, S, D, BestCb, M, C, Resources>(
-    cursor: &'a C,
+pub(super) fn record_generated_candidate<S, D, BestCb, View>(
+    mov: &View,
+    selector_index: Option<usize>,
     candidate_id: CandidateId,
     generation_started: Instant,
     step_scope: &mut StepScope<'_, '_, '_, S, D, BestCb>,
     state: &mut CandidateLoopState,
-) -> (WindowSlot, MoveCandidateRef<'a, S, M>)
+) -> WindowSlot
 where
     S: PlanningSolution,
     D: Director<S>,
     BestCb: ProgressCallback<S>,
-    M: Move<S>,
-    C: ResourceMoveCursor<S, M, Resources>,
+    View: Move<S>,
 {
-    let selector_index = cursor.selector_index(candidate_id);
-    let mov = cursor
-        .candidate(candidate_id)
-        .expect("discovered candidate id must remain borrowable");
     let move_label = mov.telemetry_label();
     let trace_token = step_scope.phase_scope_mut().record_candidate_pull(
         CandidateTraceSource::LocalSearch,
         selector_index,
         candidate_id.index(),
         None,
-        &mov,
+        mov,
     );
     let generation_elapsed = generation_started.elapsed();
     state.generated_moves += 1;
@@ -69,7 +63,7 @@ where
             .phase_scope_mut()
             .record_selector_generated_move_lazy(
                 selector_index,
-                || candidate_selector_label(&mov),
+                || candidate_selector_label(mov),
                 generation_elapsed,
             );
     } else {
@@ -82,15 +76,12 @@ where
     {
         step_scope.phase_scope_mut().report_progress_if_due();
     }
-    (
-        WindowSlot {
-            id: candidate_id,
-            selector_index,
-            move_label,
-            trace_token,
-        },
-        mov,
-    )
+    WindowSlot {
+        id: candidate_id,
+        selector_index,
+        move_label,
+        trace_token,
+    }
 }
 
 /// Feeds one trial result through accounting, the acceptor and the forager,

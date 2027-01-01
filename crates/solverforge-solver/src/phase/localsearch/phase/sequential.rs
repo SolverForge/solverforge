@@ -72,8 +72,13 @@ where
             }
             break;
         };
-        let (slot, mov) = record_generated_candidate(
-            cursor,
+        let selector_index = cursor.selector_index(candidate_id);
+        let mov = cursor
+            .candidate(candidate_id)
+            .expect("discovered candidate id must remain borrowable");
+        let slot = record_generated_candidate(
+            &mov,
+            selector_index,
             candidate_id,
             generation_started,
             step_scope,

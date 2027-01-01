@@ -5,7 +5,6 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
-use crate::heuristic::r#move::composite::with_applied_preview;
 use crate::heuristic::r#move::{Move, RuntimeCompoundMoveKind};
 use crate::heuristic::selector::move_selector::{
     CandidateId, MoveCandidateRef, ResourceMoveCursor,
@@ -80,6 +79,7 @@ impl<W: crate::stats::choice::Observe, F: Fn() -> bool> crate::stats::choice::Ob
 }
 
 mod interval;
+mod sequential;
 pub(crate) use interval::cursor_trial;
 
 pub(super) fn trial_on_demand<S, D, BestCb, M, C, Resources>(
@@ -131,120 +131,19 @@ fn checked_trial<S: PlanningSolution, D: Director<S>, M: Move<S>, F: Fn() -> boo
     rollback: impl FnOnce(&M, &mut D, M::Undo, &mut Option<RuinUndo>),
     budget: &mut RepairBudget<'_, F>,
 ) -> TrialOutcome<S::Score> {
-    let MoveCandidateRef::Sequential(pair) = mov else {
-        return single_trial(mov, director, reference, check, apply, rollback, budget);
-    };
-    let stop = budget.stop;
-    if move_changes_pinned(mov, director)
-        || !pair.check_side_with(0, director, |m, d| check(m, d, budget))
-    {
-        if budget.interrupted {
-            return TrialOutcome::Interrupted {
-                scored: false,
-                applied: false,
-            };
+    match mov {
+        MoveCandidateRef::Borrowed(m) => {
+            single_trial(*m, director, reference, check, apply, rollback, budget)
         }
-        return TrialOutcome::NotDoable(Discard::BeforeApply);
-    }
-    if stop() {
-        return TrialOutcome::Interrupted {
-            scored: false,
-            applied: false,
-        };
-    }
-    let root = director.snapshot_score_state();
-    let undo = pair.apply_side(0, director, |m, d| {
-        (!pair.many(0) || (!budget.interrupted && budget.poll())).then(|| apply(m, d, budget))
-    });
-    let result = with_applied_preview(
-        director,
-        root,
-        |d, u| pair.undo_side(0, d, u, |m, d, u| m.undo_move(d, u)),
-        undo,
-        |d, left| {
-            if budget.interrupted || stop() {
-                return TrialOutcome::Interrupted {
-                    scored: false,
-                    applied: true,
-                };
-            }
-            if !pair.check_side_with(1, d, |m, d| check(m, d, budget)) {
-                if budget.interrupted {
-                    return TrialOutcome::Interrupted {
-                        scored: false,
-                        applied: true,
-                    };
-                }
-                return TrialOutcome::NotDoable(Discard::Unchanged);
-            }
-            let parent = d.snapshot_score_state();
-            let undo = pair.apply_side(1, d, |m, d| {
-                (!pair.many(1) || (!budget.interrupted && budget.poll()))
-                    .then(|| apply(m, d, budget))
-            });
-            with_applied_preview(
-                d,
-                parent,
-                |d, u| {
-                    pair.undo_side(1, d, u, |m, d, u| {
-                        rollback(m, d, u, &mut budget.record.placements)
-                    })
-                },
-                undo,
-                |d, right| {
-                    if budget.interrupted || stop() {
-                        return TrialOutcome::Interrupted {
-                            scored: false,
-                            applied: true,
-                        };
-                    }
-                    if budget.incomplete
-                        || (!pair.is_nested()
-                            && pair.first().left_solution_unchanged(left)
-                            && pair.second().left_solution_unchanged(right))
-                    {
-                        return TrialOutcome::NotDoable(Discard::Unchanged);
-                    }
-                    if budget.limit == Some(budget.record.scores) {
-                        budget.interrupted = true;
-                        return TrialOutcome::Interrupted {
-                            scored: false,
-                            applied: true,
-                        };
-                    }
-                    let score = d.calculate_score();
-                    if stop() {
-                        return TrialOutcome::Interrupted {
-                            scored: true,
-                            applied: true,
-                        };
-                    }
-                    if score == reference
-                        && !pair.is_nested()
-                        && pair.first().left_lists_reversed(left, d)
-                        && pair.second().left_lists_reversed(right, d)
-                    {
-                        TrialOutcome::NotDoable(Discard::Reversal)
-                    } else {
-                        TrialOutcome::Scored(score)
-                    }
-                },
-            )
-        },
-    );
-    if !matches!(result, TrialOutcome::Interrupted { .. }) && stop() {
-        TrialOutcome::Interrupted {
-            scored: result.calculated_score(),
-            applied: true,
+        MoveCandidateRef::Sequential(pair) => {
+            sequential::sequential_trial(pair, director, reference, check, apply, rollback, budget)
         }
-    } else {
-        result
     }
 }
 
 #[inline]
 fn single_trial<S, D, M, F: Fn() -> bool>(
-    mov: &MoveCandidateRef<'_, S, M>,
+    mov: &M,
     director: &mut D,
     reference_score: S::Score,
     check: impl Fn(&M, &mut D, &mut RepairBudget<'_, F>) -> bool,
@@ -257,9 +156,6 @@ where
     D: Director<S>,
     M: Move<S>,
 {
-    let MoveCandidateRef::Borrowed(mov) = *mov else {
-        unreachable!("pairs have their own preview transaction")
-    };
     if move_changes_pinned(mov, director) || !check(mov, director, budget) {
         if budget.interrupted {
             return TrialOutcome::Interrupted {

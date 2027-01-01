@@ -228,12 +228,17 @@ where
 
     pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
         let (group, destination_entity) = self.next_placement(work)?;
+        // Random draws can revisit both a group and its fixed owner.
+        let last_draw = self.context.selection_order()
+            != solverforge_config::SelectionOrder::Random
+            || (self.group_offset + 1 == self.groups.len()
+                && self.destination_offset + 1 == self.entity_lens.len());
         let snapshot = &mut self.groups[group];
         let stream = &self.current.as_ref().expect("active placement").2;
         let destination_positions = stream.positions().collect();
         let last_owner = self.destination_offset + 1 == self.entity_lens.len()
             || matches!(snapshot.restriction, OwnerRestriction::Fixed(_));
-        let sources = if last_owner && stream.at_end() {
+        let sources = if last_draw && last_owner && stream.at_end() {
             std::mem::take(&mut snapshot.members)
         } else {
             snapshot.members.clone()

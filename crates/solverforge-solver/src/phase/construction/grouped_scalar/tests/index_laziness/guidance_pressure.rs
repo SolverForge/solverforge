@@ -2,6 +2,41 @@ use super::*;
 use crate::phase::construction::grouped_scalar::assignment_state::ScalarAssignmentState;
 use solverforge_scoring::SequenceMember;
 
+pub(super) fn assert_committed_edit(
+    binding: &ScalarAssignmentBinding<Plan>,
+    plan: &Plan,
+    work: &mut Ledger,
+) {
+    let opts = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
+    let first = |ledger: &mut Ledger| {
+        let mut state = ScalarAssignmentState::new(binding, plan);
+        state.guide_penalties = true;
+        let AssignmentFamilyCursor::EntityValues(mut cursor) =
+            AssignmentFamilyCursor::reassignment(
+                binding,
+                plan,
+                &mut state,
+                opts,
+                ledger,
+                &mut || false,
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let candidate = cursor
+            .next(binding, plan, &mut state, &mut vec![], &mut || false)
+            .unwrap();
+        let [edit] = candidate.edits() else { panic!() };
+        (edit.descriptor_index, edit.entity_index, edit.to_value)
+    };
+    let mut control = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    control.learn_family = true;
+    control.protect_effects = true;
+    assert_eq!(first(&mut control), (0, 0, Some(1)));
+    assert_eq!(first(work), (0, 1, Some(1)));
+}
+
 #[test]
 fn reassignment_prioritizes_only_a_vacant_nominated_gap_and_keeps_all_values() {
     let (binding, mut plan) = fixture_with("allocation", |s| {

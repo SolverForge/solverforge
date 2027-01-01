@@ -144,6 +144,8 @@ fn only_committed_guided_opens_read_penalties() {
     let active = work.penalties.active(0).unwrap();
     assert_eq!(active.len(), 1);
     assert!(active.contains(&1));
+    let binding = group.assignment().unwrap();
+    pressure::assert_committed_edit(binding, director.working_solution(), &mut work);
     // A list write can invalidate scalar shadows beyond its owner.
     work.penalties
         .commit(Some(revision), |index| index.changed(1, 0, false));
@@ -286,10 +288,8 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
     state.target_sequence(&mut members);
     let mut guided = walk(&mut state);
     assert_eq!(guided[0], [(2, Some(1)), (4, Some(0))]);
-    let winner = guided[0].to_owned();
-    // Same production-line schedule, same family shares. The only difference
-    // between adjacent opens is permission to consult the committed penalties.
-    let enumerate = |generation, adaptive| {
+    // Keep family shares fixed and vary only the scorer coordinate on the same open.
+    let enumerate = |generation, adaptive, mismatch: bool| {
         use crate::stats::choice::Trial;
         let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
         work.learn_family = adaptive;
@@ -310,7 +310,11 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
                 |d, s, r| director.penalized_rows(d, s, r),
                 |d, r| {
                     queries += 1;
-                    director.penalized_sequences(d, r)
+                    let reads = director.penalized_sequences(d, r);
+                    if mismatch {
+                        r[0].point = -1;
+                    }
+                    reads
                 },
             );
             work.attempt(0, 0, id.is_some(), false);
@@ -328,30 +332,30 @@ fn sequence_guidance_rotates_real_gap_repairs_without_losing_candidates() {
         let enabled = adaptive && generation % 2 == 0;
         assert_eq!(queries, usize::from(enabled));
         let state = cursor.into_pooled_assignment().unwrap();
-        assert_eq!(state.sequence_target, enabled.then_some(1));
-        assert!(edits.contains(&winner));
+        assert_eq!(state.sequence_target, (enabled && !mismatch).then_some(1));
+        assert!(work.penalties.active(0).is_none());
+        assert!(edits.contains(&guided[0]));
         assert!(edits.len() < 4096);
         edits
     };
-    let mut baseline = enumerate(0, false);
-    let mut unguided = enumerate(1, true);
-    let mut targeted = enumerate(0, true);
-    assert_ne!(targeted, unguided);
-    baseline.sort_unstable();
-    unguided.sort_unstable();
+    let mut targeted = enumerate(0, true, false);
+    assert_eq!(targeted[0], guided[0]);
+
     targeted.sort_unstable();
-    assert_eq!(baseline, unguided);
-    assert_eq!(baseline, targeted);
+    for (step, learn, mismatch) in [(0, false, false), (1, true, false), (0, true, true)] {
+        let mut control = enumerate(step, learn, mismatch);
+        assert_eq!(control[0], [(0, Some(1)), (1, Some(0))]);
+        control.sort_unstable();
+        assert_eq!(control, targeted);
+    }
+    let winner = &targeted[targeted.binary_search(&guided[0]).unwrap()];
     guided.sort();
     ordinary.sort();
     assert_eq!(ordinary, guided);
     state.target_sequence(&mut members[..1]);
     assert!(state.sequence_target.is_none());
-    members[0].point = -1;
-    state.target_sequence(&mut members);
-    assert!(state.sequence_target.is_none());
     let mut repaired = [0; 2];
-    for (row, to) in winner {
+    for &(row, to) in winner {
         director.before_variable_changed(0, row);
         director.working_solution_mut().slots[row].0 = to;
         director.after_variable_changed(0, row);

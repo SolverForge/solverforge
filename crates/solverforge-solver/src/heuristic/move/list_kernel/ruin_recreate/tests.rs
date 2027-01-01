@@ -188,6 +188,44 @@ fn interrupt_each_graph_and_cycle_poll_then_retry_in_order() {
 }
 
 #[test]
+fn ordinary_edit_limit_unwinds_even_with_scores_left() {
+    use crate::heuristic::r#move::list_kernel::Control;
+
+    let mut director = director(4);
+    let original = director.calculate_score();
+    let access = StaticListRuinAccess {
+        precedence_element_count: None,
+        element_owner_fn: None,
+        ..chain()
+    };
+    let sources = single_ruin_source(0, smallvec![2, 3]);
+    // Two removals, two three-gap sweeps, a winner, four gaps, a winner.
+    for (limit, scores) in [(0, 0), (1, 0), (5, 3), (9, 6), (11, 8), (13, 10), (14, 10)] {
+        let mut budget = RepairBudget::new(&|| false, Some(11));
+        let steps = budget.with_edits(limit, |control| {
+            ruin_trial(
+                &access,
+                &sources,
+                false,
+                &RecreateDestinations::ALL,
+                &mut director,
+                control,
+            )
+        });
+        assert_eq!((budget.record.edits, budget.record.scores), (limit, scores));
+        assert_eq!(budget.interrupted, limit < 14);
+        if limit < 14 {
+            assert!(steps.is_empty());
+        } else {
+            assert_eq!(&steps[..], &[(0, 0, 0), (0, 0, 1)]);
+            ruin_undo_move(&access, &sources, &steps, &mut director);
+        }
+        assert_eq!(director.working_solution().route, [0, 1, 2, 3]);
+        assert_eq!(director.calculate_score(), original);
+    }
+}
+
+#[test]
 fn ordinary_scan_reaches_every_position_up_to_parent_score_limit() {
     let mut director = director(700);
     let access = StaticListRuinAccess {

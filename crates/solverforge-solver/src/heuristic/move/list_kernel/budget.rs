@@ -1,7 +1,6 @@
 //! One private allowance per evaluator. Rollback never consumes an allowance.
-//! `limit` caps score calls, not edits. Ordinary recreate bounds edits by
-//! its shrinking set of elements and finite destination lists; grouped
-//! repair can impose an additional local allowance on both counters.
+//! `limit` caps score calls. Edit windows nest inside the parent allowance
+//! without reserving scores or charging unused insertion positions.
 use super::RuinUndo;
 
 #[derive(Default)]
@@ -15,6 +14,12 @@ pub(crate) struct RepairRecord {
 
 /// The unmetered specialization is used only outside the compiled trial loop.
 pub(crate) trait Control {
+    fn with_edits<T>(&mut self, _count: u64, run: impl FnOnce(&mut Self) -> T) -> T {
+        run(self)
+    }
+    fn remaining_scores(&self) -> Option<u64> {
+        None
+    }
     fn poll(&mut self) -> bool {
         true
     }
@@ -40,6 +45,7 @@ impl<C: Control> crate::stats::choice::Observe for RepairScan<'_, C> {
 pub struct RepairBudget<'a, F> {
     pub(crate) stop: &'a F,
     pub(crate) limit: Option<u64>,
+    edit_limit: u64,
     pub(crate) record: RepairRecord,
     pub(crate) interrupted: bool,
     pub(crate) incomplete: bool,
@@ -50,6 +56,7 @@ impl<'a, F> RepairBudget<'a, F> {
         Self {
             stop,
             limit,
+            edit_limit: u64::MAX,
             record: RepairRecord::default(),
             interrupted: false,
             incomplete: false,
@@ -58,6 +65,17 @@ impl<'a, F> RepairBudget<'a, F> {
     }
 }
 impl<F: Fn() -> bool> Control for RepairBudget<'_, F> {
+    fn with_edits<T>(&mut self, count: u64, run: impl FnOnce(&mut Self) -> T) -> T {
+        let parent = self.edit_limit;
+        self.edit_limit = parent.min(self.record.edits.saturating_add(count));
+        let result = run(self);
+        self.edit_limit = parent;
+        result
+    }
+    fn remaining_scores(&self) -> Option<u64> {
+        self.limit
+            .map(|limit| limit.saturating_sub(self.record.scores))
+    }
     fn poll(&mut self) -> bool {
         self.interrupted |= (self.stop)();
         !self.interrupted
@@ -71,6 +89,7 @@ impl<F: Fn() -> bool> Control for RepairBudget<'_, F> {
         true
     }
     fn edit(&mut self) -> bool {
+        self.interrupted |= self.record.edits >= self.edit_limit;
         if !self.poll() {
             return false;
         }

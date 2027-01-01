@@ -156,36 +156,46 @@ where
     A: super::TrialAdvance<S, NATIVE>,
     D: Director<S>,
 {
-    let descriptor_index = access.descriptor_index();
-    let mut remaining = Remaining::with_capacity(sources.position_count());
-    for (source, indices) in sources {
-        score_director.before_variable_changed(descriptor_index, source);
-        let first = remaining.len();
-        for (offset, &index) in indices.iter().enumerate().rev() {
-            if !control.edit() {
-                score_director.after_variable_changed(descriptor_index, source);
-                restore_remaining_elements(
-                    access,
-                    &RuinUndo::new(),
-                    &mut remaining,
-                    score_director,
-                );
-                return RuinUndo::new();
+    // Each probe needs a score. A denied score can leave one last probe
+    // applied, but then at least one winning insertion is still unspent.
+    let structural = (sources.position_count() as u64).saturating_mul(2);
+    let edits = control
+        .remaining_scores()
+        .unwrap_or(u64::MAX)
+        .saturating_add(structural);
+    control.with_edits(edits, |control| {
+        let descriptor_index = access.descriptor_index();
+        let mut remaining = Remaining::with_capacity(sources.position_count());
+        for (source, indices) in sources {
+            score_director.before_variable_changed(descriptor_index, source);
+            let first = remaining.len();
+            for (offset, &index) in indices.iter().enumerate().rev() {
+                if !control.edit() {
+                    score_director.after_variable_changed(descriptor_index, source);
+                    restore_remaining_elements(
+                        access,
+                        &RuinUndo::new(),
+                        &mut remaining,
+                        score_director,
+                    );
+                    return RuinUndo::new();
+                }
+                let value =
+                    access.list_remove(score_director.working_solution_mut(), source, index);
+                remaining.push((first + offset, source, index, Some(value)));
             }
-            let value = access.list_remove(score_director.working_solution_mut(), source, index);
-            remaining.push((first + offset, source, index, Some(value)));
+            remaining[first..].reverse();
+            score_director.after_variable_changed(descriptor_index, source);
         }
-        remaining[first..].reverse();
-        score_director.after_variable_changed(descriptor_index, source);
-    }
-    recreate(
-        access,
-        &mut remaining,
-        skip_empty_destinations,
-        destinations,
-        score_director,
-        control,
-    )
+        recreate(
+            access,
+            &mut remaining,
+            skip_empty_destinations,
+            destinations,
+            score_director,
+            control,
+        )
+    })
 }
 
 /// Whether a ruin-and-recreate application that returned `placements` put

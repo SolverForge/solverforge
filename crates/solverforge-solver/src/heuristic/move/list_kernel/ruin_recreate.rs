@@ -385,65 +385,69 @@ where
     if skip_empty_destinations && !access.has_owner_binding() && destination_len == 0 {
         return (element, None);
     }
-    let descriptor_index = access.descriptor_index();
-    let mut best: Option<(usize, S::Score)> = None;
-    if precedence_graph.is_none() {
-        return sweep::best(
-            access,
-            score_director,
-            destination,
-            destination_len,
-            element,
-            control,
-        );
-    }
-    let mut retracted = false;
-    for position in 0..=destination_len {
-        if !control.poll() {
-            break;
+    // Use the live list length, not an extra pass over all owners.
+    control.with_edits((destination_len as u64).saturating_add(1), |control| {
+        let descriptor_index = access.descriptor_index();
+        let mut best: Option<(usize, S::Score)> = None;
+        if precedence_graph.is_none() {
+            return sweep::best(
+                access,
+                score_director,
+                destination,
+                destination_len,
+                element,
+                control,
+            );
         }
-        match precedence_rejects(
-            access,
-            score_director,
-            precedence_graph,
-            destination,
-            destination_len,
-            position,
-            &element,
-            &mut RepairScan(control),
-        ) {
-            Some(true) => continue,
-            Some(false) => {}
-            None => break,
-        }
-        if !control.edit() {
-            break;
-        }
-        if !retracted {
+        let mut retracted = false;
+        for position in 0..=destination_len {
+            if !control.poll() {
+                break;
+            }
+            match precedence_rejects(
+                access,
+                score_director,
+                precedence_graph,
+                destination,
+                destination_len,
+                position,
+                &element,
+                &mut RepairScan(control),
+            ) {
+                Some(true) => continue,
+                Some(false) => {}
+                None => break,
+            }
+            if !control.edit() {
+                break;
+            }
+            if !retracted {
+                score_director.before_variable_changed(descriptor_index, destination);
+                retracted = true;
+            }
+            access.list_insert(
+                score_director.working_solution_mut(),
+                destination,
+                position,
+                element,
+            );
+            score_director.after_variable_changed(descriptor_index, destination);
+            let score = control.score().then(|| score_director.calculate_score());
             score_director.before_variable_changed(descriptor_index, destination);
-            retracted = true;
+            element =
+                access.list_remove(score_director.working_solution_mut(), destination, position);
+            let Some(score) = score else {
+                break;
+            };
+            if best.is_none_or(|(_, best_score)| score > best_score) {
+                best = Some((position, score));
+            }
         }
-        access.list_insert(
-            score_director.working_solution_mut(),
-            destination,
-            position,
-            element,
-        );
-        score_director.after_variable_changed(descriptor_index, destination);
-        let score = control.score().then(|| score_director.calculate_score());
-        score_director.before_variable_changed(descriptor_index, destination);
-        element = access.list_remove(score_director.working_solution_mut(), destination, position);
-        let Some(score) = score else {
-            break;
-        };
-        if best.is_none_or(|(_, best_score)| score > best_score) {
-            best = Some((position, score));
+        if retracted {
+            score_director.after_variable_changed(descriptor_index, destination);
         }
-    }
-    if retracted {
-        score_director.after_variable_changed(descriptor_index, destination);
-    }
-    (element, best)
+        (element, best)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

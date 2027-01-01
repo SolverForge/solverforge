@@ -192,6 +192,24 @@ fn solve_preserves_the_starting_assignment_if_no_leaf_is_reached() {
 }
 
 #[test]
+fn stopping_after_a_worse_leaf_restores_the_incumbent() {
+    let decider: SimpleDecider<TestSolution, i32> =
+        SimpleDecider::new(0, "row", vec![1, 2, 3], set_row);
+    let mut phase = ExhaustiveSearchPhase::depth_first(decider);
+    let director = ExhaustiveTestDirector::new(vec![Some(2), Some(3)]);
+    let mut scope = SolverScope::new(director);
+    scope.initialize_working_solution_as_best();
+    // Visit the root, a partial assignment and the complete but worse [1, 1].
+    scope.inphase_step_count_limit = Some(3);
+
+    phase.solve(&mut scope);
+
+    assert_eq!(scope.best_solution().unwrap().values, [Some(2), Some(3)]);
+    assert_eq!(scope.working_solution().values, [Some(2), Some(3)]);
+    assert_eq!(scope.current_score(), Some(&SoftScore::of(0)));
+}
+
+#[test]
 fn solve_stops_before_work_when_cancelled() {
     let decider: SimpleDecider<TestSolution, i32> =
         SimpleDecider::new(0, "row", vec![1, 2, 3], set_row);

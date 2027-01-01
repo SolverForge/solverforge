@@ -158,8 +158,8 @@ where
         // Create root node
         let root = ExhaustiveSearchNode::root(initial_score);
 
-        // Initialize best score
-        let mut best_score: Option<S::Score> = None;
+        // Only a leaf that beats the incumbent may replace it on exit.
+        let mut best_score = phase_scope.solver_scope().best_score().copied();
         let mut best_leaf = None;
         // Resetting the root discards the initial assignments. Keep a fallback
         // only when the scope has no incumbent to restore on an early stop.

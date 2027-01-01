@@ -381,6 +381,7 @@ fn precision_witness_drives_the_seeded_scheduler() {
             let mut floored = scheduler(floor);
             let mut exact = vec![91022; 2];
             exact[side] = 40050;
+            assert_eq!(policy.weights(), [exact[0] / 2, exact[1] / 2]);
             let mut reference = scheduler(exact);
             let mut counts = [0; 2];
             work.start_step();

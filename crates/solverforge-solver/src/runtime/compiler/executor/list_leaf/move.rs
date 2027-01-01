@@ -7,15 +7,11 @@ use solverforge_core::score::Score;
 use solverforge_scoring::Director;
 
 use crate::heuristic::r#move::list_kernel::{
-    change_do_move, change_is_doable, change_undo_move, group_change_do_move,
-    group_change_is_doable, group_change_undo_move, group_ruin_do_move, group_ruin_is_doable,
-    group_ruin_undo_move, group_swap_do_move, group_swap_is_doable, group_swap_undo_move,
-    k_opt_do_move, k_opt_is_doable, k_opt_undo_move, multi_swap_do_move, multi_swap_is_doable,
-    multi_swap_undo_move, permute_do_move, permute_is_doable, repartition_apply,
-    repartition_is_doable, reverse_do_move, reverse_is_doable, ruin_do_move, ruin_is_doable,
-    ruin_undo_move, sublist_change_do_move, sublist_change_is_doable, sublist_change_undo_move,
-    sublist_swap_do_move, sublist_swap_is_doable, sublist_swap_undo_move, swap_do_move,
-    swap_is_doable,
+    change_do_move, change_undo_move, group_change_do_move, group_change_undo_move,
+    group_ruin_do_move, group_ruin_undo_move, group_swap_do_move, group_swap_undo_move,
+    k_opt_do_move, k_opt_undo_move, multi_swap_do_move, multi_swap_undo_move, permute_do_move,
+    repartition_apply, reverse_do_move, ruin_do_move, ruin_undo_move, sublist_change_do_move,
+    sublist_change_undo_move, sublist_swap_do_move, sublist_swap_undo_move, swap_do_move,
 };
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -49,6 +45,7 @@ macro_rules! ruin_move {
     };
 }
 
+mod legality;
 mod replay;
 
 pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
@@ -94,84 +91,6 @@ impl<S, V, DM, IDM> fmt::Debug for RuntimeListMove<'_, S, V, DM, IDM> {
             .field("access", self.access())
             .field("entity_indices", &self.owners())
             .finish()
-    }
-}
-
-impl<S, V, DM, IDM> RuntimeListMove<'_, S, V, DM, IDM>
-where
-    S: PlanningSolution + Clone + Send + Sync + 'static,
-    S::Score: Score,
-    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
-    DM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-    IDM: Clone + Send + Sync + fmt::Debug + CrossEntityDistanceMeter<S>,
-{
-    pub(crate) fn check_legality<D: Director<S>>(
-        &self,
-        score_director: &D,
-        control: &mut impl crate::heuristic::r#move::list_kernel::Control,
-    ) -> bool {
-        match &self.recipe {
-            RuntimeListRecipe::Change {
-                access,
-                coordinates,
-            } => change_is_doable(access, *coordinates, score_director),
-            RuntimeListRecipe::Swap {
-                access,
-                coordinates,
-            } => swap_is_doable(access, *coordinates, score_director),
-            RuntimeListRecipe::Permute {
-                access,
-                coordinates,
-                permutation,
-                ..
-            } => permute_is_doable(access, *coordinates, permutation, score_director),
-            RuntimeListRecipe::Reverse {
-                access,
-                coordinates,
-            } => reverse_is_doable(access, *coordinates, score_director),
-            RuntimeListRecipe::SublistChange {
-                access,
-                coordinates,
-            } => sublist_change_is_doable(access, *coordinates, score_director),
-            RuntimeListRecipe::SublistSwap {
-                access,
-                coordinates,
-            } => sublist_swap_is_doable(access, *coordinates, score_director),
-            RuntimeListRecipe::KOpt {
-                access,
-                entity,
-                cuts,
-                reconnection,
-                ..
-            } => k_opt_is_doable(access, cuts, reconnection, *entity, score_director),
-            RuntimeListRecipe::Ruin {
-                access, sources, ..
-            } => ruin_move!(*access, ruin_is_doable, sources, score_director),
-            RuntimeListRecipe::MultiSwap {
-                access,
-                coordinates,
-                ..
-            } => multi_swap_is_doable(access, coordinates, score_director),
-            RuntimeListRecipe::GroupChange {
-                access,
-                coordinates,
-            } => group_change_is_doable(access, coordinates, score_director),
-            RuntimeListRecipe::GroupSwap {
-                access,
-                coordinates,
-            } => group_swap_is_doable(access, coordinates, score_director),
-            RuntimeListRecipe::Repartition { access, plan } => {
-                ruin_move!(*access, repartition_is_doable, plan, score_director)
-            }
-            RuntimeListRecipe::GroupRuin { access, plan } => ruin_move!(
-                *access,
-                group_ruin_is_doable,
-                plan,
-                self.owners(),
-                score_director,
-                control
-            ),
-        }
     }
 }
 
@@ -291,14 +210,26 @@ where
                 access,
                 coordinates,
             } => {
-                element_move!(*access, group_change_do_move, coordinates, score_director);
+                element_move!(
+                    *access,
+                    group_change_do_move,
+                    coordinates.view(),
+                    self.owners(),
+                    score_director
+                );
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::GroupSwap {
                 access,
                 coordinates,
             } => {
-                element_move!(*access, group_swap_do_move, coordinates, score_director);
+                element_move!(
+                    *access,
+                    group_swap_do_move,
+                    coordinates.view(),
+                    self.owners(),
+                    score_director
+                );
                 RuntimeListMoveUndo::None
             }
             RuntimeListRecipe::Repartition { access, plan } => {
@@ -401,14 +332,26 @@ where
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => element_move!(*access, group_change_undo_move, coordinates, score_director),
+            ) => element_move!(
+                *access,
+                group_change_undo_move,
+                coordinates.view(),
+                self.owners(),
+                score_director
+            ),
             (
                 RuntimeListRecipe::GroupSwap {
                     access,
                     coordinates,
                 },
                 RuntimeListMoveUndo::None,
-            ) => element_move!(*access, group_swap_undo_move, coordinates, score_director),
+            ) => element_move!(
+                *access,
+                group_swap_undo_move,
+                coordinates.view(),
+                self.owners(),
+                score_director
+            ),
             (RuntimeListRecipe::Repartition { access, plan }, RuntimeListMoveUndo::None) => {
                 ruin_move!(*access, repartition_apply, plan, score_director, true)
             }

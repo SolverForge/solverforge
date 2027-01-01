@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::heuristic::r#move::list_kernel::{
-    GroupChangeCoordinates, GroupSwapCoordinates, MemberCoordinates,
+    GroupChangeCoordinates, GroupSwapCoordinates, GroupSwapView, MemberCoordinates,
 };
 use crate::heuristic::r#move::Move;
 use crate::heuristic::selector::list_support::ordered_index;
@@ -64,25 +64,34 @@ pub(crate) struct GroupSnapshot {
     pub(crate) restriction: OwnerRestriction,
 }
 
+struct SwapSnapshot {
+    owner: usize,
+    positions: JointPositions,
+    restriction: OwnerRestriction,
+}
+
 impl GroupSnapshot {
-    /// The one owner holding every member, if there is one.
-    fn owner(&self, work: &mut impl crate::stats::choice::Observe) -> Result<Option<usize>, ()> {
+    fn into_swap(self, work: &mut impl Observe) -> Result<Option<SwapSnapshot>, ()> {
         let Some(&(owner, _)) = self.members.first() else {
             return Ok(None);
         };
+        let mut positions = JointPositions::with_capacity(self.members.len());
         for chunk in self.members.chunks(64) {
             if work.stopped() {
                 return Err(());
             }
-            if chunk.iter().any(|&(entity, _)| entity != owner) {
-                return Ok(None);
+            for &(entity, position) in chunk {
+                if entity != owner {
+                    return Ok(None);
+                }
+                positions.push(position);
             }
         }
-        Ok(Some(owner))
-    }
-
-    fn positions(&self) -> JointPositions {
-        self.members.iter().map(|&(_, position)| position).collect()
+        Ok(Some(SwapSnapshot {
+            owner,
+            positions,
+            restriction: self.restriction,
+        }))
     }
 }
 
@@ -356,8 +365,8 @@ where
 {
     pub(crate) store: CandidateStore<S, E::Move>,
     emitter: E,
-    groups: Vec<GroupSnapshot>,
-    owners: Vec<Option<usize>>,
+    // Empty and mixed-owner slots still participate in seeded draws.
+    groups: Vec<Option<SwapSnapshot>>,
     context: MoveStreamContext,
     salt: u64,
     first_offset: usize,
@@ -374,18 +383,17 @@ where
         groups: Vec<GroupSnapshot>,
         context: MoveStreamContext,
         descriptor_index: usize,
-        work: &mut impl crate::stats::choice::Observe,
+        work: &mut impl Observe,
     ) -> Option<Self> {
-        let owners = groups
-            .iter()
-            .map(|group| group.owner(work))
+        let groups = groups
+            .into_iter()
+            .map(|group| group.into_swap(work))
             .collect::<Result<_, _>>()
             .ok()?;
         Some(Self {
             store: CandidateStore::new(),
             emitter,
             groups,
-            owners,
             context,
             salt: GROUP_SALT ^ PARTNER_SALT ^ descriptor_index as u64,
             first_offset: 0,
@@ -394,20 +402,22 @@ where
     }
 
     pub(crate) fn pull(&mut self, work: &mut impl Observe) -> Option<E::Move> {
-        let [(first, first_entity), (second, second_entity)] = self.next_pair(work)?;
-        Some(self.emitter.emit_group_swap(GroupSwapCoordinates {
-            first_entity,
-            first_positions: self.groups[first].positions(),
-            second_entity,
-            second_positions: self.groups[second].positions(),
-        }))
+        let view = self.next_swap_view(work)?;
+        // Owned moves can outlive the cursor; both snapshots remain reusable.
+        let coordinates = GroupSwapCoordinates {
+            first_entity: view.first_entity,
+            first_positions: JointPositions::from_slice(view.first_positions),
+            second_entity: view.second_entity,
+            second_positions: JointPositions::from_slice(view.second_positions),
+        };
+        Some(self.emitter.emit_group_swap(coordinates))
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_pair(&mut ())).count()
+        std::iter::from_fn(|| self.next_swap_view(&mut ()).map(|_| ())).count()
     }
 
-    fn next_pair(&mut self, work: &mut impl Observe) -> Option<[(usize, usize); 2]> {
+    fn next_swap_view(&mut self, work: &mut impl Observe) -> Option<GroupSwapView<'_>> {
         let count = self.groups.len();
         while self.first_offset < count {
             let first = ordered_index(self.first_offset, count, self.context, self.salt);
@@ -424,20 +434,22 @@ where
                 if second <= first {
                     continue;
                 }
-                let (Some(first_owner), Some(second_owner)) =
-                    (self.owners[first], self.owners[second])
-                else {
+                let (Some(a), Some(b)) = (&self.groups[first], &self.groups[second]) else {
                     continue;
                 };
-                let (first_group, second_group) = (&self.groups[first], &self.groups[second]);
-                if first_owner == second_owner
-                    || first_group.members.len() != second_group.members.len()
-                    || !first_group.restriction.allows(second_owner)
-                    || !second_group.restriction.allows(first_owner)
+                if a.owner == b.owner
+                    || a.positions.len() != b.positions.len()
+                    || !a.restriction.allows(b.owner)
+                    || !b.restriction.allows(a.owner)
                 {
                     continue;
                 }
-                return Some([(first, first_owner), (second, second_owner)]);
+                return Some(GroupSwapView {
+                    first_entity: a.owner,
+                    first_positions: &a.positions,
+                    second_entity: b.owner,
+                    second_positions: &b.positions,
+                });
             }
             self.first_offset += 1;
             self.second_offset = 0;

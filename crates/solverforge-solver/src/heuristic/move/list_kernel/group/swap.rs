@@ -18,6 +18,26 @@ use super::{
 #[cfg(test)]
 mod tests;
 
+/// Two groups' member slots borrowed in declared order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroupSwapView<'a> {
+    pub(crate) first_entity: usize,
+    pub(crate) first_positions: &'a [usize],
+    pub(crate) second_entity: usize,
+    pub(crate) second_positions: &'a [usize],
+}
+
+impl GroupSwapCoordinates {
+    pub(crate) fn view(&self) -> GroupSwapView<'_> {
+        GroupSwapView {
+            first_entity: self.first_entity,
+            first_positions: &self.first_positions,
+            second_entity: self.second_entity,
+            second_positions: &self.second_positions,
+        }
+    }
+}
+
 struct Side<'a> {
     entity: usize,
     positions: &'a [usize],
@@ -84,7 +104,8 @@ impl<'a> Side<'a> {
 
 pub(crate) fn group_swap_is_doable<S, A, D>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
+    entities: &[usize],
     score_director: &D,
 ) -> bool
 where
@@ -96,44 +117,43 @@ where
     !coordinates.first_positions.is_empty()
         && coordinates.first_positions.len() == coordinates.second_positions.len()
         && coordinates.first_entity != coordinates.second_entity
-        && Side::new(coordinates.first_entity, &coordinates.first_positions)
+        && Side::new(coordinates.first_entity, coordinates.first_positions)
             .valid(access.list_len(solution, coordinates.first_entity))
-        && Side::new(coordinates.second_entity, &coordinates.second_positions)
+        && Side::new(coordinates.second_entity, coordinates.second_positions)
             .valid(access.list_len(solution, coordinates.second_entity))
-        && entities_are_free(
-            score_director,
-            access.descriptor_index(),
-            &coordinates.entities(),
-        )
+        && entities_are_free(score_director, access.descriptor_index(), entities)
 }
 
 pub(crate) fn group_swap_do_move<S, A, D>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
+    entities: &[usize],
     score_director: &mut D,
 ) where
     S: PlanningSolution,
     A: ListChangeAccess<S>,
     D: Director<S>,
 {
-    exchange(access, coordinates, score_director, false);
+    exchange(access, coordinates, entities, score_director, false);
 }
 
 pub(crate) fn group_swap_undo_move<S, A, D>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
+    entities: &[usize],
     score_director: &mut D,
 ) where
     S: PlanningSolution,
     A: ListChangeAccess<S>,
     D: Director<S>,
 {
-    exchange(access, coordinates, score_director, true);
+    exchange(access, coordinates, entities, score_director, true);
 }
 
 fn exchange<S, A, D>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
+    entities: &[usize],
     score_director: &mut D,
     undo: bool,
 ) where
@@ -142,10 +162,9 @@ fn exchange<S, A, D>(
     D: Director<S>,
 {
     let descriptor_index = access.descriptor_index();
-    let entities = coordinates.entities();
-    let first = Side::new(coordinates.first_entity, &coordinates.first_positions);
-    let second = Side::new(coordinates.second_entity, &coordinates.second_positions);
-    notify_before(score_director, descriptor_index, &entities);
+    let first = Side::new(coordinates.first_entity, coordinates.first_positions);
+    let second = Side::new(coordinates.second_entity, coordinates.second_positions);
+    notify_before(score_director, descriptor_index, entities);
     let mut remove = |entity, position| {
         access
             .list_remove(score_director.working_solution_mut(), entity, position)
@@ -163,12 +182,13 @@ fn exchange<S, A, D>(
     };
     first.place(undo, second_values, &mut insert);
     second.place(undo, first_values, insert);
-    notify_after(score_director, descriptor_index, &entities);
+    notify_after(score_director, descriptor_index, entities);
 }
 
 pub(crate) fn group_swap_tabu_signature<S, A, D>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
+    entities: &[usize],
     score_director: &D,
 ) -> MoveTabuSignature
 where
@@ -177,14 +197,8 @@ where
     D: Director<S>,
 {
     let sides = [
-        (
-            coordinates.first_entity,
-            coordinates.first_positions.as_slice(),
-        ),
-        (
-            coordinates.second_entity,
-            coordinates.second_positions.as_slice(),
-        ),
+        (coordinates.first_entity, coordinates.first_positions),
+        (coordinates.second_entity, coordinates.second_positions),
     ];
     let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
     let header = || -> SmallVec<[u64; 8]> {
@@ -218,13 +232,13 @@ where
     backward.extend(second_ids.iter().chain(first_ids).copied());
     let tokens = value_tokens(scope, ids);
     MoveTabuSignature::from_identity(scope, forward, backward)
-        .with_entity_tokens(entity_tokens(scope, &coordinates.entities()))
+        .with_entity_tokens(entity_tokens(scope, entities))
         .with_destination_value_tokens(tokens)
 }
 
 pub(crate) fn group_swap_candidate_trace_identity<S, A>(
     access: &A,
-    coordinates: &GroupSwapCoordinates,
+    coordinates: GroupSwapView<'_>,
 ) -> CandidateTraceIdentity
 where
     A: ListMoveAccess<S>,

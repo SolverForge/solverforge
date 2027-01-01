@@ -93,11 +93,13 @@ where
         RuntimeListRecipe::GroupChange {
             access,
             coordinates,
-        } => group_change_tabu_signature(access, coordinates, score_director),
+        } => {
+            group_change_tabu_signature(access, coordinates.view(), entity_indices, score_director)
+        }
         RuntimeListRecipe::GroupSwap {
             access,
             coordinates,
-        } => group_swap_tabu_signature(access, coordinates, score_director),
+        } => group_swap_tabu_signature(access, coordinates.view(), entity_indices, score_director),
         RuntimeListRecipe::GroupRuin { access, plan } => {
             group_ruin_tabu_signature(access, plan, entity_indices, score_director)
         }
@@ -187,11 +189,11 @@ where
         RuntimeListRecipe::GroupChange {
             access,
             coordinates,
-        } => group_change_candidate_trace_identity(access, coordinates),
+        } => group_change_candidate_trace_identity(access, coordinates.view()),
         RuntimeListRecipe::GroupSwap {
             access,
             coordinates,
-        } => group_swap_candidate_trace_identity(access, coordinates),
+        } => group_swap_candidate_trace_identity(access, coordinates.view()),
         RuntimeListRecipe::GroupRuin { access, plan } => {
             group_ruin_candidate_trace_identity(access, plan)
         }

@@ -58,6 +58,51 @@ fn calibration_and_reheating_change_decisions_on_the_same_draws() {
 }
 
 #[test]
+fn median_refresh_preserves_cooling_only_until_restart() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        0.5,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 3,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let start = SoftScore::of(0);
+    let sample = |a: &mut SimulatedAnnealingAcceptor<'_>, loss: i64| {
+        Acceptor::<SimpleSol>::is_accepted(a, &start, &SoftScore::of(-loss), None)
+    };
+    Acceptor::<SimpleSol>::enable_adaptive_history(&mut a);
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    for loss in [1, i64::MAX, 4] {
+        sample(&mut a, loss);
+    }
+    Acceptor::<SimpleSol>::step_ended(&mut a, &start, None);
+    assert_eq!(a.current_temperatures(), &[2.0 / std::f64::consts::LN_2]);
+
+    let scale = 1_i64 << 50;
+    for loss in [scale, 1, i64::MAX] {
+        sample(&mut a, loss);
+    }
+    let ceiling = scale as f64 / std::f64::consts::LN_2;
+    assert_eq!(a.starting_temperatures, [ceiling]);
+    assert_eq!(a.current_temperatures(), &[ceiling * 0.5]);
+    sample(&mut a, i64::MAX);
+
+    Acceptor::<SimpleSol>::phase_started(&mut a, &start);
+    Acceptor::<SimpleSol>::search_window(&mut a, false);
+    assert_eq!(a.starting_temperatures, [0.0]);
+    assert_eq!(a.current_temperatures(), &[0.0]);
+    assert!(!sample(&mut a, 1));
+    assert!(!sample(&mut a, 3));
+    assert_eq!(a.current_temperatures(), &[0.0]);
+    sample(&mut a, 2);
+    assert_eq!(a.current_temperatures(), &[2.0 / std::f64::consts::LN_2]);
+}
+
+#[test]
 fn zero_temperature_rejects_without_spending_the_soft_draw() {
     let mut a = SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
         &[0.0, 1.0],

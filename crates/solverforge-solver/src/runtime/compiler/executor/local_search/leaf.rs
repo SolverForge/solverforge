@@ -18,7 +18,7 @@ use crate::heuristic::selector::move_selector::{
     CandidateId, CandidatePosition, MoveStreamContext,
 };
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
-use crate::heuristic::selector::pillar_support::PillarGroups;
+use crate::heuristic::selector::pillar_support::PillarRows;
 use crate::heuristic::selector::scalar_neighborhood::{
     ScalarNeighborhoodLeaf, ScalarNeighborhoodStreamState,
 };
@@ -46,7 +46,7 @@ pub(crate) struct ProviderExecutionState {
 
 #[derive(Default)]
 pub(crate) struct StepSnapshots {
-    pillars: SnapshotStore<PillarGroups<usize>>,
+    pillars: SnapshotStore<PillarRows<usize>>,
     groups: GroupStores,
 }
 
@@ -72,7 +72,7 @@ pub(crate) struct ProviderPhase<'a, S, V, DM, IDM> {
     providers: &'a ProviderStorage<S, V, DM, IDM>,
     reason_arena: &'a mut ProviderReasonArena,
     conflict_repair: &'a mut ConflictRepairCounts,
-    pub(super) pillars: SnapshotWriter<'a, PillarGroups<usize>>,
+    pub(super) pillars: SnapshotWriter<'a, PillarRows<usize>>,
     pub(super) groups: GroupWriters<'a>,
     declarations: RepairDeclarations<'a>,
 }

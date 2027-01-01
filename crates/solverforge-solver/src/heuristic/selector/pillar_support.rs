@@ -3,6 +3,7 @@ use std::hash::Hash;
 use std::ops::Range;
 
 use super::pillar::{Pillar, SubPillarConfig};
+use super::snapshots::{SnapshotTable, SnapshotWriter};
 
 /// One run covers every start position for a given pillar and width.
 struct WindowRun {
@@ -11,9 +12,17 @@ struct WindowRun {
     end: usize,
 }
 
-#[derive(Default)]
-pub(crate) struct PillarGroups<V> {
-    pillars: Vec<Pillar<V>>,
+/// Only the shared values and row buffers outlive an emitting cursor.
+pub(crate) struct PillarRows<V>(Vec<Pillar<V>>);
+
+impl<V> Default for PillarRows<V> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+pub(super) struct PillarGroups<'a, V> {
+    pillars: SnapshotTable<'a, PillarRows<V>>,
     runs: Vec<WindowRun>,
 }
 
@@ -55,62 +64,79 @@ impl SwapRows<'_> {
     }
 }
 
-impl PillarGroups<usize> {
+impl<'a> PillarGroups<'a, usize> {
     /// With windows enabled, only a pillar exactly as wide as the minimum
     /// has a single run with a single start. A full-width final run alone
     /// does not rule out earlier, narrower windows.
     pub(super) fn take_full_pillar(&mut self, rank: usize) -> Option<Vec<usize>> {
+        let SnapshotTable::Local(PillarRows(pillars)) = &mut self.pillars else {
+            return None;
+        };
         let index = if self.runs.is_empty() {
             rank
         } else {
-            let (index, range) = self.locate(rank);
-            let rows = &self.pillars[index].rows;
+            let (index, range) = locate(pillars, &self.runs, rank);
+            let rows = &pillars[index].rows;
             if range.len() != rows.len() || rows.len() != self.runs[0].width {
                 return None;
             }
             index
         };
-        Some(std::mem::take(&mut self.pillars[index].rows))
+        Some(std::mem::take(&mut pillars[index].rows))
     }
 
     pub(super) fn take_only_pair(&mut self) -> Option<ExclusiveRows> {
-        if self.pillars.len() != 2 || !self.runs.is_empty() {
+        let SnapshotTable::Local(PillarRows(pillars)) = &mut self.pillars else {
+            return None;
+        };
+        if pillars.len() != 2 || !self.runs.is_empty() {
             return None;
         }
-        Some(ExclusiveRows(std::mem::take(&mut self.pillars)))
+        Some(ExclusiveRows(std::mem::take(pillars)))
+    }
+
+    pub(super) fn freeze<const N: usize>(
+        &mut self,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
+        ranks: [usize; N],
+    ) -> [&'a [usize]; N] {
+        let pillars = &self.pillars.freeze(snapshots).0;
+        ranks.map(|rank| {
+            let (index, range) = locate(pillars, &self.runs, rank);
+            &pillars[index].rows[range]
+        })
     }
 }
 
-impl<V> PillarGroups<V> {
+impl<V> PillarGroups<'_, V> {
     pub(super) fn len(&self) -> usize {
-        self.runs.last().map_or(self.pillars.len(), |run| run.end)
-    }
-
-    fn locate(&self, rank: usize) -> (usize, Range<usize>) {
-        if self.runs.is_empty() {
-            return (rank, 0..self.pillars[rank].rows.len());
-        }
-        let i = self.runs.partition_point(|run| run.end <= rank);
-        let run = &self.runs[i];
-        let start = if i == 0 {
-            rank
-        } else {
-            rank - self.runs[i - 1].end
-        };
-        (run.pillar, start..start + run.width)
+        self.runs
+            .last()
+            .map_or_else(|| self.pillars.table().0.len(), |run| run.end)
     }
 
     pub(super) fn get(&self, rank: usize) -> (&V, &[usize]) {
-        let (index, range) = self.locate(rank);
-        let pillar = &self.pillars[index];
+        let pillars = &self.pillars.table().0;
+        let (index, range) = locate(pillars, &self.runs, rank);
+        let pillar = &pillars[index];
         (&pillar.shared_value, &pillar.rows[range])
     }
 }
 
-pub(super) fn collect_pillar_groups<V: Eq + Hash>(
+fn locate<V>(pillars: &[Pillar<V>], runs: &[WindowRun], rank: usize) -> (usize, Range<usize>) {
+    if runs.is_empty() {
+        return (rank, 0..pillars[rank].rows.len());
+    }
+    let i = runs.partition_point(|run| run.end <= rank);
+    let run = &runs[i];
+    let start = if i == 0 { rank } else { rank - runs[i - 1].end };
+    (run.pillar, start..start + run.width)
+}
+
+pub(super) fn collect_pillar_groups<'a, V: Eq + Hash>(
     assigned_entities: impl IntoIterator<Item = (usize, Option<V>)>,
     config: &SubPillarConfig,
-) -> PillarGroups<V> {
+) -> PillarGroups<'a, V> {
     let mut grouped: HashMap<V, Vec<usize>> = HashMap::new();
     for (row, value) in assigned_entities {
         if let Some(value) = value {
@@ -141,7 +167,10 @@ pub(super) fn collect_pillar_groups<V: Eq + Hash>(
             }
         }
     }
-    PillarGroups { pillars, runs }
+    PillarGroups {
+        pillars: SnapshotTable::Local(PillarRows(pillars)),
+        runs,
+    }
 }
 
 pub(crate) fn intersect_legal_values_for_pillar(

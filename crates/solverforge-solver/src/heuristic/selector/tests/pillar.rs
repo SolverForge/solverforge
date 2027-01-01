@@ -3,7 +3,7 @@
 use crate::heuristic::selector::pillar::SubPillarConfig;
 use crate::heuristic::selector::pillar_support::{collect_pillar_groups, PillarGroups};
 
-fn groups(values: &[Option<i32>], config: &SubPillarConfig) -> PillarGroups<i32> {
+fn groups(values: &[Option<i32>], config: &SubPillarConfig) -> PillarGroups<'static, i32> {
     collect_pillar_groups(values.iter().copied().enumerate(), config)
 }
 

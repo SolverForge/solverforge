@@ -68,7 +68,7 @@ fn single_destination_changes_transfer_full_pillars_without_step_storage() {
             let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
                 unreachable!()
             };
-            let original = [0, 1].map(|i| change.inputs.table().get(i).1.as_ptr());
+            let original = [0, 1].map(|i| change.inputs.get(i).1.as_ptr());
             let mut writer = super::SnapshotWriter::empty();
             let moves = [0, 1].map(|_| {
                 cursor
@@ -124,8 +124,8 @@ fn pillar_change_all_destinations_borrow_the_original_group() {
     let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
         unreachable!()
     };
-    let original = change.inputs.table().get(0).1.as_ptr();
-    let second = change.inputs.table().get(1).1.as_ptr();
+    let original = change.inputs.get(0).1.as_ptr();
+    let second = change.inputs.get(1).1.as_ptr();
     let first = cursor
         .pull_draw(solution, &mut (), &mut snapshots)
         .unwrap()
@@ -208,7 +208,7 @@ fn pillar_swap_sizing_matches_compatible_pair_order() {
     let RuntimeScalarCursorState::PillarSwap(swap) = &cursor.state else {
         unreachable!()
     };
-    let original = [0, 1, 2].map(|i| swap.groups.table().get(i).1.as_ptr());
+    let original = [0, 1, 2].map(|i| swap.groups.get(i).1.as_ptr());
     let moves = expected.map(|_| {
         cursor
             .pull_draw(solution, &mut (), &mut snapshots)
@@ -251,7 +251,7 @@ fn sole_swap_transfers_both_buffers_without_step_storage() {
     let RuntimeScalarCursorState::PillarSwap(swap) = &cursor.state else {
         unreachable!()
     };
-    let original = [0, 1].map(|i| swap.groups.table().get(i).1.as_ptr());
+    let original = [0, 1].map(|i| swap.groups.get(i).1.as_ptr());
     // Any attempt to freeze this opening would fail with an unbound writer.
     let mut writer = super::SnapshotWriter::empty();
     let mov = cursor
@@ -294,8 +294,7 @@ fn capped_windows_borrow_original_rows_for_every_seeded_destination() {
         let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
             unreachable!()
         };
-        let originals: [_; 5] =
-            std::array::from_fn(|rank| change.inputs.table().get(rank).1.as_ptr());
+        let originals: [_; 5] = std::array::from_fn(|rank| change.inputs.get(rank).1.as_ptr());
         let identity = change.identity;
         for (rank, rows) in windows.iter().enumerate() {
             let mut values = vec![1, 2];
@@ -323,5 +322,48 @@ fn capped_windows_borrow_original_rows_for_every_seeded_destination() {
         assert!(cursor
             .pull_draw(solution, &mut (), &mut snapshots)
             .is_none());
+    }
+}
+
+#[test]
+fn shared_windows_survive_cursor_close_and_a_second_opening() {
+    let director = scalar_director(vec![Some(0); 4], vec![0, 1, 2]);
+    let solution = director.working_solution();
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::PillarChange {
+            minimum_sub_pillar_size: 2,
+            maximum_sub_pillar_size: 4,
+            value_candidate_limit: None,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        None,
+    )
+    .unwrap();
+    let mut store = SnapshotStore::<super::PillarRows<usize>>::default();
+    let mut snapshots = store.writer();
+    let retained = [0, 3].map(|rank| {
+        let mut cursor = leaf.view().open_cursor(&director);
+        cursor
+            .state
+            .prepare(solution, &mut Scan::new(&mut ()))
+            .unwrap();
+        let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
+            unreachable!()
+        };
+        let original = change.inputs.get(rank).1.as_ptr();
+        for _ in 0..2 * rank {
+            let _ = cursor.pull_draw(solution, &mut (), &mut snapshots).unwrap();
+        }
+        let mov = cursor
+            .pull_draw(solution, &mut (), &mut snapshots)
+            .unwrap()
+            .1
+            .unwrap();
+        (mov, original)
+    });
+    for ((mov, original), width) in retained.into_iter().zip([2, 3]) {
+        assert_eq!(mov.entity_indices(), &[0, 1, 2][..width]);
+        assert_eq!(mov.entity_indices().as_ptr(), original);
+        assert!(mov.is_doable(&director));
     }
 }

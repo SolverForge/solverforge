@@ -1,12 +1,12 @@
 use super::{Observe, Scan, SnapshotWriter};
-use crate::heuristic::selector::snapshots::SnapshotTable;
 use solverforge_core::domain::PlanningSolution;
 
 use crate::builder::context::scalar_access::ScalarSlotRef;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::pillar::SubPillarConfig;
 use crate::heuristic::selector::pillar_support::{
-    collect_pillar_groups, intersect_legal_values_for_pillar, ChangeRows, PillarGroups, SwapRows,
+    collect_pillar_groups, intersect_legal_values_for_pillar, ChangeRows, PillarGroups, PillarRows,
+    SwapRows,
 };
 
 use super::super::spec::RuntimeScalarRecipe;
@@ -28,13 +28,13 @@ fn sub_pillar_config(minimum_size: usize, maximum_size: usize) -> SubPillarConfi
     }
 }
 
-fn collect_groups<S>(
+fn collect_groups<'a, S>(
     slot: ScalarSlotRef<'_, S>,
     solution: &S,
     minimum_size: usize,
     maximum_size: usize,
     scan: &mut Scan<impl Observe>,
-) -> Option<PillarGroups<usize>>
+) -> Option<PillarGroups<'a, usize>>
 where
     S: PlanningSolution,
 {
@@ -55,7 +55,7 @@ where
 /// intersection by seeded draw without permuting or copying it.
 pub(super) struct PillarChangeCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
-    inputs: SnapshotTable<'a, PillarGroups<usize>>,
+    inputs: PillarGroups<'a, usize>,
     current_values: Vec<usize>,
     legal_value_scratch: Vec<usize>,
     value_candidate_limit: Option<usize>,
@@ -88,7 +88,7 @@ where
         )?;
         Some(Self {
             slot,
-            inputs: SnapshotTable::Local(inputs),
+            inputs,
             current_values: Vec::new(),
             legal_value_scratch: Vec::new(),
             value_candidate_limit,
@@ -103,18 +103,17 @@ where
         &mut self,
         solution: &S,
         scan: &mut Scan<impl Observe>,
-        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let value = self.next_value(solution, scan)?;
-        let exclusive = match &mut self.inputs {
-            SnapshotTable::Local(groups) if self.current_values.len() == 1 => {
-                groups.take_full_pillar(self.input_offset)
-            }
-            _ => None,
+        let exclusive = if self.current_values.len() == 1 {
+            self.inputs.take_full_pillar(self.input_offset)
+        } else {
+            None
         };
         let entity_indices = match exclusive {
             Some(rows) => ChangeRows::Exclusive(rows),
-            None => ChangeRows::Shared(self.inputs.freeze(snapshots).get(self.input_offset).1),
+            None => ChangeRows::Shared(self.inputs.freeze(snapshots, [self.input_offset])[0]),
         };
         Some(RuntimeScalarRecipe::PillarChange {
             slot: self.slot,
@@ -128,7 +127,7 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<usize> {
-        let inputs = self.inputs.table();
+        let inputs = &self.inputs;
         while self.input_offset < inputs.len() {
             if self.value_offset == 0 && self.current_values.is_empty() {
                 let (shared_value, rows) = inputs.get(self.input_offset);
@@ -195,7 +194,7 @@ fn pillar_pair(groups: usize, reverse: usize) -> (usize, usize) {
 /// quadratic grid is opened or charged before the first compatibility test.
 pub(super) struct PillarSwapCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
-    groups: SnapshotTable<'a, PillarGroups<usize>>,
+    groups: PillarGroups<'a, usize>,
     context: MoveStreamContext,
     salt: u64,
     pair_count: usize,
@@ -227,7 +226,7 @@ where
             .expect("pillar pair count exceeds addressable range");
         Some(Self {
             slot,
-            groups: SnapshotTable::Local(groups),
+            groups,
             context,
             salt: 0x5CA1_A2C0_711A_0003 ^ identity,
             pair_count,
@@ -239,23 +238,19 @@ where
         &mut self,
         solution: &S,
         scan: &mut Scan<impl Observe>,
-        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         let (left_offset, right_offset) = self.next_pair(solution, scan)?;
-        if let SnapshotTable::Local(groups) = &mut self.groups {
-            if let Some(rows) = groups.take_only_pair() {
-                return Some(RuntimeScalarRecipe::PillarSwap {
-                    slot: self.slot,
-                    rows: SwapRows::Exclusive(rows),
-                });
+        let rows = match self.groups.take_only_pair() {
+            Some(rows) => SwapRows::Exclusive(rows),
+            None => {
+                let [left, right] = self.groups.freeze(snapshots, [left_offset, right_offset]);
+                SwapRows::Shared(left, right)
             }
-        }
-        let groups = self.groups.freeze(snapshots);
-        let (_, left) = groups.get(left_offset);
-        let (_, right) = groups.get(right_offset);
+        };
         Some(RuntimeScalarRecipe::PillarSwap {
             slot: self.slot,
-            rows: SwapRows::Shared(left, right),
+            rows,
         })
     }
 
@@ -264,7 +259,7 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<(usize, usize)> {
-        let groups = self.groups.table();
+        let groups = &self.groups;
         while self.grid_offset < self.pair_count {
             scan.probe()?;
             let rank = self

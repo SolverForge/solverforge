@@ -24,7 +24,7 @@ use crate::builder::RuntimeScalarSlot;
 use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 #[cfg(test)]
 use crate::heuristic::selector::move_selector::{CandidateStore, MoveCandidateRef, MoveCursor};
-use crate::heuristic::selector::pillar_support::PillarGroups;
+use crate::heuristic::selector::pillar_support::PillarRows;
 use crate::heuristic::selector::seed::scoped_seed;
 use crate::heuristic::selector::snapshots::SnapshotWriter;
 
@@ -368,7 +368,7 @@ where
         &mut self,
         solution: &S,
         scan: &mut Scan<impl Observe>,
-        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<RuntimeScalarRecipe<'a, S>> {
         self.prepare(solution, scan)?;
         match self {
@@ -412,7 +412,7 @@ where
         &mut self,
         solution: &S,
         work: &mut W,
-        snapshots: &mut SnapshotWriter<'a, PillarGroups<usize>>,
+        snapshots: &mut SnapshotWriter<'a, PillarRows<usize>>,
     ) -> Option<(Option<CandidateId>, Option<RuntimeScalarMove<'a, S>>)> {
         if let RuntimeScalarCursorState::RuinRecreate(cursor) = &mut self.state {
             cursor.prepare(work)?;

@@ -42,6 +42,8 @@ impl<'v, S: PlanningSolution, M: SequentialMoveCarrier<S>> ProductView<'v, S, M>
         !self.is_nested()
             && self.first().pillar_id().is_none()
             && self.second().pillar_id().is_none()
+            && self.first().group_id().is_none()
+            && self.second().group_id().is_none()
     }
     pub(crate) fn is_nested(&self) -> bool {
         self.tree.count() > 2

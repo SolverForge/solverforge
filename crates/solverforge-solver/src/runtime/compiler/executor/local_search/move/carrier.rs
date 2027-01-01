@@ -1,4 +1,6 @@
 use super::*;
+use crate::heuristic::r#move::list_kernel::{GroupId, GroupRef, GroupTable, GroupView};
+
 use crate::heuristic::selector::pillar_support::PillarRows;
 use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMoveUndo;
 impl<'a, S, V, DM, IDM> SequentialMoveCarrier<S> for RuntimeNeighborhoodMove<'a, S, V, DM, IDM>
@@ -9,6 +11,43 @@ where
     DM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
     IDM: Clone + Send + Sync + Debug + CrossEntityDistanceMeter<S>,
 {
+    fn group_id(&self) -> Option<GroupId> {
+        match self {
+            Self::List(m) => m.group_id(),
+            _ => None,
+        }
+    }
+    fn own_group(self, table: GroupTable) -> Self {
+        let Self::List(m) = self else { unreachable!() };
+        Self::List(m.own_group(table))
+    }
+    fn group_view<'v>(&'v self, t: GroupRef<'v>) -> GroupView<'v> {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_view(t)
+    }
+    fn group_apply<D: Director<S>>(&self, v: GroupView<'_>, d: &mut D) -> Self::Undo {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_apply(v, d);
+        RuntimeNeighborhoodMoveUndo::Leaf(RuntimeNeighborhoodLeafUndo::List(
+            super::super::super::list_leaf::RuntimeListMoveUndo::None,
+        ))
+    }
+    fn group_undo<D: Director<S>>(&self, v: GroupView<'_>, d: &mut D) {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_undo(v, d)
+    }
+    fn group_doable<D: Director<S>>(&self, v: GroupView<'_>, d: &D) -> bool {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_doable(v, d)
+    }
+    fn group_signature<D: Director<S>>(&self, v: GroupView<'_>, d: &D) -> MoveTabuSignature {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_signature(v, d)
+    }
+    fn group_identity(&self, v: GroupView<'_>) -> CandidateTraceIdentity {
+        let Self::List(m) = self else { unreachable!() };
+        m.group_identity(v)
+    }
     fn pillar_id(&self) -> Option<usize> {
         match self {
             Self::Scalar(m) => m.opening_id(),

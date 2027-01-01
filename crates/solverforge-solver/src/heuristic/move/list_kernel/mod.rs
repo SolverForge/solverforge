@@ -9,6 +9,8 @@ mod budget;
 pub(crate) use budget::{Control, RepairBudget, RepairRecord};
 mod change;
 mod group;
+mod group_opening;
+pub(crate) use group_opening::{GroupId, GroupRef, GroupTable, GroupView};
 mod group_ruin;
 mod k_opt;
 mod mirror;
@@ -43,7 +45,7 @@ pub(crate) use group::{
     group_change_tabu_signature, group_change_undo_move, group_swap_candidate_trace_identity,
     group_swap_do_move, group_swap_is_doable, group_swap_tabu_signature, group_swap_undo_move,
     GroupChangeCoordinates, GroupChangeView, GroupSnapshot, GroupSwapCoordinates, GroupSwapView,
-    MemberCoordinates,
+    MemberCoordinates, SwapTable,
 };
 pub(crate) use group_ruin::{
     group_ruin_candidate_trace_identity, group_ruin_do_move, group_ruin_is_doable,

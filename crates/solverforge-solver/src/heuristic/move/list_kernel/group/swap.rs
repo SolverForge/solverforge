@@ -29,7 +29,13 @@ pub(crate) struct GroupSwapView<'a> {
 
 impl PartialEq for GroupSwapCoordinates<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.view() == other.view()
+        match (self.opening_id(), other.opening_id()) {
+            (Some(id), Some(rhs)) => {
+                id == rhs && self.first == other.first && self.second == other.second
+            }
+            (None, None) => self.view() == other.view(),
+            _ => false,
+        }
     }
 }
 
@@ -53,11 +59,44 @@ impl<'a> GroupSwapCoordinates<'a> {
         }
     }
 
+    pub(crate) fn indexed(id: usize, first: usize, second: usize) -> Self {
+        Self {
+            first,
+            second,
+            opening: SwapOpening::Indexed(id),
+        }
+    }
+
+    pub(crate) fn opening_id(&self) -> Option<usize> {
+        match self.opening {
+            SwapOpening::Indexed(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn into_owned(mut self, table: SwapTable) -> Self {
+        if matches!(self.opening, SwapOpening::Indexed(_)) {
+            self.opening = SwapOpening::Exclusive(table);
+        }
+        self
+    }
+
+    pub(crate) fn resolve<'v>(&'v self, table: &'v SwapTable) -> GroupSwapView<'v> {
+        match self.opening {
+            SwapOpening::Indexed(_) => self.at(table),
+            _ => self.view(),
+        }
+    }
+
     pub(crate) fn view(&self) -> GroupSwapView<'_> {
-        let table = match &self.opening {
-            SwapOpening::Shared(table) => *table,
-            SwapOpening::Exclusive(pair) => pair,
-        };
+        match &self.opening {
+            SwapOpening::Shared(table) => self.at(table),
+            SwapOpening::Exclusive(table) => self.at(table),
+            SwapOpening::Indexed(_) => panic!("indexed group swap requires its opening"),
+        }
+    }
+
+    fn at<'v>(&self, table: &'v SwapTable) -> GroupSwapView<'v> {
         let (first, left, _) = table[self.first].as_ref().expect("eligible first group");
         let (second, right, _) = table[self.second].as_ref().expect("eligible second group");
         GroupSwapView {

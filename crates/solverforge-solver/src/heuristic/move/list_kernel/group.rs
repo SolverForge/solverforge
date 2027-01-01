@@ -43,8 +43,7 @@ pub(crate) struct GroupSnapshot {
 /// One group relocated to joint positions of a destination list.
 #[derive(Debug)]
 pub(crate) struct GroupChangeCoordinates<'a> {
-    opening: &'a Vec<GroupSnapshot>,
-    group: usize,
+    opening: ChangeOpening<'a>,
     pub(crate) destination_entity: usize,
     /// The members' final positions in the destination list, increasing in
     /// declared order.
@@ -59,11 +58,24 @@ pub(crate) struct GroupSwapCoordinates<'a> {
     opening: SwapOpening<'a>,
 }
 
-type SwapTable = Vec<Option<(usize, JointPositions, OwnerRestriction)>>;
+type ChangeTable = Vec<GroupSnapshot>;
+
+// Only the winner boxes a table header;
+// the snapshots themselves stay in their original allocation.
+#[derive(Debug)]
+enum ChangeOpening<'a> {
+    Shared(&'a GroupSnapshot),
+    Indexed { id: usize, group: usize },
+    Owned(Box<(ChangeTable, usize)>),
+}
+
+/// Eligible swap groups in opening order, with gaps for ineligible groups.
+pub(crate) type SwapTable = Vec<Option<(usize, JointPositions, OwnerRestriction)>>;
 
 #[derive(Debug)]
 enum SwapOpening<'a> {
     Shared(&'a SwapTable),
+    Indexed(usize),
     Exclusive(SwapTable),
 }
 
@@ -77,7 +89,22 @@ pub(crate) struct GroupChangeView<'a> {
 
 impl PartialEq for GroupChangeCoordinates<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.view() == other.view()
+        match (&self.opening, &other.opening) {
+            (
+                ChangeOpening::Indexed { id, group },
+                ChangeOpening::Indexed {
+                    id: rhs,
+                    group: row,
+                },
+            ) => {
+                id == rhs
+                    && group == row
+                    && self.destination_entity == other.destination_entity
+                    && self.destination_positions == other.destination_positions
+            }
+            (ChangeOpening::Indexed { .. }, _) | (_, ChangeOpening::Indexed { .. }) => false,
+            _ => self.view() == other.view(),
+        }
     }
 }
 
@@ -85,22 +112,64 @@ impl Eq for GroupChangeCoordinates<'_> {}
 
 impl<'a> GroupChangeCoordinates<'a> {
     pub(crate) fn new(
-        opening: &'a Vec<GroupSnapshot>,
+        opening: &'a ChangeTable,
         group: usize,
         destination_entity: usize,
         destination_positions: JointPositions,
     ) -> Self {
         Self {
-            opening,
-            group,
+            opening: ChangeOpening::Shared(&opening[group]),
             destination_entity,
             destination_positions,
         }
     }
 
+    pub(crate) fn indexed(
+        id: usize,
+        group: usize,
+        destination_entity: usize,
+        destination_positions: JointPositions,
+    ) -> Self {
+        Self {
+            opening: ChangeOpening::Indexed { id, group },
+            destination_entity,
+            destination_positions,
+        }
+    }
+
+    pub(crate) fn opening_id(&self) -> Option<usize> {
+        match self.opening {
+            ChangeOpening::Indexed { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn into_owned(mut self, table: ChangeTable) -> Self {
+        let ChangeOpening::Indexed { group, .. } = self.opening else {
+            return self;
+        };
+        self.opening = ChangeOpening::Owned(Box::new((table, group)));
+        self
+    }
+
+    pub(crate) fn resolve<'v>(&'v self, table: &'v ChangeTable) -> GroupChangeView<'v> {
+        match self.opening {
+            ChangeOpening::Indexed { group, .. } => self.at(&table[group]),
+            _ => self.view(),
+        }
+    }
+
     pub(crate) fn view(&self) -> GroupChangeView<'_> {
+        match &self.opening {
+            ChangeOpening::Shared(snapshot) => self.at(snapshot),
+            ChangeOpening::Owned(opening) => self.at(&opening.0[opening.1]),
+            ChangeOpening::Indexed { .. } => panic!("indexed group change requires its opening"),
+        }
+    }
+
+    fn at<'v>(&'v self, snapshot: &'v GroupSnapshot) -> GroupChangeView<'v> {
         GroupChangeView {
-            sources: &self.opening[self.group].members,
+            sources: &snapshot.members,
             destination_entity: self.destination_entity,
             destination_positions: &self.destination_positions,
         }

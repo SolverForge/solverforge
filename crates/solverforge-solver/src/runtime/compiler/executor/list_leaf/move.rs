@@ -12,7 +12,7 @@ use crate::heuristic::r#move::list_kernel::{
     k_opt_do_move, k_opt_undo_move, multi_swap_do_move, multi_swap_undo_move, permute_do_move,
     repartition_apply, reverse_do_move, ruin_do_move, ruin_undo_move, sublist_change_do_move,
     sublist_change_undo_move, sublist_swap_do_move, sublist_swap_undo_move, swap_do_move,
-    GroupChangeView, GroupSwapView,
+    GroupChangeView, GroupRef, GroupSwapView,
 };
 use crate::heuristic::r#move::{Move, MoveTabuSignature};
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
@@ -46,6 +46,7 @@ macro_rules! ruin_move {
     };
 }
 
+mod groups;
 mod legality;
 mod replay;
 
@@ -98,7 +99,14 @@ pub(crate) struct RuntimeListMove<'a, S, V, DM, IDM> {
 
 impl<'a, S, V, DM, IDM> RuntimeListMove<'a, S, V, DM, IDM> {
     pub(super) fn new(recipe: RuntimeListRecipe<'a, S, V, DM, IDM>) -> Self {
-        let entity_indices = recipe_entity_indices(&recipe);
+        Self::with_group_table(recipe, None)
+    }
+
+    pub(super) fn with_group_table(
+        recipe: RuntimeListRecipe<'a, S, V, DM, IDM>,
+        table: Option<GroupRef<'_>>,
+    ) -> Self {
+        let entity_indices = recipe_entity_indices(&recipe, table);
         Self {
             recipe,
             entity_indices,

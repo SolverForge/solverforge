@@ -10,10 +10,12 @@ use std::marker::PhantomData;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
-use crate::heuristic::r#move::list_kernel::{GroupChangeCoordinates, GroupSwapCoordinates};
+use crate::heuristic::r#move::list_kernel::{
+    GroupChangeCoordinates, GroupSwapCoordinates, SwapTable,
+};
 use crate::heuristic::selector::list_support::ordered_index;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
-use crate::heuristic::selector::snapshots::{SnapshotStore, SnapshotTable, SnapshotWriter};
+use crate::heuristic::selector::snapshots::{SnapshotTable, SnapshotWriter};
 use crate::list_groups::JointPositions;
 use crate::list_placement::OwnerRestriction;
 use crate::stats::choice::Observe;
@@ -42,49 +44,28 @@ const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 pub(crate) trait GroupChangeEmitter<'a, S: PlanningSolution>: Send + Sync + Debug {
     type Move;
 
-    fn emit_group_change(&self, coordinates: GroupChangeCoordinates<'a>) -> Self::Move;
+    fn emit_group_change(
+        &self,
+        coordinates: GroupChangeCoordinates<'a>,
+        table: Option<&Vec<GroupSnapshot>>,
+    ) -> Self::Move;
 }
 
 /// Emits one group swap for already-approved coordinates.
 pub(crate) trait GroupSwapEmitter<'a, S: PlanningSolution>: Send + Sync + Debug {
     type Move;
 
-    fn emit_group_swap(&self, coordinates: GroupSwapCoordinates<'a>) -> Self::Move;
+    fn emit_group_swap(
+        &self,
+        coordinates: GroupSwapCoordinates<'a>,
+        table: Option<&SwapTable>,
+    ) -> Self::Move;
 }
 
-/// Per-step storage for group openings that emitted at least one move.
-#[derive(Default)]
-pub(crate) struct GroupStores {
-    changes: SnapshotStore<Vec<GroupSnapshot>>,
-    swaps: SnapshotStore<Vec<Option<SwapSnapshot>>>,
-}
-
-impl GroupStores {
-    pub(crate) fn writer(&mut self) -> GroupWriters<'_> {
-        GroupWriters {
-            changes: self.changes.writer(),
-            swaps: self.swaps.writer(),
-        }
-    }
-}
-
-/// Publication tails shared by group cursors in the current step.
-pub(crate) struct GroupWriters<'a> {
-    changes: SnapshotWriter<'a, Vec<GroupSnapshot>>,
-    swaps: SnapshotWriter<'a, Vec<Option<SwapSnapshot>>>,
-}
-
-#[cfg(test)]
-impl GroupWriters<'_> {
-    pub(crate) fn empty() -> Self {
-        Self {
-            changes: SnapshotWriter::empty(),
-            swaps: SnapshotWriter::empty(),
-        }
-    }
-}
+mod storage;
 
 pub(crate) use crate::heuristic::r#move::list_kernel::GroupSnapshot;
+pub(crate) use storage::{GroupPools, GroupStores, GroupWriters};
 
 /// Owner, declared member positions and permitted destinations.
 type SwapSnapshot = (usize, JointPositions, OwnerRestriction);
@@ -257,24 +238,40 @@ where
         work: &mut impl Observe,
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
-        let (group, destination_entity) = self.next_placement(work)?;
-        let opening = self.groups.freeze(&mut writers.changes);
-        let stream = &self.current.as_ref().expect("active placement").2;
-        let coordinates = GroupChangeCoordinates::new(
-            opening,
-            group,
-            destination_entity,
-            stream.positions().collect(),
-        );
-        Some(self.emitter.emit_group_change(coordinates))
+        let (group, destination_entity) = self.next_placement(work, Some(&writers.changes))?;
+        let positions = self
+            .current
+            .as_ref()
+            .expect("active placement")
+            .2
+            .positions()
+            .collect();
+        let (coordinates, table) = match self.groups.publish(&mut writers.changes) {
+            Ok(opening) => (
+                GroupChangeCoordinates::new(opening, group, destination_entity, positions),
+                None,
+            ),
+            Err(id) => (
+                GroupChangeCoordinates::indexed(id, group, destination_entity, positions),
+                Some(writers.changes.get(id)),
+            ),
+        };
+        Some(self.emitter.emit_group_change(coordinates, table))
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_placement(&mut ())).count()
+        std::iter::from_fn(|| self.next_placement(&mut (), None)).count()
     }
 
-    fn next_placement(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
-        let groups = self.groups.table();
+    fn next_placement(
+        &mut self,
+        work: &mut impl Observe,
+        writer: Option<&SnapshotWriter<'a, Vec<GroupSnapshot>>>,
+    ) -> Option<(usize, usize)> {
+        let groups = match writer {
+            Some(writer) => self.groups.table_with(writer),
+            None => self.groups.table(),
+        };
         loop {
             if let Some((group, destination, stream)) = &mut self.current {
                 let snapshot = &groups[*group];
@@ -349,7 +346,7 @@ where
     solution: PhantomData<fn() -> S>,
     emitter: E,
     // Empty and mixed-owner slots still participate in seeded draws.
-    groups: SnapshotTable<'a, Vec<Option<SwapSnapshot>>>,
+    groups: SnapshotTable<'a, SwapTable>,
     context: MoveStreamContext,
     salt: u64,
     slot_count: usize,
@@ -392,16 +389,21 @@ where
         work: &mut impl Observe,
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
-        let (first, second) = self.next_pair(work)?;
+        let (first, second) = self.next_pair(work, Some(&writers.swaps))?;
         if self.slot_count == 2 && self.only_draw() {
             if let SnapshotTable::Local(groups) = &mut self.groups {
                 let pair = GroupSwapCoordinates::exclusive(std::mem::take(groups));
-                return Some(self.emitter.emit_group_swap(pair));
+                return Some(self.emitter.emit_group_swap(pair, None));
             }
         }
-        let groups = self.groups.freeze(&mut writers.swaps);
-        let pair = GroupSwapCoordinates::shared(groups, first, second);
-        Some(self.emitter.emit_group_swap(pair))
+        let (pair, table) = match self.groups.publish(&mut writers.swaps) {
+            Ok(groups) => (GroupSwapCoordinates::shared(groups, first, second), None),
+            Err(id) => (
+                GroupSwapCoordinates::indexed(id, first, second),
+                Some(writers.swaps.get(id)),
+            ),
+        };
+        Some(self.emitter.emit_group_swap(pair, table))
     }
 
     // With two slots only (0, 1) can pass. Random draws can repeat on
@@ -418,11 +420,18 @@ where
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {
-        std::iter::from_fn(|| self.next_pair(&mut ())).count()
+        std::iter::from_fn(|| self.next_pair(&mut (), None)).count()
     }
 
-    fn next_pair(&mut self, work: &mut impl Observe) -> Option<(usize, usize)> {
-        let groups = self.groups.table();
+    fn next_pair(
+        &mut self,
+        work: &mut impl Observe,
+        writer: Option<&SnapshotWriter<'a, SwapTable>>,
+    ) -> Option<(usize, usize)> {
+        let groups = match writer {
+            Some(writer) => self.groups.table_with(writer),
+            None => self.groups.table(),
+        };
         // Even after transfer, poll and charge the unvisited ranks as usual.
         let count = self.slot_count;
         while self.first_offset < count {

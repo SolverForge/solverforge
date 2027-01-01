@@ -15,6 +15,7 @@ use solverforge_scoring::Director;
 use crate::heuristic::r#move::{Move, SequentialCompositeMove};
 use crate::heuristic::selector::move_selector::{MoveStreamContext, ResourceMoveCursor};
 
+use crate::heuristic::r#move::list_kernel::{GroupId, GroupRef, GroupTable, GroupView};
 use crate::heuristic::selector::pillar_support::PillarRows;
 use crate::heuristic::selector::scalar_neighborhood::{RuntimeScalarMove, RuntimeScalarMoveUndo};
 
@@ -79,6 +80,30 @@ where
         unreachable!("carrier has no retained repair")
     }
 
+    fn group_id(&self) -> Option<GroupId> {
+        None
+    }
+    fn own_group(self, _: GroupTable) -> Self {
+        unreachable!()
+    }
+    fn group_view<'v>(&'v self, _: GroupRef<'v>) -> GroupView<'v> {
+        unreachable!()
+    }
+    fn group_apply<D: Director<S>>(&self, _: GroupView<'_>, _: &mut D) -> Self::Undo {
+        unreachable!()
+    }
+    fn group_undo<D: Director<S>>(&self, _: GroupView<'_>, _: &mut D) {
+        unreachable!()
+    }
+    fn group_doable<D: Director<S>>(&self, _: GroupView<'_>, _: &D) -> bool {
+        unreachable!()
+    }
+    fn group_signature<D: Director<S>>(&self, _: GroupView<'_>, _: &D) -> crate::MoveTabuSignature {
+        unreachable!()
+    }
+    fn group_identity(&self, _: GroupView<'_>) -> crate::stats::CandidateTraceIdentity {
+        unreachable!()
+    }
     fn pillar_id(&self) -> Option<usize> {
         None
     }
@@ -150,9 +175,10 @@ where
         context: MoveStreamContext,
     ) -> Self::Cursor;
 
-    fn exchange_pillars(
+    fn exchange_openings(
         _: &mut Resources,
         _: &mut Option<Box<OpeningPool<PillarRows<usize>>>>,
+        _: &mut crate::heuristic::selector::list_kernel::GroupPools,
         _: Option<usize>,
     ) {
     }

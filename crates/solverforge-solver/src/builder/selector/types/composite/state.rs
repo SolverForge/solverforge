@@ -324,9 +324,19 @@ where
             if !work.preview {
                 return cursor.pull_observed(director, resources, work);
             }
-            Flat::exchange_pillars(resources, &mut self.retained.pillars, Some(node_id.index()));
+            Flat::exchange_openings(
+                resources,
+                &mut self.retained.pillars,
+                &mut self.retained.groups,
+                Some(node_id.index()),
+            );
             let id = cursor.pull_observed(director, resources, work);
-            Flat::exchange_pillars(resources, &mut self.retained.pillars, None);
+            Flat::exchange_openings(
+                resources,
+                &mut self.retained.pillars,
+                &mut self.retained.groups,
+                None,
+            );
             return id;
         }
         let node = node_id.index();

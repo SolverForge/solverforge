@@ -34,6 +34,7 @@ pub(super) struct Retained<M> {
     products: Slab<Product>,
     moves: OpeningPool<M>,
     pub(super) pillars: Option<Box<OpeningPool<PillarRows<usize>>>>,
+    pub(super) groups: crate::heuristic::selector::list_kernel::GroupPools,
     selected: bool,
 }
 impl<M> Retained<M> {
@@ -43,7 +44,10 @@ impl<M> Retained<M> {
     {
         Some(match m.pillar_id() {
             Some(id) => Resolved::Pillar(m.pillar(self.pillars.as_ref()?.get(id)?)),
-            None => Resolved::Direct(m),
+            None => match m.group_id() {
+                Some(id) => Resolved::Group(m, m.group_view(self.groups.get(id)?)),
+                None => Resolved::Direct(m),
+            },
         })
     }
     pub(super) fn new() -> Self {
@@ -51,6 +55,7 @@ impl<M> Retained<M> {
             products: Slab::new(),
             moves: OpeningPool::new(),
             pillars: None,
+            groups: Default::default(),
             selected: false,
         }
     }
@@ -84,6 +89,10 @@ where
                     debug_assert!(!pin);
                     arena.pillars.as_mut().unwrap().share(id);
                 }
+                if let Some(id) = mov.group_id() {
+                    debug_assert!(!pin);
+                    arena.groups.share(id);
+                }
                 Handle::Leaf(arena.moves.insert(mov, pin.then_some(flat)))
             }
             CursorNode::Limited { child, .. } => {
@@ -99,6 +108,7 @@ where
     }
     pub(super) fn unpin(&mut self, flat: usize) {
         self.retained.moves.close(flat);
+        self.retained.groups.close(flat);
         if let Some(pool) = &mut self.retained.pillars {
             pool.close(flat);
         }
@@ -209,7 +219,11 @@ where
         match h {
             Handle::Leaf(i) => {
                 let id = self.retained.moves.get(i).and_then(M::pillar_id);
+                let group = self.retained.moves.get(i).and_then(M::group_id);
                 self.retained.moves.release(i);
+                if let Some(id) = group.filter(|_| self.retained.moves.get(i).is_none()) {
+                    self.retained.groups.release(id);
+                }
                 if let Some(id) = id.filter(|_| self.retained.moves.get(i).is_none()) {
                     self.retained.pillars.as_mut().unwrap().release(id);
                 }
@@ -232,7 +246,10 @@ where
                 let m = self.retained.moves.take(i);
                 match m.pillar_id() {
                     Some(id) => m.own_pillar(self.retained.pillars.as_mut().unwrap().take(id)),
-                    None => m,
+                    None => match m.group_id() {
+                        Some(id) => m.own_group(self.retained.groups.take(id)),
+                        None => m,
+                    },
                 }
             }
             Handle::Pair(i) => {

@@ -1,9 +1,9 @@
 use solverforge_config::SelectionOrder;
 
 use super::{
-    GroupChangeCoordinates, GroupChangeCursor, GroupChangeEmitter, GroupSnapshot, GroupStores,
-    GroupSwapCoordinates, GroupSwapCursor, GroupSwapEmitter, MoveStreamContext, Observe,
-    OwnerRestriction, PlacementStream, SnapshotTable,
+    GroupChangeCoordinates, GroupChangeCursor, GroupChangeEmitter, GroupPools, GroupSnapshot,
+    GroupStores, GroupSwapCoordinates, GroupSwapCursor, GroupSwapEmitter, GroupWriters,
+    MoveStreamContext, Observe, OwnerRestriction, PlacementStream, SnapshotTable, SwapTable,
 };
 use crate::stats::choice::Cost;
 use crate::test_utils::TestSolution;
@@ -28,7 +28,8 @@ struct BorrowOnly;
 impl<'a> GroupSwapEmitter<'a, TestSolution> for BorrowOnly {
     type Move = GroupSwapCoordinates<'a>;
 
-    fn emit_group_swap(&self, coordinates: Self::Move) -> Self::Move {
+    fn emit_group_swap(&self, coordinates: Self::Move, table: Option<&SwapTable>) -> Self::Move {
+        assert!(table.is_none());
         coordinates
     }
 }
@@ -36,7 +37,12 @@ impl<'a> GroupSwapEmitter<'a, TestSolution> for BorrowOnly {
 impl<'a> GroupChangeEmitter<'a, TestSolution> for BorrowOnly {
     type Move = GroupChangeCoordinates<'a>;
 
-    fn emit_group_change(&self, coordinates: Self::Move) -> Self::Move {
+    fn emit_group_change(
+        &self,
+        coordinates: Self::Move,
+        table: Option<&Vec<GroupSnapshot>>,
+    ) -> Self::Move {
+        assert!(table.is_none());
         coordinates
     }
 }
@@ -131,7 +137,7 @@ fn sole_swap_transfers_inline_and_spilled_slots_without_a_writer() {
             let groups = vec![group(1, (0..size).rev()), group(0, 0..size)];
             let mut cursor = GroupSwapCursor::new(BorrowOnly, groups, context, 0, &mut ()).unwrap();
             let original = [0, 1].map(|i| cursor.groups.table()[i].as_ref().unwrap().1.as_ptr());
-            let mut writers = super::GroupWriters::empty();
+            let mut writers = GroupWriters::empty();
             let mut work = Work {
                 stop_at: 1,
                 ..Work::default()
@@ -275,4 +281,150 @@ fn count_only_group_openings_keep_their_tables_local() {
     .unwrap();
     assert_eq!(swaps.remaining_count(), 1);
     assert!(matches!(swaps.groups, SnapshotTable::Local(_)));
+}
+
+#[derive(Debug)]
+struct Indexed;
+
+impl<'a> GroupChangeEmitter<'a, TestSolution> for Indexed {
+    type Move = GroupChangeCoordinates<'a>;
+
+    fn emit_group_change(
+        &self,
+        coordinates: Self::Move,
+        table: Option<&Vec<GroupSnapshot>>,
+    ) -> Self::Move {
+        let table = table.expect("indexed change");
+        assert!(std::ptr::eq(
+            coordinates.resolve(table).sources,
+            table[0].members.as_slice()
+        ));
+        coordinates
+    }
+}
+
+impl<'a> GroupSwapEmitter<'a, TestSolution> for Indexed {
+    type Move = GroupSwapCoordinates<'a>;
+
+    fn emit_group_swap(&self, coordinates: Self::Move, table: Option<&SwapTable>) -> Self::Move {
+        let table = table.expect("indexed swap");
+        assert!(std::ptr::eq(
+            coordinates.resolve(table).first_positions,
+            table[0].as_ref().unwrap().1.as_slice()
+        ));
+        coordinates
+    }
+}
+
+#[test]
+fn indexed_group_draws_keep_original_storage_until_last_release() {
+    let context = MoveStreamContext::default();
+    let groups = vec![group(0, 0..6)];
+    let source = groups[0].members.as_ptr();
+    let mut changes = GroupChangeCursor::new(Indexed, groups, vec![6, 1], context, None, 0);
+    let mut swaps = GroupSwapCursor::new(
+        Indexed,
+        vec![group(0, [0]), group(1, [1]), group(2, [2])],
+        context,
+        0,
+        &mut (),
+    )
+    .unwrap();
+    let positions = [0, 1, 2].map(|i| swaps.groups.table()[i].as_ref().unwrap().1.as_ptr());
+    let mut pools = GroupPools::default();
+    let mut writers = GroupWriters::empty();
+    let draws = [1, 2].map(|partner| {
+        writers.exchange(&mut pools, Some(3));
+        let change = changes.pull(&mut (), &mut writers).unwrap();
+        let swap = swaps.pull(&mut (), &mut writers).unwrap();
+        writers.exchange(&mut pools, None);
+        let c = change.opening_id().unwrap();
+        let s = swap.opening_id().unwrap();
+        pools.changes.as_mut().unwrap().share(c);
+        pools.swaps.as_mut().unwrap().share(s);
+        (partner, change, swap, c, s)
+    });
+    drop((changes, swaps));
+    let mut changes = pools.changes.unwrap();
+    let mut swaps = pools.swaps.unwrap();
+    assert_eq!((changes.high_water(), swaps.high_water()), (1, 1));
+    changes.close(3);
+    swaps.close(3);
+    for (partner, change, swap, c, s) in draws {
+        assert_eq!(
+            change.resolve(changes.get(c).unwrap()).sources.as_ptr(),
+            source
+        );
+        let view = swap.resolve(swaps.get(s).unwrap());
+        assert_eq!(view.first_positions.as_ptr(), positions[0]);
+        assert_eq!(view.second_positions.as_ptr(), positions[partner]);
+        changes.release(c);
+        swaps.release(s);
+        assert_eq!(changes.get(c).is_none(), partner == 2);
+        assert_eq!(swaps.get(s).is_none(), partner == 2);
+    }
+}
+#[test]
+fn earlier_group_winners_own_their_original_buffers_across_recycled_rows() {
+    let mut pools = GroupPools::default();
+    let mut writers = GroupWriters::empty();
+    let mut retained = None;
+    for _ in 0..128 {
+        let groups = vec![group(0, 0..6)];
+        let source = groups[0].members.as_ptr();
+        let mut changes = GroupChangeCursor::new(
+            Indexed,
+            groups,
+            vec![6, 1],
+            MoveStreamContext::default(),
+            None,
+            0,
+        );
+        let mut swaps = GroupSwapCursor::new(
+            Indexed,
+            vec![group(0, [0]), group(1, [1]), group(2, [2])],
+            MoveStreamContext::default(),
+            0,
+            &mut (),
+        )
+        .unwrap();
+        let positions = [0, 1].map(|i| swaps.groups.table()[i].as_ref().unwrap().1.as_ptr());
+        writers.exchange(&mut pools, Some(0));
+        let change = changes.pull(&mut (), &mut writers).unwrap();
+        let swap = swaps.pull(&mut (), &mut writers).unwrap();
+        writers.exchange(&mut pools, None);
+        let c =
+            crate::heuristic::r#move::list_kernel::GroupId::Change(change.opening_id().unwrap());
+        let s = crate::heuristic::r#move::list_kernel::GroupId::Swap(swap.opening_id().unwrap());
+        pools.share(c);
+        pools.share(s);
+        pools.close(0);
+        if retained.is_none() {
+            retained = Some((change, swap, c, s, source, positions));
+        } else {
+            pools.release(c);
+            pools.release(s);
+        }
+    }
+    assert_eq!(pools.changes.as_ref().unwrap().high_water(), 2);
+    assert_eq!(pools.swaps.as_ref().unwrap().high_water(), 2);
+    let (change, swap, c, s, source, positions) = retained.unwrap();
+    use crate::heuristic::r#move::list_kernel::GroupTable;
+    let GroupTable::Change(table) = pools.take(c) else {
+        unreachable!()
+    };
+    let change = change.into_owned(table);
+    let GroupTable::Swap(table) = pools.take(s) else {
+        unreachable!()
+    };
+    let swap = swap.into_owned(table);
+    drop(pools);
+    assert_eq!(change.view().sources.as_ptr(), source);
+    assert_eq!(
+        [
+            swap.view().first_positions.as_ptr(),
+            swap.view().second_positions.as_ptr()
+        ],
+        positions
+    );
 }

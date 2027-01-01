@@ -35,7 +35,7 @@ pub(crate) use emission::{ChangeEmitter, SwapEmitter};
 #[cfg(test)]
 pub(crate) use emission::{NativeChangeEmitter, NativeSwapEmitter};
 pub(crate) use group::{
-    GroupChangeCursor, GroupChangeEmitter, GroupSnapshot, GroupStores, GroupSwapCursor,
+    GroupChangeCursor, GroupChangeEmitter, GroupPools, GroupSnapshot, GroupStores, GroupSwapCursor,
     GroupSwapEmitter, GroupWriters,
 };
 #[cfg(test)]

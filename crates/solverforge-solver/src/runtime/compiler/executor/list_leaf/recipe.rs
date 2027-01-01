@@ -1,4 +1,4 @@
-use crate::heuristic::r#move::list_kernel::{KOptUndo, RuinUndo};
+use crate::heuristic::r#move::list_kernel::{GroupRef, KOptUndo, RuinUndo};
 
 use super::move_access::RuntimeListMoveAccess;
 use super::spec::RuntimeListRecipe;
@@ -89,6 +89,7 @@ impl crate::heuristic::r#move::list_kernel::GroupRuinPlan {
 }
 pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
     recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
+    table: Option<GroupRef<'_>>,
 ) -> RecipeOwners {
     match recipe {
         RuntimeListRecipe::Change { coordinates, .. } => {
@@ -118,17 +119,26 @@ pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
         RuntimeListRecipe::MultiSwap { coordinates, .. } => {
             RecipeOwners::sorted(coordinates.iter().map(|&(owner, _, _)| owner))
         }
-        RuntimeListRecipe::GroupChange { coordinates, .. } => RecipeOwners::sorted(
-            coordinates
-                .view()
-                .sources
-                .iter()
-                .map(|&(owner, _)| owner)
-                .chain([coordinates.destination_entity]),
-        ),
+        RuntimeListRecipe::GroupChange { coordinates, .. } => {
+            let view = match table {
+                Some(GroupRef::Change(table)) => coordinates.resolve(table),
+                None => coordinates.view(),
+                _ => unreachable!("group change requires a change table"),
+            };
+            RecipeOwners::sorted(
+                view.sources
+                    .iter()
+                    .map(|&(owner, _)| owner)
+                    .chain([view.destination_entity]),
+            )
+        }
         RuntimeListRecipe::GroupSwap { coordinates, .. } => {
-            let coordinates = coordinates.view();
-            RecipeOwners::pair(coordinates.first_entity, coordinates.second_entity)
+            let view = match table {
+                Some(GroupRef::Swap(table)) => coordinates.resolve(table),
+                None => coordinates.view(),
+                _ => unreachable!("group swap requires a swap table"),
+            };
+            RecipeOwners::pair(view.first_entity, view.second_entity)
         }
         // The boxed repartition owns the exact slice, even for a malformed plan.
         RuntimeListRecipe::Repartition { .. } => RecipeOwners::sorted([]),

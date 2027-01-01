@@ -69,6 +69,10 @@ where
                 RuntimeNeighborhoodMove::Scalar(m) if m.opening_id().is_some() => m
                     .resolve_pillar(resources.pillars.get(m.opening_id().unwrap()))
                     .candidate_trace_identity(),
+                RuntimeNeighborhoodMove::List(m) => match m.group_id() {
+                    Some(id) => Some(m.group_identity(m.group_view(resources.groups.get(id)))),
+                    None => candidate.candidate_trace_identity(),
+                },
                 _ => candidate.candidate_trace_identity(),
             }
             .expect("compiled runtime candidate must expose a logical identity");

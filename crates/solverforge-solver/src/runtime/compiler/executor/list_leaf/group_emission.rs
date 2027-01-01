@@ -7,7 +7,8 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::Score;
 
 use crate::heuristic::r#move::list_kernel::{
-    GroupChangeCoordinates, GroupRuinPlan, GroupSwapCoordinates, RuinSources,
+    GroupChangeCoordinates, GroupRef, GroupRuinPlan, GroupSnapshot, GroupSwapCoordinates,
+    RuinSources, SwapTable,
 };
 use crate::heuristic::selector::list_kernel::{
     GroupChangeEmitter, GroupSwapEmitter, MultiRuinEmitter, RuinEmitter,
@@ -33,13 +34,20 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn emit_group_change(&self, coordinates: GroupChangeCoordinates<'a>) -> Self::Move {
+    fn emit_group_change(
+        &self,
+        coordinates: GroupChangeCoordinates<'a>,
+        table: Option<&Vec<GroupSnapshot>>,
+    ) -> Self::Move {
         #[cfg(test)]
         GROUP_EMISSIONS.set(GROUP_EMISSIONS.get() + 1);
-        self.move_from_recipe(RuntimeListRecipe::GroupChange {
-            access: self.move_access(),
-            coordinates,
-        })
+        RuntimeListMove::with_group_table(
+            RuntimeListRecipe::GroupChange {
+                access: self.move_access(),
+                coordinates,
+            },
+            table.map(GroupRef::Change),
+        )
     }
 }
 
@@ -53,13 +61,20 @@ where
 {
     type Move = RuntimeListMove<'a, S, V, DM, IDM>;
 
-    fn emit_group_swap(&self, coordinates: GroupSwapCoordinates<'a>) -> Self::Move {
+    fn emit_group_swap(
+        &self,
+        coordinates: GroupSwapCoordinates<'a>,
+        table: Option<&SwapTable>,
+    ) -> Self::Move {
         #[cfg(test)]
         GROUP_EMISSIONS.set(GROUP_EMISSIONS.get() + 1);
-        self.move_from_recipe(RuntimeListRecipe::GroupSwap {
-            access: self.move_access(),
-            coordinates,
-        })
+        RuntimeListMove::with_group_table(
+            RuntimeListRecipe::GroupSwap {
+                access: self.move_access(),
+                coordinates,
+            },
+            table.map(GroupRef::Swap),
+        )
     }
 }
 

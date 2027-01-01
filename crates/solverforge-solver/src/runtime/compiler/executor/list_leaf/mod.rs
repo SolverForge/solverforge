@@ -13,6 +13,7 @@ mod r#move;
 mod move_access;
 pub(crate) use move_access::ListMoveHooks;
 mod recipe;
+pub(super) use recipe::RuntimeListMoveUndo;
 mod recipe_identity;
 mod recipe_outcome;
 mod recreate_scope;

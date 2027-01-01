@@ -422,12 +422,14 @@ where
         )
     }
 
-    fn exchange_pillars(
+    fn exchange_openings(
         resources: &mut ProviderPhase<'a, S, V, DM, IDM>,
         pool: &mut Option<Box<crate::builder::selector::types::OpeningPool<PillarRows<usize>>>>,
+        groups: &mut crate::heuristic::selector::list_kernel::GroupPools,
         flat: Option<usize>,
     ) {
         resources.pillars.exchange(pool, flat);
+        resources.groups.exchange(groups, flat);
     }
 
     fn retain(

@@ -161,13 +161,7 @@ where
         // Only a leaf that beats the incumbent may replace it on exit.
         let mut best_score = phase_scope.solver_scope().best_score().copied();
         let mut best_leaf = None;
-        // Resetting the root discards the initial assignments. Keep a fallback
-        // only when the scope has no incumbent to restore on an early stop.
-        let initial = phase_scope
-            .solver_scope()
-            .best_solution()
-            .is_none()
-            .then(|| phase_scope.score_director().clone_working_solution());
+        let mut initial = None;
         let mut nodes_explored: u64 = 0;
         let mut bounded = false;
 
@@ -211,6 +205,10 @@ where
                 }
             }
 
+            // Only an admitted root will discard the starting assignments.
+            if nodes_explored == 0 && phase_scope.solver_scope().best_solution().is_none() {
+                initial = Some(phase_scope.score_director().clone_working_solution());
+            }
             nodes_explored += 1;
             phase_scope.increment_step_count();
             self.apply_node_path(&mut phase_scope, &all_nodes, &node);
@@ -227,6 +225,7 @@ where
 
                 if is_better {
                     best_score = Some(current_score);
+                    initial = None;
                     best_leaf = Some(node_index);
                     phase_scope.update_best_solution();
                 }

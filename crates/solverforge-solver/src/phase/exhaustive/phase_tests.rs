@@ -7,12 +7,27 @@ use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
 use solverforge_core::score::SoftScore;
 use solverforge_scoring::{ConstraintMetadata, Director};
 use std::any::TypeId;
+use std::cell::Cell;
 use std::sync::atomic::AtomicBool;
 
-#[derive(Clone, Debug)]
+thread_local! {
+    static SOLUTION_CLONES: Cell<usize> = const { Cell::new(0) };
+}
+
+#[derive(Debug)]
 struct TestSolution {
     values: Vec<Option<i32>>,
     score: Option<SoftScore>,
+}
+
+impl Clone for TestSolution {
+    fn clone(&self) -> Self {
+        SOLUTION_CLONES.set(SOLUTION_CLONES.get() + 1);
+        Self {
+            values: self.values.clone(),
+            score: self.score,
+        }
+    }
 }
 
 impl PlanningSolution for TestSolution {
@@ -192,6 +207,34 @@ fn solve_preserves_the_starting_assignment_if_no_leaf_is_reached() {
 }
 
 #[test]
+fn fallback_snapshot_requires_an_admitted_root_without_an_incumbent() {
+    for limit in [0, 1] {
+        let decider = SimpleDecider::new(0, "row", vec![1], set_row);
+        let mut phase = ExhaustiveSearchPhase::new(
+            decider,
+            ExhaustiveSearchConfig {
+                node_limit: Some(limit),
+                ..Default::default()
+            },
+        );
+        let director = ExhaustiveTestDirector::new(vec![Some(7)]);
+        let original = director.solution.values.as_ptr();
+        let mut scope = SolverScope::new(director);
+        SOLUTION_CLONES.set(0);
+
+        phase.solve(&mut scope);
+
+        assert_eq!(scope.total_step_count(), limit);
+        assert_eq!(SOLUTION_CLONES.get(), limit as usize);
+        assert_eq!(scope.working_solution().values, [Some(7)]);
+        if limit == 0 {
+            assert_eq!(scope.working_solution().values.as_ptr(), original);
+        }
+        assert!(scope.best_solution().is_none());
+    }
+}
+
+#[test]
 fn stopping_after_a_worse_leaf_restores_the_incumbent() {
     let decider: SimpleDecider<TestSolution, i32> =
         SimpleDecider::new(0, "row", vec![1, 2, 3], set_row);
@@ -199,11 +242,17 @@ fn stopping_after_a_worse_leaf_restores_the_incumbent() {
     let director = ExhaustiveTestDirector::new(vec![Some(2), Some(3)]);
     let mut scope = SolverScope::new(director);
     scope.initialize_working_solution_as_best();
+    let incumbent = scope.best_solution().unwrap().values.as_ptr();
+    scope.mutate(|director| director.working_solution_mut().values[0] = Some(8));
+    SOLUTION_CLONES.set(0);
     // Visit the root, a partial assignment and the complete but worse [1, 1].
     scope.inphase_step_count_limit = Some(3);
 
     phase.solve(&mut scope);
 
+    assert_eq!(SOLUTION_CLONES.get(), 1);
+    assert_eq!(scope.best_solution().unwrap().values.as_ptr(), incumbent);
+    assert_ne!(scope.working_solution().values.as_ptr(), incumbent);
     assert_eq!(scope.best_solution().unwrap().values, [Some(2), Some(3)]);
     assert_eq!(scope.working_solution().values, [Some(2), Some(3)]);
     assert_eq!(scope.current_score(), Some(&SoftScore::of(0)));

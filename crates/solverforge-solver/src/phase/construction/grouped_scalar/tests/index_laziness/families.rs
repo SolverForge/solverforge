@@ -289,27 +289,26 @@ fn compiled_stop_interrupts_a_sparse_block_scan_without_exhausting_it() {
 #[test]
 fn adaptive_family_order_preserves_unique_finite_edits() {
     let (binding, plan) = fixture("assignment");
-    let mut expected = FastSet::default();
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 5);
-    for adaptive in [false, true] {
+    let drain = |mut work: Ledger| {
+        work.start_step();
         let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
-        let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
-        work.learn_family = adaptive;
-        work.protect_effects = adaptive;
         let mut edits = FastSet::default();
         loop {
             let candidate = cursor.pull_family(&binding, &plan, &mut || false, &mut work);
             work.attempt(0, 0, candidate.is_some(), false);
             work.consume(0, Trial::Unscored);
-            let Some(mov) = candidate else { break };
+            let Some(mov) = candidate else { return edits };
             assert!(edits.insert(normalized_move_key(&mov)));
         }
-        if adaptive {
-            assert_eq!(edits, expected);
-        } else {
-            expected = edits;
-        }
+    };
+    let ring = drain(Ledger::new(vec![vec![FAMILY_COUNT]], 1));
+    for learn in [false, true] {
+        let (_, work) = first_edits(&binding, &plan, true, learn);
+        let policy = work.policies[1].as_ref().unwrap();
+        assert_eq!(policy.shares().min() != policy.shares().max(), learn);
+        assert_eq!(drain(work), ring);
     }
 }
 
@@ -446,9 +445,9 @@ fn construction_ignores_search_weights() {
     };
     let before = required();
     assert!(!before.is_empty());
-    let ring = first_edits(&binding, &plan, false, false);
-    let smooth = first_edits(&binding, &plan, true, false);
-    let learned = first_edits(&binding, &plan, true, true);
+    let (ring, _) = first_edits(&binding, &plan, false, false);
+    let (smooth, _) = first_edits(&binding, &plan, true, false);
+    let (learned, _) = first_edits(&binding, &plan, true, true);
     assert_ne!(ring, smooth);
     assert_ne!(smooth, learned);
     assert_ne!(ring, learned);
@@ -462,7 +461,7 @@ fn first_edits(
     plan: &Plan,
     smooth: bool,
     learn: bool,
-) -> Vec<AssignmentMoveKey> {
+) -> (Vec<AssignmentMoveKey>, Ledger) {
     let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 1, 5);
     let mut state = ScalarAssignmentState::new(binding, plan);
     let mut w = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
@@ -495,5 +494,5 @@ fn first_edits(
     if learn {
         assert!(updates > 1);
     }
-    edits
+    (edits, w)
 }

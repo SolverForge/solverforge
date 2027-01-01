@@ -45,6 +45,34 @@ fn fixture() -> (ValuePlan, ScalarAssignmentBinding<ValuePlan>) {
 }
 
 #[test]
+fn residual_rematch_keeps_the_allowed_anchor_on_the_opposite_boundary() {
+    use crate::phase::construction::grouped_scalar::assignment_path::repair_window;
+
+    let (mut plan, group) = fixture();
+    plan.sequences[1] = 3;
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let mut opts = options(0);
+    opts.max_depth = 2;
+    opts.max_rematch_size = 4;
+    opts.value_candidate_limit = None;
+    // Row 1 displaces 3 into its vacated slot. At value 0 the new edge
+    // 2 -> 3 is legal, but 3 -> 4 forces the last rematch.
+    let mut edits = vec![
+        group.target().compound_edit(1, Some(2)),
+        group.target().compound_edit(2, Some(0)),
+    ];
+    assert_eq!(
+        repair_window(&group, &plan, &mut state, opts, &mut edits, &mut || false),
+        Some(true)
+    );
+    let mut rows = BASE;
+    for edit in edits {
+        rows[edit.entity_index] = edit.to_value;
+    }
+    assert_eq!(rows, [Some(0), Some(2), Some(0), Some(0), Some(1), Some(0)]);
+}
+
+#[test]
 fn failed_cut_repairs_only_the_blocker_and_preserves_every_ordinary_end() {
     let (plan, group) = fixture();
     let mut state = ScalarAssignmentState::new(&group, &plan);

@@ -309,19 +309,26 @@ fn reference_blockers(
         }));
     }
     let verdict = if group.has_assignment_rule() {
-        let allowed = reference_rule_allows(group, plan, values, entity, value);
-        if !allowed {
-            if let Some(target) = group.sequence_key(plan, entity, value) {
-                for adjacent in [target.checked_sub(1), target.checked_add(1)]
-                    .into_iter()
-                    .flatten()
-                {
-                    blockers.extend(values.iter().enumerate().filter_map(|(blocker, current)| {
-                        (*current == Some(value)
-                            && blocker != entity
-                            && group.sequence_key(plan, blocker, value) == Some(adjacent))
-                        .then_some(blocker)
-                    }));
+        let mut allowed = true;
+        if let Some(target) = group.sequence_key(plan, entity, value) {
+            for (neighbor, current) in values.iter().enumerate() {
+                if neighbor == entity || *current != Some(value) {
+                    continue;
+                }
+                let Some(sequence) = group.sequence_key(plan, neighbor, value) else {
+                    continue;
+                };
+                if sequence.abs_diff(target) != 1 {
+                    continue;
+                }
+                let (left, right) = if sequence < target {
+                    (neighbor, entity)
+                } else {
+                    (entity, neighbor)
+                };
+                if !group.assignment_edge_allowed(plan, left, value, right, value) {
+                    blockers.push(neighbor);
+                    allowed = false;
                 }
             }
         }
@@ -332,31 +339,6 @@ fn reference_blockers(
     blockers.sort_unstable();
     blockers.dedup();
     (blockers, verdict)
-}
-
-fn reference_rule_allows(
-    group: &ScalarAssignmentBinding<AssignmentPlan>,
-    plan: &AssignmentPlan,
-    values: &[Option<usize>],
-    entity: usize,
-    value: usize,
-) -> bool {
-    let Some(target) = group.sequence_key(plan, entity, value) else {
-        return true;
-    };
-    values.iter().enumerate().all(|(neighbor, current)| {
-        if neighbor == entity || *current != Some(value) {
-            return true;
-        }
-        let sequence = group.sequence_key(plan, neighbor, value);
-        if sequence == target.checked_sub(1) {
-            group.assignment_edge_allowed(plan, neighbor, value, entity, value)
-        } else if sequence == target.checked_add(1) {
-            group.assignment_edge_allowed(plan, entity, value, neighbor, value)
-        } else {
-            true
-        }
-    })
 }
 
 fn reference_final_feasible(

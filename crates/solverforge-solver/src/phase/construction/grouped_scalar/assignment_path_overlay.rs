@@ -131,7 +131,7 @@ impl AssignmentPathOverlay {
         if minimum.is_some() {
             return Some(minimum);
         }
-        self.first_rule_blocker(state, group, solution, entity, value, control)
+        self.scan_rule_blockers(state, group, solution, entity, value, control, |_| true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -183,37 +183,21 @@ impl AssignmentPathOverlay {
                     || control.probes().legal(group, solution, entity, Some(value)),
             );
         }
-        if self
-            .first_rule_blocker(state, group, solution, entity, value, control)?
-            .is_none()
-        {
-            blockers.sort_unstable();
-            return Some(true);
-        }
-        let sequence = group.sequence_key(solution, entity, value)?;
-        for adjacent in [sequence.checked_sub(1), sequence.checked_add(1)]
-            .into_iter()
-            .flatten()
-        {
-            let _ = self.scan_rows(
-                state,
-                state.sequence_members(value, adjacent),
-                entity,
-                control,
-                |row, current, indexed, _| {
-                    if Self::is_member(group, solution, row, current, value, adjacent, indexed) {
-                        blockers.push(row);
-                    }
-                    false
-                },
-            )?;
-        }
+        // A legal neighbor may be a staged window anchor. Treating it as a
+        // blocker can spend the only rematch on a row that must not move.
+        let capacity_count = blockers.len();
+        let _ = self.scan_rule_blockers(state, group, solution, entity, value, control, |row| {
+            blockers.push(row);
+            false
+        })?;
+        let allowed = blockers.len() == capacity_count;
         blockers.sort_unstable();
         blockers.dedup();
-        Some(false)
+        Some(allowed)
     }
 
-    fn first_rule_blocker<S>(
+    #[allow(clippy::too_many_arguments)]
+    fn scan_rule_blockers<S>(
         &self,
         state: &ScalarAssignmentState,
         group: &ScalarAssignmentBinding<S>,
@@ -221,6 +205,7 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         control: &mut impl Discovery,
+        mut stop_at: impl FnMut(usize) -> bool,
     ) -> Option<Option<usize>> {
         if !group.has_assignment_rule() {
             return Some(None);
@@ -249,6 +234,7 @@ impl AssignmentPathOverlay {
                     !control
                         .probes()
                         .edge_allowed(group, solution, left, value, right, value)
+                        && stop_at(row)
                 },
             )?;
             if blocker.is_some() {

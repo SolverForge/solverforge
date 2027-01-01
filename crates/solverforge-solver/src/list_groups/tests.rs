@@ -367,6 +367,37 @@ fn contiguous_winner_keeps_the_scored_buffer_after_later_probes() {
 }
 
 #[test]
+fn lexicographic_improvements_transfer_the_scored_buffer_without_skipping_successors() {
+    let expected = placements(6, 3, None);
+    let mut seen = 0;
+    let mut winning = None;
+    let JointSearch::Done {
+        best: Some(best),
+        second,
+    } = search_joint_placement(
+        &[0],
+        6,
+        |_| 3,
+        JointBounds::default(),
+        |_, positions| {
+            assert_eq!(positions, expected[seen]);
+            seen += 1;
+            if seen == 41 {
+                winning = Some(positions.as_ptr());
+            }
+            Some(41usize.saturating_sub(seen.abs_diff(41)))
+        },
+    )
+    else {
+        panic!()
+    };
+    assert_eq!(seen, 84);
+    assert_eq!(best.positions.as_slice(), expected[40]);
+    assert_eq!(Some(best.positions.as_ptr()), winning);
+    assert_eq!(second, Some(40));
+}
+
+#[test]
 fn sampled_gaps_score_actual_coordinates_and_retain_the_runner_up() {
     let mut seen = Vec::new();
     let result = search_eligible_placement(

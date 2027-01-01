@@ -93,22 +93,42 @@ impl JointPlacements {
             self.started = true;
             return Some(&self.positions);
         }
+        let (index, raised) = self.next_raise()?;
+        self.positions[index] = raised;
+        for later in index + 1..count {
+            self.positions[later] = self.positions[later - 1] + 1;
+        }
+        Some(&self.positions)
+    }
+
+    fn next_raise(&self) -> Option<(usize, usize)> {
         // The last member may sit at most `list_len + i` for member `i`.
-        let mut index = count;
+        let mut index = self.positions.len();
         while index > 0 {
             index -= 1;
             let raised = self.positions[index] + 1;
             let within_list = raised <= self.list_len + index;
             let within_gap = index == 0 || raised - self.positions[index - 1] - 1 <= self.max_gap;
             if within_list && within_gap {
-                self.positions[index] = raised;
-                for later in index + 1..count {
-                    self.positions[later] = self.positions[later - 1] + 1;
-                }
-                return Some(&self.positions);
+                return Some((index, raised));
             }
         }
         None
+    }
+
+    // Keep the scored buffer and prepare its successor in the displaced
+    // buffer. Only the prefix before the raised member survives the step.
+    fn retain_current(&mut self, saved: &mut JointPositions) {
+        let next = self.next_raise();
+        std::mem::swap(saved, &mut self.positions);
+        self.positions.clear();
+        if let Some((index, raised)) = next {
+            self.positions.reserve(saved.len());
+            self.positions.extend_from_slice(&saved[..index]);
+            self.positions
+                .extend((index..saved.len()).map(|i| raised + (i - index)));
+        }
+        self.started = false;
     }
 
     /// Whether a placement keeps every member next to the previous one.
@@ -162,17 +182,6 @@ impl<Sc: Copy + Ord> Tracker<Sc> {
         best.entity = entity;
         best.score = score;
         Some(&mut best.positions)
-    }
-
-    fn record(&mut self, entity: usize, positions: &[usize], score: Sc) {
-        if let Some(saved) = self.improved(entity, score) {
-            // Lexicographic enumeration needs the current positions for its next step.
-            if saved.is_empty() {
-                *saved = SmallVec::from_slice(positions);
-            } else {
-                saved.copy_from_slice(positions);
-            }
-        }
     }
 }
 
@@ -249,8 +258,13 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
             {
                 for i in 0..count {
                     let position = (i as u128 * len as u128 / (count - 1).max(1) as u128) as usize;
-                    match eval(entity, &[position], false) {
-                        Placement::Scored(score) => tracker.record(entity, &[position], score),
+                    let positions: JointPositions = smallvec::smallvec![position];
+                    match eval(entity, &positions, false) {
+                        Placement::Scored(score) => {
+                            if let Some(saved) = tracker.improved(entity, score) {
+                                *saved = positions;
+                            }
+                        }
                         Placement::Excluded | Placement::RankOnly(_) => continue,
                         Placement::Stop => return JointSearch::Interrupted,
                     }
@@ -264,7 +278,9 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
                     Placement::Excluded | Placement::RankOnly(_) => continue,
                     Placement::Stop => return JointSearch::Interrupted,
                 };
-                tracker.record(entity, positions, score);
+                if let Some(saved) = tracker.improved(entity, score) {
+                    placements.retain_current(saved);
+                }
             }
         }
         return JointSearch::Done {
@@ -316,7 +332,9 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
                 Placement::Excluded | Placement::RankOnly(_) => continue,
                 Placement::Stop => return JointSearch::Interrupted,
             };
-            tracker.record(entity, positions, score);
+            if let Some(saved) = tracker.improved(entity, score) {
+                placements.retain_current(saved);
+            }
         }
     }
     JointSearch::Done {

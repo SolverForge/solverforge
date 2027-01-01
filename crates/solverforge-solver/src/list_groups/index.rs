@@ -43,7 +43,6 @@ impl ListElementGroups {
     ) -> Option<Self> {
         let mut groups = Self::default();
         let mut scratch = Vec::new();
-        let mut keys = Vec::new();
         for index in 0..element_count {
             if work.stopped() {
                 return None;
@@ -55,12 +54,36 @@ impl ListElementGroups {
             let key = key_of(element);
             scratch.clear();
             members_of(element, &mut scratch);
-            keys.clear();
-            let declared = groups
-                .group_by_key
-                .get(&key)
-                .map(|&group| groups.members(group));
-            let mut agrees = declared.is_none_or(|members| members.len() == scratch.len());
+            if let Some(&group) = groups.group_by_key.get(&key) {
+                let members = groups.members(group);
+                let mut agrees = members.len() == scratch.len();
+                for (i, member) in scratch.iter().enumerate() {
+                    if work.stopped() {
+                        return None;
+                    }
+                    agrees &= members.get(i) == Some(&key_of(member));
+                }
+                assert!(
+                    agrees,
+                    "element group of element {key} disagrees with what another member declared: {members:?}"
+                );
+                continue;
+            }
+            if scratch.len() < 2 {
+                if let Some(member) = scratch.first() {
+                    if work.stopped() {
+                        return None;
+                    }
+                    let member_key = key_of(member);
+                    assert!(
+                        member_key == key,
+                        "element {key} declares a one-member group of element {member_key}"
+                    );
+                }
+                continue;
+            }
+            let start = groups.member_keys.len();
+            groups.member_keys.reserve(scratch.len());
             let mut contains_key = false;
             for member in &scratch {
                 if work.stopped() {
@@ -68,27 +91,9 @@ impl ListElementGroups {
                 }
                 let member_key = key_of(member);
                 contains_key |= member_key == key;
-                agrees &=
-                    declared.is_none_or(|members| members.get(keys.len()) == Some(&member_key));
-                keys.push(member_key);
+                groups.member_keys.push(member_key);
             }
-            if let Some(members) = declared {
-                assert!(
-                    agrees,
-                    "element group of element {key} lists members {keys:?}, but another member \
-                     declared {:?}",
-                    members
-                );
-                continue;
-            }
-            if keys.len() < 2 {
-                assert!(
-                    keys.is_empty() || keys[0] == key,
-                    "element {key} declares a one-member group of element {}",
-                    keys[0]
-                );
-                continue;
-            }
+            let keys = &groups.member_keys[start..];
             assert!(
                 contains_key,
                 "element group of element {key} does not contain it: {keys:?}"
@@ -97,8 +102,7 @@ impl ListElementGroups {
             if groups.member_offsets.is_empty() {
                 groups.member_offsets.push(0);
             }
-            groups.member_keys.reserve(keys.len());
-            for &member in &keys {
+            for &member in keys {
                 if work.stopped() {
                     return None;
                 }
@@ -111,7 +115,6 @@ impl ListElementGroups {
                     previous.is_none(),
                     "element {member} belongs to two element groups"
                 );
-                groups.member_keys.push(member);
             }
             groups.member_offsets.push(groups.member_keys.len());
         }

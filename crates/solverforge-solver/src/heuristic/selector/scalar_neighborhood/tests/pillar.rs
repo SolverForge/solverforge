@@ -49,6 +49,25 @@ fn pillar_change_final_destination_owns_the_original_group() {
 }
 
 #[test]
+fn streamed_pairs_preserve_seeded_grid_order_and_replacement() {
+    use solverforge_config::SelectionOrder::{Original, Random, Shuffled};
+    for n in 0..=32 {
+        for order in [Original, Random, Shuffled] {
+            let context = super::MoveStreamContext::new(4, 17, None).with_selection_order(order);
+            let mut expected = (0..n)
+                .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+                .collect::<Vec<_>>();
+            context.apply_selection_order(&mut expected, 41);
+            let count = expected.len();
+            for (draw, pair) in expected.into_iter().enumerate() {
+                let rank = context.selection_index(draw, count, 41);
+                assert_eq!(super::pillar_pair(n, count - 1 - rank), pair);
+            }
+        }
+    }
+}
+
+#[test]
 fn pillar_swap_sizing_matches_compatible_pair_order() {
     let director = scalar_director(
         vec![Some(0), Some(1), Some(2), Some(0), Some(1), Some(2)],

@@ -198,16 +198,24 @@ where
     }
 }
 
-/// Streams compatible pillar pairs. The first pull collects the pure group
-/// snapshot, materializes the pair-order grid (small owned `(left, right)`
-/// index tuples), and applies the same seeded order shuffle to that grid;
-/// the compatibility callbacks then run at pull time in shuffled grid
-/// order. Yielded pairs are identical to the eager walk; the per-open
-/// collector of full index vecs is gone.
+/// Decode the canonical upper triangle from its short end. The final row
+/// has one pair, the previous row two, and so on. Use wide intermediates
+/// so even a pair count near usize::MAX can be addressed exactly.
+fn pillar_pair(groups: usize, reverse: usize) -> (usize, usize) {
+    let distance = reverse as u128;
+    let row = ((8 * distance + 1).isqrt() - 1) / 2;
+    let offset = distance - row * (row + 1) / 2;
+    (groups - 2 - row as usize, groups - 1 - offset as usize)
+}
+
+/// Resolve just the reached pair, including repeated random draws. No
+/// quadratic grid is opened or charged before the first compatibility test.
 pub(super) struct PillarSwapCursor<'a, S> {
     slot: ScalarSlotRef<'a, S>,
     groups: Vec<PillarGroup<usize>>,
-    pair_grid: Vec<(usize, usize)>,
+    context: MoveStreamContext,
+    salt: u64,
+    pair_count: usize,
     grid_offset: usize,
 }
 
@@ -231,17 +239,15 @@ where
             maximum_sub_pillar_size,
             scan,
         )?;
-        let mut pair_grid = (0..groups.len())
-            .flat_map(|left_offset| {
-                (left_offset + 1..groups.len()).map(move |right_offset| (left_offset, right_offset))
-            })
-            .map(|pair| scan.read(|| pair))
-            .collect::<Option<Vec<_>>>()?;
-        context.apply_selection_order(&mut pair_grid, 0x5CA1_A2C0_711A_0003 ^ identity);
+        let n = groups.len() as u128;
+        let pair_count = usize::try_from(n * n.saturating_sub(1) / 2)
+            .expect("pillar pair count exceeds addressable range");
         Some(Self {
             slot,
             groups,
-            pair_grid,
+            context,
+            salt: 0x5CA1_A2C0_711A_0003 ^ identity,
+            pair_count,
             grid_offset: 0,
         })
     }
@@ -272,9 +278,13 @@ where
         solution: &S,
         scan: &mut Scan<impl Observe>,
     ) -> Option<(usize, usize)> {
-        while self.grid_offset < self.pair_grid.len() {
-            let (left_offset, right_offset) = self.pair_grid[self.grid_offset];
+        while self.grid_offset < self.pair_count {
             scan.probe()?;
+            let rank = self
+                .context
+                .selection_index(self.grid_offset, self.pair_count, self.salt);
+            let (left_offset, right_offset) =
+                pillar_pair(self.groups.len(), self.pair_count - 1 - rank);
             let left = &self.groups[left_offset];
             let right = &self.groups[right_offset];
             let compatible = groups_are_swap_compatible(self.slot, solution, left, right, scan)?;

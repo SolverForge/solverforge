@@ -1,0 +1,212 @@
+//! A speculative trial finishes first, but the next adaptive turn belongs
+//! to the prefix consumed by the first-accepted forager.
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+use solverforge_config::UnionSelectionOrder;
+use solverforge_scoring::Director;
+
+use super::support::{fixed, forkable_director, QueenMove};
+use super::window::queen_move;
+use crate::heuristic::r#move::list_kernel::RepairBudget;
+use crate::heuristic::r#move::Move;
+use crate::heuristic::selector::decorator::UnionScheduler;
+use crate::heuristic::selector::move_selector::{
+    CandidateId, MoveCandidateRef, MoveStreamContext, ResourceMoveCursor,
+};
+use crate::phase::localsearch::{
+    solve_local_search_with_resources, AcceptedCountForager, HillClimbingAcceptor,
+    MoveCursorSource, AFTER_OUTPUT,
+};
+use crate::scope::SolverScope;
+use crate::stats::choice::{Observe, TurnTrace, WorkReport, TURN_TRACE};
+use crate::stats::{CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan};
+use crate::test_utils::{create_nqueens_descriptor, NQueensSolution};
+
+const STEPS: usize = 20;
+static OUTPUTS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static PUBLISHED: Condvar = Condvar::new();
+
+struct Source<const REVERSE: bool>;
+struct Cursor<const REVERSE: bool> {
+    scheduler: UnionScheduler<'static>,
+    first_entity: usize,
+    moves: Vec<Option<QueenMove>>,
+}
+
+impl<const REVERSE: bool> MoveCursorSource<NQueensSolution, QueenMove> for Source<REVERSE> {
+    type Resources = ();
+    type Cursor<'a> = Cursor<REVERSE>;
+
+    fn adaptive_search(&self) -> bool {
+        true
+    }
+    fn choice_layout(&self) -> Vec<Vec<usize>> {
+        vec![vec![0, 0]]
+    }
+    fn open_cursor<D: Director<NQueensSolution>>(
+        &mut self,
+        _: &mut (),
+        _: &D,
+        context: MoveStreamContext,
+    ) -> Cursor<REVERSE> {
+        Cursor {
+            scheduler: UnionScheduler::new(
+                2,
+                UnionSelectionOrder::StratifiedRandom,
+                context,
+                vec![1, 1],
+            ),
+            first_entity: 2 * context.step_index() as usize,
+            moves: Vec::with_capacity(2),
+        }
+    }
+}
+
+impl<const REVERSE: bool> ResourceMoveCursor<NQueensSolution, QueenMove, ()> for Cursor<REVERSE> {
+    fn next_candidate_with_resources<D: Director<NQueensSolution>>(
+        &mut self,
+        _: &mut D,
+        _: &mut (),
+    ) -> Option<CandidateId> {
+        unreachable!("adaptive pulls must carry the phase ledger")
+    }
+    fn pull_observed<D: Director<NQueensSolution>>(
+        &mut self,
+        _: &mut D,
+        _: &mut (),
+        work: &mut impl Observe,
+    ) -> Option<CandidateId> {
+        self.scheduler.activate(0, work.ledger().unwrap());
+        let slot = self.moves.len();
+        assert!(slot < 2);
+        let entity = self.first_entity + slot;
+        // Both children improve, but only the second scans for a zero penalty.
+        let (_, id) = self.scheduler.next_observed(2, 0, work, |lane, scan| {
+            let row = (0..11).find(|row| {
+                scan.meter().unwrap().probes += 1;
+                lane == 0 || (row * 3 + entity as i64 * 7) % 11 == 0
+            })?;
+            self.moves.push(Some(queen_move(entity, row)));
+            Some(CandidateId::new(slot))
+        })?;
+        Some(id)
+    }
+    fn trial<D: Director<NQueensSolution>, F: Fn() -> bool>(
+        mov: &QueenMove,
+        d: &mut D,
+        _: &mut RepairBudget<'_, F>,
+    ) -> Option<i64> {
+        if REVERSE {
+            let entity = mov.entity_index();
+            if entity.is_multiple_of(2) {
+                let (outputs, _) = PUBLISHED
+                    .wait_timeout_while(OUTPUTS.lock().unwrap(), Duration::from_secs(5), |out| {
+                        out.len() <= entity
+                    })
+                    .unwrap();
+                assert_eq!(outputs.len(), entity + 1, "suffix did not publish");
+            }
+            AFTER_OUTPUT.set(Some(|index| {
+                OUTPUTS.lock().unwrap().push(index);
+                PUBLISHED.notify_one();
+            }));
+        }
+        mov.do_move(d)
+    }
+    fn candidate(
+        &self,
+        id: CandidateId,
+    ) -> Option<MoveCandidateRef<'_, NQueensSolution, QueenMove>> {
+        self.moves[id.index()]
+            .as_ref()
+            .map(MoveCandidateRef::Borrowed)
+    }
+    fn take_candidate(&mut self, id: CandidateId) -> QueenMove {
+        self.moves[id.index()].take().unwrap()
+    }
+    fn apply_owned_candidate<D: Director<NQueensSolution>>(&mut self, id: CandidateId, d: &mut D) {
+        self.take_candidate(id).do_move(d);
+    }
+    fn release_candidate(&mut self, id: CandidateId) -> bool {
+        self.moves[id.index()].take().is_some()
+    }
+    fn selector_index(&self, _: CandidateId) -> Option<usize> {
+        None
+    }
+}
+
+fn run<const REVERSE: bool>() -> (WorkReport, TurnTrace, Vec<Option<i64>>) {
+    let descriptor = create_nqueens_descriptor();
+    // Every assignment improves on an unassigned queen, including the unseen suffix.
+    let solution = NQueensSolution::uninitialized(2 * STEPS);
+    let mut scope = SolverScope::new(forkable_director!(solution, &descriptor)).with_seed(7);
+    scope.enable_candidate_trace(
+        CandidateTraceHeader::new(
+            "adaptive turns".to_string(),
+            CandidateTraceExecutionPolicy::known(
+                "test.turns",
+                std::iter::empty::<(String, String)>(),
+            ),
+            CandidateTracePhasePlan::opaque("test.turns"),
+            None,
+        ),
+        2 * STEPS,
+    );
+    scope.start_solving();
+    TURN_TRACE.set(Some(TurnTrace::default()));
+    solve_local_search_with_resources(
+        &mut Source::<REVERSE>,
+        &mut (),
+        &mut HillClimbingAcceptor::new(),
+        &mut AcceptedCountForager::new(1, false),
+        Some(STEPS as u64),
+        fixed(if REVERSE { 2 } else { 1 }),
+        &mut scope,
+    );
+    let turns = TURN_TRACE.take().unwrap();
+    let mut report = scope
+        .stats()
+        .snapshot()
+        .candidate_trace
+        .unwrap()
+        .choices
+        .remove(0);
+    let lanes = &mut report.nodes[0];
+    let suffix = if REVERSE { STEPS as u64 } else { 0 };
+    assert_eq!(lanes.iter().map(|l| l.speculative).sum::<u64>(), suffix);
+    assert_eq!(
+        lanes
+            .iter()
+            .map(|l| l.speculative_work.scores)
+            .sum::<u128>(),
+        u128::from(suffix)
+    );
+    for lane in lanes {
+        lane.speculative = 0;
+        lane.speculative_work = Default::default();
+    }
+    let rows = scope
+        .working_solution()
+        .queens
+        .iter()
+        .map(|q| q.row)
+        .collect();
+    (report, turns, rows)
+}
+
+#[test]
+fn reversed_speculative_completion_preserves_next_adaptive_turns() {
+    let serial = run::<false>();
+    assert_eq!(serial.0.commits, STEPS as u64);
+    assert_eq!(serial.0.consumed.len(), STEPS);
+    assert!(serial.0.updates[0].1[0] > serial.0.updates[0].1[1]);
+    assert!(!serial.1.debts.is_empty());
+    let parallel = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(run::<true>);
+    assert_eq!(*OUTPUTS.lock().unwrap(), [1, 0].repeat(STEPS));
+    assert_eq!(parallel, serial);
+}

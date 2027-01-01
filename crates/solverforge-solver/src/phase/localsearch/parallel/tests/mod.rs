@@ -3,6 +3,7 @@
 mod support;
 
 mod auto;
+mod feedback;
 mod pool;
 mod prefix;
 mod replay;

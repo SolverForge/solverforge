@@ -7,7 +7,7 @@ use super::support::{forkable_director, starting_solution, QueenMove};
 
 mod interruption;
 
-fn queen_move(entity: usize, row: i64) -> QueenMove {
+pub(super) fn queen_move(entity: usize, row: i64) -> QueenMove {
     QueenMove::new(
         entity,
         Some(row),

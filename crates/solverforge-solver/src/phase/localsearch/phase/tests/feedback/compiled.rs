@@ -212,6 +212,68 @@ fn productive() -> History<HardSoftScore> {
 }
 
 #[test]
+fn failed_union_tail_only_changes_debt_when_requested() {
+    use crate::heuristic::selector::decorator::UnionScheduler;
+    use crate::heuristic::selector::move_selector::CandidateId;
+    use crate::phase::localsearch::parallel::MAX_PARALLEL_EVALUATION_WINDOW as WIDTH;
+    use crate::stats::choice::{Ledger, TurnTrace, TURN_TRACE};
+    use solverforge_config::UnionSelectionOrder;
+
+    let run = |width: usize, drain: bool| {
+        let mut ledger = Ledger::new(vec![vec![0; 3]], WIDTH);
+        ledger.protect_effects = true;
+        ledger.start_step();
+        let mut union = UnionScheduler::new(
+            3,
+            UnionSelectionOrder::StratifiedRandom,
+            MoveStreamContext::new(1, 21, None),
+            vec![1, 2, 3],
+        );
+        union.activate(0, &mut ledger);
+        for i in 0..width {
+            ledger.slot(i);
+            let id = CandidateId::new(i);
+            let (_, actual) = union
+                .next_observed(3, 0, &mut ledger, |_, _| Some(id))
+                .unwrap();
+            assert_eq!(actual, id);
+        }
+        let failed_tail = width < WIDTH && (drain || width > 1);
+        if failed_tail {
+            ledger.slot(width);
+            assert!(union
+                .next_observed(3, 0, &mut ledger, |_, w| {
+                    w.meter.probes += 1;
+                    None
+                })
+                .is_none());
+        }
+        // Cancellation before dispatch still pays for the requested first pull.
+        ledger.consume(0, Trial::Unscored);
+        ledger.close_window(drain);
+        for lane in &ledger.report.nodes[0] {
+            assert_eq!(lane.failed, u64::from(drain));
+            assert_eq!(lane.work.probes, u128::from(drain));
+            assert_eq!(
+                lane.speculative_work.probes,
+                u128::from(!drain && failed_tail)
+            );
+        }
+        TURN_TRACE.set(Some(TurnTrace::default()));
+        ledger.start_step();
+        let trace = TURN_TRACE.take().unwrap();
+        assert_eq!(trace.debts.len(), 1);
+        let policy = ledger.policies[0].as_mut().unwrap();
+        let next: [usize; 6] = std::array::from_fn(|_| policy.reserve().unwrap());
+        (ledger.report.consumed, trace.debts, next)
+    };
+    let serial = run(1, false);
+    assert_eq!(run(WIDTH, false), serial);
+    assert_eq!(run(WIDTH - 1, false), serial);
+    assert_ne!(run(1, true).1, serial.1);
+}
+
+#[test]
 fn progress_does_not_trigger_escape() {
     let ordinary = winner(history(), true);
     let focused = winner(productive(), true);

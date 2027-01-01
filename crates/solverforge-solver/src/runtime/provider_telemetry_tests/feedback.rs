@@ -238,7 +238,7 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         );
         repairs(plan, limits)
     }
-    let run = |threads, seed| {
+    let run = |threads, seed, fixed| {
         CALLS.store(0, Ordering::SeqCst);
         let mut cfg = two_repairs(threads);
         cfg.random_seed = Some(seed);
@@ -251,6 +251,13 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
             unreachable!()
         };
         union.selection_order = Some(UnionSelectionOrder::StratifiedRandom);
+        let expected = if fixed {
+            union.weighting = Some(solverforge_config::UnionWeighting::Fixed);
+            union.weights = vec![3, 1];
+            [Some((3, 4)), Some((1, 4))]
+        } else {
+            [Some((1, 2)); 2]
+        };
         let mut runner = CompiledRuntimeRunner::compile(
             &mut cfg,
             seeded_repairs(
@@ -271,6 +278,8 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         assert_eq!(scope.working_solution().workers[0], Some(2));
         let trace = scope.stats().snapshot().candidate_trace.unwrap();
         assert_eq!(trace.choices[0].commits, 1);
+        assert!(trace.choices[0].updates.is_empty());
+        assert_eq!(trace.choices[0].shares[2], expected);
         // Six raw rows enter normalization, including duplicates and invalid
         // edits. Only the first winner is scored; its sibling stays unopened.
         for lane in &trace.choices[0].nodes[2] {
@@ -283,10 +292,12 @@ fn adaptive_first_accepted_never_opens_a_speculative_provider() {
         trace.choices
     };
     for seed in 0..16 {
-        assert_eq!(
-            run(MoveThreadCount::None, seed),
-            run(MoveThreadCount::Count(2.try_into().unwrap()), seed)
-        );
+        for fixed in [false, true] {
+            assert_eq!(
+                run(MoveThreadCount::None, seed, fixed),
+                run(MoveThreadCount::Count(2.try_into().unwrap()), seed, fixed)
+            );
+        }
     }
 }
 

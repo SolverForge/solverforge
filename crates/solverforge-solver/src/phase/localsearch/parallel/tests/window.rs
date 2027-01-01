@@ -5,6 +5,8 @@ use crate::test_utils::{create_nqueens_descriptor, thread_allocations, NQueensSo
 use super::super::{evaluate_window, EvaluatorPool};
 use super::support::{forkable_director, starting_solution, QueenMove};
 
+mod interruption;
+
 fn queen_move(entity: usize, row: i64) -> QueenMove {
     QueenMove::new(
         entity,
@@ -143,9 +145,13 @@ fn interrupted_pair_windows_restore_all_directors_and_reuse_slots() {
                     },
                 );
                 for result in &results {
-                    let outcome = &result.as_ref().unwrap().0;
-                    assert!(matches!(outcome, TrialOutcome::Interrupted { .. }));
-                    assert_eq!(outcome.calculated_score(), boundary >= 4);
+                    let (outcome, _, record) = result.as_ref().unwrap();
+                    let TrialOutcome::Interrupted { scored, applied } = outcome else {
+                        panic!("pair admitted at stop boundary {boundary}");
+                    };
+                    assert_eq!(*applied, boundary >= 2);
+                    assert_eq!(*scored, boundary >= 4);
+                    assert_eq!(record.scores, 0, "pair has no internal scores");
                 }
                 let (_, replicas) = pool.parts_mut();
                 for director in std::iter::once(scope.score_director_mut())

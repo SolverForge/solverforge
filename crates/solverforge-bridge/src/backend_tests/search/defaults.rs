@@ -57,6 +57,7 @@ fn phase_override_exposes_a_consumed_redirect_after_truncation() {
         };
         let (on, detail, best) = run(true);
         let (off, absent, replay) = run(false);
+        assert!(on.candidate_trace.is_none() && off.candidate_trace.is_none());
         assert!(absent.is_none());
         assert_eq!(on.resolved_phase_plan, off.resolved_phase_plan);
         let search = &off.resolved_phase_plan.as_ref().unwrap().children[0].children[0];
@@ -82,7 +83,27 @@ fn phase_override_exposes_a_consumed_redirect_after_truncation() {
         // Swaps preserve the worker counts. Only changes can pass strict climbing.
         assert_eq!((change.commits, change.new_bests), (48, 48));
         assert_eq!((swap.commits, swap.new_bests), (0, 0));
-        assert!(swap.attempts > 0 && swap.work.scores > 0);
+        let (change_weight, total) = change.final_share.unwrap();
+        let (swap_weight, swap_total) = swap.final_share.unwrap();
+        assert_eq!(total, swap_total);
+        assert!(change_weight > 0 && swap_weight > 0);
+        assert_eq!(u128::from(change_weight) + u128::from(swap_weight), total);
+        // This single flat union has one selector per lane. Completion counts
+        // include non-doable pulls, which never score or need a trial undo.
+        for row in [change, swap] {
+            assert!(row.attempts > 0 && row.work.scores > 0);
+            for summary in [&on, &off] {
+                let selector = summary
+                    .selector_telemetry
+                    .iter()
+                    .find(|s| s.selector_index == row.lane)
+                    .unwrap();
+                let scored = selector.moves_evaluated - selector.moves_not_doable;
+                assert_eq!(row.evaluated, scored);
+                assert_eq!(row.work.scores, u128::from(scored));
+                assert_eq!(row.work.undos, row.work.scores);
+            }
+        }
         let (lane, event) = [&change, &swap]
             .into_iter()
             .find_map(|r| r.redirect.map(|event| (r.lane, event)))

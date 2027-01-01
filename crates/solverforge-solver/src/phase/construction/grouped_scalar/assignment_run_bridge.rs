@@ -1,3 +1,4 @@
+use super::super::assignment_path::repair_window;
 use super::{
     move_from_edits, AssignedValueSequenceIndex, CompoundScalarMove, PlanningSolution,
     ScalarAssignmentBinding, ScalarAssignmentState, ValueBlockReassignmentCursor,
@@ -93,10 +94,30 @@ impl ValueBlockReassignmentCursor {
                         edits.push(group.edit(row, Some(target)));
                         point += 1;
                     }
-                    if state.scalar_edits_feasible(group, solution, &edits) {
-                        key = point;
-                        continue 'segment;
+                    // A later donor can vacate a slot needed by this run.
+                    // Only the complete bridge has residual obligations.
+                    if point > end && !state.scalar_edits_feasible(group, solution, &edits) {
+                        let mut stopped = false;
+                        let repaired = repair_window(
+                            group,
+                            solution,
+                            state,
+                            self.options,
+                            &mut edits,
+                            &mut || {
+                                stopped = stopped || stop();
+                                stopped
+                            },
+                        );
+                        if stopped {
+                            return None;
+                        }
+                        if !repaired {
+                            continue 'donor;
+                        }
                     }
+                    key = point;
+                    continue 'segment;
                 }
                 continue 'gap;
             }

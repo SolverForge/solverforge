@@ -3,6 +3,12 @@ use crate::phase::construction::grouped_scalar::assignment_stream::ScalarAssignm
 use solverforge_scoring::SequenceMember;
 
 fn roster() -> crate::builder::ScalarAssignmentBinding<ValuePlan> {
+    roster_with_capacity(|s, e, v| Some(s.sequences[e] * 3 + v))
+}
+
+fn roster_with_capacity(
+    capacity: fn(&ValuePlan, usize, usize) -> Option<usize>,
+) -> crate::builder::ScalarAssignmentBinding<ValuePlan> {
     use crate::builder::{ScalarGroupBindingKind, ScalarVariableSlot, ValueSource};
     use crate::planning::ScalarGroup;
     let slot = ScalarVariableSlot::new(
@@ -21,7 +27,7 @@ fn roster() -> crate::builder::ScalarAssignmentBinding<ValuePlan> {
     let declaration =
         ScalarGroup::assignment("roster", ScalarTarget::from_descriptor_index(0, "value"))
             .with_required_entity(|_: &ValuePlan, _| true)
-            .with_capacity_key(|s: &ValuePlan, e, v| Some(s.sequences[e] * 3 + v))
+            .with_capacity_key(capacity)
             .with_sequence_key(|s: &ValuePlan, e, _| Some(s.sequences[e]))
             .with_assignment_rule(|s: &ValuePlan, a, x, b, y| {
                 !(s.score.is_some() && x == 2 && y == 2 && (a, b) == (2, 3))
@@ -56,6 +62,83 @@ fn targeted(
     }));
     assert_eq!(state.sequence_target, Some(2));
     state
+}
+
+#[test]
+fn bridge_exchanges_donor_capacity_before_repairing_residuals() {
+    let group = roster_with_capacity(|_, row, value| {
+        // Each donor needs the other's slot. Row 5, when present, is
+        // outside the bridge and must move to free the remaining slot.
+        Some(match (row, value) {
+            (1, 2) => 3 * 3 + 1,
+            (3, 2) => 3,
+            (2, 2) => 5 * 3,
+            _ => row * 3 + value,
+        })
+    });
+    for residual in [false, true] {
+        let mut plan = fragmented();
+        if residual {
+            plan.assignments.push(Some(0));
+            plan.sequences.push(6);
+        }
+        let mut state = targeted(&group, &plan);
+        let before = state.index_snapshot();
+        let anchors = [(1, Some(2)), (2, Some(2)), (3, Some(2))];
+        for donor in [&anchors[..2], &anchors[2..]] {
+            assert!(!state.assignment_feasible_after_edits(&group, &plan, donor));
+        }
+        assert_eq!(
+            state.assignment_feasible_after_edits(&group, &plan, &anchors),
+            !residual
+        );
+        let mut opts = options(0);
+        opts.value_candidate_limit = None;
+        opts.max_rematch_size = anchors.len() + usize::from(residual);
+        let index = assigned_value_sequence_index(&state, opts);
+        let mut polls = 0;
+        let mut cursor = ValueBlockReassignmentCursor::new(opts, &index);
+        let candidate = cursor
+            .next(&index, &group, &plan, &mut state, &mut || {
+                polls += 1;
+                false
+            })
+            .unwrap();
+        let mut expected = vec![Some(2); 5];
+        if residual {
+            expected.push(Some(1));
+        }
+        let check = |candidate: crate::heuristic::r#move::CompoundScalarMove<'_, ValuePlan>| {
+            let edits = candidate.edits();
+            assert_eq!(edits.len(), opts.max_rematch_size);
+            for (row, &value) in expected.iter().enumerate() {
+                let actual = edits
+                    .iter()
+                    .find(|edit| edit.entity_index == row)
+                    .map_or(plan.assignments[row], |edit| edit.to_value);
+                assert_eq!(actual, value, "row {row}");
+            }
+        };
+        check(candidate);
+        for limit in 1..=polls {
+            let mut cursor = ValueBlockReassignmentCursor::new(opts, &index);
+            let mut calls = 0;
+            assert!(cursor
+                .next(&index, &group, &plan, &mut state, &mut || {
+                    calls += 1;
+                    calls == limit
+                })
+                .is_none());
+            assert_eq!(calls, limit);
+            assert_eq!(state.index_snapshot(), before);
+            check(
+                cursor
+                    .next(&index, &group, &plan, &mut state, &mut || false)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(state.index_snapshot(), before);
+    }
 }
 
 #[test]

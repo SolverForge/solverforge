@@ -174,7 +174,7 @@ pub(crate) enum RuntimeScalarRecipe<'a, S> {
     },
     PillarChange {
         slot: ScalarSlotRef<'a, S>,
-        entity_indices: &'a [usize],
+        entity_indices: crate::heuristic::selector::pillar_support::ChangeRows<'a>,
         to_value: Option<usize>,
     },
     PillarSwap {

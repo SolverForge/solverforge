@@ -406,7 +406,7 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     );
     let change = RuntimeScalarMove::from_recipe(RuntimeScalarRecipe::PillarChange {
         slot,
-        entity_indices: &right,
+        entity_indices: crate::heuristic::selector::pillar_support::ChangeRows::Shared(&right),
         to_value: Some(1),
     });
     assert!(std::ptr::eq(change.entity_indices(), &right[..]));

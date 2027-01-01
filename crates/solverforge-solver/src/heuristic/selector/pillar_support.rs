@@ -17,6 +17,24 @@ pub(crate) struct PillarGroups<V> {
     runs: Vec<WindowRun>,
 }
 
+/// A single destination can own a full pillar. Other draws share its rows.
+#[derive(Debug)]
+pub(crate) enum ChangeRows<'a> {
+    Shared(&'a [usize]),
+    Exclusive(Vec<usize>),
+}
+
+impl std::ops::Deref for ChangeRows<'_> {
+    type Target = [usize];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Shared(rows) => rows,
+            Self::Exclusive(rows) => rows,
+        }
+    }
+}
+
 /// A pair with no other draws can carry the original row buffers out of
 /// the cursor. Only overlapping draws need shared step storage.
 #[derive(Debug)]
@@ -38,6 +56,23 @@ impl SwapRows<'_> {
 }
 
 impl PillarGroups<usize> {
+    /// With windows enabled, only a pillar exactly as wide as the minimum
+    /// has a single run with a single start. A full-width final run alone
+    /// does not rule out earlier, narrower windows.
+    pub(super) fn take_full_pillar(&mut self, rank: usize) -> Option<Vec<usize>> {
+        let index = if self.runs.is_empty() {
+            rank
+        } else {
+            let (index, range) = self.locate(rank);
+            let rows = &self.pillars[index].rows;
+            if range.len() != rows.len() || rows.len() != self.runs[0].width {
+                return None;
+            }
+            index
+        };
+        Some(std::mem::take(&mut self.pillars[index].rows))
+    }
+
     pub(super) fn take_only_pair(&mut self) -> Option<ExclusiveRows> {
         if self.pillars.len() != 2 || !self.runs.is_empty() {
             return None;

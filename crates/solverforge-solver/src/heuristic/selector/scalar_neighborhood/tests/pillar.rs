@@ -42,6 +42,64 @@ fn pillar_draws_preserve_the_first_rows_distinct_domain() {
 }
 
 #[test]
+fn single_destination_changes_transfer_full_pillars_without_step_storage() {
+    use solverforge_config::SelectionOrder::{Original, Random, Shuffled};
+    for (minimum, maximum) in [(0, 0), (2, 3)] {
+        let leaf = ScalarNeighborhoodLeaf::from_spec(
+            ScalarNeighborhoodSpec::PillarChange {
+                minimum_sub_pillar_size: minimum,
+                maximum_sub_pillar_size: maximum,
+                value_candidate_limit: None,
+            },
+            RuntimeScalarSlot::Dynamic(slot()),
+            None,
+        )
+        .unwrap();
+        for order in [Original, Random, Shuffled] {
+            let mut director =
+                scalar_director(vec![Some(0), Some(1), Some(0), Some(1)], vec![0, 1]);
+            let solution = director.working_solution();
+            let context = super::MoveStreamContext::new(4, 17, None).with_selection_order(order);
+            let mut cursor = leaf.view().open_cursor_with_context(&director, context);
+            cursor
+                .state
+                .prepare(solution, &mut Scan::new(&mut ()))
+                .unwrap();
+            let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
+                unreachable!()
+            };
+            let original = [0, 1].map(|i| change.inputs.table().get(i).1.as_ptr());
+            let mut writer = super::SnapshotWriter::empty();
+            let moves = [0, 1].map(|_| {
+                cursor
+                    .pull_draw(solution, &mut (), &mut writer)
+                    .unwrap()
+                    .1
+                    .unwrap()
+            });
+            assert!(cursor.pull_draw(solution, &mut (), &mut writer).is_none());
+            drop(cursor);
+            for (i, mov) in moves.into_iter().enumerate() {
+                assert_eq!(mov.entity_indices(), &[i, i + 2]);
+                assert_eq!(mov.entity_indices().as_ptr(), original[i]);
+                let signature = mov.tabu_signature(&director).into_owned();
+                let undo = mov.do_move(&mut director);
+                for &row in mov.entity_indices() {
+                    assert_eq!(
+                        mov.slot().current_value(director.working_solution(), row),
+                        Some(1 - i)
+                    );
+                }
+                mov.undo_move(&mut director, undo);
+                assert_eq!(*mov.tabu_signature(&director), signature);
+                assert!(mov.is_doable(&director));
+                assert_eq!(mov.entity_indices().as_ptr(), original[i]);
+            }
+        }
+    }
+}
+
+#[test]
 fn pillar_change_all_destinations_borrow_the_original_group() {
     let mut director = scalar_director(vec![Some(0), Some(1), Some(0), Some(1)], vec![0, 1, 2]);
     let leaf = ScalarNeighborhoodLeaf::from_spec(

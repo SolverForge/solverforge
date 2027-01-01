@@ -28,7 +28,7 @@ fn pillar_change_final_destination_owns_the_original_group() {
     let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
         unreachable!()
     };
-    let original = change.inputs[0].entity_indices.as_ptr();
+    let original = change.inputs.get(0).1.as_ptr();
     let first = cursor.pull_move(solution, &mut ()).unwrap();
     let winner = cursor.pull_move(solution, &mut ()).unwrap();
     assert_eq!(first.entity_indices(), &[0, 2]);
@@ -92,4 +92,59 @@ fn pillar_swap_sizing_matches_compatible_pair_order() {
         assert!(mov.is_doable(&director));
     }
     assert!(cursor.pull_move(solution, &mut ()).is_none());
+}
+
+#[test]
+fn capped_windows_keep_seeded_destinations_and_transfer_the_last_suffix() {
+    use solverforge_config::SelectionOrder::{Original, Random, Shuffled};
+    let director = scalar_director(vec![Some(0); 4], vec![0, 1, 2]);
+    let solution = director.working_solution();
+    let leaf = ScalarNeighborhoodLeaf::from_spec(
+        ScalarNeighborhoodSpec::PillarChange {
+            minimum_sub_pillar_size: 2,
+            maximum_sub_pillar_size: 3,
+            value_candidate_limit: None,
+        },
+        RuntimeScalarSlot::Dynamic(slot()),
+        None,
+    )
+    .unwrap();
+    let windows: [&[usize]; 5] = [&[0, 1], &[1, 2], &[2, 3], &[0, 1, 2], &[1, 2, 3]];
+    assert_eq!(leaf.view().size(&director), 2 * windows.len());
+    for order in [Original, Random, Shuffled] {
+        let context = super::MoveStreamContext::new(4, 17, None).with_selection_order(order);
+        let mut cursor = leaf.view().open_cursor_with_context(&director, context);
+        cursor
+            .state
+            .prepare(solution, &mut Scan::new(&mut ()))
+            .unwrap();
+        let RuntimeScalarCursorState::PillarChange(change) = &cursor.state else {
+            unreachable!()
+        };
+        let original = change.inputs.get(0).1.as_ptr();
+        let identity = change.identity;
+        for (rank, rows) in windows.iter().enumerate() {
+            let mut values = vec![1, 2];
+            context.apply_selection_order(
+                &mut values,
+                0x5CA1_A2C0_711A_0002
+                    ^ identity
+                    ^ (rank as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            );
+            for (draw, expected) in values.into_iter().enumerate() {
+                let mov = cursor.pull_move(solution, &mut ()).unwrap();
+                assert_eq!(mov.entity_indices(), *rows);
+                assert_eq!(
+                    mov.entity_indices().as_ptr() == original,
+                    rank + 1 == windows.len() && draw == 1
+                );
+                let super::RuntimeScalarRecipe::PillarChange { to_value, .. } = mov.into_recipe()
+                else {
+                    unreachable!()
+                };
+                assert_eq!(to_value, Some(expected));
+            }
+        }
+        assert!(cursor.pull_move(solution, &mut ()).is_none());
+    }
 }

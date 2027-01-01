@@ -4,37 +4,11 @@
 //! Pillar moves operate on entire pillars, changing or swapping all entities
 //! in the pillar atomically.
 
-use std::fmt::Debug;
-
-use super::entity::EntityReference;
-
-/// A pillar is a group of entity references that share the same variable value.
-///
-/// All entities in a pillar have the same value for a specific planning variable,
-/// which allows them to be moved together atomically.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Pillar {
-    /// The entity references in this pillar.
-    pub entities: Vec<EntityReference>,
-}
-
-impl Pillar {
-    pub(crate) fn new(entities: Vec<EntityReference>) -> Self {
-        Self { entities }
-    }
-
-    pub(crate) fn size(&self) -> usize {
-        self.entities.len()
-    }
-
-    pub(crate) fn first(&self) -> Option<&EntityReference> {
-        self.entities.first()
-    }
-
-    /// Returns an iterator over the entity references.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &EntityReference> {
-        self.entities.iter()
-    }
+/// Rows sharing one value in a single scalar slot, in canonical row order.
+#[derive(Debug)]
+pub(super) struct Pillar<V> {
+    pub(super) shared_value: V,
+    pub(super) rows: Vec<usize>,
 }
 
 /// Configuration for sub-pillar selection.

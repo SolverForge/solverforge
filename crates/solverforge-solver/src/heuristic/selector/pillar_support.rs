@@ -1,79 +1,100 @@
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::ops::Range;
 
-use super::entity::EntityReference;
 use super::pillar::{Pillar, SubPillarConfig};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PillarGroup<V> {
-    pub(crate) shared_value: V,
-    pub(crate) pillar: Pillar,
+/// One run covers every start position for a given pillar and width.
+struct WindowRun {
+    pillar: usize,
+    width: usize,
+    end: usize,
 }
 
-impl<V> PillarGroup<V> {
-    pub(crate) fn new(shared_value: V, pillar: Pillar) -> Self {
-        Self {
-            shared_value,
-            pillar,
-        }
+pub(super) struct PillarGroups<V> {
+    pillars: Vec<Pillar<V>>,
+    runs: Vec<WindowRun>,
+}
+
+impl<V> PillarGroups<V> {
+    pub(super) fn len(&self) -> usize {
+        self.runs.last().map_or(self.pillars.len(), |run| run.end)
     }
-}
 
-pub(crate) fn collect_pillar_groups<V, I>(
-    assigned_entities: I,
-    sub_pillar_config: &SubPillarConfig,
-) -> Vec<PillarGroup<V>>
-where
-    V: Clone + Eq + Hash,
-    I: IntoIterator<Item = (EntityReference, Option<V>)>,
-{
-    let mut grouped: HashMap<V, Vec<EntityReference>> = HashMap::new();
-    for (entity_ref, value) in assigned_entities {
-        let Some(value) = value else {
-            continue;
+    fn locate(&self, rank: usize) -> (usize, Range<usize>, bool) {
+        if self.runs.is_empty() {
+            return (rank, 0..self.pillars[rank].rows.len(), true);
+        }
+        let i = self.runs.partition_point(|run| run.end <= rank);
+        let run = &self.runs[i];
+        let start = if i == 0 {
+            rank
+        } else {
+            rank - self.runs[i - 1].end
         };
-        grouped.entry(value).or_default().push(entity_ref);
+        let last = rank + 1 == run.end
+            && self
+                .runs
+                .get(i + 1)
+                .is_none_or(|next| next.pillar != run.pillar);
+        (run.pillar, start..start + run.width, last)
     }
 
-    let minimum_size = sub_pillar_config.minimum_size.max(2);
-    let mut pillars: Vec<PillarGroup<V>> = grouped
-        .into_iter()
-        .map(|(shared_value, mut entities)| {
-            entities.sort_by_key(|entity| entity.entity_index);
-            PillarGroup::new(shared_value, Pillar::new(entities))
-        })
-        .filter(|group| group.pillar.size() >= minimum_size)
-        .collect();
-    pillars.sort_by_key(|group| {
-        group
-            .pillar
-            .first()
-            .map(|entity| entity.entity_index)
-            .unwrap_or(usize::MAX)
-    });
-
-    if !sub_pillar_config.enabled {
-        return pillars;
+    pub(super) fn get(&self, rank: usize) -> (&V, &[usize]) {
+        let (index, range, _) = self.locate(rank);
+        let pillar = &self.pillars[index];
+        (&pillar.shared_value, &pillar.rows[range])
     }
 
-    let maximum_size = sub_pillar_config.maximum_size.max(minimum_size);
-    let mut sub_pillars = Vec::new();
-    for group in pillars {
-        let entities = &group.pillar.entities;
-        let max_window = maximum_size.min(entities.len());
-        if minimum_size > max_window {
-            continue;
+    /// Change visits ranks in order. Only its last window's final destination
+    /// can take the row buffer; a capped final window is a suffix.
+    pub(super) fn change_rows(&mut self, rank: usize, final_destination: bool) -> Vec<usize> {
+        let (index, range, last) = self.locate(rank);
+        let rows = &mut self.pillars[index].rows;
+        if final_destination && last {
+            rows.drain(..range.start);
+            std::mem::take(rows)
+        } else {
+            rows[range].to_vec()
         }
-        for window_size in minimum_size..=max_window {
-            for start in 0..=entities.len() - window_size {
-                sub_pillars.push(PillarGroup::new(
-                    group.shared_value.clone(),
-                    Pillar::new(entities[start..start + window_size].to_vec()),
-                ));
+    }
+}
+
+pub(super) fn collect_pillar_groups<V: Eq + Hash>(
+    assigned_entities: impl IntoIterator<Item = (usize, Option<V>)>,
+    config: &SubPillarConfig,
+) -> PillarGroups<V> {
+    let mut grouped: HashMap<V, Vec<usize>> = HashMap::new();
+    for (row, value) in assigned_entities {
+        if let Some(value) = value {
+            grouped.entry(value).or_default().push(row);
+        }
+    }
+    let minimum = config.minimum_size.max(2);
+    let mut pillars: Vec<_> = grouped
+        .into_iter()
+        .filter(|(_, rows)| rows.len() >= minimum)
+        .map(|(shared_value, mut rows)| {
+            rows.sort_unstable();
+            Pillar { shared_value, rows }
+        })
+        .collect();
+    pillars.sort_unstable_by_key(|pillar| pillar.rows[0]);
+
+    let mut runs = Vec::new();
+    if config.enabled {
+        let mut end = 0usize;
+        for (pillar, group) in pillars.iter().enumerate() {
+            let len = group.rows.len();
+            for width in minimum..=len.min(config.maximum_size.max(minimum)) {
+                end = end
+                    .checked_add(len - width + 1)
+                    .expect("pillar window count exceeds addressable range");
+                runs.push(WindowRun { pillar, width, end });
             }
         }
     }
-    sub_pillars
+    PillarGroups { pillars, runs }
 }
 
 pub(crate) fn intersect_legal_values_for_pillar(

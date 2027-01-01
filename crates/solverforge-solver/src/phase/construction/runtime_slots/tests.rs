@@ -116,6 +116,7 @@ fn queue_ranks_the_provider_prefix_once_and_keeps_source_ties() {
     values
         .rank(
             slot.construction_candidates(&solution, 0, Some(3)),
+            usize::MAX,
             |value| {
                 slot.construction_value_order_key(&solution, 0, value)
                     .unwrap()
@@ -125,6 +126,36 @@ fn queue_ranks_the_provider_prefix_once_and_keeps_source_ties() {
         .unwrap();
     assert!(values.eq([5, 7, 3]));
     assert_eq!((CALLS.get(), KEYS.get()), (1, 3));
+}
+
+#[test]
+fn queue_keeps_only_reachable_ranks_but_prices_the_entire_domain() {
+    use super::placement::Values;
+    use crate::builder::context::scalar::variable::CandidateValues;
+    let mut values = Values::default();
+    for cap in [1, 3, 300] {
+        let calls = std::cell::Cell::new(0);
+        values
+            .rank(
+                CandidateValues::Range(0..4096),
+                cap,
+                |i| {
+                    calls.set(calls.get() + 1);
+                    -((i / 2) as i64)
+                },
+                || false,
+            )
+            .unwrap();
+        assert_eq!(calls.get(), 4096);
+        let Values::Prefix(ref rows) = values else {
+            panic!("full ranking")
+        };
+        assert_eq!(rows.len(), cap);
+        assert!(rows.capacity() <= (cap * 2).max(4));
+        assert!(values
+            .by_ref()
+            .eq((0..cap).map(|i| 4094 - 2 * (i / 2) + i % 2)));
+    }
 }
 
 #[test]

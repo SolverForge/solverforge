@@ -66,7 +66,25 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let heuristic = config.construction_heuristic_type;
-    let plan = descriptor_placer(config, slot_order);
+    let mut plan = descriptor_placer(config, slot_order);
+    if plan.value_order == ValueOrder::AscendingKey {
+        // Every queued draw costs a move. An unpinned static row cannot fail
+        // legality: first fit takes the first draw or scores every attempt.
+        let bound = |left: Option<u64>| {
+            left.and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(usize::MAX)
+                .max(1)
+        };
+        plan.draw_limit = bound(solver_scope.remaining_trial_moves());
+        plan.static_limit = if matches!(
+            config.construction_obligation,
+            solverforge_config::ConstructionObligation::PreserveUnassigned
+        ) {
+            bound(solver_scope.remaining_trial_scores())
+        } else {
+            1
+        };
+    }
     let placer = plan.bind(scalar_slots);
 
     match heuristic {
@@ -116,6 +134,8 @@ pub(crate) fn descriptor_placer(
         entity_order: entity_order_for(heuristic),
         value_order: value_order_for(heuristic),
         value_candidate_limit: config.value_candidate_limit,
+        draw_limit: usize::MAX,
+        static_limit: usize::MAX,
         live_refresh: requires_live_refresh(heuristic),
     }
 }
@@ -165,6 +185,8 @@ pub(crate) struct RuntimeScalarConstructionPlacer {
     entity_order: EntityOrder,
     value_order: ValueOrder,
     value_candidate_limit: Option<usize>,
+    draw_limit: usize,
+    static_limit: usize,
     live_refresh: bool,
 }
 
@@ -352,7 +374,15 @@ where
                 self.plan.value_candidate_limit,
             );
             if self.plan.value_order == ValueOrder::AscendingKey {
-                self.spare_values.rank(source, |value| {
+                let mut draws = self.plan.draw_limit;
+                if matches!(slot, ScalarSlotRef::Static(_)) && !S::HAS_PINNED_ENTITIES {
+                    draws = draws.min(if slot.allows_unassigned() {
+                        self.plan.static_limit
+                    } else {
+                        1
+                    });
+                }
+                self.spare_values.rank(source, draws, |value| {
                     slot.construction_value_order_key(solution, entity_index, value)
                         .expect("validated runtime scalar queue construction must provide a value order key")
                 }, &mut should_stop)?;

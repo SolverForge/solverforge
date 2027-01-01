@@ -5,6 +5,13 @@ statistics accessors and the committed-mutation bookkeeping. Included by
 impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     SolverScope<'t, S, D, ProgressCb>
 {
+    pub(crate) fn remaining_trial_moves(&self) -> Option<u64> {
+        if let Some(budget) = self.phase_budget {
+            return remaining_limit(budget.move_count_limit, budget.moves_evaluated.load(Ordering::SeqCst));
+        }
+        remaining_limit(self.inphase_move_count_limit, self.stats.moves_evaluated())
+    }
+
     pub(crate) fn remaining_trial_scores(&self) -> Option<u64> {
         if let Some(budget) = self.phase_budget {
             return remaining_limit(budget.score_calc_count_limit, budget.score_calculations.load(Ordering::SeqCst));

@@ -9,6 +9,7 @@ pub(in super::super) enum Values {
         remaining: Range<usize>,
         snapshot: Vec<usize>,
     },
+    Prefix(Vec<(i64, usize, usize)>),
     Ranked(BinaryHeap<Reverse<(i64, usize, usize)>>),
 }
 
@@ -58,9 +59,41 @@ impl Values {
     pub(in super::super) fn rank(
         &mut self,
         mut source: CandidateValues<'_>,
+        draws: usize,
         key: impl Fn(usize) -> i64,
         mut stopped: impl FnMut() -> bool,
     ) -> Option<()> {
+        // The source prefix and the number of draws are different limits.
+        // Price every source value, keeping only the best reachable ranks.
+        if draws < source.len() {
+            let mut heap = match std::mem::take(self) {
+                Self::Prefix(mut rows) => {
+                    rows.clear();
+                    BinaryHeap::from(rows)
+                }
+                _ => BinaryHeap::new(),
+            };
+            for (index, value) in source.enumerate() {
+                if index != 0 && index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+                    heap.clear();
+                    *self = Self::Prefix(heap.into_vec());
+                    return None;
+                }
+                let entry = (key(value), index, value);
+                if heap.len() < draws {
+                    heap.push(entry);
+                } else if heap.peek().is_some_and(|worst| entry < *worst) {
+                    *heap.peek_mut().unwrap() = entry;
+                }
+            }
+            let mut rows = heap.into_vec();
+            let sorted = crate::phase::control::sort_observed(&mut rows, |a, b| b.cmp(a), stopped);
+            if sorted.is_none() {
+                rows.clear();
+            }
+            *self = Self::Prefix(rows);
+            return sorted;
+        }
         if !matches!(self, Self::Ranked(_)) {
             *self = Self::Ranked(BinaryHeap::new());
         }
@@ -87,6 +120,7 @@ impl Values {
     pub(in super::super) fn is_empty(&self) -> bool {
         match self {
             Self::Canonical { remaining, .. } => remaining.is_empty(),
+            Self::Prefix(rows) => rows.is_empty(),
             Self::Ranked(heap) => heap.is_empty(),
         }
     }
@@ -108,6 +142,7 @@ impl Iterator for Values {
                     snapshot[index]
                 })
             }
+            Self::Prefix(rows) => rows.pop().map(|(_, _, value)| value),
             Self::Ranked(heap) => heap.pop().map(|Reverse((_, _, value))| value),
         }
     }

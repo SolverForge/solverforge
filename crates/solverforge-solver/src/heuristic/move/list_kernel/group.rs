@@ -40,44 +40,11 @@ pub(crate) struct GroupSnapshot {
     pub(crate) restriction: OwnerRestriction,
 }
 
-/// Identify the group independently of where its opening is stored.
+/// One group relocated to joint positions of a destination list.
 #[derive(Debug)]
-pub(crate) struct GroupChangeSource<'a> {
+pub(crate) struct GroupChangeCoordinates<'a> {
     opening: &'a Vec<GroupSnapshot>,
     group: usize,
-}
-
-impl<'a> GroupChangeSource<'a> {
-    pub(crate) fn new(opening: &'a Vec<GroupSnapshot>, group: usize) -> Self {
-        Self { opening, group }
-    }
-
-    pub(crate) fn members(&self) -> &'a [(usize, usize)] {
-        &self.opening[self.group].members
-    }
-}
-
-impl PartialEq for GroupChangeSource<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.members() == other.members()
-    }
-}
-
-impl Eq for GroupChangeSource<'_> {}
-
-impl std::ops::Deref for GroupChangeSource<'_> {
-    type Target = [(usize, usize)];
-
-    fn deref(&self) -> &Self::Target {
-        self.members()
-    }
-}
-
-/// One group relocated to joint positions of a destination list.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct GroupChangeCoordinates<'a> {
-    /// Where every member sits before the move, in declared order.
-    pub(crate) sources: GroupChangeSource<'a>,
     pub(crate) destination_entity: usize,
     /// The members' final positions in the destination list, increasing in
     /// declared order.
@@ -101,17 +68,39 @@ enum SwapOpening<'a> {
 }
 
 /// Borrowed coordinates for one group relocation in declared member order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GroupChangeView<'a> {
     pub(crate) sources: &'a [(usize, usize)],
     pub(crate) destination_entity: usize,
     pub(crate) destination_positions: &'a [usize],
 }
 
-impl GroupChangeCoordinates<'_> {
+impl PartialEq for GroupChangeCoordinates<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.view() == other.view()
+    }
+}
+
+impl Eq for GroupChangeCoordinates<'_> {}
+
+impl<'a> GroupChangeCoordinates<'a> {
+    pub(crate) fn new(
+        opening: &'a Vec<GroupSnapshot>,
+        group: usize,
+        destination_entity: usize,
+        destination_positions: JointPositions,
+    ) -> Self {
+        Self {
+            opening,
+            group,
+            destination_entity,
+            destination_positions,
+        }
+    }
+
     pub(crate) fn view(&self) -> GroupChangeView<'_> {
         GroupChangeView {
-            sources: self.sources.members(),
+            sources: &self.opening[self.group].members,
             destination_entity: self.destination_entity,
             destination_positions: &self.destination_positions,
         }

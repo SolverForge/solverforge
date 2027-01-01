@@ -120,6 +120,7 @@ pub(super) fn recipe_entity_indices<S, V, DM, IDM>(
         }
         RuntimeListRecipe::GroupChange { coordinates, .. } => RecipeOwners::sorted(
             coordinates
+                .view()
                 .sources
                 .iter()
                 .map(|&(owner, _)| owner)

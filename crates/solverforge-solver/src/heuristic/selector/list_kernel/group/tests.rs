@@ -237,12 +237,13 @@ fn group_changes_keep_inline_and_spilled_sources_after_cursor_drop() {
                 .iter()
                 .copied()
                 .eq((0..=size).filter(|&i| i != skipped)));
-            assert_eq!(draw.sources.as_ptr(), source);
+            assert_eq!(draw.view().sources.as_ptr(), source);
             retained.push(draw);
         }
         assert!(cursor.pull(&mut (), &mut writers).is_none());
     }
     for draw in retained {
+        let draw = draw.view();
         assert!(draw
             .sources
             .iter()

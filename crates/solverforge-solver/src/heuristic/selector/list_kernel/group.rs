@@ -10,9 +10,7 @@ use std::marker::PhantomData;
 use smallvec::SmallVec;
 use solverforge_core::domain::PlanningSolution;
 
-use crate::heuristic::r#move::list_kernel::{
-    GroupChangeCoordinates, GroupChangeSource, GroupSwapCoordinates,
-};
+use crate::heuristic::r#move::list_kernel::{GroupChangeCoordinates, GroupSwapCoordinates};
 use crate::heuristic::selector::list_support::ordered_index;
 use crate::heuristic::selector::move_selector::MoveStreamContext;
 use crate::heuristic::selector::snapshots::{SnapshotStore, SnapshotTable, SnapshotWriter};
@@ -260,14 +258,15 @@ where
         writers: &mut GroupWriters<'a>,
     ) -> Option<E::Move> {
         let (group, destination_entity) = self.next_placement(work)?;
-        let sources = GroupChangeSource::new(self.groups.freeze(&mut writers.changes), group);
+        let opening = self.groups.freeze(&mut writers.changes);
         let stream = &self.current.as_ref().expect("active placement").2;
-        let destination_positions = stream.positions().collect();
-        Some(self.emitter.emit_group_change(GroupChangeCoordinates {
-            sources,
+        let coordinates = GroupChangeCoordinates::new(
+            opening,
+            group,
             destination_entity,
-            destination_positions,
-        }))
+            stream.positions().collect(),
+        );
+        Some(self.emitter.emit_group_change(coordinates))
     }
 
     pub(crate) fn remaining_count(&mut self) -> usize {

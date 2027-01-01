@@ -61,11 +61,7 @@ fn group_change_borrows_spilled_positions_and_restores_mixed_sources() {
         members: sources,
         restriction: OwnerRestriction::Unrestricted,
     }];
-    let coordinates = GroupChangeCoordinates {
-        sources: GroupChangeSource::new(&groups, 0),
-        destination_entity: 1,
-        destination_positions: positions,
-    };
+    let coordinates = GroupChangeCoordinates::new(&groups, 0, 1, positions);
     let view = coordinates.view();
     assert_eq!(view.sources.as_ptr(), source_origin);
     assert!(group_change_is_doable(&access, view, &[0, 1], &director));

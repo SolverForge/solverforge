@@ -39,6 +39,12 @@ impl<T> Slab<T> {
             _ => None,
         }
     }
+    pub(super) fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        match &mut self.slots[i] {
+            Slot::Live { value, .. } => Some(value),
+            _ => None,
+        }
+    }
     pub(super) fn share(&mut self, i: usize) -> &T {
         let Slot::Live { value, uses } = &mut self.slots[i] else {
             unreachable!()

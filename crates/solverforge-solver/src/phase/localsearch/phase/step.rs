@@ -194,6 +194,9 @@ where
                 Source::Cursor::select_prefix(&mut mov, end);
                 mov
             });
+        if requires_move_signatures && prefix.is_none() {
+            accepted_move_signature = cursor.take_retained_signature(selected_index);
+        }
         let selected_move = match &prefix {
             Some(mov) => MoveCandidateRef::Borrowed(mov),
             None => cursor
@@ -209,9 +212,8 @@ where
         }
         record_ignored_trace_tokens(&mut step_scope, &mut accepted_trace_tokens);
         let selected_move_label = selected_move.telemetry_label();
-        if requires_move_signatures {
-            // Tabu memory retains the signature past the commit, so it is
-            // taken by ownership; only a lent composite signature is copied.
+        if requires_move_signatures && accepted_move_signature.is_none() {
+            // Ordinary moves and resolved intervals have no preview signature.
             accepted_move_signature = Some(
                 selected_move
                     .tabu_signature(step_scope.score_director())

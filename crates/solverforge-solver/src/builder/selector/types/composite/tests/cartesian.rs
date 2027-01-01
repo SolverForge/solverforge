@@ -189,6 +189,55 @@ fn nested_choice_is_not_double_counted() {
     assert_eq!(outer.work.scores, 0);
 }
 #[test]
+fn winner_transfers_preview_signature_without_draining_siblings() {
+    let mut graph = Graph::new();
+    let a = leaf(&mut graph, 0, vec![1]);
+    let b = leaf(&mut graph, 1, vec![2]);
+    let c = leaf(&mut graph, 2, vec![3, 4]);
+    let ab = product(&mut graph, a, b);
+    let abc = product(&mut graph, ab, c);
+    let limited = graph.push(SelectorCompositionNode::Limited {
+        selector: abc,
+        selected_count_limit: 2,
+    });
+    graph.push(SelectorCompositionNode::Union {
+        selection_order: UnionSelectionOrder::Sequential,
+        weighting: UnionWeighting::Fixed,
+        weights: FixedWeights::compile(&[1]),
+        children: vec![limited],
+    });
+    let mut director = create_nqueens_director(&[0; 3]);
+    let mut state = SelectorCompositionState::<_, _, _, ()>::new(graph);
+    let mut source = state.borrowed_source();
+    let mut cursor = source.open_cursor(&mut (), &director, MoveStreamContext::new(1, 2, None));
+    let [id, sibling] = std::array::from_fn(|_| {
+        cursor
+            .next_candidate_with_resources(&mut director, &mut ())
+            .unwrap()
+    });
+    let [original, other] = [id, sibling].map(|key| {
+        let candidate = cursor.candidate(key).unwrap();
+        let signature = candidate.tabu_signature(&director);
+        assert!(signature.move_id.spilled());
+        signature.move_id().as_ptr()
+    });
+    let signature = cursor.take_retained_signature(id).unwrap();
+    assert_eq!(signature.move_id().as_ptr(), original);
+    assert!(cursor.take_retained_signature(id).is_none());
+    let loser = cursor.candidate(sibling).unwrap();
+    assert_eq!(loser.tabu_signature(&director).move_id().as_ptr(), other);
+    assert!(cursor.release_candidate(sibling));
+    assert!(cursor.candidate(id).is_some());
+    cursor.apply_owned_candidate(id, &mut director);
+    for i in 0..3 {
+        assert_eq!(
+            get_queen_row(director.working_solution(), i, 0),
+            Some(i as i64 + 1)
+        );
+    }
+}
+
+#[test]
 fn nested_cartesian_unwinds_every_prefix_and_drains_only_the_winner() {
     use crate::heuristic::selector::move_selector::MoveCandidateRef;
     let mut graph = Graph::new();

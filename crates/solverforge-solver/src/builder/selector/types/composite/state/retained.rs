@@ -218,6 +218,32 @@ where
             }
         }
     }
+    pub(super) fn take_signature_at(
+        &mut self,
+        node: CompositionNodeId,
+        id: CandidateId,
+    ) -> Option<MoveTabuSignature> {
+        match self.nodes[node.index()].as_ref()? {
+            CursorNode::Flat => None,
+            CursorNode::Limited { child, .. } => self.take_signature_at(*child, id),
+            CursorNode::Union(cursor) => {
+                let (child, id) = cursor.coordinate(id)?;
+                self.take_signature_at(child, id)
+            }
+            CursorNode::Cartesian(cursor) => {
+                let Handle::Pair(i) = cursor.handle(id)? else {
+                    unreachable!("product handle required")
+                };
+                self.retained
+                    .products
+                    .get_mut(i)?
+                    .pair
+                    .tabu_signature
+                    .take()
+            }
+        }
+    }
+
     pub(super) fn take_at(&mut self, node_id: CompositionNodeId, id: CandidateId) -> M {
         if let Some(cursor) = self.flats[node_id.index()].as_mut() {
             return cursor.take_candidate(id);

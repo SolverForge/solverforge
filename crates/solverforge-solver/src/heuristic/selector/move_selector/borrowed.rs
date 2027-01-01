@@ -401,17 +401,9 @@ pub trait MoveCursor<S: PlanningSolution, M: Move<S>> {
 /// A cursor whose next pull lends the live working director plus one
 /// explicitly owned execution resource.
 ///
-/// Ordinary selectors use [`MoveCursor`] directly. Runtime provider cursors
-/// need a solve-owned reason arena only at the instant a reachable child is
-/// pulled, however; retaining that arena in a leaf or hiding it behind
-/// interior mutability would break lazy callback delivery and resource
-/// ownership. Recursive composition therefore uses this private companion
-/// contract and lends the live solution and its resource only to the child
-/// selected by the canonical union scheduler.
-///
-/// The trait is not re-exported, so code outside the crate cannot name or
-/// implement it; it is reachable only as the bound of the local-search
-/// cursor source behind `local_search`.
+/// Unlike [`MoveCursor`], this private contract lets recursive composition
+/// lend the solve-owned reason arena only to the scheduled child during its
+/// pull. Leaves cannot retain the arena or invoke providers eagerly.
 pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
     /// Resolves the owned winning interval before effects or replay.
     fn select_prefix(_mov: &mut M, _end: usize) {
@@ -485,6 +477,11 @@ pub trait ResourceMoveCursor<S: PlanningSolution, M: Move<S>, Resources> {
 
     /// Borrows the live candidate `id`.
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>>;
+
+    /// Transfers the winner's preview signature once, after the last tabu check.
+    fn take_retained_signature(&mut self, _id: CandidateId) -> Option<crate::MoveTabuSignature> {
+        None
+    }
 
     /// Takes ownership of candidate `id`.
     fn take_candidate(&mut self, id: CandidateId) -> M;

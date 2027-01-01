@@ -359,6 +359,10 @@ where
         self.inner().candidate(index)
     }
 
+    fn take_retained_signature(&mut self, id: CandidateId) -> Option<crate::MoveTabuSignature> {
+        self.inner_mut().take_retained_signature(id)
+    }
+
     fn take_candidate(&mut self, index: CandidateId) -> M {
         self.inner_mut().take_candidate(index)
     }

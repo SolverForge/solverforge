@@ -445,6 +445,9 @@ where
     fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, M>> {
         self.candidate_at(self.selector.root(), id)
     }
+    fn take_retained_signature(&mut self, id: CandidateId) -> Option<crate::MoveTabuSignature> {
+        self.take_signature_at(self.selector.root(), id)
+    }
     fn take_candidate(&mut self, id: CandidateId) -> M {
         self.take_at(self.selector.root(), id)
     }

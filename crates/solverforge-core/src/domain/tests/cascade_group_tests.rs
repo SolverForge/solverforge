@@ -249,6 +249,26 @@ fn ann_and_bob() -> Crew {
 }
 
 #[test]
+fn rebuilding_sparse_groups_preserves_ascending_member_order() {
+    let mut crew = Crew::new(
+        (0..6).map(|i| vec![i]).collect(),
+        &[1; 6],
+        &[&[5, 0, 3], &[4, 1]],
+        &[],
+    );
+    let mut propagation = CascadePropagation::new(&crew);
+    for (seed, expected) in [(5, vec![0usize, 3, 5]), (4, vec![1, 4]), (2, vec![2])] {
+        propagation.rebuild_dependencies(&crew);
+        for &member in &expected {
+            crew.visits[member].start = None;
+        }
+        let mut writes = Vec::new();
+        propagation.propagate(&mut crew, [seed], |_, i| writes.push(i));
+        assert_eq!(writes, expected);
+    }
+}
+
+#[test]
 fn a_joint_visit_starts_when_the_last_technician_arrives() {
     let crew = ann_and_bob();
     // Ann arrives at 5, Bob at 0: both start at 5 and Bob's next visit

@@ -15,7 +15,7 @@ impl CascadePropagation {
         self.members.clear();
         // A union-find forest whose roots are the lowest element of their
         // tree, allocated on the first declared peer.
-        let mut parent: Vec<usize> = Vec::new();
+        let parent = &mut self.node;
         for element in 0..count {
             self.scratch.clear();
             solution.cascading_peers(element, &mut self.scratch);
@@ -25,9 +25,9 @@ impl CascadePropagation {
                     "cascading element {element} declares peer {peer}, but there are only {count} elements"
                 );
                 if parent.is_empty() {
-                    parent = (0..count).collect();
+                    parent.extend(0..count);
                 }
-                let (a, b) = (root(&mut parent, element), root(&mut parent, peer));
+                let (a, b) = (root(parent, element), root(parent, peer));
                 parent[a.max(b)] = a.min(b);
             }
         }
@@ -35,22 +35,26 @@ impl CascadePropagation {
         if parent.is_empty() {
             return;
         }
-        self.node = (0..count)
-            .map(|element| root(&mut parent, element))
-            .collect();
+        for element in 0..count {
+            let node = root(parent, element);
+            parent[element] = node;
+        }
         self.member_offsets.resize(count + 1, 0);
         for &node in &self.node {
             self.member_offsets[node + 1] += 1;
         }
-        for node in 0..count {
-            self.member_offsets[node + 1] += self.member_offsets[node];
+        // Each end cursor advances from its row's start to its final offset.
+        let mut start = 0;
+        for end in &mut self.member_offsets[1..] {
+            let size = *end;
+            *end = start;
+            start += size;
         }
         self.members.resize(count, 0);
-        let mut fill = self.member_offsets.clone();
-        for element in 0..count {
-            let node = self.node[element];
-            self.members[fill[node]] = element;
-            fill[node] += 1;
+        for (element, &node) in self.node.iter().enumerate() {
+            let end = &mut self.member_offsets[node + 1];
+            self.members[*end] = element;
+            *end += 1;
         }
     }
 

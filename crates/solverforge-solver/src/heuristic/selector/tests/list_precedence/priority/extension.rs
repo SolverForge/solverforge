@@ -223,6 +223,95 @@ fn interior_task_leaves_its_block_when_no_other_relocation_helps() {
 }
 
 #[test]
+fn interior_shift_must_beat_the_other_machine_on_the_rebuilt_schedule() {
+    // The local shift estimate is always 19. At the front it misses the
+    // independent release of 3; at the rear it misses the tail out of 0.
+    // Swapping 4 and 5 saves three units regardless of that branch.
+    for front in [true, false] {
+        for (branch, shifted_span) in [(12, 19), (15, 21), (17, 23)] {
+            let (durations, next, source, dest, shifted) = if front {
+                (
+                    [2, 1, 5, 2, 1, 3, 10, 10, branch],
+                    [
+                        None,
+                        None,
+                        None,
+                        Some(4),
+                        None,
+                        None,
+                        Some(0),
+                        Some(1),
+                        Some(3),
+                    ],
+                    2,
+                    0,
+                    [2, 0, 1, 3],
+                )
+            } else {
+                (
+                    [2, 5, 1, 2, 3, 1, 10, 10, branch],
+                    [
+                        Some(8),
+                        None,
+                        Some(7),
+                        Some(6),
+                        None,
+                        Some(0),
+                        None,
+                        None,
+                        None,
+                    ],
+                    1,
+                    4,
+                    [0, 2, 3, 1],
+                )
+            };
+            let tasks = durations
+                .into_iter()
+                .zip(next)
+                .map(|(duration, next)| Task { duration, next })
+                .collect();
+            let routes = vec![vec![0, 1, 2, 3], vec![4, 5], vec![6], vec![7], vec![8]];
+            let mut d = scored(create_director(tasks, routes));
+            assert_eq!(check_timing(&mut d), 24);
+            let ordinary = order(&d, false);
+            let guided = order(&d, true);
+            let mut winner = 0;
+            for (machine, from, to, span) in [(1, 0, 2, 21), (0, source, dest, shifted_span)] {
+                let index = ordinary
+                    .iter()
+                    .position(|m| {
+                        matches!(m, ListMoveUnion::ListChange(c)
+                        if c.source_entity_index() == machine
+                            && c.source_position() == from && c.dest_position() == to)
+                    })
+                    .unwrap();
+                let candidate = &ordinary[index];
+                let undo = candidate.do_move(&mut d);
+                if machine == 0 {
+                    assert_eq!(d.working_solution().machines[0].tasks, shifted);
+                } else {
+                    assert_eq!(d.working_solution().machines[1].tasks, [5, 4]);
+                }
+                assert_eq!(check_timing(&mut d), span);
+                candidate.undo_move(&mut d, undo);
+                assert_eq!(check_timing(&mut d), 24);
+                if machine == 1 || span < 21 {
+                    winner = index;
+                }
+            }
+            let mut expected = move_debug_order(ordinary);
+            expected[..=winner].rotate_right(1);
+            assert_eq!(
+                move_debug_order(guided),
+                expected,
+                "front={front}, branch={branch}"
+            );
+        }
+    }
+}
+
+#[test]
 fn guided_moves_on_random_plans_match_rebuilt_schedules_through_commits() {
     let size = 9;
     let mut promoted = 0;

@@ -4,6 +4,7 @@
 #[path = "../../tests/list_precedence/shared_paths.rs"]
 mod tests;
 
+mod contest;
 mod timing;
 use solverforge_scoring::PrecedenceTiming;
 use timing::{graph_summary, GraphSummary};
@@ -190,7 +191,7 @@ fn critical_blocks(
     #[cfg(test)]
     let guided = guided && !FREEZE_PRIORITY.get();
     let priority = if guided {
-        best_critical_change(&blocks, route_graph, durations, &summary, work)?
+        best_critical_change(&blocks, route_graph, durations, summary, work)?
     } else {
         None
     };
@@ -239,7 +240,7 @@ fn best_critical_change(
     blocks: &[CriticalBlock],
     graph: &PrecedenceRouteGraph,
     durations: &[i64],
-    timing: &GraphSummary<'_>,
+    timing: GraphSummary<'_>,
     work: &mut impl Observe,
 ) -> Option<Option<(usize, usize)>> {
     fn maximum(
@@ -258,6 +259,8 @@ fn best_critical_change(
     // Keep that trial first only if there is no promising shared change.
     let mut best = (true, timing.makespan);
     let mut choice = None;
+    let mut interior_rank = best;
+    let mut interior = None;
     for (index, block) in blocks.iter().enumerate() {
         check(work)?;
         let Some(route) = graph.route(block.entity) else {
@@ -317,9 +320,9 @@ fn best_critical_change(
                     .saturating_add(after_b)
                     .max(through.saturating_add(delay));
                 let rank = (timing.shared[b] == 0, estimate);
-                if estimate < timing.makespan && rank < best {
-                    best = rank;
-                    choice = Some((index, block.interior_shift_index(pos + 1, block.start)));
+                if estimate < timing.makespan && rank < interior_rank {
+                    interior_rank = rank;
+                    interior = Some((index, block.interior_shift_index(pos + 1, block.start)));
                 }
             }
             branches = branches.max(finish(b).saturating_add(after_b));
@@ -344,7 +347,7 @@ fn best_critical_change(
             for pos in block.end + 1..route.len() {
                 check(work)?;
                 let n = route[pos];
-                if is_critical_node(n, timing) || tail(n) <= first_tail {
+                if is_critical_node(n, &timing) || tail(n) <= first_tail {
                     break;
                 }
                 let release = maximum(graph.fixed_predecessors(n), finish, work)?;
@@ -383,7 +386,7 @@ fn best_critical_change(
         let mut span = durations[penultimate].saturating_add(exit);
         for pos in (0..block.end - 1).rev() {
             let n = route[pos];
-            if pos < block.start && is_critical_node(n, timing) {
+            if pos < block.start && is_critical_node(n, &timing) {
                 break;
             }
             // Fixed releases impose a floor on the suffix finish. The
@@ -433,11 +436,22 @@ fn best_critical_change(
                 .saturating_add(moved)
                 .max(through.saturating_add(delay));
             let rank = (timing.shared[n] == 0, estimate);
-            if estimate < timing.makespan && rank < best {
-                best = rank;
-                choice = Some((index, block.interior_shift_index(pos, block.end + 1)));
+            if estimate < timing.makespan && rank < interior_rank {
+                interior_rank = rank;
+                interior = Some((index, block.interior_shift_index(pos, block.end + 1)));
             }
         }
+    }
+    // Only a proposed displacement needs a comparison. Never reschedule
+    // per source: at most two linear passes for the entire opening.
+    if let Some(challenger) = interior.filter(|_| interior_rank < best) {
+        let Some(incumbent) = choice else {
+            return Some(interior);
+        };
+        return contest::choose(
+            blocks, graph, durations, timing, incumbent, challenger, work,
+        )
+        .map(Some);
     }
     Some(choice)
 }

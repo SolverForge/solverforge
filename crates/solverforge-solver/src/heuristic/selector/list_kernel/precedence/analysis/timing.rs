@@ -60,6 +60,7 @@ pub(super) struct GraphSummary<'a> {
     pub(super) earliest: Cow<'a, [i64]>,
     pub(super) latest: Vec<i64>,
     pub(super) shared: Vec<usize>,
+    pub(super) topological: Vec<usize>,
 }
 
 pub(super) fn graph_summary<'a>(
@@ -164,6 +165,7 @@ pub(super) fn graph_summary<'a>(
     }
     Some(Some(GraphSummary {
         shared,
+        topological,
         earliest,
         latest,
         makespan,

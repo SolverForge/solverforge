@@ -231,35 +231,76 @@ fn late_worse_recount_when_occurrences_exhaust() {
     assert_eq!(acceptor.late_worse_occurrences, 2);
     assert!(!acceptor.is_accepted(&SoftScore::of(-100), &SoftScore::of(-105), None));
 }
+
 #[test]
 fn worst_count_survives_shrink() {
+    use std::collections::VecDeque;
+
     let mut a = dlas(8);
     a.enable_adaptive_history();
-    let start = SoftScore::of(-100);
-    a.phase_started(&start);
-    for _ in 0..8 {
-        assert!(a.is_accepted(&start, &start, None));
+    a.phase_started(&SoftScore::of(-100));
+    let mut history = VecDeque::from([-100; 8]);
+    // Several trials share one incumbent. Only the winner becomes the next incumbent.
+    for proposed in [-90, -90, -90, -95, -95, -92, -92, -91] {
+        assert!(observe(&mut a, &mut history, -100, proposed));
     }
-    a.search_window(false);
-    assert_eq!(a.previous_scores.len(), 6);
-    assert_eq!(a.late_worse_occurrences, 6);
-    for _ in 0..16 {
-        assert!(!a.is_accepted(&start, &SoftScore::of(-101), None));
+    a.step_ended(&SoftScore::of(-90), None);
+    a.search_window(true);
+    check_history(&a, &history);
+
+    // Wrap onto both copies of the minimum, then evict them together.
+    for _ in 0..3 {
+        assert!(observe(&mut a, &mut history, -90, -90));
     }
+    assert_eq!(history, [-95, -95, -92, -92, -91, -90, -90, -90]);
     a.search_window(false);
-    assert_eq!(a.previous_scores.len(), 8);
-    assert_eq!(a.late_worse_occurrences, 8);
-    for i in 0..25 {
-        let current = SoftScore::of(-100 + i % 3);
-        a.is_accepted(&current, &current, None);
+    history.drain(..2);
+    check_history(&a, &history);
+
+    // Reject at the new minimum. Growth duplicates the oldest surviving
+    // minimum, not the discarded pair.
+    assert!(!observe(&mut a, &mut history, -90, -92));
+    a.search_window(false);
+    history.push_front(-92);
+    history.push_front(-92);
+    assert_eq!(history, [-92, -92, -92, -91, -90, -90, -90, -92]);
+    check_history(&a, &history);
+
+    for _ in 0..3 {
+        assert!(observe(&mut a, &mut history, -90, -89));
     }
-    a.search_window(false);
-    let worst = *a.previous_scores.iter().min().unwrap();
-    assert_eq!(a.late_worse_score, worst);
+    assert!(observe(&mut a, &mut history, -90, -91));
+    // Rejections lower the high slots to the incumbent. Replacing the
+    // last minimum must then discover all four copies of the next one.
+    for _ in 0..3 {
+        assert!(!observe(&mut a, &mut history, -91, -93));
+    }
+    assert!(observe(&mut a, &mut history, -91, -89));
+    assert_eq!(history, [-89, -89, -89, -91, -91, -91, -91, -89]);
+    assert!(!observe(&mut a, &mut history, -89, -91));
+}
+
+fn observe(
+    a: &mut DiversifiedLateAcceptanceAcceptor<TestSolution>,
+    history: &mut std::collections::VecDeque<i64>,
+    current: i64,
+    proposed: i64,
+) -> bool {
+    let worst = *history.iter().min().unwrap();
+    let take = proposed == current || proposed > worst;
     assert_eq!(
-        a.late_worse_occurrences,
-        a.previous_scores.iter().filter(|&&s| s == worst).count()
+        a.is_accepted(&SoftScore::of(current), &SoftScore::of(proposed), None),
+        take
     );
+    let old = history.pop_front().unwrap();
+    let result = if take { proposed } else { current };
+    history.push_back(if result > current {
+        result
+    } else {
+        old.min(result)
+    });
+    check_history(a, history);
+    take
 }
 
 #[test]
@@ -283,23 +324,12 @@ fn adaptive_candidate_history_matches_chronological_replay() {
                     2 | 3 => -1000,
                     _ => -100 + window / 6 + offset,
                 };
-                let worst = *history.iter().min().unwrap();
-                let take = proposed == current || proposed > worst;
-                assert_eq!(
-                    a.is_accepted(&SoftScore::of(current), &SoftScore::of(proposed), None),
-                    take
-                );
+                let take = observe(&mut a, &mut history, current, proposed);
                 accepted += usize::from(take);
                 neutral += usize::from(proposed == current);
-                let old = history.pop_front().unwrap();
-                let result = if take { proposed } else { current };
-                history.push_back(if result < old || result > current {
-                    result
-                } else {
-                    old
-                });
-                current = result;
-                check_history(&a, &history);
+                if take {
+                    current = proposed;
+                }
             }
             let progress = window % 6 == 5;
             let len = history.len();
@@ -327,6 +357,7 @@ fn check_history(
     a: &DiversifiedLateAcceptanceAcceptor<TestSolution>,
     history: &std::collections::VecDeque<i64>,
 ) {
+    assert!(a.late_score_index < history.len());
     let (past, future) = a.previous_scores.split_at(a.late_score_index);
     assert!(future
         .iter()

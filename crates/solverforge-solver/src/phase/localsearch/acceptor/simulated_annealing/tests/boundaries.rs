@@ -1,4 +1,115 @@
 use super::*;
+use solverforge_core::score::BendableScore;
+
+type Levels = BendableScore<2, 2>;
+
+#[derive(Clone, Debug)]
+struct MultiLevelSol(Option<Levels>);
+
+impl PlanningSolution for MultiLevelSol {
+    type Score = Levels;
+
+    fn score(&self) -> Option<Levels> {
+        self.0
+    }
+
+    fn set_score(&mut self, score: Option<Levels>) {
+        self.0 = score;
+    }
+}
+
+#[test]
+fn second_hard_veto_leaves_no_samples_or_draws_for_either_soft_level() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        0.5,
+        DEFAULT_HILL_CLIMBING_TEMPERATURE,
+        HardRegressionPolicy::NeverAcceptHardRegression,
+        SimulatedAnnealingCalibration {
+            sample_size: 2,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 1.0,
+        },
+        42,
+    );
+    let start = Levels::of([0, i64::MAX], [i64::MIN, i64::MAX]);
+    let veto = Levels::of([0, i64::MAX - 1], [i64::MAX, i64::MIN]);
+    Acceptor::<MultiLevelSol>::enable_adaptive_history(&mut a);
+    Acceptor::<MultiLevelSol>::phase_started(&mut a, &start);
+    for progress in [false, true, false] {
+        assert!(!Acceptor::<MultiLevelSol>::is_accepted(
+            &mut a, &start, &veto, None
+        ));
+        assert!(Acceptor::<MultiLevelSol>::is_accepted(
+            &mut a, &veto, &start, None
+        ));
+        Acceptor::<MultiLevelSol>::step_ended(&mut a, &start, None);
+        Acceptor::<MultiLevelSol>::search_window(&mut a, progress);
+        assert_eq!(a.starting_temperatures, [0.0; 4]);
+        assert!(a.current_temperatures().iter().all(|t| t.is_finite()));
+    }
+    let soft = Levels::of([0, i64::MAX], [i64::MIN, i64::MAX - 1]);
+    assert!(!Acceptor::<MultiLevelSol>::is_accepted(
+        &mut a, &start, &soft, None
+    ));
+    let mut draws = SmallRng::seed_from_u64(42);
+    assert_eq!(
+        Acceptor::<MultiLevelSol>::is_accepted(&mut a, &start, &soft, None),
+        draws.random::<f64>() < 0.5
+    );
+    assert_eq!(a.rng.random::<u64>(), draws.random::<u64>());
+    assert_eq!(
+        a.starting_temperatures,
+        [0.0, 0.0, 0.0, 1.0 / std::f64::consts::LN_2]
+    );
+    assert!(a
+        .calibration_state
+        .unwrap()
+        .samples_by_level
+        .iter()
+        .all(Vec::is_empty));
+}
+
+#[test]
+fn static_restart_discards_partial_and_completed_full_range_samples() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        0.5,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 2,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 3.0,
+        },
+        42,
+    );
+    let start = Levels::of([0, i64::MAX], [i64::MIN, 0]);
+    let hard = Levels::of([0, i64::MIN], [i64::MAX, 0]);
+    let soft = Levels::of([0, i64::MAX], [i64::MIN, -7]);
+    let mut draws = SmallRng::seed_from_u64(42);
+    Acceptor::<MultiLevelSol>::phase_started(&mut a, &start);
+    assert!(!Acceptor::<MultiLevelSol>::is_accepted(
+        &mut a, &start, &soft, None
+    ));
+    let full = u64::MAX as f64 / std::f64::consts::LN_2;
+    let small = 7.0 / std::f64::consts::LN_2;
+    for (candidate, expected) in [
+        (hard, [3.0, full, 3.0, 3.0]),
+        (soft, [3.0, 3.0, 3.0, small]),
+    ] {
+        Acceptor::<MultiLevelSol>::phase_started(&mut a, &start);
+        assert!(!Acceptor::<MultiLevelSol>::is_accepted(
+            &mut a, &start, &candidate, None
+        ));
+        assert_eq!(a.current_temperatures(), &[0.0; 4]);
+        assert_eq!(
+            Acceptor::<MultiLevelSol>::is_accepted(&mut a, &start, &candidate, None),
+            draws.random::<f64>() < 0.5
+        );
+        assert_eq!(a.current_temperatures(), &expected);
+        Acceptor::<MultiLevelSol>::step_ended(&mut a, &start, None);
+    }
+    assert_eq!(a.rng.random::<u64>(), draws.random::<u64>());
+}
 
 #[test]
 fn calibration_and_reheating_change_decisions_on_the_same_draws() {

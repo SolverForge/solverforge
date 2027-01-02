@@ -51,6 +51,75 @@ fn adaptive_history_preserves_clocks_and_reanchors_only_on_hard_gain() {
 }
 
 #[test]
+fn rejection_only_steps_resize_across_soft_and_hard_progress_against_fixed_history() {
+    let soft = HardSoftScore::of(-1, 12);
+    let hard = HardSoftScore::of(0, -100);
+    for adaptive in [false, true] {
+        let (mut a, mut current) = improving_history(adaptive);
+        let mut steps = vec![HardSoftScore::of(-1, 0); 16];
+        steps.extend((1..=11).map(|i| HardSoftScore::of(-1, i)));
+        let mut lag = 8;
+        let capacity = if adaptive { 16 } else { 8 };
+        let allocation = a.score_history.as_ptr();
+        // Each row closes one window. None means every trial was rejected,
+        // so the completed step records the previous score exactly once.
+        for (winner, adaptive_lag) in [
+            (None, 10),
+            (None, 12),
+            (None, 14),
+            (None, 16),
+            (Some(soft), 14),
+            (None, 16),
+            (Some(hard), 8),
+            (None, 10),
+            (None, 12),
+            (None, 14),
+            (None, 16),
+        ] {
+            let cursor = a.current_index;
+            let threshold = current.min(steps[steps.len() - lag]);
+            for loss in 1..=3 {
+                let trial = HardSoftScore::of(threshold.hard(), threshold.soft() - loss);
+                assert!(!a.is_accepted(&current, &trial, None));
+            }
+            if let Some(next) = winner {
+                // The same losing alternative distinguishes the two horizons,
+                // including after the soft gain wrapped the physical ring.
+                let alternative = HardSoftScore::of(-1, 3);
+                let expected = alternative >= threshold;
+                assert_eq!(expected, adaptive);
+                assert_eq!(a.is_accepted(&current, &alternative, None), expected);
+                assert!(a.is_accepted(&current, &next, None));
+                assert_eq!(a.best_score, Some(current));
+                assert_eq!(a.lag, lag);
+                current = next;
+            }
+            assert_eq!(a.current_index, cursor);
+            a.step_ended(&current, None);
+            steps.push(current);
+            if winner == Some(hard) {
+                steps.fill(hard);
+                lag = 8;
+            }
+            assert_eq!(a.lag, lag);
+            a.search_window(winner.is_some());
+            lag = if adaptive { adaptive_lag } else { 8 };
+            assert_eq!(a.lag, lag);
+            assert_eq!(a.current_index, (cursor + 1) % capacity);
+            assert_eq!(a.score_history.len(), capacity);
+            assert_eq!(a.score_history.as_ptr(), allocation);
+            let (before, after) = a.score_history.split_at(a.current_index);
+            let expected = &steps[steps.len() - capacity..];
+            assert!(after
+                .iter()
+                .chain(before)
+                .copied()
+                .eq(expected.iter().copied().map(Some)));
+        }
+    }
+}
+
+#[test]
 fn progress_only_control_uses_actual_calls_in_short_windows() {
     for (neutral, rejected, threshold) in [(1, 3, 2), (1, 2, 4), (2, 1, 4), (3, 1, 6)] {
         let (mut a, current) = improving_history(true);

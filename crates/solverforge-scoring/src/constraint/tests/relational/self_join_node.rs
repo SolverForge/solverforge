@@ -234,3 +234,36 @@ fn key_churn_keeps_pairs_equal_to_full_evaluation() {
 fn key_churn_keeps_triples_equal_to_full_evaluation() {
     churn(tri_node());
 }
+
+#[test]
+fn middle_reinsertion_emits_only_new_triples_in_index_order() {
+    let m = Model {
+        items: vec![Item { key: 1 }; 5],
+    };
+    let mut node = tri_node();
+    node.initialize(&m);
+    let mut removed = Vec::new();
+    let mut inserted = node.handles();
+    node.retract(&m, 0, 2, &mut removed, &mut inserted);
+    assert!(inserted.is_empty());
+    assert_eq!(removed.len(), 6);
+    assert!(removed.iter().all(|&h| node.resolve(&m, h).is_none()));
+    node.insert(&m, 0, 2, &mut removed, &mut inserted);
+    assert!(removed.is_empty());
+    let triples: Vec<_> = inserted
+        .iter()
+        .map(|&h| node.resolve(&m, h).unwrap().map(|leaf| leaf.index))
+        .collect();
+    assert_eq!(
+        triples,
+        [
+            [0, 1, 2],
+            [0, 2, 3],
+            [0, 2, 4],
+            [1, 2, 3],
+            [1, 2, 4],
+            [2, 3, 4]
+        ]
+    );
+    assert_eq!(retained_indexes(&node, &m), evaluated_indexes(&node, &m));
+}

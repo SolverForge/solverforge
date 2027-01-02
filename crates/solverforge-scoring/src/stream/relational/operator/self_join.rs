@@ -41,18 +41,18 @@ fn all_combinations<T: Copy, const N: usize>(items: &[T], mut emit: impl FnMut([
 
 /// Enumerates every increasing `N`-combination of `items` that contains
 /// `items[target]`, keeping canonical index order. `items` is index-sorted.
-fn combinations_with<T: Copy, const N: usize>(
-    items: &[T],
+fn combinations_with<const N: usize>(
+    items: &[(usize, RowHandle)],
     target: usize,
-    mut emit: impl FnMut([T; N]),
+    mut emit: impl FnMut([RowHandle; N]),
 ) {
-    fn rec<T: Copy, const N: usize>(
-        items: &[T],
+    fn rec<const N: usize>(
+        items: &[(usize, RowHandle)],
         target: usize,
         start: usize,
         depth: usize,
         picks: &mut [usize; N],
-        emit: &mut impl FnMut([T; N]),
+        emit: &mut impl FnMut([RowHandle; N]),
     ) {
         if depth + 1 == N {
             let mut ordered = [target; N];
@@ -67,7 +67,7 @@ fn combinations_with<T: Copy, const N: usize>(
                 ordered[at] = pick;
                 at += 1;
             }
-            emit(std::array::from_fn(|i| items[ordered[i]]));
+            emit(std::array::from_fn(|i| items[ordered[i]].1));
             return;
         }
         for position in start..items.len() {
@@ -110,8 +110,6 @@ pub struct SelfJoinNode<S, A, O, K, KE, const N: usize, F = AcceptAll> {
     retired: Vec<Vec<(usize, RowHandle)>>,
     rows: DenseRowStore<SelfRow<N>>,
     of_input: Links<RowHandle>,
-    /// Bucket handles of the row being inserted, reused across events.
-    bucket_scratch: Vec<RowHandle>,
     /// Child notification scratch, reused across events.
     child_removed: Vec<RowHandle>,
     child_inserted: Vec<RowHandle>,
@@ -138,7 +136,6 @@ impl<S, A, O, K, KE, const N: usize, F> SelfJoinNode<S, A, O, K, KE, N, F> {
             retired: Vec::new(),
             rows: DenseRowStore::new(),
             of_input: Links::new(),
-            bucket_scratch: Vec::new(),
             child_removed: Vec::new(),
             child_inserted: Vec::new(),
             marker: PhantomData,
@@ -179,13 +176,11 @@ where
             });
         for bucket in buckets.values_mut() {
             bucket.sort_unstable_by_key(|leaf| leaf.index);
-            let mut found: Vec<[Leaf<'a, A>; N]> = Vec::new();
-            all_combinations(bucket, |tuple| found.push(tuple));
-            for tuple in found {
+            all_combinations(bucket, |tuple| {
                 if self.filter.accepts(solution, &tuple) {
                     visitor(tuple);
                 }
-            }
+            });
         }
     }
 
@@ -213,8 +208,7 @@ where
     }
 
     fn resolve<'a>(&'a self, solution: &'a S, handle: RowHandle) -> Option<Self::View<'a>> {
-        let tuple = self.rows.get(handle)?.tuple;
-        self.view(solution, &tuple)
+        self.view(solution, &self.rows.get(handle)?.tuple)
     }
 
     fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
@@ -232,9 +226,10 @@ where
         descriptor: usize,
         index: usize,
         removed: &mut Vec<RowHandle>,
-        _inserted: &mut Vec<RowHandle>,
+        inserted: &mut Vec<RowHandle>,
     ) {
         removed.clear();
+        inserted.clear();
         let mut in_removed = std::mem::take(&mut self.child_removed);
         let mut in_inserted = std::mem::take(&mut self.child_inserted);
         in_removed.clear();
@@ -258,9 +253,10 @@ where
         solution: &S,
         descriptor: usize,
         index: usize,
-        _removed: &mut Vec<RowHandle>,
+        removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
+        removed.clear();
         inserted.clear();
         let mut in_removed = std::mem::take(&mut self.child_removed);
         let mut in_inserted = std::mem::take(&mut self.child_inserted);
@@ -292,11 +288,11 @@ where
     F: for<'a> FilterPredicate<S, [Leaf<'a, A>; N]> + 'static,
 {
     fn view<'a>(&'a self, solution: &'a S, tuple: &[RowHandle; N]) -> Option<[Leaf<'a, A>; N]> {
-        let mut out = Vec::with_capacity(N);
-        for handle in tuple {
-            out.push(self.input.resolve(solution, *handle)?);
+        let mut views = [None; N];
+        for (view, &handle) in views.iter_mut().zip(tuple) {
+            *view = Some(self.input.resolve(solution, handle)?);
         }
-        out.try_into().ok()
+        Some(views.map(Option::unwrap))
     }
 
     /// Removes one input row's combinations, unlinks them from their other
@@ -359,15 +355,12 @@ where
         let bucket = self.by_key.get_mut(id);
         let target = bucket.partition_point(|(i, _)| *i < index);
         bucket.insert(target, (index, handle));
-        let mut handles = std::mem::take(&mut self.bucket_scratch);
-        handles.clear();
-        handles.extend(bucket.iter().map(|(_, h)| *h));
         self.members.insert(handle, (id, index));
         let rows = &mut self.rows;
         let links = &mut self.of_input;
         let input = &self.input;
         let filter = &self.filter;
-        combinations_with(&handles, target, |tuple: [RowHandle; N]| {
+        combinations_with::<N>(bucket, target, |tuple| {
             if !F::ACCEPTS_ALL {
                 let mut views = [None; N];
                 for (view, member) in views.iter_mut().zip(tuple) {
@@ -385,7 +378,6 @@ where
             }
             emit(output);
         });
-        self.bucket_scratch = handles;
     }
 }
 

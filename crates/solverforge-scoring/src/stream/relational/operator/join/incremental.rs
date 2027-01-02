@@ -155,14 +155,11 @@ where
         left: RowHandle,
         deltas: &mut impl FnMut(RowHandle),
     ) {
-        let candidates = {
-            let Some(row) = self.left.resolve(solution, left) else {
-                return;
-            };
-            self.plan.right_candidates(&self.indexes, &row)
+        let Some(lv) = self.left.resolve(solution, left) else {
+            return;
         };
+        let candidates = self.plan.right_candidates(&self.indexes, &lv);
         for &right in candidates.iter() {
-            let lv = self.left.resolve(solution, left).expect("live probe row");
             let rv = self
                 .right
                 .resolve(solution, right)
@@ -194,12 +191,10 @@ where
         change: u64,
         deltas: &mut impl FnMut(RowHandle),
     ) {
-        let candidates = {
-            let Some(row) = self.right.resolve(solution, right) else {
-                return;
-            };
-            self.plan.left_candidates(&self.indexes, &row)
+        let Some(rv) = self.right.resolve(solution, right) else {
+            return;
         };
+        let candidates = self.plan.left_candidates(&self.indexes, &rv);
         for &left in candidates.iter() {
             // The left probe of this change already emitted this pair.
             if self
@@ -213,7 +208,6 @@ where
                 .left
                 .resolve(solution, left)
                 .expect("live candidate row");
-            let rv = self.right.resolve(solution, right).expect("live probe row");
             if !self.plan.left_candidate_matches(&lv, &rv) {
                 continue;
             }

@@ -94,7 +94,9 @@ step_count_limit = 20
 ```
 
 To let eligible choices learn from committed moves, add `search_policy = "adaptive"`
-**above** the first table. To replay a static solve, use this complete file:
+**above** the first table. Keep the limit: with no declared phases and no limit,
+the default local search does not run, so the solver rejects the adaptive request.
+To replay a static solve, use this complete file:
 
 ```toml
 search_policy = "static"
@@ -115,14 +117,15 @@ native and dynamic models with matching slot identities, row order and domains.
 Static solves and explicitly declared phases retain their backend-specific
 ordering, even when a phase leaves the selector unspecified.
 
-An explicit local-search phase overrides the solver policy. A phase requesting
-adaptation needs an eligible stratified random union (2–65,535 positive equal or
-fixed weights) or a random or shuffled assignment-backed group. A sequential
-union alone cannot learn. Decisions inside a Cartesian product stay static.
-A zero-weight branch cannot qualify the phase through its children. An
-incompatible explicit adaptive phase fails during
-compilation; a solver-wide request can skip incompatible phases if another
-qualifies. This check covers the entire solve, including partition children.
+A local-search phase inherits the solver policy unless it sets its own
+`search_policy`. A phase requesting adaptation needs an eligible stratified
+random union (2–65,535 positive equal or fixed weights) or a random or shuffled
+assignment-backed group. A sequential union alone cannot learn. Decisions inside
+a Cartesian product stay static, and so does every variable neighborhood descent
+phase. A zero-weight branch cannot qualify the phase through its children. An
+incompatible explicit adaptive phase fails during compilation; a solver-wide
+request can skip incompatible phases if another qualifies. This check covers the
+entire solve, including partition children.
 For example, a partition can use a static local search while the final search
 after merging the partitions learns from its own moves. If every phase opts
 out, the solver rejects the unused adaptive request.
@@ -151,20 +154,27 @@ on `SolverEvent::Completed`. The generated `solve_with_config` instead returns
 the best solution directly, without publishing a completion event. Traverse
 the plan's children and inspect `search_policy` and `search_policy_reason` on local
 search nodes. Reasons distinguish phase and solver requests (`phase_request`,
-`solver_request`), incompatible inherited choices (`incompatible_selector`) and
-an unpromoted default (`not_qualified`). Inspect the acceptor, forager and order
-attributes there as well. For example, `selector_eligibility` can read
+`solver_request`), an inherited adaptive request the phase cannot use
+(`incompatible_selector`) and no request at either level (`not_qualified`).
+Inspect the acceptor, forager and order attributes there as well.
+For example, `selector_eligibility` can read
 `root=enabled_count;root[0]=zero_weight;root[1].selector=eligible`. Only the
 second child is enabled, so the outer union cannot learn. The union inside
 that child's limit can. Child indexes start at zero. Disabled branches and
 Cartesian products stop the inspection. Eligibility describes the selector
 structure; `search_policy` tells you whether learning is enabled.
 
-For per-edge totals, enable candidate tracing and
-read the retained job detail before deletion. On the candidate trace, inspect
-`search_choices()` and look for a `redirect` on the selected lane. It gives the
-previous and updated shares, the update boundary, the first consumed turn that
-changed, and the lane the old weights would have chosen. The comparison uses the
+The plan shows partitioned search as a node with `opaque` set and no children,
+so it does not report the policies of the child phases. Their choices are also
+absent from the candidate trace. To make an unusable adaptive request in a
+partition fail during compilation, set `search_policy = "adaptive"` on the child
+local-search phase itself. The error path then names that phase.
+
+For per-edge totals, set `max_entries` under `[candidate_trace]` and call
+`get_telemetry_detail(job_id)` before deleting the job. On the candidate trace,
+inspect `search_choices()` and look for a `redirect` on the selected lane. It
+gives the previous and updated shares, the update boundary, the first consumed
+turn that changed, and the lane the old weights would have chosen. The comparison uses the
 same starting state and stops at the first difference. It survives pull-prefix
 truncation. Absence of a redirect does not prove learning was disabled; a weight
 change need not change any turn before the next update.

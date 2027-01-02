@@ -1,5 +1,7 @@
 use super::*;
 
+mod recovery;
+
 #[test]
 fn splice_boundaries_and_descendants_match_reconstruction() {
     for size in [8, 64, 512] {
@@ -98,34 +100,6 @@ fn cycle_introducing_route_change_marks_cyclic_without_graph_rebuild() {
     );
     assert_eq!(state.cycle_penalty, 3);
     assert_eq!(state.makespan, 0);
-}
-
-#[test]
-fn cycle_retraction_recovers_cached_acyclic_state_without_graph_rebuild() {
-    let mut state = graph_state(3, vec![1, 1, 1], &[(0, 1), (1, 2)]);
-
-    let mut cycle_change = RouteChange::default();
-    if state.add_edge((2, 0)) {
-        cycle_change.added_edges.push((2, 0));
-    }
-    assert_eq!(
-        state.refresh_graph_after_route_change(&mut cycle_change),
-        GraphRefreshKind::CycleDetected
-    );
-    assert_eq!(state.cycle_penalty, 3);
-    assert_eq!(state.makespan, 0);
-
-    let mut undo_change = RouteChange::default();
-    if state.remove_edge((2, 0)) {
-        undo_change.removed_edges.push((2, 0));
-    }
-    assert_eq!(
-        state.refresh_graph_after_route_change(&mut undo_change),
-        GraphRefreshKind::CycleRecovered
-    );
-    assert_eq!(state.cycle_penalty, 0);
-    assert_eq!(state.earliest, vec![0, 1, 2]);
-    assert_eq!(state.makespan, 3);
 }
 
 #[test]

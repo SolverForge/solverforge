@@ -9,10 +9,39 @@ use domain::{build_plan, Plan};
 
 #[test]
 fn stock_cvrp_list_k_opt_rejects_time_window_breaking_reversal() {
-    static MANAGER: SolverManager<Plan> = SolverManager::new();
+    let completed = solve(build_plan());
+    assert_eq!(completed.routes[0].visits, [1, 3, 2, 4]);
+}
 
-    let initial_route = vec![1, 3, 2, 4];
-    let (job_id, mut receiver) = MANAGER.solve(build_plan()).expect("solve should start");
+#[test]
+fn reversal_delay_beyond_waiting_slack_reaches_the_last_visit() {
+    // Reversing [2, 1] reaches 3 at 20 or 21 instead of 0. Service at 3
+    // starts no earlier than 20; the final visit must finish by 26.
+    for (travel_1_to_2, expected) in [(10, [1, 2, 3, 4]), (11, [2, 1, 3, 4])] {
+        let mut plan = build_plan();
+        plan.routes[0].visits = vec![2, 1, 3, 4];
+        let data = std::sync::Arc::get_mut(&mut plan.shared).unwrap();
+        data.time_windows[3] = (20, 100);
+        data.time_windows[4] = (0, 26);
+        data.service_durations[3] = 2;
+        data.service_durations[4] = 1;
+        let times = &mut data.metric.travel_times;
+        times[1][2] = travel_1_to_2;
+        times[3][4] = 3;
+        // Keep 3 → 4 as the only feasible suffix in both cases.
+        times[0][3] = 101;
+        times[0][4] = 101;
+        times[1][4] = 101;
+        times[2][4] = 101;
+
+        let completed = solve(plan);
+        assert_eq!(completed.routes[0].visits, expected, "1→2: {travel_1_to_2}");
+    }
+}
+
+fn solve(plan: Plan) -> Plan {
+    static MANAGER: SolverManager<Plan> = SolverManager::new();
+    let (job_id, mut receiver) = MANAGER.solve(plan).expect("solve should start");
 
     let completed = loop {
         match receiver
@@ -39,5 +68,5 @@ fn stock_cvrp_list_k_opt_rejects_time_window_breaking_reversal() {
         .delete(job_id)
         .expect("completed job should delete cleanly");
 
-    assert_eq!(completed.routes[0].visits, initial_route);
+    completed
 }

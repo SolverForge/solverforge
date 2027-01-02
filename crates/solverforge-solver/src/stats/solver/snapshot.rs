@@ -1,7 +1,12 @@
 //! Telemetry snapshots of solve-wide statistics.
 
-use super::super::{CandidateTraceTelemetry, PhaseTelemetry, SolverTelemetry};
+use std::borrow::Cow;
+
+use super::super::{CandidateTraceTelemetry, PhaseStats, PhaseTelemetry, SolverTelemetry};
 use super::SolverStats;
+
+#[cfg(test)]
+mod tests;
 
 impl SolverStats {
     /// Returns the solve's telemetry: run totals, one entry per started phase
@@ -16,18 +21,29 @@ impl SolverStats {
         self.snapshot_with_applied_move_trace(false)
     }
 
+    fn snapshot_totals(&self) -> Cow<'_, PhaseStats> {
+        let Some(phase) = self.phase() else {
+            return Cow::Borrowed(&self.folded);
+        };
+        let mut totals = self.folded.clone();
+        totals.absorb(phase);
+        Cow::Owned(totals)
+    }
+
     fn snapshot_with_applied_move_trace(
         &self,
         include_applied_move_trace: bool,
     ) -> SolverTelemetry {
-        let mut totals = self.folded.clone();
-        let mut phases: Vec<PhaseTelemetry> = self
-            .finished_phases
-            .iter()
-            .map(|phase| phase.stats.snapshot_with_elapsed(phase.elapsed))
-            .collect();
+        let mut phases = Vec::<PhaseTelemetry>::with_capacity(
+            self.finished_phases.len() + usize::from(self.current_phase.is_some()),
+        );
+        phases.extend(
+            self.finished_phases
+                .iter()
+                .map(|phase| phase.stats.snapshot_with_elapsed(phase.elapsed)),
+        );
+        let totals = self.snapshot_totals();
         if let Some(phase) = &self.current_phase {
-            totals.absorb(&phase.stats);
             phases.push(
                 phase
                     .stats

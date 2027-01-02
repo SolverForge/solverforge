@@ -68,7 +68,7 @@ impl<S: PlanningSolution> ProgressCallback<S> for ChannelProgressCallback<S> {
                 self.runtime.emit_progress(
                     progress.current_score.copied(),
                     progress.best_score.copied(),
-                    progress.telemetry.clone(),
+                    progress.telemetry,
                 );
             }
             SolverProgressKind::BestSolution => {
@@ -77,7 +77,7 @@ impl<S: PlanningSolution> ProgressCallback<S> for ChannelProgressCallback<S> {
                         (*solution).clone(),
                         progress.current_score.copied(),
                         *score,
-                        progress.telemetry.clone(),
+                        progress.telemetry,
                     );
                 }
             }

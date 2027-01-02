@@ -269,24 +269,20 @@ mod tests {
 
     #[test]
     fn every_construction_candidate_delegates_progress_to_the_phase_pulse() {
-        let published_moves = Arc::new(Mutex::new(Vec::new()));
-        let captured = Arc::clone(&published_moves);
+        let published_moves = Mutex::new(Vec::new());
         let mut solver_scope = SolverScope::new_with_callback(
             create_minimal_director(),
-            move |progress: SolverProgressRef<'_, TestSolution>| {
+            |progress: SolverProgressRef<'_, TestSolution>| {
                 if progress.kind == SolverProgressKind::Progress {
-                    captured
+                    let phase = progress
+                        .telemetry
+                        .phases
+                        .last()
+                        .expect("construction progress should include phase telemetry");
+                    published_moves
                         .lock()
                         .expect("progress recorder should lock")
-                        .push(
-                            progress
-                                .telemetry
-                                .phases
-                                .last()
-                                .cloned()
-                                .expect("construction progress should include phase telemetry")
-                                .moves_evaluated,
-                        );
+                        .push(phase.moves_evaluated);
                 }
             },
             None,

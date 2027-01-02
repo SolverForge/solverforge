@@ -2,6 +2,9 @@ use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_state::ScalarAssignmentState;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod tests;
+
 /// Rotated traversal coordinates. Membership lives only in the committed base.
 #[derive(Default)]
 pub(super) struct AssignedValueSequenceIndex {

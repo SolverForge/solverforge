@@ -29,6 +29,54 @@ impl PlanningSolution for Route {
 }
 
 #[test]
+fn fixed_group_reads_one_length_and_unrestricted_scan_observes_cancellation() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL as CHUNK;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    const COUNT: usize = CHUNK * 4;
+    let plan = Route {
+        items: Vec::new(),
+        score: None,
+    };
+    let access = ListCheapestInsertionPhase::<Route, String>::new(
+        |_| 1,
+        |_| Vec::new(),
+        |_| COUNT,
+        |_, owner| {
+            if READS.fetch_add(1, Ordering::Relaxed) == 1 {
+                CANCEL.store(true, Ordering::SeqCst);
+            }
+            owner + 1
+        },
+        |_, _, _, _| unreachable!(),
+        |_, _, _| unreachable!(),
+        |_, _| String::new(),
+        |_, _| 0,
+        0,
+    );
+    let source = RuntimeListSourceIndex::bind(&access, &plan).unwrap();
+    let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
+    let director = ScoreDirector::simple(plan, descriptor, |_, _| COUNT);
+    let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+    scope.start_solving();
+    run_construction_phase(&mut scope, 0, "Grouped", |phase| {
+        let mut unit = ConstructionUnit {
+            members: smallvec::smallvec![0],
+            placed_owner: OwnerRestriction::Fixed(COUNT - 1),
+        };
+        let owners = unit_owners(&access, &unit, &source, phase).unwrap();
+        assert_eq!(owners.rows.as_slice(), &[COUNT - 1]);
+        assert_eq!(owners.list_len(COUNT - 1), COUNT);
+        assert!(!owners.lengths.spilled());
+        assert_eq!(READS.load(Ordering::Relaxed), 1);
+        unit.placed_owner = OwnerRestriction::Unrestricted;
+        assert!(unit_owners(&access, &unit, &source, phase).is_none());
+        assert_eq!(READS.load(Ordering::Relaxed), CHUNK + 1);
+    });
+}
+
+#[test]
 fn interrupted_joint_search_returns_original_payloads_in_source_order() {
     let plan = Route {
         items: vec!["12".into()],

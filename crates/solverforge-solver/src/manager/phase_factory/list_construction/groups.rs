@@ -105,13 +105,25 @@ pub(crate) fn construction_units<E>(
     units
 }
 
-/// The unpinned owners a unit may go to, and every owner's list length.
+/// A fixed unit needs only its own list length, even on a large fleet.
+pub(crate) struct UnitOwners {
+    pub(crate) rows: SmallVec<[usize; 16]>,
+    lengths: SmallVec<[usize; 16]>,
+    start: usize,
+}
+
+impl UnitOwners {
+    pub(crate) fn list_len(&self, owner: usize) -> usize {
+        self.lengths[owner - self.start]
+    }
+}
+
 pub(crate) fn unit_owners<S, A, D, BestCb>(
     access: &A,
     unit: &ConstructionUnit,
     source_index: &RuntimeListSourceIndex<A::Element>,
     phase_scope: &PhaseScope<'_, '_, S, D, BestCb>,
-) -> (SmallVec<[usize; 16]>, SmallVec<[usize; 16]>)
+) -> Option<UnitOwners>
 where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
@@ -121,27 +133,47 @@ where
     let solution = phase_scope.score_director().working_solution();
     let entity_count = access.entity_count(solution);
     let mut unit_restriction = unit.placed_owner;
-    for &source in &unit.members {
+    let check = |index: usize| {
+        if index != 0
+            && index.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL)
+            && phase_scope.solver_scope().work_should_stop()
+        {
+            return None;
+        }
+        Some(())
+    };
+    for (index, &source) in unit.members.iter().enumerate() {
+        check(index)?;
         unit_restriction = unit_restriction.and(access.owner_restriction(
             solution,
             entity_count,
             source_index.element(source),
         ));
     }
-    let owners = unit_restriction
-        .candidates(entity_count)
-        .filter(|&entity| {
-            !crate::pinning::entity_is_pinned(
-                phase_scope.score_director(),
-                access.descriptor_index(),
-                entity,
-            )
-        })
-        .collect();
-    let lens = (0..entity_count)
-        .map(|entity| access.list_len(solution, entity))
-        .collect();
-    (owners, lens)
+    let mut owners = UnitOwners {
+        rows: SmallVec::new(),
+        lengths: SmallVec::new(),
+        start: 0,
+    };
+    for (index, entity) in unit_restriction.candidates(entity_count).enumerate() {
+        check(index)?;
+        if crate::pinning::entity_is_pinned(
+            phase_scope.score_director(),
+            access.descriptor_index(),
+            entity,
+        ) {
+            if !owners.rows.is_empty() {
+                owners.lengths.push(0);
+            }
+            continue;
+        }
+        if owners.rows.is_empty() {
+            owners.start = entity;
+        }
+        owners.rows.push(entity);
+        owners.lengths.push(access.list_len(solution, entity));
+    }
+    Some(owners)
 }
 
 /// Scores one joint placement of `members` and takes them back.

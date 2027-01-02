@@ -64,15 +64,18 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                 if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                     break;
                 }
-                let (owners, lens) = unit_owners(access, unit, source_index, phase_scope);
+                let Some(owners) = unit_owners(access, unit, source_index, phase_scope) else {
+                    control_policy.should_terminate_construction(phase_scope.solver_scope_mut());
+                    break;
+                };
                 let first_source = unit.members[0];
                 let mut members = None;
                 let mut best_token = None;
                 let mut trial = 0;
                 let search = search_joint_placement(
-                    &owners,
+                    &owners.rows,
                     unit.members.len(),
-                    |entity| lens[entity],
+                    |entity| owners.list_len(entity),
                     bounds,
                     |entity, positions| {
                         if control_policy

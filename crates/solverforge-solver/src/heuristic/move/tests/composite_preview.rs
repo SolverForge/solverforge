@@ -211,3 +211,70 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
     assert_eq!(PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst), 0);
     assert_eq!(director.working_solution().rows, vec![Some(1), Some(0)]);
 }
+
+fn assert_borrows_metadata<A, B>(source: &A, preview: &B)
+where
+    A: Director<crate::test_utils::NQueensSolution>,
+    B: Director<crate::test_utils::NQueensSolution>,
+{
+    assert!(std::ptr::eq(
+        source.solution_descriptor(),
+        preview.solution_descriptor()
+    ));
+    let (expected, actual) = (source.constraint_metadata(), preview.constraint_metadata());
+    assert_eq!(expected.len(), 1);
+    assert_eq!(actual, expected);
+    assert!(std::ptr::eq(
+        expected[0].constraint_ref,
+        actual[0].constraint_ref
+    ));
+    assert_eq!(source.entity_count(0), preview.entity_count(0));
+    assert_eq!(source.total_entity_count(), preview.total_entity_count());
+}
+
+#[test]
+fn nested_previews_borrow_the_descriptor_and_constraint_metadata() {
+    use crate::heuristic::r#move::composite::SequentialPreviewDirector;
+    use crate::test_utils::{
+        create_nqueens_descriptor, get_queen_row, set_queen_row, NQueensSolution, Queen,
+    };
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+
+    let row_cost = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "row cost"),
+        ImpactType::Penalty,
+        source(
+            (|s: &NQueensSolution| s.queens.as_slice()) as fn(&NQueensSolution) -> &[Queen],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &NQueensSolution, queen: &Queen| queen.row.is_some(),
+        |queen: &Queen| SoftScore::of(queen.row.unwrap_or(0)),
+        true,
+    );
+    let mut director = ScoreDirector::with_descriptor(
+        NQueensSolution::with_rows(&[1, 2]),
+        (row_cost,),
+        create_nqueens_descriptor(),
+        |s, _| s.queens.len(),
+    );
+    assert_eq!(director.calculate_score(), SoftScore::of(-3));
+
+    let change =
+        |entity, row| ChangeMove::new(entity, Some(row), get_queen_row, set_queen_row, 0, "row", 0);
+    let mut preview = SequentialPreviewDirector::from_director(&director);
+    assert_borrows_metadata(&director, &preview);
+    change(0, 5).do_move(&mut preview);
+
+    let mut nested = SequentialPreviewDirector::from_director(&preview);
+    assert_borrows_metadata(&director, &nested);
+    change(1, 7).do_move(&mut nested);
+
+    // Each level sees the edits below it and leaves its source untouched.
+    let rows = |s: &NQueensSolution| [0, 1].map(|entity| get_queen_row(s, entity, 0));
+    assert_eq!(rows(nested.working_solution()), [Some(5), Some(7)]);
+    assert_eq!(rows(preview.working_solution()), [Some(5), Some(2)]);
+    assert_eq!(rows(director.working_solution()), [Some(1), Some(2)]);
+    assert_eq!(director.calculate_score(), SoftScore::of(-3));
+}

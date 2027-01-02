@@ -218,8 +218,9 @@ where
             .first()
             .expect("runtime compound move tabu signature requires an edit");
         let scope = MoveTabuScope::new(first.descriptor_index(), first.variable_name());
-        let mut move_id = smallvec![0xDCA7_0000_0000_1000 ^ self.kind as u8 as u64];
-        let mut undo_move_id = move_id.clone();
+        let operation = 0xDCA7_0000_0000_1000 ^ self.kind as u8 as u64;
+        let mut move_id = smallvec![operation];
+        let mut undo_move_id = smallvec![operation];
         let mut entity_tokens: SmallVec<[_; 8]> = SmallVec::new();
         let mut destination_tokens: SmallVec<[_; 8]> = SmallVec::new();
 

@@ -109,18 +109,79 @@ fn test_change_move_entity_indices() {
     assert_eq!(m.entity_indices(), &[3]);
 }
 
+/// A value that counts how many clones separate it from the original.
+#[derive(Debug)]
+struct Payload {
+    label: &'static str,
+    copies: usize,
+}
+
+impl Clone for Payload {
+    fn clone(&self) -> Self {
+        Self {
+            label: self.label,
+            copies: self.copies + 1,
+        }
+    }
+}
+
+impl PartialEq for Payload {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PayloadSolution {
+    value: Option<Payload>,
+    score: Option<SoftScore>,
+}
+
+impl PlanningSolution for PayloadSolution {
+    type Score = SoftScore;
+    fn score(&self) -> Option<Self::Score> {
+        self.score
+    }
+    fn set_score(&mut self, score: Option<Self::Score>) {
+        self.score = score;
+    }
+}
+
 #[test]
-fn test_change_move_copy() {
-    let m1 = ChangeMove::<TaskSolution, i32>::new(
+fn repeated_trials_keep_the_value_and_copy_it_only_into_the_solution() {
+    let descriptor = SolutionDescriptor::new("PayloadSolution", TypeId::of::<PayloadSolution>());
+    let solution = PayloadSolution {
+        value: Some(Payload {
+            label: "old",
+            copies: 0,
+        }),
+        score: None,
+    };
+    let mut director = ScoreDirector::simple(solution, descriptor, |_, _| 1);
+    let mov = ChangeMove::new(
         0,
-        Some(5),
-        get_priority,
-        set_priority,
+        Some(Payload {
+            label: "new",
+            copies: 0,
+        }),
+        |s: &PayloadSolution, _, _| s.value.clone(),
+        |s: &mut PayloadSolution, _, _, value| s.value = value,
         0,
-        "priority",
+        "value",
         0,
     );
-    let m2 = m1;
-    assert_eq!(m1.entity_index(), m2.entity_index());
-    assert_eq!(m1.to_value(), m2.to_value());
+
+    for trial in 1..=3 {
+        assert!(mov.is_doable(&director));
+        let undo = mov.do_move(&mut director);
+        let placed = director.working_solution().value.as_ref().unwrap();
+        assert_eq!((placed.label, placed.copies), ("new", 1));
+        let retained = mov.to_value().unwrap();
+        assert_eq!((retained.label, retained.copies), ("new", 0));
+
+        // Each trial captures the old value once; undo moves it back.
+        mov.undo_move(&mut director, undo);
+        let restored = director.working_solution().value.as_ref().unwrap();
+        assert_eq!((restored.label, restored.copies), ("old", trial));
+    }
 }

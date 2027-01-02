@@ -308,6 +308,8 @@ pub(crate) fn compose_sequential_tabu_signature(
     left: &MoveTabuSignature,
     right: &MoveTabuSignature,
 ) -> MoveTabuSignature {
+    // The pair owns its tokens while `left` stays live: Cartesian cursors
+    // compose the same left signature again with the next right sibling.
     let mut entity_tokens = left.entity_tokens.clone();
     append_unique_tokens(&mut entity_tokens, &right.entity_tokens);
 
@@ -331,9 +333,13 @@ pub(crate) fn compose_sequential_tabu_signature(
         MoveTabuScope::new(left.scope.descriptor_index, prefix)
     };
 
-    MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
-        .with_entity_tokens(entity_tokens)
-        .with_destination_value_tokens(destination_value_tokens)
+    MoveTabuSignature {
+        scope,
+        entity_tokens,
+        destination_value_tokens,
+        move_id,
+        undo_move_id: MoveUndoIdentity::Explicit(undo_move_id),
+    }
 }
 
 #[cfg(test)]
@@ -341,7 +347,9 @@ mod tests {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
-    use super::hash_debug;
+    use super::{
+        compose_sequential_tabu_signature, hash_debug, hash_str, MoveTabuScope, MoveTabuSignature,
+    };
 
     fn allocated_hash_debug<T: std::fmt::Debug>(value: &T) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -355,6 +363,71 @@ mod tests {
         assert_eq!(
             hash_debug(&("a\nlonger value", vec![1_u8, 2, 3])),
             allocated_hash_debug(&("a\nlonger value", vec![1_u8, 2, 3]))
+        );
+    }
+
+    #[test]
+    fn nested_pairs_keep_composed_and_undo_identities() {
+        const PREFIX: &str = "cartesian_product";
+        let tag = hash_str(PREFIX);
+        let row = MoveTabuScope::new(0, "row");
+        let col = MoveTabuScope::new(1, "col");
+        let a = MoveTabuSignature::new(row, &[1, 2], &[3, 4])
+            .with_entity_tokens([1, 1, 2].map(|id| row.entity_token(id)))
+            .with_destination_value_tokens([row.value_token(10)]);
+        let b = MoveTabuSignature::new_self_undoing(row, &[5, 6])
+            .with_entity_tokens([2, 3].map(|id| row.entity_token(id)))
+            .with_destination_value_tokens([10, 11].map(|id| row.value_token(id)));
+        let c = MoveTabuSignature::new(col, &[7], &[8])
+            .with_entity_tokens([col.entity_token(1)])
+            .with_destination_value_tokens([col.value_token(10)]);
+        let sibling = MoveTabuSignature::new(col, &[9], &[12]);
+
+        let ab = compose_sequential_tabu_signature(PREFIX, &a, &b);
+        assert_eq!(ab.scope(), row);
+        assert_eq!(ab.move_id(), &[tag, 1, 2, 5, 6]);
+        assert_eq!(ab.undo_id(), &[tag, 5, 6, 3, 4]);
+
+        let bc = compose_sequential_tabu_signature(PREFIX, &b, &c);
+        let left_nested = compose_sequential_tabu_signature(PREFIX, &ab, &c);
+        let right_nested = compose_sequential_tabu_signature(PREFIX, &a, &bc);
+        assert_eq!(left_nested.move_id(), &[tag, tag, 1, 2, 5, 6, 7]);
+        assert_eq!(left_nested.undo_id(), &[tag, 8, tag, 5, 6, 3, 4]);
+        assert_eq!(right_nested.move_id(), &[tag, 1, 2, tag, 5, 6, 7]);
+        assert_eq!(right_nested.undo_id(), &[tag, tag, 8, 5, 6, 3, 4]);
+
+        // Duplicates within the left leg stay; the right leg adds only tokens
+        // not seen yet, and equal ids in another scope are distinct.
+        for nested in [&left_nested, &right_nested] {
+            assert_eq!(nested.scope(), MoveTabuScope::new(0, PREFIX));
+            assert_eq!(
+                nested.entity_tokens(),
+                &[
+                    row.entity_token(1),
+                    row.entity_token(1),
+                    row.entity_token(2),
+                    row.entity_token(3),
+                    col.entity_token(1),
+                ]
+            );
+            assert_eq!(
+                nested.destination_value_tokens(),
+                &[
+                    row.value_token(10),
+                    row.value_token(11),
+                    col.value_token(10),
+                ]
+            );
+        }
+
+        // The left signature is reused for the next right sibling.
+        let next = compose_sequential_tabu_signature(PREFIX, &ab, &sibling);
+        assert_eq!(next.move_id(), &[tag, tag, 1, 2, 5, 6, 9]);
+        assert_eq!(next.undo_id(), &[tag, 12, tag, 5, 6, 3, 4]);
+        assert_eq!(next.entity_tokens(), ab.entity_tokens());
+        assert_eq!(
+            next.destination_value_tokens(),
+            ab.destination_value_tokens()
         );
     }
 }

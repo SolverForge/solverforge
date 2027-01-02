@@ -36,22 +36,6 @@ pub(crate) struct ChangeMove<S, V> {
     descriptor_index: usize,
 }
 
-impl<S, V: Clone> Clone for ChangeMove<S, V> {
-    fn clone(&self) -> Self {
-        Self {
-            entity_index: self.entity_index,
-            to_value: self.to_value.clone(),
-            getter: self.getter,
-            setter: self.setter,
-            variable_index: self.variable_index,
-            variable_name: self.variable_name,
-            descriptor_index: self.descriptor_index,
-        }
-    }
-}
-
-impl<S, V: Copy> Copy for ChangeMove<S, V> {}
-
 impl<S, V: Debug> Debug for ChangeMove<S, V> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ChangeMove")
@@ -137,7 +121,8 @@ where
         // Notify before change
         score_director.before_variable_changed(self.descriptor_index, self.entity_index);
 
-        // Set value using concrete setter - no boxing
+        // The setter consumes its value, while this move keeps its own for
+        // later trials, tabu identity and replay.
         (self.setter)(
             score_director.working_solution_mut(),
             self.entity_index,

@@ -1,5 +1,8 @@
 //! Score-trial and selection primitives for canonical regret insertion.
 
+#[cfg(test)]
+mod tests;
+
 use std::time::Instant;
 
 use solverforge_core::domain::PlanningSolution;
@@ -235,6 +238,19 @@ where
         }
     }
 
+    // The last trial (or an empty owner domain) has no next poll before
+    // selection. Cancellation drops both this entry and the outer winner;
+    // spending the exact trial allowance still permits a completed choice.
+    if phase_scope.solver_scope().is_terminate_early() {
+        phase_scope.solver_scope_mut().mark_cancelled();
+        if let Some((_, _, _, Some(token))) = best {
+            phase_scope.record_candidate_trace_disposition(
+                token,
+                CandidateTraceDisposition::ForagerIgnored,
+            );
+        }
+        return RegretEvaluation::Interrupted;
+    }
     let Some((entity_index, position, best_score, trace_token)) = best else {
         return RegretEvaluation::Complete(None);
     };

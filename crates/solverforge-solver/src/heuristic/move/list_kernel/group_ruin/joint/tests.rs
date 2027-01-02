@@ -151,6 +151,47 @@ fn gap_scans_distinguish_interruption_from_exclusion() {
 }
 
 #[test]
+fn one_shot_stop_during_elimination_scan_cannot_publish_a_partial_owner_set() {
+    struct Once(usize);
+    impl Control for Once {
+        fn poll(&mut self) -> bool {
+            self.0 += 1;
+            // Remove one member, admit owner zero, stop before owner one.
+            self.0 != 3
+        }
+        fn edit(&mut self) -> bool {
+            true
+        }
+        fn score(&mut self) -> bool {
+            panic!("a partial scan reached scoring")
+        }
+    }
+    let mut d = ScoreDirector::simple(
+        Plan {
+            routes: [vec![5], vec![6]],
+            score: None,
+        },
+        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+        |_, _| 2,
+    );
+    let plan = super::GroupRuinPlan {
+        removed: smallvec::smallvec![(1, 0)],
+        unit_ends: smallvec::smallvec![1],
+        bounds: Default::default(),
+        regional: false,
+        eliminate: true,
+        widen: false,
+        chain: false,
+        skip_empty_destinations: false,
+    };
+    let mut stop = Once(0);
+    let trail = super::super::group_ruin_trial(&access(), &plan, &[], &mut d, &mut stop);
+    assert!(trail.is_empty());
+    assert_eq!(stop.0, 3);
+    assert_eq!(d.working_solution().routes, [vec![5], vec![6]]);
+}
+
+#[test]
 fn large_joint_probe_charges_attempts_but_not_member_checks_or_rollback() {
     struct Charges {
         edits: usize,

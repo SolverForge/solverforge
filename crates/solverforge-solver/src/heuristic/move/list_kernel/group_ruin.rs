@@ -152,24 +152,28 @@ where
             &restrictions,
         );
     }
-    let eligible: SmallVec<[usize; 16]>;
+    let mut placements = RuinUndo::new();
+    let mut eligible = SmallVec::<[usize; 16]>::new();
     let destinations = if BOUNDED && plan.regional {
         // Every source was occupied and movable before removal. Include it
         // even if its last stop is in the repair, but never open a new route.
         owners
     } else if BOUNDED {
-        eligible = (0..entity_count)
-            .take_while(|_| control.poll())
-            .filter(|&e| {
-                plan.permits(access, score_director.working_solution(), e)
-                    && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
-            })
-            .collect();
+        for e in 0..entity_count {
+            if !control.poll() {
+                restore_unplaced(access, plan, &placements, &mut values, score_director);
+                return RuinUndo::new();
+            }
+            if plan.permits(access, score_director.working_solution(), e)
+                && !crate::pinning::entity_is_pinned(score_director, descriptor_index, e)
+            {
+                eligible.push(e);
+            }
+        }
         eligible.as_slice()
     } else {
         &[]
     };
-    let mut placements = RuinUndo::new();
     let mut gaps = joint::PlacedGaps::default();
     let mut targets = SmallVec::<[usize; 16]>::new();
     let mut lengths = SmallVec::<[usize; 16]>::new();

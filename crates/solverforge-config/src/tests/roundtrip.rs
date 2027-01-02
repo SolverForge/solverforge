@@ -64,6 +64,10 @@ fn test_conflict_repair_selector_roundtrip() {
     let config = SolverConfig::from_toml_str(toml).unwrap();
     let encoded = toml::to_string(&config).unwrap();
     let reparsed = SolverConfig::from_toml_str(&encoded).unwrap();
+    assert_eq!(
+        SolverConfig::canonical_phase_toml(&reparsed.phases[0]),
+        config.canonical_toml()
+    );
     let PhaseConfig::LocalSearch(local_search) = &reparsed.phases[0] else {
         panic!("phase should be local_search");
     };
@@ -99,6 +103,10 @@ fn test_compound_conflict_repair_selector_roundtrip() {
     let config = SolverConfig::from_toml_str(toml).unwrap();
     let encoded = toml::to_string(&config).unwrap();
     let reparsed = SolverConfig::from_toml_str(&encoded).unwrap();
+    assert_eq!(
+        SolverConfig::canonical_phase_toml(&reparsed.phases[0]),
+        config.canonical_toml()
+    );
     let PhaseConfig::LocalSearch(local_search) = &reparsed.phases[0] else {
         panic!("phase should be local_search");
     };

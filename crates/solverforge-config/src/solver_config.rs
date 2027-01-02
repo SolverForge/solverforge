@@ -160,11 +160,19 @@ impl SolverConfig {
     /// configured selector, acceptor, forager, target, and termination field
     /// participates in the candidate-trace plan digest.
     pub fn canonical_phase_toml(phase: &PhaseConfig) -> String {
-        Self {
-            phases: vec![phase.clone()],
-            ..Self::default()
+        // These are the only fields serialized for a default solver with one phase.
+        #[derive(Serialize)]
+        struct PhaseDocument<'a> {
+            environment_mode: EnvironmentMode,
+            move_thread_count: MoveThreadCount,
+            phases: &'a [PhaseConfig],
         }
-        .canonical_toml()
+        toml::to_string(&PhaseDocument {
+            environment_mode: EnvironmentMode::default(),
+            move_thread_count: MoveThreadCount::default(),
+            phases: std::slice::from_ref(phase),
+        })
+        .expect("phase serialization must succeed for a serde-derived configuration")
     }
 
     /// Returns the termination time limit, if configured.

@@ -109,15 +109,21 @@ impl ScalarAssignmentState {
         for update in &updates {
             let entity = update.entity;
             if let Some(value) = self.rows[entity].value() {
-                let count = self
-                    .assigned_counts
-                    .get_mut(&value)
-                    .expect("assigned row has a count");
-                *count -= 1;
-                if *count == 0 {
-                    self.assigned_counts.remove(&value);
+                let value_changed = update.value != Some(value);
+                if value_changed {
+                    let count = self
+                        .assigned_counts
+                        .get_mut(&value)
+                        .expect("assigned row has a count");
+                    *count -= 1;
+                    if *count == 0 {
+                        self.assigned_counts.remove(&value);
+                    }
                 }
-                if let Some(sequence) = self.rows[entity].sequence() {
+                if let Some(sequence) = self.rows[entity]
+                    .sequence()
+                    .filter(|&s| value_changed || update.sequence_key != Some(s))
+                {
                     self.invalidate_run(value, sequence);
                     let removed =
                         remove_member(&mut self.assigned_by_sequence, (value, sequence), entity);
@@ -150,6 +156,8 @@ impl ScalarAssignmentState {
         for update in updates {
             let entity = update.entity;
             let old_capacity = self.rows[entity].capacity();
+            let old_sequence = self.rows[entity].sequence();
+            let value_changed = self.rows[entity].value() != update.value;
             self.rows[entity] = Row::new(update.value, update.capacity_key, update.sequence_key);
             let required = update.required || (keep_required && self.required[entity]);
             if required != self.required[entity] {
@@ -165,8 +173,13 @@ impl ScalarAssignmentState {
                 self.placement_prefix = self.placement_prefix.max(entity + 1);
             }
             if let Some(value) = update.value {
-                *self.assigned_counts.entry(value).or_default() += 1;
-                if let Some(sequence) = update.sequence_key {
+                if value_changed {
+                    *self.assigned_counts.entry(value).or_default() += 1;
+                }
+                if let Some(sequence) = update
+                    .sequence_key
+                    .filter(|&s| value_changed || old_sequence != Some(s))
+                {
                     if !self.run_lengths.is_empty() {
                         self.invalidate_run(value, sequence);
                         for neighbor in adjacent_sequences(sequence) {

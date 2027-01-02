@@ -19,17 +19,7 @@ impl PlanningSolution for Plan {
 
 #[test]
 fn unchanged_capacity_keeps_conflict_keys_but_rechecks_global_order() {
-    let slot = ScalarVariableSlot::new(
-        0,
-        0,
-        "Row",
-        |p: &Plan| p.0.len(),
-        "value",
-        |p, i, _| p.0[i],
-        |p, i, _, v| p.0[i] = v,
-        ValueSource::CountableRange { from: 0, to: 2 },
-        true,
-    );
+    let slot = row_slot();
     let spec = ScalarGroup::assignment("pairs", ScalarTarget::from_descriptor_index(0, "value"))
         .with_capacity_key(|_: &Plan, i, _| Some(i / 2))
         .with_entity_order(|p, i| {
@@ -61,4 +51,62 @@ fn unchanged_capacity_keeps_conflict_keys_but_rechecks_global_order() {
     plan.0[0] = None;
     state.refresh_placement(&group, &plan, &[(0, None)]);
     assert!(state.capacity_conflict(0).is_none());
+}
+
+fn row_slot() -> ScalarVariableSlot<Plan> {
+    ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |p: &Plan| p.0.len(),
+        "value",
+        |p, i, _| p.0[i],
+        |p, i, _, v| p.0[i] = v,
+        ValueSource::CountableRange { from: 0, to: 2 },
+        true,
+    )
+}
+
+#[test]
+fn metadata_only_updates_preserve_sequence_runs_until_rekeyed() {
+    let slot = row_slot();
+    let spec = ScalarGroup::assignment("runs", ScalarTarget::from_descriptor_index(0, "value"))
+        .with_capacity_key(|p: &Plan, i, _| Some(if i == 1 && p.0[3].is_some() { 4 } else { i }))
+        .with_required_entity(|p, i| i == 1 && p.0[3] == Some(1))
+        .with_sequence_key(|_, i, _| (i < 3).then_some(i));
+    let ScalarGroupBindingKind::Assignment(group) =
+        bind_scalar_groups(vec![spec], &[slot]).remove(0).kind
+    else {
+        unreachable!()
+    };
+    let mut plan = Plan([Some(0), Some(0), Some(0), None]);
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let mut work = crate::stats::choice::Ledger::new(vec![vec![0]], 1);
+    state
+        .assigned_by_pressure(&group, &plan, false, &mut work, &mut || false)
+        .unwrap();
+    assert_eq!(&state.run_lengths[..3], &[3; 3]);
+    for value in [Some(0), Some(1)] {
+        plan.0[3] = value;
+        state.refresh_rows(&group, &plan, [(1, Some(0)), (3, value)], false);
+        assert_eq!(state.rows[1].capacity(), Some(4));
+        assert_eq!(state.is_required(1), value == Some(1));
+        work.meter.probes = 0;
+        let order = state
+            .assigned_by_pressure(&group, &plan, true, &mut work, &mut || false)
+            .unwrap();
+        assert_eq!(work.meter.probes, 0);
+        let mut rebuilt = ScalarAssignmentState::new(&group, &plan);
+        assert_eq!(
+            order,
+            rebuilt
+                .assigned_by_pressure(&group, &plan, true, &mut work, &mut || false)
+                .unwrap()
+        );
+    }
+    plan.0[1] = Some(1);
+    state.refresh_rows(&group, &plan, [(1, Some(1))], false);
+    assert_eq!(&state.run_lengths[..3], &[0; 3]);
+    assert_eq!(state.assigned_count(0), 2);
+    assert_eq!(state.assigned_count(1), 2);
 }

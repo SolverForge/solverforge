@@ -6,9 +6,7 @@ use std::marker::PhantomData;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
-use crate::heuristic::r#move::k_opt_reconnection::{
-    enumerate_reconnections, KOptReconnection, THREE_OPT_RECONNECTIONS,
-};
+use crate::heuristic::r#move::k_opt_reconnection::{reconnection_patterns, KOptReconnection};
 use crate::heuristic::r#move::KOptMove;
 use crate::heuristic::selector::list_kernel::{KOptCursor, NativeKOptEmitter};
 
@@ -24,7 +22,7 @@ use super::iterators::{count_cut_combinations, cut_combination_at};
 pub(crate) struct KOptMoveSelector<S, V, ES> {
     entity_selector: ES,
     config: KOptConfig,
-    owned_patterns: Vec<KOptReconnection>,
+    patterns: std::borrow::Cow<'static, [KOptReconnection]>,
     list_len: fn(&S, usize) -> usize,
     list_get: fn(&S, usize, usize) -> Option<V>,
     sublist_remove: fn(&mut S, usize, usize, usize) -> Vec<V>,
@@ -87,7 +85,7 @@ impl<S, V: Debug, ES: Debug> Debug for KOptMoveSelector<S, V, ES> {
         f.debug_struct("KOptMoveSelector")
             .field("entity_selector", &self.entity_selector)
             .field("config", &self.config)
-            .field("pattern_count", &self.owned_patterns.len())
+            .field("pattern_count", &self.patterns.len())
             .field("variable_name", &self.variable_name)
             .finish()
     }
@@ -105,15 +103,11 @@ impl<S: PlanningSolution, V, ES> KOptMoveSelector<S, V, ES> {
         variable_name: &'static str,
         descriptor_index: usize,
     ) -> Self {
-        let owned_patterns = if config.k == 3 {
-            THREE_OPT_RECONNECTIONS.to_vec()
-        } else {
-            enumerate_reconnections(config.k)
-        };
+        let patterns = reconnection_patterns(config.k);
         Self {
             entity_selector,
             config,
-            owned_patterns,
+            patterns,
             list_len,
             list_get,
             sublist_remove,
@@ -168,7 +162,7 @@ where
             entity_lens,
             self.config.k,
             self.config.min_segment_len,
-            &self.owned_patterns,
+            &self.patterns,
             context,
             self.descriptor_index,
         ))
@@ -185,7 +179,7 @@ where
                     .map(|rank| {
                         let cuts = cut_combination_at(k, len, min_segment_len, entity, rank)
                             .expect("every cut rank below the count maps to a combination");
-                        self.owned_patterns
+                        self.patterns
                             .iter()
                             .filter(|pattern| !pattern.reverses_short_segment(&cuts))
                             .count()

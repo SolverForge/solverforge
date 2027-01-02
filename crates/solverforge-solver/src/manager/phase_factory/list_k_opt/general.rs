@@ -18,7 +18,9 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::kernel::ListKOptAccess;
-use crate::heuristic::r#move::k_opt_reconnection::{enumerate_reconnections, KOptReconnection};
+#[cfg(test)]
+use crate::heuristic::r#move::k_opt_reconnection::enumerate_reconnections;
+use crate::heuristic::r#move::k_opt_reconnection::KOptReconnection;
 use crate::phase::construction::{record_construction_candidate, PendingConstructionMoveTelemetry};
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 use crate::stats::{
@@ -30,6 +32,7 @@ use crate::stats::{
 pub(super) fn polish_route<S, A, D, BestCb>(
     access: &A,
     k: usize,
+    patterns: &[KOptReconnection],
     control_policy: StepControlPolicy,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
     entity_idx: usize,
@@ -43,7 +46,6 @@ where
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
-    let patterns = enumerate_reconnections(k);
     let descriptor_index = access.descriptor_index();
     let mut changed = false;
     let mut candidate_index = 0usize;

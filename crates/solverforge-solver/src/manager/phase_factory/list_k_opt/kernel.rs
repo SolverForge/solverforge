@@ -9,6 +9,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::super::distance_arithmetic::sum_two;
+use crate::heuristic::r#move::k_opt_reconnection::reconnection_patterns;
 use crate::phase::construction::{
     record_construction_candidate, run_construction_phase, PendingConstructionMoveTelemetry,
 };
@@ -82,6 +83,7 @@ fn run_list_k_opt_in_phase<S, A, D, BestCb>(
 
     let descriptor_index = access.descriptor_index();
 
+    let mut patterns = None;
     'entities: for entity_idx in 0..n_entities {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             break;
@@ -113,6 +115,9 @@ fn run_list_k_opt_in_phase<S, A, D, BestCb>(
             (changed, interrupted) = super::general::polish_route(
                 access,
                 k,
+                patterns
+                    .get_or_insert_with(|| reconnection_patterns(k))
+                    .as_ref(),
                 control_policy,
                 phase_scope,
                 entity_idx,

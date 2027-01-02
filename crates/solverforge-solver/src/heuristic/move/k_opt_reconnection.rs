@@ -256,60 +256,36 @@ pub(crate) static THREE_OPT_RECONNECTIONS: &[KOptReconnection] = &[
 pub(crate) fn enumerate_reconnections(k: usize) -> Vec<KOptReconnection> {
     assert!((2..=5).contains(&k), "k must be between 2 and 5");
 
-    let num_segments = k + 1;
-    let num_middle = k - 1;
-
+    let mut order = [0; 6];
+    for (index, segment) in order[..=k].iter_mut().enumerate() {
+        *segment = index as u8;
+    }
     let mut result = Vec::new();
-
-    // Generate all permutations of middle segment indices [1..k]
-    let middle_indices: Vec<u8> = (1..k as u8).collect();
-    let permutations = generate_permutations(&middle_indices);
-
-    for perm in permutations {
-        // Build full segment order: [0, perm..., k]
-        let mut segment_order = [0u8; 6];
-        segment_order[0] = 0;
-        for (i, &idx) in perm.iter().enumerate() {
-            segment_order[i + 1] = idx;
-        }
-        segment_order[num_segments - 1] = (num_segments - 1) as u8;
-
-        // Generate all reversal combinations for middle segments
-        for mask in 0..(1u8 << num_middle) {
-            // Shift mask left by 1 since segment 0 is never reversed
-            let reverse_mask = mask << 1;
-
-            let reconnection =
-                KOptReconnection::new(segment_order, reverse_mask, num_segments as u8);
-
-            if !reconnection.is_identity() {
-                result.push(reconnection);
+    loop {
+        for mask in 0..(1u8 << (k - 1)) {
+            let pattern = KOptReconnection::new(order, mask << 1, (k + 1) as u8);
+            if !pattern.is_identity() {
+                result.push(pattern);
             }
         }
+        // Advance only the middle segments in lexicographic order. The
+        // descending suffix contains the smallest successor at its right.
+        let middle = &mut order[1..k];
+        let Some(pivot) = middle.windows(2).rposition(|pair| pair[0] < pair[1]) else {
+            return result;
+        };
+        let successor = middle.iter().rposition(|&id| id > middle[pivot]).unwrap();
+        middle.swap(pivot, successor);
+        middle[pivot + 1..].reverse();
     }
-
-    result
 }
 
-// Generates all permutations of a slice.
-fn generate_permutations(items: &[u8]) -> Vec<Vec<u8>> {
-    if items.is_empty() {
-        return vec![vec![]];
+pub(crate) fn reconnection_patterns(k: usize) -> std::borrow::Cow<'static, [KOptReconnection]> {
+    if k == 3 {
+        std::borrow::Cow::Borrowed(THREE_OPT_RECONNECTIONS)
+    } else {
+        std::borrow::Cow::Owned(enumerate_reconnections(k))
     }
-    if items.len() == 1 {
-        return vec![vec![items[0]]];
-    }
-
-    let mut result = Vec::new();
-    for i in 0..items.len() {
-        let mut rest: Vec<u8> = items.to_vec();
-        let item = rest.remove(i);
-        for mut perm in generate_permutations(&rest) {
-            perm.insert(0, item);
-            result.push(perm);
-        }
-    }
-    result
 }
 
 #[cfg(test)]

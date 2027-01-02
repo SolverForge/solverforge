@@ -16,7 +16,29 @@ fn enumerate_3opt_count() {
 #[test]
 fn enumerate_matches_static_3opt() {
     let dynamic = enumerate_reconnections(3);
-    assert_eq!(dynamic.len(), THREE_OPT_RECONNECTIONS.len());
+    assert_eq!(dynamic, THREE_OPT_RECONNECTIONS);
+    assert!(std::ptr::eq(
+        reconnection_patterns(3).as_ref(),
+        THREE_OPT_RECONNECTIONS
+    ));
+}
+
+#[test]
+fn reconnections_keep_lexicographic_order_then_ascending_masks() {
+    for k in 2..=5 {
+        let patterns = enumerate_reconnections(k);
+        for pair in patterns.windows(2) {
+            let key = |p: &KOptReconnection| (p.segment_order, p.reverse_mask);
+            assert!(key(&pair[0]) < key(&pair[1]));
+        }
+        for p in patterns {
+            let mut ids = p.segment_order;
+            ids[1..k].sort_unstable();
+            assert!(ids[..=k].iter().copied().eq(0..=k as u8));
+            assert_eq!(p.reverse_mask & 1, 0);
+            assert!(p.reverse_mask < 1 << k);
+        }
+    }
 }
 
 #[test]

@@ -38,10 +38,14 @@ impl ConstraintRef {
     ///
     /// This is the key used by `ConstraintWeights`.
     pub fn full_name(&self) -> String {
+        self.full_name_view().into_owned()
+    }
+
+    pub(crate) fn full_name_view(&self) -> std::borrow::Cow<'_, str> {
         if self.package.is_empty() {
-            self.name.clone()
+            std::borrow::Cow::Borrowed(&self.name)
         } else {
-            format!("{}/{}", self.package, self.name)
+            std::borrow::Cow::Owned(format!("{}/{}", self.package, self.name))
         }
     }
 }

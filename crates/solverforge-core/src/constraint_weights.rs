@@ -4,6 +4,7 @@
 //! `#[constraint_weights]` field attribute) and scales each named constraint's
 //! coded contribution by a non-negative integer multiplier.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::constraint::ConstraintRef;
@@ -86,7 +87,7 @@ impl ConstraintWeights {
         if self.multipliers.is_empty() {
             return 1;
         }
-        self.get(&constraint.full_name()).unwrap_or(1)
+        self.get(&constraint.full_name_view()).unwrap_or(1)
     }
 
     /// Returns `true` when no constraint has an override.
@@ -114,13 +115,16 @@ impl ConstraintWeights {
         &self,
         known: impl IntoIterator<Item = &'a ConstraintRef>,
     ) -> Result<(), ConstraintWeightError> {
-        let known: BTreeSet<String> = known.into_iter().map(ConstraintRef::full_name).collect();
+        let known: BTreeSet<_> = known
+            .into_iter()
+            .map(ConstraintRef::full_name_view)
+            .collect();
         for (name, &multiplier) in &self.multipliers {
-            if !known.contains(name) {
+            if !known.contains(name.as_str()) {
                 return Err(ConstraintWeightError::UnknownConstraint {
                     name: name.clone(),
                     suggestions: close_matches(name, &known),
-                    known: known.iter().cloned().collect(),
+                    known: known.into_iter().map(Cow::into_owned).collect(),
                 });
             }
             if multiplier > MAX_CONSTRAINT_WEIGHT_MULTIPLIER {
@@ -189,7 +193,7 @@ fn known_text(known: &[String]) -> String {
         .join(", ")
 }
 
-fn close_matches(name: &str, known: &BTreeSet<String>) -> Vec<String> {
+fn close_matches(name: &str, known: &BTreeSet<Cow<'_, str>>) -> Vec<String> {
     let lowered = name.to_lowercase();
     let limit = (name.chars().count() / 3).max(1);
     known
@@ -198,7 +202,7 @@ fn close_matches(name: &str, known: &BTreeSet<String>) -> Vec<String> {
             let candidate = candidate.to_lowercase();
             candidate == lowered || edit_distance(&candidate, &lowered) <= limit
         })
-        .cloned()
+        .map(|candidate| candidate.as_ref().to_owned())
         .collect()
 }
 

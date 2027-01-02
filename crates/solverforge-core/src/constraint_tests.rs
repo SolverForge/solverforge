@@ -61,6 +61,23 @@ fn constraint_weights_key_on_full_name() {
 }
 
 #[test]
+fn weight_keys_borrow_plain_names_and_deduplicate_qualified_names() {
+    let plain = ConstraintRef::new("", "crew/Travel");
+    assert_eq!(plain.full_name_view().as_ptr(), plain.name.as_ptr());
+    let qualified = ConstraintRef::new("crew", "Travel");
+    let mut weights = ConstraintWeights::new();
+    weights.set("crew/Trave", 1);
+    assert_eq!(
+        weights.validate([&qualified, &plain]),
+        Err(ConstraintWeightError::UnknownConstraint {
+            name: "crew/Trave".into(),
+            suggestions: vec!["crew/Travel".into()],
+            known: vec!["crew/Travel".into()],
+        })
+    );
+}
+
+#[test]
 fn constraint_weights_validate_rejects_unknown_names_with_suggestions() {
     let known = [
         ConstraintRef::new("", "Travel time"),

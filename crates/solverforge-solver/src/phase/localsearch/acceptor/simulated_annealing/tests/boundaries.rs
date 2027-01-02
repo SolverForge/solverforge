@@ -392,6 +392,54 @@ fn a_satisfied_hard_level_stays_cool_below_a_violated_one() {
 }
 
 #[test]
+fn changed_facts_swap_hard_protection_and_restart_both_samples() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        0.5,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 3,
+            target_acceptance_probability: 0.5,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let mut draws = SmallRng::seed_from_u64(42);
+    Acceptor::<MultiLevelSol>::enable_adaptive_history(&mut a);
+    for (hard, scale) in [([0, -3], 64), ([-2, 0], 2)] {
+        let start = Levels::of(hard, [0, 0]);
+        Acceptor::<MultiLevelSol>::phase_started(&mut a, &start);
+        Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+        assert_eq!(a.current_temperatures(), &[0.0; 4]);
+        for (level, current) in hard.into_iter().enumerate() {
+            let accept = |a: &mut SimulatedAnnealingAcceptor<'_>, value| {
+                let mut next = hard;
+                next[level] = value;
+                let score = Levels::of(next, [0, 0]);
+                Acceptor::<MultiLevelSol>::is_accepted(a, &start, &score, None)
+            };
+            let loss = current - scale;
+            assert!(accept(&mut a, current));
+            assert!(!accept(&mut a, i64::MIN));
+            assert!(!accept(&mut a, loss));
+            assert_eq!(a.current_temperatures()[level], 0.0);
+            assert_eq!(accept(&mut a, loss), draws.random::<f64>() < 0.5);
+            // Leave an extreme observation pending in each level at restart.
+            assert!(!accept(&mut a, i64::MIN));
+            let _ = draws.random::<f64>();
+        }
+        Acceptor::<MultiLevelSol>::step_ended(&mut a, &start, None);
+        for _ in 0..8 {
+            Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+        }
+        let ceiling = scale as f64 / std::f64::consts::LN_2;
+        let expected = hard.map(|h| if h < 0 { ceiling } else { ceiling * 0.5 });
+        assert_eq!(a.current_temperatures()[..2], expected);
+    }
+    assert_eq!(a.rng.random::<u64>(), draws.random::<u64>());
+}
+
+#[test]
 fn explicit_annealing_ignores_plateaus_on_violated_hard_levels() {
     let stuck = Levels::of([-3, -3], [0, 0]);
     let losses = [

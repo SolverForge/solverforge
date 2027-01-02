@@ -6,6 +6,9 @@ use super::ScoredListConstructionAccess;
 use crate::builder::context::RuntimeListSourceIndex;
 use crate::phase::control::GENERATION_POLL_INTERVAL;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct PrecedenceGraph {
     pub(super) successors: Vec<Vec<usize>>,
     pub(super) predecessor_counts: Vec<usize>,
@@ -24,6 +27,24 @@ fn scan_guard(mut stopped: impl FnMut() -> bool) -> impl FnMut() -> Option<()> {
     }
 }
 
+// Sources can include many already placed elements outside the frontier.
+fn source_positions(count: usize, stopped: &mut impl FnMut() -> bool) -> Option<Vec<usize>> {
+    if count > GENERATION_POLL_INTERVAL && stopped() {
+        return None;
+    }
+    let mut positions = Vec::with_capacity(count);
+    while positions.len() < count {
+        if !positions.is_empty() && stopped() {
+            return None;
+        }
+        positions.resize(
+            (positions.len() + GENERATION_POLL_INTERVAL).min(count),
+            usize::MAX,
+        );
+    }
+    Some(positions)
+}
+
 pub(super) fn build_precedence_graph<S, A>(
     access: &A,
     solution: &S,
@@ -35,20 +56,24 @@ where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
 {
-    let mut positions = vec![None; source_index.source_count()];
+    let mut positions = source_positions(source_index.source_count(), &mut stopped)?;
+    let mut successors = Vec::with_capacity(entries.len());
+    let mut predecessor_counts = Vec::with_capacity(entries.len());
     let mut durations = Vec::with_capacity(entries.len());
     for (position, entry) in entries.iter().enumerate() {
         if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
-        if positions.get_mut(*entry)?.replace(position).is_some() {
+        let slot = positions.get_mut(*entry)?;
+        if *slot != usize::MAX {
             return None;
         }
+        *slot = position;
+        successors.push(Vec::new());
+        predecessor_counts.push(0usize);
         durations.push(access.precedence_duration(solution, source_index.element(*entry))?);
     }
     let mut check = scan_guard(stopped);
-    let mut successors = vec![Vec::new(); entries.len()];
-    let mut predecessor_counts = vec![0usize; entries.len()];
     let mut successor_sources = Vec::new();
     for (from_position, entry) in entries.iter().enumerate() {
         check()?;
@@ -63,9 +88,12 @@ where
         }
         for successor_source in &successor_sources {
             check()?;
-            if let Some(Some(to_position)) = positions.get(*successor_source) {
-                successors[from_position].push(*to_position);
-                predecessor_counts[*to_position] += 1;
+            if let Some(&to_position) = positions
+                .get(*successor_source)
+                .filter(|&&pos| pos != usize::MAX)
+            {
+                successors[from_position].push(to_position);
+                predecessor_counts[to_position] += 1;
             }
         }
     }

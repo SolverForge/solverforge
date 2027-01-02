@@ -1,5 +1,4 @@
-use super::Operator;
-use super::{ExplainOperator, RowOrigin};
+use super::{ExplainOperator, Operator, PairDelta, RowOrigin};
 use crate::api::analysis::EntityRef;
 use crate::stream::joiner::plan::{CompileCondition, ExecutablePlan, IndexedPlan};
 use crate::stream::relational::{FastSet, HandleMap, RowHandle};
@@ -28,7 +27,6 @@ pub struct JoinerExistenceNode<S, L, R, P: IndexedPlan> {
     retired: Vec<Vec<RowHandle>>,
     /// Per-event scratch, kept across events so no event allocates for it.
     changed: FastSet<RowHandle>,
-    probed: Vec<RowHandle>,
     /// Child notification scratch (L/R, removed/inserted).
     child_l_removed: Vec<RowHandle>,
     child_l_inserted: Vec<RowHandle>,
@@ -63,7 +61,6 @@ where
             accepted: HandleMap::new(),
             retired: Vec::new(),
             changed: FastSet::default(),
-            probed: Vec::new(),
             child_l_removed: Vec::new(),
             child_l_inserted: Vec::new(),
             child_r_removed: Vec::new(),
@@ -104,31 +101,53 @@ where
             self.right
                 .insert(solution, descriptor, index, removed, inserted);
         }
-        let r = if side == 0 {
-            std::mem::take(&mut self.child_l_removed)
-        } else {
-            std::mem::take(&mut self.child_r_removed)
-        };
-        let i = if side == 0 {
-            std::mem::take(&mut self.child_l_inserted)
-        } else {
-            std::mem::take(&mut self.child_r_inserted)
-        };
-        (r, i)
+        (std::mem::take(removed), std::mem::take(inserted))
     }
-    fn link(&mut self, left: RowHandle, right: RowHandle) {
-        if self
-            .left_matches
+    fn update(
+        &mut self,
+        solution: &S,
+        descriptor: usize,
+        index: usize,
+        retract: bool,
+        removed: &mut Vec<RowHandle>,
+        inserted: &mut Vec<RowHandle>,
+    ) {
+        removed.clear();
+        inserted.clear();
+        let left = self.child_call(solution, descriptor, index, retract, 0);
+        let right = self.child_call(solution, descriptor, index, retract, 1);
+        self.apply_changes(
+            solution,
+            PairDelta {
+                left_removed: &left.0,
+                left_inserted: &left.1,
+                right_removed: &right.0,
+                right_inserted: &right.1,
+            },
+            removed,
+            inserted,
+        );
+        (self.child_l_removed, self.child_l_inserted) = left;
+        (self.child_r_removed, self.child_r_inserted) = right;
+    }
+    fn link(
+        left_matches: &mut HandleMap<Vec<RowHandle>>,
+        right_matches: &mut HandleMap<Vec<RowHandle>>,
+        retired: &mut Vec<Vec<RowHandle>>,
+        left: RowHandle,
+        right: RowHandle,
+    ) {
+        if left_matches
             .get(left)
             .is_some_and(|matches| matches.contains(&right))
         {
             return;
         }
-        self.left_matches
-            .get_or_insert_with(left, || self.retired.pop().unwrap_or_default())
+        left_matches
+            .get_or_insert_with(left, || retired.pop().unwrap_or_default())
             .push(right);
-        self.right_matches
-            .get_or_insert_with(right, || self.retired.pop().unwrap_or_default())
+        right_matches
+            .get_or_insert_with(right, || retired.pop().unwrap_or_default())
             .push(left);
     }
     fn probe_left(&mut self, solution: &S, left: RowHandle) {
@@ -136,55 +155,54 @@ where
             .left
             .resolve(solution, left)
             .expect("live semi-join left row");
-        let mut matches = std::mem::take(&mut self.probed);
-        matches.clear();
         for &right in self.plan.right_candidates(&self.indexes, &row).iter() {
             let r = self
                 .right
                 .resolve(solution, right)
                 .expect("live semi-join candidate");
             if self.plan.right_candidate_matches(&row, &r) {
-                matches.push(right);
+                Self::link(
+                    &mut self.left_matches,
+                    &mut self.right_matches,
+                    &mut self.retired,
+                    left,
+                    right,
+                );
             }
         }
-        for right in matches.drain(..) {
-            self.link(left, right);
-        }
-        self.probed = matches;
     }
     fn probe_right(&mut self, solution: &S, right: RowHandle, changed: &mut FastSet<RowHandle>) {
         let row = self
             .right
             .resolve(solution, right)
             .expect("live semi-join right row");
-        let mut matches = std::mem::take(&mut self.probed);
-        matches.clear();
         for &left in self.plan.left_candidates(&self.indexes, &row).iter() {
             let l = self
                 .left
                 .resolve(solution, left)
                 .expect("live semi-join candidate");
             if self.plan.left_candidate_matches(&l, &row) {
-                matches.push(left);
+                Self::link(
+                    &mut self.left_matches,
+                    &mut self.right_matches,
+                    &mut self.retired,
+                    left,
+                    right,
+                );
+                changed.insert(left);
             }
         }
-        for left in matches.drain(..) {
-            self.link(left, right);
-            changed.insert(left);
-        }
-        self.probed = matches;
     }
     fn apply_changes(
         &mut self,
         solution: &S,
-        left: (Vec<RowHandle>, Vec<RowHandle>),
-        right: (Vec<RowHandle>, Vec<RowHandle>),
+        delta: PairDelta<'_>,
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
         let mut changed = std::mem::take(&mut self.changed);
         changed.clear();
-        for h in left.0.iter().copied() {
+        for h in delta.left_removed.iter().copied() {
             self.plan.remove_left(&mut self.indexes, h);
             if let Some(mut matches) = self.left_matches.remove(h) {
                 for r in matches.drain(..) {
@@ -198,7 +216,7 @@ where
                 removed.push(h);
             }
         }
-        for h in right.0.iter().copied() {
+        for h in delta.right_removed.iter().copied() {
             self.plan.remove_right(&mut self.indexes, h);
             let Some(mut matches) = self.right_matches.remove(h) else {
                 continue;
@@ -211,25 +229,25 @@ where
             }
             self.retired.push(matches);
         }
-        for h in left.1.iter().copied() {
+        for h in delta.left_inserted.iter().copied() {
             let row = self
                 .left
                 .resolve(solution, h)
                 .expect("inserted semi-join left row");
             self.plan.insert_left(&mut self.indexes, h, &row);
         }
-        for h in right.1.iter().copied() {
+        for h in delta.right_inserted.iter().copied() {
             let row = self
                 .right
                 .resolve(solution, h)
                 .expect("inserted semi-join right row");
             self.plan.insert_right(&mut self.indexes, h, &row);
         }
-        for h in left.1.iter().copied() {
+        for h in delta.left_inserted.iter().copied() {
             self.probe_left(solution, h);
             changed.insert(h);
         }
-        for h in right.1.iter().copied() {
+        for h in delta.right_inserted.iter().copied() {
             self.probe_right(solution, h, &mut changed);
         }
         for h in changed.drain() {
@@ -297,7 +315,6 @@ where
         self.accepted.clear();
         self.retired.clear();
         self.changed.clear();
-        self.probed.clear();
         self.child_l_removed.clear();
         self.child_l_inserted.clear();
         self.child_r_removed.clear();
@@ -311,8 +328,12 @@ where
         let mut sink_inserted = Vec::new();
         self.apply_changes(
             solution,
-            (Vec::new(), self.left.handles()),
-            (Vec::new(), self.right.handles()),
+            PairDelta {
+                left_removed: &[],
+                left_inserted: &self.left.handles(),
+                right_removed: &[],
+                right_inserted: &self.right.handles(),
+            },
             &mut sink_removed,
             &mut sink_inserted,
         );
@@ -341,11 +362,7 @@ where
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
-        removed.clear();
-        inserted.clear();
-        let left = self.child_call(solution, descriptor, index, true, 0);
-        let right = self.child_call(solution, descriptor, index, true, 1);
-        self.apply_changes(solution, left, right, removed, inserted);
+        self.update(solution, descriptor, index, true, removed, inserted);
     }
     fn insert(
         &mut self,
@@ -355,11 +372,7 @@ where
         removed: &mut Vec<RowHandle>,
         inserted: &mut Vec<RowHandle>,
     ) {
-        removed.clear();
-        inserted.clear();
-        let left = self.child_call(solution, descriptor, index, false, 0);
-        let right = self.child_call(solution, descriptor, index, false, 1);
-        self.apply_changes(solution, left, right, removed, inserted);
+        self.update(solution, descriptor, index, false, removed, inserted);
     }
 }
 
@@ -377,5 +390,52 @@ where
     ) {
         self.left
             .explain(solution, row, origin.map(|(left, _)| left), entities);
+    }
+}
+
+#[test]
+fn residual_links_survive_two_sided_churn_and_reuse_notifications() {
+    use crate::stream::collection_extract::{source, ChangeSource};
+    use crate::stream::joiner::filtering;
+    use crate::stream::relational::{operator::CollectionNode, Leaf};
+
+    fn smaller(left: &Leaf<'_, usize>, right: &Leaf<'_, usize>) -> bool {
+        left.entity < right.entity
+    }
+    let input = |binding| {
+        CollectionNode::new(
+            source(Vec::<usize>::as_slice, ChangeSource::Descriptor(0)),
+            binding,
+        )
+    };
+    for exists in [false, true] {
+        let mut values = vec![1, 2, 3, 3];
+        let mut node = JoinerExistenceNode::new(input(0), input(1), filtering(smaller), exists);
+        node.initialize(&values);
+        let mut removed = Vec::new();
+        let mut inserted = Vec::new();
+        for (index, value) in [(2, 1), (3, 0), (0, 5), (1, 5)] {
+            let before = node.handles().len();
+            node.retract(&values, 0, index, &mut removed, &mut inserted);
+            let during = before + inserted.len() - removed.len();
+            assert_eq!(node.handles().len(), during);
+            assert!(node.child_l_removed.capacity() > 0 && node.child_r_removed.capacity() > 0);
+            values[index] = value;
+            node.insert(&values, 0, index, &mut removed, &mut inserted);
+            assert!(node.child_l_inserted.capacity() > 0 && node.child_r_inserted.capacity() > 0);
+            let mut actual: Vec<_> = node
+                .handles()
+                .into_iter()
+                .map(|h| node.resolve(&values, h).unwrap().index)
+                .collect();
+            actual.sort_unstable();
+            let expected: Vec<_> = values
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| (values.iter().any(|r| v < r) == exists).then_some(i))
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(actual.len(), during + inserted.len() - removed.len());
+        }
     }
 }

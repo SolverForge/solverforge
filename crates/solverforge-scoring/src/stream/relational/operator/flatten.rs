@@ -127,11 +127,16 @@ impl<O, F> FlattenNode<O, F> {
             let Some(mut handles) = self.outputs.remove(*input) else {
                 continue;
             };
-            removed.extend_from_slice(&handles);
-            for handle in handles.drain(..) {
+            for &handle in &handles {
                 self.rows.retract(handle);
             }
-            handles.clear();
+            // Exchange the first bucket with the caller's empty buffer. Later
+            // buckets append in input order and keep their storage for reuse.
+            if removed.is_empty() {
+                std::mem::swap(removed, &mut handles);
+            } else {
+                removed.append(&mut handles);
+            }
             self.retired.push(handles);
         }
         for input in input_inserted.iter().copied() {
@@ -294,4 +299,42 @@ impl<S: 'static, O: ExplainOperator<S>, F: FlattenSource<S, O> + 'static> Explai
         };
         self.input.explain(solution, &row.input, input, entities);
     }
+}
+
+#[test]
+fn flattened_retraction_exchanges_buckets_with_the_caller() {
+    use super::CollectionNode;
+    use crate::stream::collection_extract::{source, ChangeSource};
+
+    struct Model(Vec<Vec<usize>>);
+    fn parents(model: &Model) -> &[Vec<usize>] {
+        &model.0
+    }
+    fn children<'a>(_: &'a Model, row: Leaf<'a, Vec<usize>>) -> &'a [usize] {
+        row.entity
+    }
+    let input = CollectionNode::new(
+        source(
+            parents as fn(&Model) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        0,
+    );
+    let mut node = FlattenNode::new(input, children);
+    let values = Model(vec![vec![3, 4, 3]]);
+    node.initialize(&values);
+    let mut removed = Vec::with_capacity(8);
+    let mut inserted = Vec::new();
+    let spare = removed.as_ptr();
+    let parent = node.input.handles()[0];
+    let original = node.outputs.get(parent).unwrap().as_ptr();
+    let expected = node.handles();
+    node.retract(&values, 0, 0, &mut removed, &mut inserted);
+    assert_eq!(removed, expected);
+    assert_eq!(removed.as_ptr(), original);
+    node.insert(&values, 0, 0, &mut removed, &mut inserted);
+    let parent = node.input.handles()[0];
+    let rebuilt = node.outputs.get(parent).unwrap();
+    assert_eq!(rebuilt.as_ptr(), spare);
+    assert_eq!(*rebuilt, inserted);
 }

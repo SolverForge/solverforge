@@ -92,7 +92,6 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         entity: None,
         positions: SmallVec::new(),
     };
-    debug_assert!(trial.members.iter().all(Option::is_some));
     let search = JointPlacements::search_controlled(
         owners,
         trial.members.len(),
@@ -125,8 +124,7 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             }
         },
     );
-    trial.take_out(access, score_director);
-    debug_assert!(trial.members.iter().all(Option::is_some));
+    trial.take_out(access, score_director, &mut ());
     search
 }
 /// The members of one unit while its joint placements are scored.
@@ -159,8 +157,8 @@ impl<E> JointTrial<'_, E> {
         A: ListRuinAccess<S, Element = E>,
         D: Director<S>,
     {
-        if self.entity != Some(entity) {
-            self.take_out(access, score_director);
+        if self.entity != Some(entity) && !self.take_out(access, score_director, control) {
+            return None;
         }
         let mut shared = 0;
         for (inserted, wanted) in self.positions.iter().zip(positions) {
@@ -177,16 +175,8 @@ impl<E> JointTrial<'_, E> {
         score_director.before_variable_changed(descriptor_index, entity);
         // Keep the live prefix exact so take_out can unwind either partial loop.
         let complete = 'change: {
-            while self.positions.len() > shared {
-                if !control.poll() {
-                    break 'change false;
-                }
-                let position = self.positions.pop().expect("nonempty suffix");
-                self.members[self.positions.len()] = Some(access.list_remove(
-                    score_director.working_solution_mut(),
-                    entity,
-                    position,
-                ));
+            if !self.remove_suffix(access, score_director, entity, shared, control) {
+                break 'change false;
             }
             for (member, &position) in positions.iter().enumerate().skip(shared) {
                 if !control.poll() {
@@ -208,30 +198,58 @@ impl<E> JointTrial<'_, E> {
         (complete && control.score()).then(|| score_director.calculate_score())
     }
 
-    /// Takes every inserted member out of the list.
-    fn take_out<S, A, D>(&mut self, access: &A, score_director: &mut D)
+    fn remove_suffix<S, A, D>(
+        &mut self,
+        access: &A,
+        score_director: &mut D,
+        entity: usize,
+        keep: usize,
+        control: &mut impl super::super::Control,
+    ) -> bool
     where
         S: PlanningSolution,
         A: ListRuinAccess<S, Element = E>,
         D: Director<S>,
     {
-        let Some(entity) = self.entity.take() else {
-            return;
+        while self.positions.len() > keep {
+            if !control.poll() {
+                return false;
+            }
+            let position = self.positions.pop().expect("nonempty suffix");
+            let member = &mut self.members[self.positions.len()];
+            debug_assert!(member.is_none());
+            *member =
+                Some(access.list_remove(score_director.working_solution_mut(), entity, position));
+        }
+        true
+    }
+
+    /// Owner changes can stop with a live prefix. Final rollback uses unmetered control.
+    fn take_out<S, A, D>(
+        &mut self,
+        access: &A,
+        score_director: &mut D,
+        control: &mut impl super::super::Control,
+    ) -> bool
+    where
+        S: PlanningSolution,
+        A: ListRuinAccess<S, Element = E>,
+        D: Director<S>,
+    {
+        let Some(entity) = self.entity else {
+            return true;
         };
-        if self.positions.is_empty() {
-            return;
+        if !self.positions.is_empty() {
+            let descriptor_index = access.descriptor_index();
+            score_director.before_variable_changed(descriptor_index, entity);
+            let complete = self.remove_suffix(access, score_director, entity, 0, control);
+            score_director.after_variable_changed(descriptor_index, entity);
+            if !complete {
+                return false;
+            }
         }
-        let descriptor_index = access.descriptor_index();
-        score_director.before_variable_changed(descriptor_index, entity);
-        for member in (0..self.positions.len()).rev() {
-            self.members[member] = Some(access.list_remove(
-                score_director.working_solution_mut(),
-                entity,
-                self.positions[member],
-            ));
-        }
-        score_director.after_variable_changed(descriptor_index, entity);
-        self.positions.clear();
+        self.entity = None;
+        true
     }
 }
 

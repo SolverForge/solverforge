@@ -325,6 +325,7 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
     window: &[WindowSlot],
     index: usize,
     evaluated: usize,
+    work: &mut impl crate::stats::choice::Observe,
 ) where
     S: PlanningSolution,
     D: Director<S>,
@@ -332,6 +333,11 @@ pub(super) fn interrupt_window_at<S, D, BestCb, M, C, Resources>(
     M: Move<S>,
     C: ResourceMoveCursor<S, M, Resources>,
 {
+    // The decider requested this turn even if its precomputed result is
+    // discarded. Only later pulls are speculative when the window closes.
+    if let Some(w) = work.ledger() {
+        w.interrupt_before_trial(index);
+    }
     let slot = &window[index];
     if let Some(token) = slot.trace_token {
         step_scope

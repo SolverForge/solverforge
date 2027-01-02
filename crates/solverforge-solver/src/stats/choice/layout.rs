@@ -68,7 +68,12 @@ impl Ledger {
             pending: (0..width.checked_mul(capacity + 1).unwrap())
                 .map(|_| Pending::default())
                 .collect(),
-            touched: (0..=capacity).map(|_| Vec::with_capacity(width)).collect(),
+            turns: (0..=capacity)
+                .map(|_| Turn {
+                    touched: Vec::with_capacity(width),
+                    trial: TrialCost::default(),
+                })
+                .collect(),
             slot: 0,
             winner: Vec::with_capacity(width),
             selected: None,

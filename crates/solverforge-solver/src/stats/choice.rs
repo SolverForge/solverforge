@@ -125,6 +125,30 @@ struct Pending {
     interval: bool,
 }
 
+// A pull may be requested even though its parallel trial is discarded.
+// Keep the trial separate until the ordered decision, once per window slot.
+#[derive(Default)]
+struct TrialCost {
+    edits: u64,
+    scores: u128,
+    endpoints: u128,
+    undos: u64,
+}
+
+impl TrialCost {
+    fn add_to(&self, cost: &mut Cost) {
+        cost.probes += u128::from(self.edits);
+        cost.scores += self.scores;
+        cost.endpoints += self.endpoints;
+        cost.undos += u128::from(self.undos);
+    }
+}
+
+struct Turn {
+    touched: Vec<(usize, usize)>,
+    trial: TrialCost,
+}
+
 /// One row per decision edge and window slot, reused for the entire phase.
 /// A failed pull belongs to the next yield, or to the terminal drain.
 pub struct Ledger {
@@ -143,7 +167,7 @@ pub struct Ledger {
     groups: Vec<Vec<Option<usize>>>,
     width: usize,
     pending: Vec<Pending>,
-    touched: Vec<Vec<(usize, usize)>>,
+    turns: Vec<Turn>,
     slot: usize,
     winner: Vec<(usize, usize)>,
     selected: Option<usize>,
@@ -161,7 +185,7 @@ impl Ledger {
     pub(crate) fn attempt(&mut self, node: usize, child: usize, yielded: bool, duplicate: bool) {
         let entry = &mut self.pending[self.slot * self.width + self.offsets[node] + child];
         if entry.attempts == 0 {
-            self.touched[self.slot].push((node, child));
+            self.turns[self.slot].touched.push((node, child));
         }
         entry.attempts = entry.attempts.checked_add(1).unwrap();
         entry.duplicate += u64::from(duplicate);
@@ -177,27 +201,27 @@ impl Ledger {
     }
 
     pub(crate) fn repair(&mut self, index: usize, edits: u64, scores: u64) {
-        if edits == 0 && scores == 0 {
-            return;
-        }
-        for &(node, child) in &self.touched[index] {
-            let entry = &mut self.pending[index * self.width + self.offsets[node] + child];
-            if entry.yielded {
-                entry.cost.probes += u128::from(edits);
-                entry.cost.scores += u128::from(scores);
-            }
-        }
+        let trial = &mut self.turns[index].trial;
+        trial.edits += edits;
+        trial.scores += u128::from(scores);
     }
 
     pub(crate) fn trial(&mut self, index: usize, endpoints: u128, scored: bool) {
-        for &(node, child) in &self.touched[index] {
-            let entry = &mut self.pending[index * self.width + self.offsets[node] + child];
-            if entry.yielded {
-                entry.cost.endpoints += endpoints;
-                entry.cost.scores += u128::from(scored);
-                entry.cost.undos += 1;
+        let trial = &mut self.turns[index].trial;
+        trial.endpoints += endpoints;
+        trial.scores += u128::from(scored);
+        trial.undos += 1;
+    }
+
+    pub(crate) fn interrupt_before_trial(&mut self, index: usize) {
+        let turn = &mut self.turns[index];
+        let discarded = std::mem::take(&mut turn.trial);
+        for &(node, child) in &turn.touched {
+            if self.pending[index * self.width + self.offsets[node] + child].yielded {
+                discarded.add_to(&mut self.report.nodes[node][child].speculative_work);
             }
         }
+        self.consume(index, Trial::Unscored);
     }
 
     pub(crate) fn choose_family(&mut self, offset: usize) -> Option<usize> {
@@ -231,7 +255,7 @@ impl Ledger {
     // storing proposals or calling the generator a second time.
     fn settle_families(&mut self, index: usize) {
         use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
-        for &(node, leaf) in &self.touched[index] {
+        for &(node, leaf) in &self.turns[index].touched {
             let Some(&Some(base)) = self.groups[node].get(leaf) else {
                 continue;
             };
@@ -271,9 +295,14 @@ impl Ledger {
             self.settle_families(index);
         }
         let rows = self.report.nodes.len();
-        for (node, child) in self.touched[index].drain(..) {
-            let pending =
+        let turn = &mut self.turns[index];
+        let cost = std::mem::take(&mut turn.trial);
+        for (node, child) in turn.touched.drain(..) {
+            let mut pending =
                 std::mem::take(&mut self.pending[index * self.width + self.offsets[node] + child]);
+            if pending.yielded {
+                cost.add_to(&mut pending.cost);
+            }
             let counts = &mut self.report.nodes[node][child];
             if matches!(trial, Trial::Speculative) {
                 counts

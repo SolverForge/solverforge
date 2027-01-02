@@ -1,9 +1,10 @@
 use super::*;
 use crate::heuristic::selector::decorator::UnionScheduler;
 use crate::heuristic::selector::move_selector::ResourceMoveCursor;
+use crate::manager::SolverRuntime;
 use crate::phase::localsearch::phase::candidates::CandidateLoopState;
 use crate::scope::StepScope;
-use crate::stats::choice::{Ledger, Observe, Trial, WorkReport};
+use crate::stats::choice::{Ledger, Observe, Trial, TurnTrace, WorkReport, TURN_TRACE};
 
 struct Interrupt<'a> {
     cancel: &'a AtomicBool,
@@ -75,6 +76,19 @@ impl ResourceMoveCursor<TestSolution, NoopMove, ()> for Interrupt<'_> {
     }
 }
 
+fn observed_union() -> (Ledger, UnionScheduler<'static>) {
+    let mut ledger = Ledger::new(vec![vec![0, 0]], 4);
+    ledger.protect_effects = true;
+    let mut scheduler = UnionScheduler::new(
+        2,
+        solverforge_config::UnionSelectionOrder::StratifiedRandom,
+        MoveStreamContext::new(0, 7, None),
+        vec![1, 1],
+    );
+    scheduler.activate(0, &mut ledger);
+    (ledger, scheduler)
+}
+
 fn interrupt(
     evaluator: impl StepEvaluator<TestSolution, ScoreFieldDirector, NoopMove>,
     after: usize,
@@ -94,15 +108,7 @@ fn interrupt_at(
     scope.start_solving();
     let mut phase = PhaseScope::with_phase_type(&mut scope, 0, "Local Search");
     evaluator.step_started(phase.solver_scope());
-    let mut ledger = Ledger::new(vec![vec![0, 0]], 4);
-    ledger.protect_effects = true;
-    let mut scheduler = UnionScheduler::new(
-        2,
-        solverforge_config::UnionSelectionOrder::StratifiedRandom,
-        MoveStreamContext::new(0, 7, None),
-        vec![1, 1],
-    );
-    scheduler.activate(0, &mut ledger);
+    let (mut ledger, scheduler) = observed_union();
     let state = evaluator.evaluate_candidates(
         &mut Interrupt {
             cancel: &cancel,
@@ -195,6 +201,91 @@ fn interrupted_prefetch_only_settles_requested_turn() {
                 assert_eq!(row.speculative_work.probes, prefetched as u128);
                 assert_eq!((row.evaluated, row.direct_gain), (0, 0));
             }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PauseOnDecision(SolverRuntime<TestSolution>);
+
+impl Acceptor<TestSolution> for PauseOnDecision {
+    fn is_accepted(
+        &mut self,
+        _: &SoftScore,
+        _: &SoftScore,
+        _: Option<&crate::heuristic::r#move::MoveTabuSignature>,
+    ) -> bool {
+        assert!(!self.0.is_pause_requested());
+        self.0.request_pause_for_test();
+        false
+    }
+}
+
+fn pause_after_first_decision(
+    mut evaluator: impl StepEvaluator<TestSolution, ScoreFieldDirector, NoopMove>,
+) -> (WorkReport, TurnTrace, usize) {
+    let runtime = SolverRuntime::detached();
+    let mut scope = SolverScope::new(ScoreFieldDirector::new()).with_runtime(Some(runtime));
+    scope.start_solving();
+    let mut phase = PhaseScope::with_phase_type(&mut scope, 0, "Local Search");
+    evaluator.step_started(phase.solver_scope());
+    let (mut ledger, scheduler) = observed_union();
+    let state = evaluator.evaluate_candidates(
+        &mut Interrupt {
+            cancel: &AtomicBool::new(false),
+            after: usize::MAX,
+            yield_on_stop: false,
+            inside_child: false,
+            pulls: 0,
+            scheduler,
+        },
+        &mut (),
+        &mut StepScope::new(&mut phase),
+        SoftScore::ZERO,
+        &mut PauseOnDecision(runtime),
+        &mut AcceptedCountForager::new(1, false),
+        false,
+        CandidateLoopState::new(false),
+        &mut ledger,
+    );
+    assert!(runtime.is_pause_requested() && state.interrupted);
+    assert_eq!((state.evaluated_moves, state.accepted_moves), (1, 0));
+    TURN_TRACE.set(Some(TurnTrace::default()));
+    ledger.start_step();
+    let turns = TURN_TRACE.take().unwrap();
+    let next = ledger.policies[0].as_mut().unwrap().reserve().unwrap();
+    (ledger.into_report(), turns, next)
+}
+
+#[test]
+fn pause_between_decisions_consumes_the_requested_turn_before_restart() {
+    let (serial, debt, next) = pause_after_first_decision(SequentialEvaluator);
+    let first = serial.consumed[0].1;
+    assert_eq!(
+        serial.consumed,
+        [
+            (0, first, 1, true, Trial::Reject),
+            (0, 1 - first, 1, true, Trial::Unscored),
+        ]
+    );
+    assert_eq!(debt.debts.len(), 1);
+    assert_eq!(next, first);
+    for width in [2, 4] {
+        let (parallel, resumed, turn) = pause_after_first_decision(EvaluatorPool::new(width));
+        assert_eq!(parallel.consumed, serial.consumed);
+        assert_eq!(resumed, debt);
+        assert_eq!(turn, next);
+        for (i, row) in parallel.nodes[0].iter().enumerate() {
+            assert_eq!((row.attempts, row.work.probes), (1, 1));
+            assert_eq!(row.work, serial.nodes[0][i].work);
+            assert_eq!(row.evaluated, u64::from(i == first));
+            assert_eq!(row.direct_gain, 0);
+            let suffix = (width / 2 - 1) as u64;
+            assert_eq!(row.speculative, suffix);
+            assert_eq!(row.speculative_work.probes, u128::from(suffix));
+            let trials = u128::from(suffix) + u128::from(i != first);
+            assert_eq!(row.speculative_work.scores, trials);
+            assert_eq!(row.speculative_work.undos, trials);
         }
     }
 }

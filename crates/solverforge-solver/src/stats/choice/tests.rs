@@ -85,6 +85,56 @@ fn disabled_observation_keeps_candidate_ids_one_word() {
 }
 
 #[test]
+fn discarded_trial_charges_only_yielding_edges_and_never_the_next_turn() {
+    let mut ledger = Ledger::new(vec![vec![0, 0], vec![0]], 1);
+    ledger.attempt(0, 0, false, false);
+    ledger.attempt(0, 1, true, false);
+    ledger.attempt(1, 0, true, false);
+    ledger.meter.probes = 7;
+    ledger.charge(0, 1, Cost::default());
+    ledger.repair(0, 3, 5);
+    ledger.trial(0, 2, true);
+    ledger.interrupt_before_trial(0);
+    ledger.close_window(false);
+    ledger.start_step();
+    ledger.attempt(0, 0, true, false);
+    ledger.trial(0, 1, true);
+    ledger.consume(0, Trial::Reject);
+    let rows = ledger.into_report().nodes;
+    assert_eq!(rows[0][0].speculative_work, Cost::default());
+    assert_eq!(
+        rows[0][0].work,
+        Cost {
+            endpoints: 1,
+            scores: 1,
+            undos: 1,
+            ..Cost::default()
+        }
+    );
+    assert_eq!(
+        rows[0][1].work,
+        Cost {
+            probes: 7,
+            ..Cost::default()
+        }
+    );
+    assert_eq!(rows[1][0].work, Cost::default());
+    for row in [&rows[0][1], &rows[1][0]] {
+        assert_eq!(
+            row.speculative_work,
+            Cost {
+                probes: 3,
+                endpoints: 2,
+                scores: 6,
+                undos: 1,
+                ..Cost::default()
+            }
+        );
+        assert_eq!((row.attempts, row.speculative, row.evaluated), (1, 0, 0));
+    }
+}
+
+#[test]
 fn failed_pull_costs_work_once_across_deferred_resume() {
     let mut ledger = Ledger::new(vec![vec![0, 0]], 1);
     ledger.protect_effects = true;

@@ -164,11 +164,10 @@ where
                 .solver_scope_mut()
                 .should_terminate()
         {
+            interrupt_window_at(cursor, step_scope, &window, 0, 0, work);
             if let Some(w) = work.ledger() {
-                w.consume(0, crate::stats::choice::Trial::Unscored);
                 w.close_window(false);
             }
-            interrupt_window_at(cursor, step_scope, &window, 0, 0);
             state.interrupted = true;
             break;
         }
@@ -234,7 +233,7 @@ where
                         .solver_scope_mut()
                         .should_terminate()
                 {
-                    interrupt_window_at(cursor, step_scope, &window, index, prefix);
+                    interrupt_window_at(cursor, step_scope, &window, index, prefix, work);
                     state.interrupted = true;
                     break;
                 }

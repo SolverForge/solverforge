@@ -1,8 +1,31 @@
-use super::assignment_stream::Discovery;
+use super::assignment_stream::{Discovery, Scan};
 use solverforge_core::fast_hash::FastMap;
 
 use super::assignment_state::ScalarAssignmentState;
 use crate::builder::ScalarAssignmentBinding;
+use crate::phase::control::{sort_observed, GENERATION_POLL_INTERVAL};
+
+#[cfg(test)]
+mod tests;
+
+pub(super) trait BlockerControl: Discovery {
+    fn poll_batch(&mut self) -> bool;
+}
+
+impl<D: Discovery, const INTERVAL: usize> BlockerControl for Scan<'_, D, INTERVAL> {
+    fn poll_batch(&mut self) -> bool {
+        // The sort already batches comparisons. Don't amortize its polls twice.
+        self.cancelled = self.cancelled || self.control.poll();
+        self.cancelled
+    }
+}
+
+#[cfg(test)]
+impl<F: FnMut() -> bool> BlockerControl for F {
+    fn poll_batch(&mut self) -> bool {
+        self()
+    }
+}
 
 pub(super) struct PathMark {
     start: usize,
@@ -89,7 +112,7 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
-        control: &mut impl Discovery,
+        control: &mut impl BlockerControl,
     ) -> Option<bool> {
         self.capacity_blockers(state, group, solution, entity, value, blockers, control)?;
         self.complete_blockers(state, group, solution, entity, value, blockers, control)
@@ -173,11 +196,11 @@ impl AssignmentPathOverlay {
         entity: usize,
         value: usize,
         blockers: &mut Vec<usize>,
-        control: &mut impl Discovery,
+        control: &mut impl BlockerControl,
     ) -> Option<bool> {
         // A missing verdict means cancellation, never an empty blocker set.
         if !group.has_assignment_rule() {
-            blockers.sort_unstable();
+            sort_observed(blockers, Ord::cmp, || control.poll_batch())?;
             return Some(
                 !blockers.is_empty()
                     || control.probes().legal(group, solution, entity, Some(value)),
@@ -191,8 +214,22 @@ impl AssignmentPathOverlay {
             false
         })?;
         let allowed = blockers.len() == capacity_count;
-        blockers.sort_unstable();
-        blockers.dedup();
+        sort_observed(blockers, Ord::cmp, || control.poll_batch())?;
+        if blockers.len() <= GENERATION_POLL_INTERVAL {
+            blockers.dedup();
+        } else {
+            let mut unique = 1;
+            for read in 1..blockers.len() {
+                if control.poll() {
+                    return None;
+                }
+                if blockers[read] != blockers[unique - 1] {
+                    blockers[unique] = blockers[read];
+                    unique += 1;
+                }
+            }
+            blockers.truncate(unique);
+        }
         Some(allowed)
     }
 

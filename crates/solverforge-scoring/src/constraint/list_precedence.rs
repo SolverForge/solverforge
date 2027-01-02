@@ -1,4 +1,5 @@
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::marker::PhantomData;
 
 use solverforge_core::score::HardSoftScore;
@@ -300,7 +301,8 @@ struct ListPrecedenceState {
     finish_maxima: Vec<i64>,
     scratch_queued: Vec<usize>,
     scratch_queue: Vec<NodeId>,
-    scratch_queue_head: usize,
+    scratch_order: BinaryHeap<Reverse<(i64, usize)>>,
+    scratch_keys: Vec<i64>,
     scratch_visited_stamp: usize,
     #[cfg(test)]
     finish_reads: usize,
@@ -393,7 +395,8 @@ impl ListPrecedenceState {
             finish_maxima: vec![0; node_count],
             scratch_queued: Vec::new(),
             scratch_queue: Vec::new(),
-            scratch_queue_head: 0,
+            scratch_order: BinaryHeap::new(),
+            scratch_keys: Vec::new(),
             scratch_visited_stamp: 1,
             #[cfg(test)]
             finish_reads: 0,

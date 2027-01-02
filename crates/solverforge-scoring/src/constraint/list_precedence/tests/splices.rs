@@ -2,6 +2,8 @@ use super::*;
 use crate::ListSplice;
 use std::cell::Cell;
 
+mod shared_downstream;
+
 thread_local! {
     static READS: Cell<usize> = const { Cell::new(0) };
 }

@@ -57,33 +57,25 @@ impl ListPrecedenceState {
             return GraphRefreshKind::CycleDetected;
         }
 
-        let node_count = self.node_count;
-        if self.scratch_queued.len() < node_count {
-            self.scratch_queued.resize(node_count, 0);
+        if self.scratch_queued.len() < self.node_count {
+            self.scratch_queued.resize(self.node_count, 0);
+            self.scratch_keys.resize(self.node_count, 0);
         }
         self.scratch_queue.clear();
-        for node in change.seeds() {
-            if node < node_count && self.scratch_queued[node] != self.scratch_visited_stamp {
-                self.scratch_queued[node] = self.scratch_visited_stamp;
-                self.scratch_queue.push(node);
-            }
+        let mut deferred = std::mem::take(&mut self.deferred_seeds);
+        for node in change.seeds().chain(deferred.iter().copied()) {
+            self.queue_seed(node);
         }
-        for node in self.deferred_seeds.iter().copied() {
-            if self.scratch_queued[node] != self.scratch_visited_stamp {
-                self.scratch_queued[node] = self.scratch_visited_stamp;
-                self.scratch_queue.push(node);
-            }
-        }
-        self.deferred_seeds.clear();
+        deferred.clear();
+        self.deferred_seeds = deferred;
 
-        let mut head = 0usize;
+        // Old start times order surviving arcs. Visiting in that order lets a
+        // join see all its changed branches before its own tail is retimed.
         let mut visited = 0;
-        while head < self.scratch_queue.len() {
-            let node = self.scratch_queue[head];
-            head += 1;
-            // Mirror the former VecDeque semantics exactly: pop releases the
-            // queued marker so the node can be re-queued and re-processed if
-            // a later update in the same refresh shifts its earliest again.
+        while let Some(Reverse((key, index))) = self.scratch_order.pop() {
+            let node = self.scratch_queue[index];
+            // Zero durations and added arcs can still change a predecessor
+            // later, so a popped node may be queued again.
             self.scratch_queued[node] = 0;
             visited += 1;
 
@@ -103,13 +95,9 @@ impl ListPrecedenceState {
                 continue;
             }
             self.replace_finish(node, finish);
-            for &successor in &self.successors[node] {
-                if successor < node_count
-                    && self.scratch_queued[successor] != self.scratch_visited_stamp
-                {
-                    self.scratch_queued[successor] = self.scratch_visited_stamp;
-                    self.scratch_queue.push(successor);
-                }
+            for index in 0..self.successors[node].len() {
+                let successor = self.successors[node][index];
+                self.queue_node(successor, key.max(self.earliest[successor]));
             }
         }
         self.scratch_visited_stamp = self.scratch_visited_stamp.wrapping_add(1);
@@ -117,8 +105,31 @@ impl ListPrecedenceState {
             self.scratch_queued.iter_mut().for_each(|stamp| *stamp = 0);
             self.scratch_visited_stamp = 1;
         }
-        self.scratch_queue_head = 0;
         GraphRefreshKind::Incremental { visited }
+    }
+
+    /// Queues a node whose incoming arcs changed, after every predecessor
+    /// that an added arc places before it.
+    fn queue_seed(&mut self, node: NodeId) {
+        let mut key = self.earliest[node];
+        for &predecessor in &self.predecessors[node] {
+            key = key.max(self.finishes[predecessor]);
+            if self.scratch_queued[predecessor] == self.scratch_visited_stamp {
+                key = key.max(self.scratch_keys[predecessor]);
+            }
+        }
+        self.queue_node(node, key);
+    }
+
+    fn queue_node(&mut self, node: NodeId, key: i64) {
+        if self.scratch_queued[node] == self.scratch_visited_stamp {
+            return;
+        }
+        self.scratch_queued[node] = self.scratch_visited_stamp;
+        self.scratch_keys[node] = key;
+        self.scratch_order
+            .push(Reverse((key, self.scratch_queue.len())));
+        self.scratch_queue.push(node);
     }
 
     fn rebuild_graph_summary(&mut self) {

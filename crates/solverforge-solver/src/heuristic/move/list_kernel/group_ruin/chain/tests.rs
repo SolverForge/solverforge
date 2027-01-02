@@ -233,6 +233,95 @@ fn rejected_swap_costs_an_edit_but_the_same_pending_stop_can_return_after_a_diff
 }
 
 #[test]
+fn blocked_pair_rewinds_each_pivot_before_ordinary_repair_can_keep_it_home() {
+    use super::Control;
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_is_doable, group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+
+    let (mut access, mut plan) = fixture();
+    plan.removed = smallvec![(0, 0), (1, 0), (1, 2)];
+    plan.unit_ends = smallvec![1, 3];
+    access.element_owner_fn = Some(|_, &stop| (stop == 2).then_some(1));
+    let original = [vec![0], vec![1, 3, 2], vec![4]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "keep pair around anchor"),
+        ImpactType::Penalty,
+        source(
+            (|p: &Plan| p.routes.as_slice()) as fn(&Plan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &Plan, row: &Vec<usize>| !matches!(row.as_slice(), [] | [3] | [4] | [4, 0] | [1, 3, 2]),
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        (penalty,),
+    );
+    assert_eq!(d.calculate_score(), SoftScore::of(-1));
+    thread_local! {
+        static PIVOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let ordinary_insert = access.list_insert;
+    for chain in [true, false] {
+        plan.chain = chain;
+        // Preflight rejects the fixed terminal. Exercise the kernel directly
+        // too: neither attempted handoff may leak into the next insertion.
+        assert_eq!(
+            group_ruin_is_doable(&access, &plan, &[0, 1], &d, &mut ()),
+            !chain
+        );
+        access.list_insert = if chain {
+            |s, owner, pos, value| {
+                if owner == 1 && value == 0 {
+                    assert_eq!(s.routes, [vec![], vec![3], vec![4]]);
+                    assert_eq!(pos, PIVOTS.get());
+                    PIVOTS.set(pos + 1);
+                }
+                s.routes[owner].insert(pos, value);
+            }
+        } else {
+            ordinary_insert
+        };
+        for limit in [2, 11] {
+            PIVOTS.set(0);
+            let mut budget = RepairBudget::new(&|| false, Some(8));
+            let undo = budget.with_edits(limit, |control| {
+                group_ruin_trial(&access, &plan, &[0, 1], &mut d, control)
+            });
+            assert_eq!(budget.interrupted, limit == 2);
+            if chain {
+                assert_eq!(PIVOTS.get(), if limit == 2 { 1 } else { 2 });
+                assert_eq!(budget.record.edits, limit.min(3));
+                assert_eq!(budget.record.scores, 0);
+                assert!(undo.is_empty());
+            } else if limit == 2 {
+                assert_eq!((budget.record.edits, budget.record.scores), (2, 1));
+                assert!(undo.is_empty());
+            } else {
+                // Five singleton gaps and three ordered pair placements.
+                assert_eq!((budget.record.edits, budget.record.scores), (11, 8));
+                assert_eq!(
+                    d.working_solution().routes,
+                    [vec![], vec![1, 3, 2], vec![4, 0]]
+                );
+                assert_eq!(d.calculate_score(), SoftScore::of(0));
+                group_ruin_undo_move(&access, &plan, &undo, &mut d);
+            }
+            assert_eq!(d.working_solution().routes, original);
+            assert_eq!(d.calculate_score(), SoftScore::of(-1));
+        }
+    }
+}
+
+#[test]
 fn ordinary_joint_windows_charge_excluded_gaps_without_scoring_them() {
     use super::Control;
     use crate::heuristic::r#move::list_kernel::{

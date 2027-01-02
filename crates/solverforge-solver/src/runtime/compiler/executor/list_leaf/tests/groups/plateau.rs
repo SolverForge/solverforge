@@ -58,18 +58,20 @@ fn plateau_reconstruction_stays_bounded() {
         );
     }
 }
-// Compare identical compiled schedules up to the first changed winner.
-fn trajectory(
+
+mod recovery;
+
+fn run<D: solverforge_scoring::Director<ListPlan>>(
+    scope: &mut crate::scope::SolverScope<'_, ListPlan, D>,
     freeze: bool,
     threads: solverforge_config::MoveThreadCount,
-) -> Vec<crate::stats::CandidatePullTelemetry> {
+    steps: u64,
+) -> crate::stats::CandidateTraceTelemetry {
     use crate::__bench::CompiledRuntimeRunner;
     use crate::builder::{RuntimeModel, SearchContext, VariableSlot};
     use crate::phase::Phase;
-    use crate::scope::SolverScope;
     use crate::stats::{
-        CandidateTraceDisposition, CandidateTraceExecutionPolicy, CandidateTraceHeader,
-        CandidateTracePhasePlan,
+        CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
     };
     use solverforge_config::{
         AcceptorConfig, ForagerConfig, LocalSearchConfig, PhaseConfig, SearchPolicy, SolverConfig,
@@ -83,7 +85,7 @@ fn trajectory(
             acceptor: Some(AcceptorConfig::LateAcceptance(Default::default())),
             forager: Some(ForagerConfig::FirstAccepted {}),
             termination: Some(TerminationConfig {
-                step_count_limit: Some(256),
+                step_count_limit: Some(steps),
                 ..Default::default()
             }),
             ..Default::default()
@@ -93,15 +95,6 @@ fn trajectory(
     let model = RuntimeModel::new(vec![VariableSlot::List(native_slot())]);
     let ctx = SearchContext::new(super::super::support::descriptor(), model, Some(7)).unwrap();
     let mut runner = CompiledRuntimeRunner::compile(&mut cfg, ctx).unwrap();
-    let descriptor = super::super::support::descriptor();
-    let scored = solverforge_scoring::ScoreDirector::with_replicas(
-        initial_plan(),
-        (),
-        |_| (),
-        &descriptor,
-        |plan, index| usize::from(index == 0) * plan.routes.len(),
-    );
-    let mut scope = SolverScope::new(scored).with_seed(7);
     scope.stats_mut().freeze_plateau_order = freeze;
     scope.enable_candidate_trace(
         CandidateTraceHeader::new(
@@ -117,9 +110,29 @@ fn trajectory(
         1024,
     );
     scope.start_solving();
-    runner.solve(&mut scope);
+    runner.solve(scope);
     let trace = scope.stats().snapshot().candidate_trace.unwrap();
     assert!(!trace.truncated);
+    trace
+}
+
+// Compare identical compiled schedules up to the first changed winner.
+fn trajectory(
+    freeze: bool,
+    threads: solverforge_config::MoveThreadCount,
+) -> Vec<crate::stats::CandidatePullTelemetry> {
+    use crate::scope::SolverScope;
+    use crate::stats::CandidateTraceDisposition;
+    let descriptor = super::super::support::descriptor();
+    let scored = solverforge_scoring::ScoreDirector::with_replicas(
+        initial_plan(),
+        (),
+        |_| (),
+        &descriptor,
+        |plan, index| usize::from(index == 0) * plan.routes.len(),
+    );
+    let mut scope = SolverScope::new(scored).with_seed(7);
+    let trace = run(&mut scope, freeze, threads, 256);
     let winners: Vec<_> = trace
         .pulls
         .into_iter()

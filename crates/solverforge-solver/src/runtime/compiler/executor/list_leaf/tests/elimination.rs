@@ -1,4 +1,6 @@
-//! Matched grouped repair with real source and destination pins.
+//! Whole-owner score decisions and matched repair under owner restrictions.
+
+mod scoring;
 
 use std::num::NonZeroU8;
 

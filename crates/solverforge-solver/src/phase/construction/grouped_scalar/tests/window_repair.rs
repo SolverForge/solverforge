@@ -97,6 +97,84 @@ fn paired_exchange_legal_only_simultaneously() {
     assert!(state.assignment_feasible_after_edits(&b, &p, &pair));
     assert!(state.assignment_feasible_after_edits(&b, &p, &[pair[1], pair[0]]));
 }
+
+#[test]
+fn guided_rematches_repair_an_occupied_position_before_the_unguided_control() {
+    use crate::builder::{ScalarGroupBindingKind, ScalarVariableSlot, ValueSource};
+    use crate::phase::construction::grouped_scalar::{
+        assignment_cycle::CycleWindowCursor, assignment_pair::PairWindowCursor,
+    };
+    use crate::planning::ScalarGroup;
+
+    // Four required slots share one shift. Worker 3 prefers the first position,
+    // but every worker is already at capacity, so no single transfer is legal.
+    let plan = ValuePlan {
+        assignments: (0..4).map(Some).collect(),
+        sequences: vec![0; 4],
+        score: None,
+    };
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "ValueRow",
+        |s: &ValuePlan| s.assignments.len(),
+        "value",
+        |s, e, _| s.assignments[e],
+        |s, e, _, v| s.assignments[e] = v,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0, 1, 2, 3],
+        },
+        true,
+    );
+    let spec = ScalarGroup::assignment("values", ScalarTarget::from_descriptor_index(0, "value"))
+        .with_required_entity(|_: &ValuePlan, _| true)
+        .with_capacity_key(|_, _, worker| Some(worker))
+        .with_sequence_key(|s, row, _| Some(s.sequences[row]))
+        .with_position_key(|_, row| i64::from(row == 3));
+    let ScalarGroupBindingKind::Assignment(group) =
+        bind_scalar_groups(vec![spec], &[slot]).remove(0).kind
+    else {
+        unreachable!()
+    };
+
+    for (width, control, guided) in [
+        (2, [1, 0, 2, 3], [0, 1, 3, 2]),
+        (3, [1, 2, 0, 3], [0, 2, 3, 1]),
+    ] {
+        let first = |guide_penalties| {
+            let mut state = ScalarAssignmentState::new(&group, &plan);
+            state.guide_penalties = guide_penalties;
+            let mut opts = options(0);
+            opts.max_rematch_size = width;
+            let candidate = if width == 2 {
+                PairWindowCursor::rematch(&group, &plan, &mut state, opts, &mut || false)
+                    .unwrap()
+                    .next(&group, &plan, &mut state, &mut || false)
+            } else {
+                CycleWindowCursor::augmenting(&group, &plan, &mut state, opts, &mut || false)
+                    .unwrap()
+                    .next(&group, &plan, &mut state, &mut || false)
+            }
+            .unwrap();
+            let edits: Vec<_> = candidate
+                .edits()
+                .iter()
+                .map(|edit| (edit.entity_index, edit.to_value))
+                .collect();
+            assert_eq!(edits.len(), width);
+            assert!(state.assignment_feasible_after_edits(&group, &plan, &edits));
+            let mut roster = [0, 1, 2, 3];
+            for (row, value) in edits {
+                assert!(!state.assignment_feasible_after_edits(&group, &plan, &[(row, value)]));
+                roster[row] = value.unwrap();
+            }
+            roster
+        };
+        assert_eq!(first(false), control);
+        assert_eq!(first(true), guided);
+    }
+}
+
 #[test]
 fn two_destinations_for_one_entity_rejected() {
     let b = constrained();

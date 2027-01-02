@@ -1,5 +1,7 @@
 use super::*;
 
+mod mixed_policy;
+
 #[test]
 fn dynamic_and_native_default_construction_have_equal_cvrp_and_jssp_profiles() {
     for (scenario, expected) in [

@@ -309,6 +309,72 @@ fn run_exchange_counts_both_stretches_against_the_rematch_limit() {
 }
 
 #[test]
+fn single_key_exchange_keeps_adaptive_buckets_whole_and_static_subsets_reachable() {
+    let group = binding();
+    let mut roster = plan(&[Some(2), Some(0), Some(0), Some(2)]);
+    roster.positions = vec![10, 11, 11, 12];
+    let mut opts = options(0);
+    opts.max_rematch_size = 3;
+    // Row one cannot move to owner two. Static swaps may still move row two.
+    let mut state = ScalarAssignmentState::new(&group, &roster);
+    let index = assigned_value_sequence_index(&state, opts);
+    let mut fixed = ValueRunGapSwapCursor::open(opts, false, &index);
+    let mut ends = BTreeSet::new();
+    while let Some(mov) = fixed.next(&index, &group, &roster, &mut state, &mut || false) {
+        let mut end = roster.rows.to_vec();
+        for edit in mov.edits() {
+            end[edit.entity_index] = edit.to_value;
+        }
+        ends.insert(end);
+    }
+    assert_eq!(
+        ends,
+        BTreeSet::from([
+            vec![Some(0), Some(0), Some(2), Some(2)],
+            vec![Some(2), Some(0), Some(2), Some(0)],
+        ])
+    );
+    assert!(drain(&group, &mut roster, opts, 0).0.is_empty());
+
+    roster.rows = vec![Some(1), Some(0), Some(0), Some(1)];
+    let ends: BTreeSet<_> = drain(&group, &mut roster, opts, 0)
+        .0
+        .into_iter()
+        .map(|(_, end)| end)
+        .collect();
+    assert_eq!(
+        ends,
+        BTreeSet::from([
+            vec![Some(0), Some(1), Some(1), Some(1)],
+            vec![Some(1), Some(1), Some(1), Some(0)],
+        ])
+    );
+    opts.max_rematch_size = 2;
+    assert!(drain(&group, &mut roster, opts, 0).0.is_empty());
+}
+
+#[test]
+fn pinned_member_prevents_single_key_exchange_at_dispatch() {
+    let group = binding();
+    let mut roster = plan(&[Some(1), Some(0), Some(0), Some(1)]);
+    roster.positions = vec![10, 11, 11, 12];
+    for pinned in [Some(1), Some(2)] {
+        roster.pinned = pinned;
+        let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+        work.protect_effects = true;
+        work.learn_family = true;
+        work.start_step();
+        let mut stream = ScalarAssignmentMoveCursor::new(&group, &roster, options(0));
+        while let Some(mov) = stream.pull_family(&group, &roster, &mut || false, &mut work) {
+            assert_ne!(
+                mov.telemetry_label(),
+                "scalar_assignment_value_run_gap_swap"
+            );
+        }
+    }
+}
+
+#[test]
 fn run_exchange_moves_whole_buckets_only() {
     let group = binding();
     // Rows one and two share a position, and row one rejects owner two.
@@ -328,5 +394,9 @@ fn run_exchange_moves_whole_buckets_only() {
             .map(|(edits, _)| edits)
             .collect();
         assert_eq!(moves, expected);
+        let mut opts = options(0);
+        opts.max_rematch_size = 3;
+        // Three keys, but four rows across the two stretches.
+        assert!(drain(&group, &mut plan, opts, 0).0.is_empty());
     }
 }

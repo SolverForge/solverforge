@@ -90,6 +90,17 @@ impl ValueRunGapSwapCursor {
                     }
                     let fill_sequence = self.fill_sequences[self.fill_pos];
                     let release_sequence = self.release_sequences[self.release_pos];
+                    // Static gap swaps historically allow legal subsets. Adaptive
+                    // exchanges move both buckets intact, even for one-key runs.
+                    let required = self.runs.as_ref().map(|runs| {
+                        let rows = state.sequence_members(source_value, fill_sequence).len()
+                            + state.sequence_members(target_value, release_sequence).len();
+                        (rows, runs.limit)
+                    });
+                    if required.is_some_and(|(rows, limit)| rows > limit) {
+                        self.release_pos += 1;
+                        continue;
+                    }
                     let edits = window_edits(
                         group,
                         solution,
@@ -101,7 +112,7 @@ impl ValueRunGapSwapCursor {
                         stop_scan,
                     )?;
                     self.release_pos += 1;
-                    if edits.len() < 2 {
+                    if edits.len() < 2 || required.is_some_and(|(rows, _)| edits.len() != rows) {
                         continue;
                     }
                     if let Some(mov) = move_from_window(

@@ -5,8 +5,8 @@ use super::*;
 /// swap nor a permutation of the current values can express the exchange.
 pub(super) struct RunExchangeCursor {
     pairs: ValuePairCoordinates,
-    // Sequence keys moved by one exchange, over both stretches.
-    limit: usize,
+    // Both stretches share one row budget. Each occupied key costs at least one row.
+    pub(super) limit: usize,
     gap_pos: usize,
     release_pos: usize,
     release_len: usize,
@@ -71,6 +71,9 @@ impl RunExchangeCursor {
                                         .map(|key| state.sequence_members(target, key).len()),
                                 )
                                 .sum();
+                            if rows > self.limit {
+                                break;
+                            }
                             let edits = window_edits(
                                 group,
                                 solution,

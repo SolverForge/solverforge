@@ -1,13 +1,19 @@
 use solverforge::CandidateTraceCoordinate::Unsigned;
 use solverforge::CandidateTraceDisposition::{Applied, DiscardedSpeculative, Evaluated, Selected};
 use solverforge::CandidateTraceIdentity::{Composite, Operation};
-use solverforge::{CandidatePullTelemetry, CandidateTraceTelemetry, SolverEvent, SolverManager};
+use solverforge::{
+    CandidatePullTelemetry, CandidateTraceTelemetry, SolverEvent, SolverManager, SolverTelemetry,
+};
 
 #[path = "domain/mod.rs"]
 mod domain;
 use domain::{Roster, Shift, Worker};
 
-fn run(policy: &str, threads: &str) -> (CandidateTraceTelemetry, Roster) {
+fn solve(
+    policy: &str,
+    threads: &str,
+    trace_config: &str,
+) -> (SolverTelemetry, Option<CandidateTraceTelemetry>, Roster) {
     static MANAGER: SolverManager<Roster> = SolverManager::new();
     let roster = Roster {
         workers: (0..3).map(|id| Worker { id }).collect(),
@@ -23,8 +29,7 @@ fn run(policy: &str, threads: &str) -> (CandidateTraceTelemetry, Roster) {
 random_seed = 7
 move_thread_count = {threads}
 search_policy = "{policy}"
-[candidate_trace]
-max_entries = 64
+{trace_config}
 [[phases]]
 type = "local_search"
 [phases.termination]
@@ -50,36 +55,46 @@ constraints = ["alternative"]
         ),
     };
     let (job, mut events) = MANAGER.solve(roster).unwrap();
-    let (best, applied) = loop {
+    let (best, telemetry) = loop {
         match events.blocking_recv().unwrap() {
-            SolverEvent::Completed { solution, metadata } => {
-                break (solution, metadata.telemetry.applied_move_trace)
-            }
+            SolverEvent::Completed { solution, metadata } => break (solution, metadata.telemetry),
             SolverEvent::Failed { error, .. } => panic!("{error}"),
             SolverEvent::Cancelled { .. } => panic!("cancelled"),
             _ => {}
         }
     };
-    let trace = MANAGER
-        .get_telemetry_detail(job)
-        .unwrap()
-        .candidate_trace
-        .unwrap();
+    let trace = MANAGER.get_telemetry_detail(job).unwrap().candidate_trace;
     MANAGER.delete(job).unwrap();
+    assert_eq!(best.score, Some(solverforge::analyze(&best).score));
+    (telemetry, trace, best)
+}
+
+fn run(policy: &str, threads: &str) -> (CandidateTraceTelemetry, SolverTelemetry, Roster) {
+    let (on, detail, traced) = solve(policy, threads, "[candidate_trace]\nmax_entries = 64");
+    let (off, absent, best) = solve(policy, threads, "");
+    assert!(absent.is_none());
+    let trace = detail.unwrap();
     assert!(!trace.truncated);
-    assert_eq!(applied.len(), 7);
+    assert_eq!(on.applied_move_trace, off.applied_move_trace);
+    assert_eq!(off.applied_move_trace.len(), 7);
+    assert_eq!(traced.score, best.score);
+    assert!(traced
+        .shifts
+        .iter()
+        .map(|s| (s.id, s.worker))
+        .eq(best.shifts.iter().map(|s| (s.id, s.worker))));
     let mut winners = trace
         .pulls
         .iter()
         .filter(|p| p.dispositions.contains(&Applied));
-    for step in applied {
+    for step in &off.applied_move_trace {
         let pull = winners.next().unwrap();
         assert_eq!(pull.step_index, step.step_index);
         assert_eq!(pull.candidate_index, step.selected_candidate_index);
     }
     assert!(winners.next().is_none());
-    assert_eq!(best.score, Some(solverforge::analyze(&best).score));
-    (trace, best)
+    // Check the traced redirect against decisions and assignments from the untraced job.
+    (trace, off, best)
 }
 
 fn consumed(trace: &CandidateTraceTelemetry) -> Vec<&CandidatePullTelemetry> {
@@ -95,8 +110,8 @@ fn consumed(trace: &CandidateTraceTelemetry) -> Vec<&CandidatePullTelemetry> {
 #[test]
 fn native_redirect_changes_the_evaluated_winner_and_returned_assignment() {
     for threads in [r#""none""#, "{ count = 2 }"] {
-        let (live, learned) = run("adaptive", threads);
-        let (control, fixed) = run("static", threads);
+        let (live, adaptive_off, learned) = run("adaptive", threads);
+        let (control, static_off, fixed) = run("static", threads);
         let root = |r: &solverforge::SearchChoiceOutcome| r.search == 0 && r.node == 2;
         let edge = live
             .search_choices()
@@ -124,9 +139,17 @@ fn native_redirect_changes_the_evaluated_winner_and_returned_assignment() {
             assert_eq!(a.identity, b.identity);
             assert_eq!(a.dispositions, b.dispositions);
         }
-        for (trace, pulls, lane, row, value, best) in [
-            (&live, actual, edge.lane, 6, 1, learned),
-            (&control, baseline, event.previous_lane, 7, 2, fixed),
+        for (trace, pulls, lane, row, value, off, best) in [
+            (&live, actual, edge.lane, 6, 1, adaptive_off, learned),
+            (
+                &control,
+                baseline,
+                event.previous_lane,
+                7,
+                2,
+                static_off,
+                fixed,
+            ),
         ] {
             let winner = pulls[at];
             assert_eq!(winner.step_index, 6);
@@ -164,6 +187,13 @@ fn native_redirect_changes_the_evaluated_winner_and_returned_assignment() {
                 assert_eq!(choice.evaluated, evaluated);
                 assert_eq!(choice.commits, applied);
                 assert_eq!(choice.new_bests, applied);
+                let selector = off
+                    .selector_telemetry
+                    .iter()
+                    .find(|s| s.selector_index == choice.lane)
+                    .unwrap();
+                assert_eq!(selector.moves_evaluated, evaluated);
+                assert_eq!(selector.moves_applied, applied);
             }
         }
     }

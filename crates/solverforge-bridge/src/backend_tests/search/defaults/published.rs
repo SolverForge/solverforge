@@ -28,6 +28,7 @@ struct Plan {
     score: Option<DynamicScore>,
     policy: SearchPolicy,
     threads: MoveThreadCount,
+    trace: bool,
 }
 
 impl PlanningSolution for Plan {
@@ -126,7 +127,9 @@ fn config(plan: &Plan) -> SolverConfig {
         random_seed: Some(7),
         search_policy: Some(plan.policy),
         move_thread_count: plan.threads.clone(),
-        candidate_trace: Some(CandidateTraceConfig::new(64usize.try_into().unwrap())),
+        candidate_trace: plan
+            .trace
+            .then(|| CandidateTraceConfig::new(64usize.try_into().unwrap())),
         phases: vec![PhaseConfig::LocalSearch(LocalSearchConfig {
             acceptor: Some(AcceptorConfig::HillClimbing {}),
             forager: Some(ForagerConfig::FirstAccepted {}),
@@ -221,7 +224,12 @@ impl Solvable for Plan {
 fn run(
     policy: SearchPolicy,
     threads: MoveThreadCount,
-) -> (CandidateTraceTelemetry, Vec<Option<usize>>) {
+    trace: bool,
+) -> (
+    solverforge_solver::SolverTelemetry,
+    Option<CandidateTraceTelemetry>,
+    Vec<Option<usize>>,
+) {
     static MANAGER: SolverManager<Plan> = SolverManager::new();
     let mut workers = vec![Some(0); 42];
     workers[40..].fill(Some(1));
@@ -231,27 +239,24 @@ fn run(
             score: None,
             policy,
             threads,
+            trace,
         })
         .unwrap();
-    let best = loop {
+    let (summary, best) = loop {
         match events.blocking_recv().unwrap() {
-            SolverEvent::Completed { solution, .. } => {
+            SolverEvent::Completed { solution, metadata } => {
                 assert_eq!(solution.score(), Some(score(&solution)));
-                break solution.workers;
+                break (metadata.telemetry, solution.workers);
             }
             SolverEvent::Failed { error, .. } => panic!("{error}"),
             SolverEvent::Cancelled { .. } => panic!("cancelled"),
             _ => {}
         }
     };
-    let trace = MANAGER
-        .get_telemetry_detail(id)
-        .unwrap()
-        .candidate_trace
-        .unwrap();
+    let detail = MANAGER.get_telemetry_detail(id).unwrap().candidate_trace;
     MANAGER.delete(id).unwrap();
-    assert!(!trace.truncated);
-    (trace, best)
+    assert!(summary.candidate_trace.is_none());
+    (summary, detail, best)
 }
 
 fn evaluations(trace: &CandidateTraceTelemetry) -> Vec<&CandidatePullTelemetry> {
@@ -269,8 +274,17 @@ fn dynamic_redirect_matches_evaluated_and_committed_repair() {
         MoveThreadCount::None,
         MoveThreadCount::Count(2.try_into().unwrap()),
     ] {
-        let (live, learned) = run(SearchPolicy::Adaptive, threads.clone());
-        let (control, fixed) = run(SearchPolicy::Static, threads);
+        let (on, live, learned) = run(SearchPolicy::Adaptive, threads.clone(), true);
+        let (off, absent, replay) = run(SearchPolicy::Adaptive, threads.clone(), false);
+        let (_, control, fixed) = run(SearchPolicy::Static, threads, true);
+        let (live, control) = (live.unwrap(), control.unwrap());
+        assert!(!live.truncated && !control.truncated);
+        assert!(absent.is_none());
+        // All seven winners fit in completion telemetry. The two competing
+        // repairs tie on score, so also compare the rows changed by the winner.
+        assert_eq!(on.applied_move_trace.len(), 7);
+        assert_eq!(off.applied_move_trace, on.applied_move_trace);
+        assert_eq!(replay, learned);
         let root = |r: &solverforge_solver::SearchChoiceOutcome| r.search == 0 && r.node == 2;
         let edge = live
             .search_choices()
@@ -280,6 +294,14 @@ fn dynamic_redirect_matches_evaluated_and_committed_repair() {
         let event = edge.redirect.unwrap();
         assert_eq!((event.updated_after, event.attempt), (18, 20));
         assert_eq!((edge.lane, event.previous_lane), (0, 1));
+        for summary in [&on, &off] {
+            let winner = summary
+                .selector_telemetry
+                .iter()
+                .find(|s| s.selector_index == edge.lane)
+                .unwrap();
+            assert_eq!(winner.moves_applied, 7);
+        }
         assert_eq!(event.before, (2, 3));
         assert_eq!(edge.final_share, Some(event.after));
         assert!(u128::from(event.after.0) * 4 > event.after.1 * 3);

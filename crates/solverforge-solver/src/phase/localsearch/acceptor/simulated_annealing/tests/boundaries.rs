@@ -350,3 +350,101 @@ fn infeasible_plateau_reheats_only_hard_levels_never_satisfied() {
     Acceptor::<MultiLevelSol>::search_window(&mut a, false);
     assert_eq!(a.current_temperatures[1], ceiling);
 }
+
+#[test]
+fn a_satisfied_hard_level_stays_cool_below_a_violated_one() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 1,
+            target_acceptance_probability: 0.8,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let second_met = Levels::of([-3, 0], [0, 0]);
+    Acceptor::<MultiLevelSol>::enable_adaptive_history(&mut a);
+    Acceptor::<MultiLevelSol>::phase_started(&mut a, &second_met);
+    for loss in [Levels::of([-4, 0], [0, 0]), Levels::of([-3, -1], [0, 0])] {
+        Acceptor::<MultiLevelSol>::is_accepted(&mut a, &second_met, &loss, None);
+    }
+    let ceiling = a.starting_temperatures[0];
+    assert_eq!(a.starting_temperatures[..2], [ceiling, ceiling]);
+
+    // Later steps meet the first level only while breaking the second, so no
+    // single score ever satisfies both.
+    let first_met = Levels::of([0, -1], [0, 0]);
+    for (step, first_reheats) in [(second_met, true), (first_met, false)] {
+        Acceptor::<MultiLevelSol>::step_ended(&mut a, &step, None);
+        for _ in 0..4 {
+            Acceptor::<MultiLevelSol>::search_window(&mut a, true);
+        }
+        let cooled = [a.current_temperatures[0], a.current_temperatures[1]];
+        assert!(cooled.iter().all(|&t| t < ceiling));
+        for _ in 0..16 {
+            Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+        }
+        let first = if first_reheats { ceiling } else { cooled[0] };
+        assert_eq!(a.current_temperatures[..2], [first, cooled[1]]);
+    }
+}
+
+#[test]
+fn explicit_annealing_ignores_plateaus_on_violated_hard_levels() {
+    let stuck = Levels::of([-3, -3], [0, 0]);
+    let losses = [
+        Levels::of([-4, -3], [0, 0]),
+        Levels::of([-3, -4], [0, 0]),
+        Levels::of([-3, -3], [-1, 0]),
+    ];
+    let trace = |levels: Option<&[f64]>, adaptive: bool, windows: bool| {
+        let policy = HardRegressionPolicy::TemperatureControlled;
+        let mut a = match levels {
+            Some(levels) => SimulatedAnnealingAcceptor::with_level_temperatures_and_seed(
+                levels, 0.5, 0.0, policy, 42,
+            ),
+            None => SimulatedAnnealingAcceptor::with_calibration_and_seed(
+                0.5,
+                0.0,
+                policy,
+                SimulatedAnnealingCalibration {
+                    sample_size: 2,
+                    target_acceptance_probability: 0.8,
+                    fallback_temperature: 1.0,
+                },
+                42,
+            ),
+        };
+        if adaptive {
+            Acceptor::<MultiLevelSol>::enable_adaptive_history(&mut a);
+        }
+        let mut steps = Vec::new();
+        for _ in 0..2 {
+            Acceptor::<MultiLevelSol>::phase_started(&mut a, &stuck);
+            for _ in 0..12 {
+                let accepted = losses.map(|loss| {
+                    Acceptor::<MultiLevelSol>::is_accepted(&mut a, &stuck, &loss, None)
+                });
+                Acceptor::<MultiLevelSol>::step_ended(&mut a, &stuck, None);
+                if windows {
+                    Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+                }
+                steps.push((accepted, a.current_temperatures().to_vec()));
+            }
+        }
+        (steps, a.rng.random::<u64>())
+    };
+    let levels = [4.0; 4];
+    // Fixed temperatures refuse adaptation even when it is requested.
+    for adaptive in [false, true] {
+        assert_eq!(
+            trace(Some(&levels), adaptive, true),
+            trace(Some(&levels), false, false)
+        );
+    }
+    assert_eq!(trace(None, false, true), trace(None, false, false));
+    // The same plateaus do reheat an adaptive default.
+    assert_ne!(trace(None, true, true), trace(None, true, false));
+}

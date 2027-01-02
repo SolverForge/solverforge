@@ -104,8 +104,9 @@ pub(crate) struct SimulatedAnnealingAcceptor<'a> {
     hard_regression_policy: HardRegressionPolicy,
     calibration_state: Option<CalibrationState>,
     adaptive: bool,
-    // Leading hard levels some step of this phase has already satisfied.
-    satisfied_hard_levels: usize,
+    // Which levels are hard and met by the phase start or some later step.
+    // Filled only for adaptive annealing.
+    satisfied_hard_levels: Vec<bool>,
     rng: SmallRng,
     level_count: usize,
 }
@@ -208,7 +209,7 @@ impl<'a> SimulatedAnnealingAcceptor<'a> {
             hard_regression_policy,
             calibration_state: None,
             adaptive: false,
-            satisfied_hard_levels: 0,
+            satisfied_hard_levels: Vec::new(),
             rng,
             level_count: 0,
         }
@@ -256,12 +257,8 @@ fn first_differing_level<Sc: Score>(last_step_score: &Sc, move_score: &Sc) -> Op
         .find(|&level| last_step_score.level_number(level) != move_score.level_number(level))
 }
 
-fn satisfied_hard_levels<Sc: Score>(score: &Sc) -> usize {
-    (0..Sc::levels_count())
-        .take_while(|&level| {
-            Sc::level_label(level) == ScoreLevel::Hard && score.level_number(level) >= 0
-        })
-        .count()
+fn satisfies_hard_level<Sc: Score>(score: &Sc, level: usize) -> bool {
+    Sc::level_label(level) == ScoreLevel::Hard && score.level_number(level) >= 0
 }
 
 fn worsening_distance_at_first_difference<Sc: Score>(
@@ -346,7 +343,7 @@ where
             // A plateau must not undo the cooling of a hard level the search has
             // satisfied. A hard level still violated needs the heat to escape.
             if ceiling <= self.hill_climbing_temperature
-                || (!progress && level < self.satisfied_hard_levels)
+                || (!progress && self.satisfied_hard_levels[level])
             {
                 continue;
             }
@@ -411,7 +408,6 @@ where
 
     fn phase_started(&mut self, initial_score: &S::Score) {
         self.level_count = S::Score::levels_count();
-        self.satisfied_hard_levels = satisfied_hard_levels(initial_score);
         match self.temperature_seed {
             TemperatureSeed::PerLevel(temperatures) => {
                 assert_simulated_annealing_parameters(
@@ -436,6 +432,11 @@ where
                 if self.adaptive {
                     self.starting_temperatures.clear();
                     self.starting_temperatures.resize(self.level_count, 0.0);
+                    self.satisfied_hard_levels.clear();
+                    self.satisfied_hard_levels.extend(
+                        (0..self.level_count)
+                            .map(|level| satisfies_hard_level(initial_score, level)),
+                    );
                 }
                 // A restart forgets observations, not the storage reserved for them.
                 let state = self
@@ -468,9 +469,9 @@ where
         _accepted_move_signature: Option<MoveTabuSignature>,
     ) {
         if self.adaptive {
-            self.satisfied_hard_levels = self
-                .satisfied_hard_levels
-                .max(satisfied_hard_levels(step_score));
+            for (level, satisfied) in self.satisfied_hard_levels.iter_mut().enumerate() {
+                *satisfied |= satisfies_hard_level(step_score, level);
+            }
         } else if self.calibration_state.is_some() {
             return;
         }

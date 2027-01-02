@@ -23,6 +23,9 @@ use crate::phase::construction::run_construction_phase;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepControlPolicy};
 use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken, CandidateTraceSource};
 
+#[cfg(test)]
+mod tests;
+
 struct UnitChoice<Sc> {
     unit: usize,
     previous: Option<usize>,

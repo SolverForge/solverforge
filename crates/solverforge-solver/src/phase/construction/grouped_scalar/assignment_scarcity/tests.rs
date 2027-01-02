@@ -7,6 +7,7 @@ use crate::planning::{ScalarGroup, ScalarGroupLimits};
 use solverforge_core::score::SoftScore;
 
 mod available;
+mod edges;
 
 #[test]
 fn interrupted_compaction_keeps_the_next_unassigned_row_on_either_side_of_the_cursor() {

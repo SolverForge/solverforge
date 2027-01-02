@@ -201,6 +201,29 @@ pub(super) fn direct_support<S>(
     {
         return Some(false);
     }
+    arrival_edges_allowed(group, solution, state, row, value, |left, right| {
+        if stop_edge.poll() {
+            return None;
+        }
+        Some(
+            stop_edge
+                .probes()
+                .edge_allowed(group, solution, left, value, right, value),
+        )
+    })
+}
+
+// The row must not already hold `value`. Leaving another value cannot change
+// these edges, so assigned and unassigned arrivals share the same check.
+fn arrival_edges_allowed<S>(
+    group: &ScalarAssignmentBinding<S>,
+    solution: &S,
+    state: &ScalarAssignmentState,
+    row: usize,
+    value: usize,
+    mut edge_allowed: impl FnMut(usize, usize) -> Option<bool>,
+) -> Option<bool> {
+    debug_assert!(state.current_value(row) != Some(value));
     if !group.has_assignment_rule() {
         return Some(true);
     }
@@ -217,18 +240,12 @@ pub(super) fn direct_support<S>(
                 .copied()
                 .chain(std::iter::once(row))
             {
-                if stop_edge.poll() {
-                    return None;
-                }
                 let (left, right) = if other < seq {
                     (neighbor, peer)
                 } else {
                     (peer, neighbor)
                 };
-                if !stop_edge
-                    .probes()
-                    .edge_allowed(group, solution, left, value, right, value)
-                {
+                if !edge_allowed(left, right)? {
                     return Some(false);
                 }
             }
@@ -300,7 +317,7 @@ where
     Some(degrees)
 }
 
-// Count distinct movable rows with direct domain and capacity support.
+// Count distinct movable rows with direct domain, capacity and edge support.
 // A zero count is not exclusion: a displacement can still free the value.
 pub(super) fn available_support<S>(
     group: &ScalarAssignmentBinding<S>,
@@ -312,6 +329,7 @@ pub(super) fn available_support<S>(
     stop: &mut impl FnMut() -> bool,
 ) -> Option<FastMap<usize, usize>> {
     let mut support = FastMap::default();
+    let mut edges = 0usize;
     for &row in rows {
         if stop() || work.stopped() {
             return None;
@@ -358,6 +376,17 @@ pub(super) fn available_support<S>(
                         .iter()
                         .all(|&other| other == row)
                 })
+                && arrival_edges_allowed(group, solution, state, row, value, |left, right| {
+                    edges += 1;
+                    if edges.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped())
+                    {
+                        return None;
+                    }
+                    if let Some(cost) = work.meter() {
+                        cost.probes += 1;
+                    }
+                    Some(group.assignment_edge_allowed(solution, left, value, right, value))
+                })?
             {
                 *support.entry(value).or_default() += 1;
             }

@@ -249,6 +249,101 @@ fn winner_transfers_preview_signature_without_draining_siblings() {
     }
 }
 
+// Every leaf edits row 0, so each signature records the preview it was built on.
+fn assert_nested_preview_signatures(left_nested: bool) {
+    use super::super::cartesian::{CartesianSizes, Scan, SelectorCompositionCartesianCursor};
+    use crate::heuristic::r#move::metadata::compose_sequential_tabu_signature;
+    use crate::heuristic::r#move::MoveTabuSignature;
+    use std::borrow::Cow;
+
+    let compose = |left: &MoveTabuSignature, right: &MoveTabuSignature| {
+        compose_sequential_tabu_signature("cartesian_product", left, right)
+    };
+    let mut graph = Graph::new();
+    let a = leaf(&mut graph, 0, vec![1]);
+    let b = leaf(&mut graph, 0, vec![-1]);
+    let c = leaf(&mut graph, 0, vec![-1, 4]);
+    let (left, right) = if left_nested {
+        (product(&mut graph, a, b), c)
+    } else {
+        (a, product(&mut graph, b, c))
+    };
+    product(&mut graph, left, right);
+
+    let mut director = create_nqueens_director(&[0]);
+    let context = MoveStreamContext::new(1, 2, None);
+    let state = new_stream_state(&graph);
+    // The root's own cursor stays idle; this one drives the same open children.
+    let mut arena = open_cursor_with_owned_stream_state(&graph, state, &mut (), &director, context);
+    let mut cursor = SelectorCompositionCartesianCursor::new(
+        false,
+        left,
+        right,
+        context,
+        CartesianSizes::default(),
+    );
+    for last in [21, 4] {
+        let id = cursor
+            .next(
+                &mut arena,
+                &mut director,
+                &mut (),
+                &mut Scan {
+                    work: &mut (),
+                    preview: true,
+                    cancelled: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(get_queen_row(director.working_solution(), 0, 0), Some(0));
+
+        let mut oracle = create_nqueens_director(&[0]);
+        let [first, middle, last] = [1, 11, last].map(|row| {
+            let mov = grouped_row_move(0, row);
+            let signature = mov.tabu_signature(&oracle).into_owned();
+            mov.apply_owned(&mut oracle);
+            signature
+        });
+        let (prefix, expected) = if left_nested {
+            let prefix = compose(&first, &middle);
+            let expected = compose(&prefix, &last);
+            (prefix, expected)
+        } else {
+            let expected = compose(&first, &compose(&middle, &last));
+            (first, expected)
+        };
+
+        let active = cursor.active_left().unwrap();
+        let leaf_signature = cursor.active_leaf_signature();
+        assert_eq!(
+            leaf_signature.is_none(),
+            left_nested,
+            "only a flat prefix may keep a signature in the row"
+        );
+        let lent = arena.prefix_signature(active, leaf_signature).unwrap();
+        assert_eq!(lent, &prefix);
+        if left_nested {
+            let view = arena.view(active).unwrap();
+            let Cow::Borrowed(stored) = view.tabu_signature(&director) else {
+                panic!("a retained pair must lend its signature")
+            };
+            assert!(std::ptr::eq(lent, stored));
+        }
+        let pair = arena.view(cursor.handle(id).unwrap()).unwrap();
+        assert_eq!(pair.tabu_signature(&director).as_ref(), &expected);
+    }
+}
+
+#[test]
+fn left_nested_pair_lends_its_preview_signature_to_every_right_sibling() {
+    assert_nested_preview_signatures(true);
+}
+
+#[test]
+fn right_nested_pair_composes_signatures_under_the_left_preview() {
+    assert_nested_preview_signatures(false);
+}
+
 #[test]
 fn nested_cartesian_unwinds_every_prefix_and_drains_only_the_winner() {
     use crate::builder::selector::types::CompositionView;

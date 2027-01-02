@@ -184,6 +184,10 @@ impl SelectorCompositionCartesianCursor {
     pub(super) fn active_left(&self) -> Option<Handle> {
         self.active_row.as_ref().map(|r| r.left)
     }
+    #[cfg(test)]
+    pub(super) fn active_leaf_signature(&self) -> Option<&MoveTabuSignature> {
+        self.active_row.as_ref()?.leaf_signature.as_ref()
+    }
     pub(super) fn handle(&self, id: CandidateId) -> Option<Handle> {
         Some(Handle::Pair(self.pairs.entries[self.pairs.position(id)?].1))
     }

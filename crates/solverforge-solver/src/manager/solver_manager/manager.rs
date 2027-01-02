@@ -151,15 +151,7 @@ where
                 Ok(Ok(())) => {
                     if !runtime.is_terminal() {
                         if runtime.is_cancel_requested() {
-                            let (current_score, best_score, telemetry) =
-                                runtime.slot.with_publication(|_, record| {
-                                    (
-                                        record.current_score,
-                                        record.best_score,
-                                        record.telemetry.clone(),
-                                    )
-                                });
-                            runtime.emit_cancelled(current_score, best_score, telemetry);
+                            runtime.slot.cancel_returned_solve(slot_idx);
                         } else {
                             runtime.emit_failed(
                                 "solver returned without emitting a terminal lifecycle event"
@@ -241,9 +233,12 @@ where
                     slot.control
                         .fetch_or(super::slot::CONTROL_PAUSE, Ordering::SeqCst);
                     record.clear_candidate_trace_detail();
-                    let metadata =
-                        record.next_metadata(job_id, SolverLifecycleState::PauseRequested, None);
-                    if let Some(sender) = sender {
+                    if let Some((sender, metadata)) = record.next_event(
+                        sender,
+                        job_id,
+                        SolverLifecycleState::PauseRequested,
+                        None,
+                    ) {
                         let _ = sender.send(SolverEvent::PauseRequested { metadata });
                     }
                     true
@@ -470,3 +465,6 @@ fn retained_snapshot<S: PlanningSolution>(
             .clone()),
     }
 }
+
+#[cfg(test)]
+mod tests;

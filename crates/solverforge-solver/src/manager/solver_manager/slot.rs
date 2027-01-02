@@ -59,7 +59,6 @@ pub(super) struct JobRecord<S: PlanningSolution> {
     pub(super) candidate_trace_detail: Option<CandidateTraceTelemetry>,
     pub(super) checkpoint_available: bool,
     pub(super) snapshots: Vec<SolverSnapshot<S>>,
-    pub(super) failure_message: Option<String>,
     pub(super) problem_changes: ProblemChangeQueue<S>,
     pub(super) snapshot_analysis: SnapshotAnalysisBinding<S>,
     /// The override the job's solve applies to its configuration.
@@ -78,7 +77,6 @@ impl<S: PlanningSolution> JobRecord<S> {
             candidate_trace_detail: None,
             checkpoint_available: false,
             snapshots: Vec::new(),
-            failure_message: None,
             problem_changes: ProblemChangeQueue::new(),
             snapshot_analysis: SnapshotAnalysisBinding::Analyzable,
             config_override: None,
@@ -95,7 +93,6 @@ impl<S: PlanningSolution> JobRecord<S> {
         self.candidate_trace_detail = None;
         self.checkpoint_available = false;
         self.snapshots.clear();
-        self.failure_message = None;
         self.problem_changes.reset();
         self.snapshot_analysis = SnapshotAnalysisBinding::Analyzable;
         self.config_override = None;
@@ -141,7 +138,25 @@ impl<S: PlanningSolution> JobRecord<S> {
         self.candidate_trace_detail = None;
     }
 
-    pub(super) fn next_metadata(
+    /// Advances the event sequence and pairs `delivery` with the event's
+    /// metadata. Without a delivery the sequence still advances, but no
+    /// telemetry is copied.
+    pub(super) fn next_event<D>(
+        &mut self,
+        delivery: Option<D>,
+        job_id: usize,
+        lifecycle_state: SolverLifecycleState,
+        snapshot_revision: Option<u64>,
+    ) -> Option<(D, SolverEventMetadata<S::Score>)> {
+        let Some(delivery) = delivery else {
+            self.event_sequence += 1;
+            return None;
+        };
+        let metadata = self.next_metadata(job_id, lifecycle_state, snapshot_revision);
+        Some((delivery, metadata))
+    }
+
+    fn next_metadata(
         &mut self,
         job_id: usize,
         lifecycle_state: SolverLifecycleState,
@@ -218,18 +233,48 @@ impl<S: PlanningSolution> JobSlot<S> {
         }
     }
 
-    fn sender_clone(&self) -> Option<mpsc::UnboundedSender<SolverEvent<S>>> {
-        self.sender.lock().unwrap().clone()
+    /// The job's event sender, unless its receiver is gone.
+    fn live_sender(&self) -> Option<mpsc::UnboundedSender<SolverEvent<S>>> {
+        let sender = self.sender.lock().unwrap();
+        sender
+            .as_ref()
+            .filter(|sender| !sender.is_closed())
+            .cloned()
     }
 
+    /// Runs `f` under the publication lock. The sender is `None` when no
+    /// receiver can observe an event.
     pub(super) fn with_publication<R>(
         &self,
         f: impl FnOnce(Option<mpsc::UnboundedSender<SolverEvent<S>>>, &mut JobRecord<S>) -> R,
     ) -> R {
         let _publication = self.publication.lock().unwrap();
-        let sender = self.sender_clone();
+        let sender = self.live_sender();
         let mut record = self.record.lock().unwrap();
         f(sender, &mut record)
+    }
+
+    /// Ends a job whose solve returned on a cancel request without a terminal
+    /// event, keeping its last published scores and telemetry in place. A
+    /// no-op once the job is terminal.
+    pub(super) fn cancel_returned_solve(&self, job_id: usize) {
+        self.with_publication(|sender, record| {
+            if self
+                .raw_state()
+                .is_none_or(SolverLifecycleState::is_terminal)
+            {
+                return;
+            }
+            self.state.store(SLOT_CANCELLED, Ordering::SeqCst);
+            record.terminal_reason = Some(SolverTerminalReason::Cancelled);
+            record.checkpoint_available = false;
+            record.clear_candidate_trace_detail();
+            if let Some((sender, metadata)) =
+                record.next_event(sender, job_id, SolverLifecycleState::Cancelled, None)
+            {
+                let _ = sender.send(SolverEvent::Cancelled { metadata });
+            }
+        });
     }
 
     /// Clears the pause request and wakes a paused worker while holding the
@@ -341,3 +386,6 @@ impl<S: PlanningSolution> JobSlot<S> {
         self.raw_state()
     }
 }
+
+#[cfg(test)]
+mod tests;

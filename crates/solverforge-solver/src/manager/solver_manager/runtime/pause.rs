@@ -78,12 +78,12 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 telemetry: record.telemetry.clone(),
                 solution,
             });
-            let metadata = record.next_metadata(
+            if let Some((sender, metadata)) = record.next_event(
+                sender,
                 self.job_id,
                 SolverLifecycleState::Paused,
                 Some(snapshot_revision),
-            );
-            if let Some(sender) = sender {
+            ) {
                 let _ = sender.send(SolverEvent::Paused { metadata });
             }
             true
@@ -109,8 +109,9 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             record.current_score = current_score;
             record.best_score = None;
             record.publish_telemetry_with_candidate_trace(telemetry.clone(), candidate_trace);
-            let metadata = record.next_metadata(self.job_id, SolverLifecycleState::Paused, None);
-            if let Some(sender) = sender {
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, SolverLifecycleState::Paused, None)
+            {
                 let _ = sender.send(SolverEvent::Paused { metadata });
             }
             true

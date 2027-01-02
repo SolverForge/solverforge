@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use solverforge_config::SolverConfig;
 use solverforge_core::domain::PlanningSolution;
-use tokio::sync::mpsc::UnboundedSender;
 
 use super::slot::{
     JobSlot, SnapshotAnalysisBinding, CONTROL_PAUSE, SLOT_CANCELLED, SLOT_COMPLETED, SLOT_FAILED,
@@ -90,14 +89,6 @@ enum CompletionDeferral {
     Pause,
     Cancel,
     AlreadyTerminal,
-}
-
-/// The job's event sender, unless its receiver is gone and a payload copied
-/// for the event would only be dropped.
-fn live_sender<S: PlanningSolution>(
-    sender: Option<UnboundedSender<SolverEvent<S>>>,
-) -> Option<UnboundedSender<SolverEvent<S>>> {
-    sender.filter(|sender| !sender.is_closed())
 }
 
 impl<S: PlanningSolution> SolverRuntime<S> {
@@ -231,7 +222,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             record.best_score = Some(best_score);
             record.publish_telemetry(telemetry);
 
-            let delivery = live_sender(sender).map(|sender| (sender, solution.clone()));
+            let delivery = sender.map(|sender| (sender, solution.clone()));
             let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                 job_id: self.job_id,
                 snapshot_revision: 0,
@@ -243,8 +234,9 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 solution,
             });
 
-            let metadata = record.next_metadata(self.job_id, state, Some(snapshot_revision));
-            if let Some((sender, solution)) = delivery {
+            if let Some(((sender, solution), metadata)) =
+                record.next_event(delivery, self.job_id, state, Some(snapshot_revision))
+            {
                 let _ = sender.send(SolverEvent::BestSolution { metadata, solution });
             }
         });
@@ -288,7 +280,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 record.best_score = Some(best_score);
                 record.publish_telemetry(telemetry);
 
-                let delivery = live_sender(sender).map(|sender| (sender, solution.clone()));
+                let delivery = sender.map(|sender| (sender, solution.clone()));
                 let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                     job_id: self.job_id,
                     snapshot_revision: 0,
@@ -300,12 +292,12 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                     solution,
                 });
 
-                let metadata = record.next_metadata(
+                if let Some(((sender, solution), metadata)) = record.next_event(
+                    delivery,
                     self.job_id,
                     SolverLifecycleState::Completed,
                     Some(snapshot_revision),
-                );
-                if let Some((sender, solution)) = delivery {
+                ) {
                     let _ = sender.send(SolverEvent::Completed { metadata, solution });
                 }
                 None
@@ -376,11 +368,10 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             self.slot.state.store(SLOT_FAILED, Ordering::SeqCst);
             record.terminal_reason = Some(SolverTerminalReason::Failed);
             record.checkpoint_available = false;
-            let delivery = live_sender(sender).map(|sender| (sender, error.clone()));
-            record.failure_message = Some(error);
             record.clear_candidate_trace_detail();
-            let metadata = record.next_metadata(self.job_id, SolverLifecycleState::Failed, None);
-            if let Some((sender, error)) = delivery {
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, SolverLifecycleState::Failed, None)
+            {
                 let _ = sender.send(SolverEvent::Failed { metadata, error });
             }
         });
@@ -421,14 +412,14 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             if lifecycle_state != SolverLifecycleState::Paused {
                 record.checkpoint_available = false;
             }
-            let metadata = record.next_metadata(self.job_id, lifecycle_state, None);
-            let event = match kind {
-                EventKind::Progress => SolverEvent::Progress { metadata },
-                EventKind::Resumed => SolverEvent::Resumed { metadata },
-                EventKind::Cancelled => unreachable!(),
-            };
-            if let Some(sender) = sender {
-                let _ = sender.send(event);
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, lifecycle_state, None)
+            {
+                let _ = sender.send(match kind {
+                    EventKind::Progress => SolverEvent::Progress { metadata },
+                    EventKind::Resumed => SolverEvent::Resumed { metadata },
+                    EventKind::Cancelled => unreachable!(),
+                });
             }
         });
     }
@@ -460,13 +451,13 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             record.current_score = current_score;
             record.best_score = best_score;
             record.publish_telemetry(telemetry);
-            let metadata = record.next_metadata(self.job_id, lifecycle_state, None);
-            let event = match kind {
-                EventKind::Cancelled => SolverEvent::Cancelled { metadata },
-                EventKind::Progress | EventKind::Resumed => unreachable!(),
-            };
-            if let Some(sender) = sender {
-                let _ = sender.send(event);
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, lifecycle_state, None)
+            {
+                let _ = sender.send(match kind {
+                    EventKind::Cancelled => SolverEvent::Cancelled { metadata },
+                    EventKind::Progress | EventKind::Resumed => unreachable!(),
+                });
             }
         });
     }

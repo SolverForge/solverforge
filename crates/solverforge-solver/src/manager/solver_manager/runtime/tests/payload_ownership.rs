@@ -301,33 +301,19 @@ fn completion_after_a_pause_keeps_both_snapshots_and_the_event_order() {
 }
 
 #[test]
-fn failure_message_reaches_the_record_and_the_event() {
+fn failure_message_is_moved_into_its_event() {
     let mut job = Job::new();
-    job.runtime.emit_failed("broken model".to_string());
+    let error = "broken model".to_string();
+    let original = error.as_ptr();
+    job.runtime.emit_failed(error);
 
     let SolverEvent::Failed { metadata, error } = job.events.try_recv().unwrap() else {
         panic!("expected a failed event");
     };
     assert_eq!(error, "broken model");
+    assert_eq!(error.as_ptr(), original);
     assert_eq!(metadata.event_sequence, 1);
     assert_eq!(metadata.terminal_reason, Some(SolverTerminalReason::Failed));
-    let record = job.slot.record.lock().unwrap();
-    assert_eq!(record.failure_message.as_deref(), Some("broken model"));
-}
-
-#[test]
-fn failure_message_is_moved_into_the_record_once_the_receiver_is_gone() {
-    let mut job = Job::new();
-    job.events.close();
-    let error = "broken model".to_string();
-    let original = error.as_ptr();
-    job.runtime.emit_failed(error);
-
-    let record = job.slot.record.lock().unwrap();
-    let retained = record.failure_message.as_ref().unwrap();
-    assert_eq!(retained, "broken model");
-    assert_eq!(retained.as_ptr(), original);
-    assert_eq!(record.event_sequence, 1);
 }
 
 #[test]

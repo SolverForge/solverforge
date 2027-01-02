@@ -3,6 +3,7 @@ use super::super::Control;
 use super::{Director, GroupRuinPlan, JointSearch, ListRuinAccess, PlanningSolution, SmallVec};
 use crate::list_groups::JointChoice;
 use crate::list_groups::RegretValue;
+use crate::list_placement::OwnerRestriction;
 use std::ops::Range;
 
 const MAX_SCORES: usize = 512;
@@ -125,7 +126,32 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         if values[unit.start].is_none() {
             continue;
         }
-        let result = probe_window(window.targets, plan.regional, |destinations| {
+        // Earlier placements can change a held member's owner binding.
+        // Resolve it before any trial mutates the working lists.
+        let mut restriction = OwnerRestriction::Unrestricted;
+        if access.has_owner_binding() {
+            let solution = d.working_solution();
+            let count = access.entity_count(solution);
+            for member in &values[unit.start..unit.end] {
+                if !control.poll() {
+                    return None;
+                }
+                restriction =
+                    restriction.and(access.owner_restriction(solution, count, member.as_ref()?));
+            }
+        }
+        let (targets, fixed_length) = match restriction {
+            OwnerRestriction::Unrestricted => (window.targets, None),
+            OwnerRestriction::Invalid => return None,
+            OwnerRestriction::Fixed(owner) => {
+                // A fixed owner may lie outside the rotating sample, but must
+                // still be a permitted destination for this repair.
+                let index = owners.binary_search(&owner).ok()?;
+                let length = access.list_len(d.working_solution(), owner);
+                ([&owners[index..=index], &[][..]], Some(length))
+            }
+        };
+        let result = probe_window(targets, plan.regional, |destinations| {
             super::probe(
                 access,
                 plan,
@@ -135,7 +161,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                 gaps,
                 destinations,
                 window.sample,
-                |owner| window.length(owner),
+                |owner| fixed_length.unwrap_or_else(|| window.length(owner)),
             )
         });
         let JointSearch::Done {

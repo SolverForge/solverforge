@@ -171,6 +171,8 @@ fn trial<S: PlanningSolution, D: Director<S>>(
         return Some(true);
     }
     replace(d, true);
+    // Undo restores incremental totals, not the score stored on the solution.
+    d.working_solution_mut().set_score(Some(*best));
     score.map(|_| false)
 }
 
@@ -232,6 +234,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                 })
             },
         );
+
         return;
     }
     let mut remaining = MAX_TRIALS;

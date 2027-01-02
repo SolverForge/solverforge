@@ -1,5 +1,7 @@
 use super::*;
 
+mod restoration;
+
 #[test]
 fn unequal_tail_gain_then_return_transfer_reopens_with_current_lengths() {
     let plan = GroupRuinPlan {

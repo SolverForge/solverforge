@@ -1,4 +1,83 @@
 use super::{probe_window, JointChoice, JointSearch};
+
+use super::super::{group_ruin_trial, group_ruin_undo_move};
+use crate::heuristic::r#move::list_kernel::StaticListRuinAccess;
+use solverforge_core::domain::{PlanningSolution, SolutionDescriptor};
+use solverforge_core::score::SoftScore;
+use solverforge_scoring::ScoreDirector;
+use std::any::TypeId;
+
+#[derive(Clone, Debug)]
+struct Routes {
+    lists: [Vec<usize>; 3],
+    destination: usize,
+    score: Option<SoftScore>,
+}
+
+impl PlanningSolution for Routes {
+    type Score = SoftScore;
+    fn score(&self) -> Option<SoftScore> {
+        self.score
+    }
+    fn set_score(&mut self, score: Option<SoftScore>) {
+        self.score = score;
+    }
+}
+
+#[test]
+fn first_group_changes_the_next_units_allowed_destination() {
+    let access = StaticListRuinAccess {
+        entity_count: |s: &Routes| s.lists.len(),
+        list_len: |s, i| s.lists[i].len(),
+        list_get: |s, i, p| s.lists[i].get(p).copied(),
+        list_remove: |s, i, p| s.lists[i].remove(p),
+        list_insert: |s, i, p, v| s.lists[i].insert(p, v),
+        element_owner_fn: Some(|s, &v| {
+            (v == 4 && s.lists[1].contains(&1)).then_some(s.destination)
+        }),
+        precedence_element_count: None,
+        precedence_index_to_element: None,
+        precedence_successors_fn: None,
+        variable_name: "lists",
+        descriptor_index: 0,
+        list_field: None,
+    };
+    for second in [vec![4], vec![3, 4]] {
+        let source: Vec<_> = [1, 2].into_iter().chain(second.iter().copied()).collect();
+        let mut plan = singleton_plan();
+        plan.removed.truncate(source.len());
+        plan.unit_ends = smallvec::smallvec![2, source.len() as u16];
+        for destination in [2, 0] {
+            let mut d = ScoreDirector::simple(
+                Routes {
+                    lists: [source.clone(), vec![5], vec![6]],
+                    destination,
+                    score: None,
+                },
+                SolutionDescriptor::new("Routes", TypeId::of::<Routes>()),
+                |_, _| 3,
+            );
+            let steps = group_ruin_trial(&access, &plan, &[0], &mut d, &mut ());
+            if destination == 0 {
+                // The eliminated source cannot be reopened by a new binding.
+                assert!(steps.is_empty());
+            } else {
+                assert_eq!(steps.len(), source.len());
+                assert_eq!(d.working_solution().lists[1], [1, 2, 5]);
+                assert_eq!(
+                    &d.working_solution().lists[2][..second.len()],
+                    second.as_slice()
+                );
+                group_ruin_undo_move(&access, &plan, &steps, &mut d);
+            }
+            let lists = &d.working_solution().lists;
+            assert_eq!(lists[0], source);
+            assert_eq!(lists[1], [5]);
+            assert_eq!(lists[2], [6]);
+        }
+    }
+}
+
 use crate::list_groups::{search_eligible_placement, JointBounds, Placement};
 
 #[test]

@@ -19,23 +19,29 @@ mod tests;
 
 // Link zero is the head; link i + 1 follows source slot i. Retaining the
 // incoming link of the winner lets us unlink it without disturbing ties.
-struct PendingOrder {
+pub(super) struct PendingOrder {
     sources: Vec<usize>,
     next: Vec<usize>,
 }
 
 impl PendingOrder {
-    fn new(sources: Vec<usize>) -> Self {
-        let mut next = Vec::with_capacity(sources.len() + 1);
+    pub(super) fn new(sources: Vec<usize>) -> Self {
+        let mut next = Vec::with_capacity(sources.capacity() + 1);
         next.push(0);
         Self { sources, next }
     }
 
-    fn is_empty(&self) -> bool {
+    // Every tail points at the first unallocated slot, even after unlinking
+    // the last entry. Appending makes that slot live without a second walk.
+    pub(super) fn push(&mut self, source: usize) {
+        self.sources.push(source);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
         self.next[0] == self.sources.len()
     }
 
-    fn sweep(&mut self) -> impl Iterator<Item = (usize, usize)> + '_ {
+    pub(super) fn sweep(&mut self) -> impl Iterator<Item = (usize, usize)> + '_ {
         let mut incoming = 0;
         std::iter::from_fn(move || {
             let slot = self.next[incoming];
@@ -50,7 +56,7 @@ impl PendingOrder {
         })
     }
 
-    fn unlink(&mut self, incoming: usize) -> usize {
+    pub(super) fn unlink(&mut self, incoming: usize) -> usize {
         let slot = self.next[incoming];
         self.next[incoming] = self.next[slot + 1];
         self.sources[slot]

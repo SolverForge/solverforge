@@ -276,11 +276,12 @@ where
         return PrecedenceOutcome::Handled;
     };
     let mut remaining = graph.predecessor_counts;
-    let Some(mut ready) = initial_ready(&topological, &remaining, || {
+    let Some(ready) = initial_ready(&topological, &remaining, || {
         control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
     }) else {
         return PrecedenceOutcome::Handled;
     };
+    let mut ready = super::execute::PendingOrder::new(ready);
 
     while !ready.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
@@ -293,11 +294,10 @@ where
             usize,
             usize,
             usize,
-            usize,
             Option<CandidateTracePullToken>,
         )> = None;
         let mut interrupted = false;
-        for (ready_position, &entry_position) in ready.iter().enumerate() {
+        for (incoming, entry_position) in ready.sweep() {
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                 interrupted = true;
                 break;
@@ -322,7 +322,7 @@ where
             };
             let better = match best_choice {
                 None => true,
-                Some((best_regret, best_score, best_downstream, _, _, _, _, _)) => {
+                Some((best_regret, best_score, best_downstream, ..)) => {
                     precedence_frontier_choice_is_better(
                         downstream[entry_position],
                         regret,
@@ -344,8 +344,7 @@ where
                     regret,
                     score,
                     downstream[entry_position],
-                    ready_position,
-                    entry_position,
+                    incoming,
                     owner,
                     position,
                     trace_token,
@@ -367,12 +366,10 @@ where
             }
             break;
         }
-        let Some((_, score, _, ready_position, entry_position, owner, position, trace_token)) =
-            best_choice
-        else {
+        let Some((_, score, _, incoming, owner, position, trace_token)) = best_choice else {
             break;
         };
-        ready.remove(ready_position);
+        let entry_position = ready.unlink(incoming);
         let element = source_index.take(entries[entry_position]);
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();

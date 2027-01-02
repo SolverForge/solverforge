@@ -1,6 +1,31 @@
 use super::PendingOrder;
 
 #[test]
+fn newly_ready_entries_follow_survivors_even_after_the_tail_is_removed() {
+    let mut ready = PendingOrder::new(vec![7, 3]);
+    for (winner, added, expected) in [
+        (3, &[5, 2][..], &[7, 5, 2][..]),
+        (7, &[], &[5, 2]),
+        (5, &[], &[2]),
+        (2, &[8, 6], &[8, 6]),
+    ] {
+        let incoming = ready
+            .sweep()
+            .find(|&(_, source)| source == winner)
+            .unwrap()
+            .0;
+        assert_eq!(ready.unlink(incoming), winner);
+        for &source in added {
+            ready.push(source);
+        }
+        assert!(ready
+            .sweep()
+            .map(|(_, source)| source)
+            .eq(expected.iter().copied()));
+    }
+}
+
+#[test]
 fn regret_unlinks_winners_without_shifting_tied_sources() {
     let order = [17, 3, 25, 1, 9, 6];
     let mut pending = PendingOrder::new(order.into());

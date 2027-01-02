@@ -77,6 +77,87 @@ fn fixed_group_reads_one_length_and_unrestricted_scan_observes_cancellation() {
 }
 
 #[test]
+fn wide_group_final_carry_preserves_exact_move_allowance_but_observes_cancellation() {
+    use super::super::{run_cheapest_grouped, run_regret_grouped};
+    use crate::phase::control::GENERATION_POLL_INTERVAL as WIDTH;
+    use std::num::NonZeroU8;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static FINAL_UNDO: AtomicBool = AtomicBool::new(false);
+    let access = ListCheapestInsertionPhase::<Route, String>::new(
+        |_| WIDTH + 1,
+        |_| vec![WIDTH.to_string()],
+        |_| 1,
+        |s, _| s.items.len(),
+        |s, _, pos, item| s.items.insert(pos, item),
+        |s, _, pos| {
+            let item = s.items.remove(pos);
+            if pos == 1 && s.items.len() == 1 {
+                FINAL_UNDO.store(true, Ordering::SeqCst);
+            }
+            item
+        },
+        |_, i| i.to_string(),
+        |_, item| item.parse().unwrap(),
+        0,
+    );
+    // Only the two contiguous placements around the existing item are legal.
+    // Exhausting the second crosses a full polling interval after its undo.
+    let bounds = JointBounds::from_config(NonZeroU8::new(1), None);
+    let groups =
+        ListElementGroups::from_hook(1, |_| Some(0), |i| *i, |_, out| out.extend(0..WIDTH));
+    let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(WIDTH));
+    let indices: Vec<_> = (0..WIDTH).collect();
+    for regret in [false, true] {
+        for cancel in [false, true] {
+            FINAL_UNDO.store(false, Ordering::SeqCst);
+            let plan = Route {
+                items: vec![WIDTH.to_string()],
+                score: None,
+            };
+            let mut source = RuntimeListSourceIndex::bind(&access, &plan).unwrap();
+            let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
+            let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+            let mut scope =
+                SolverScope::new(director).with_terminate(cancel.then_some(&FINAL_UNDO));
+            scope.start_solving();
+            scope.inphase_move_count_limit = Some(2);
+            let run = if regret {
+                run_regret_grouped
+            } else {
+                run_cheapest_grouped
+            };
+            run(
+                &access,
+                &mut source,
+                &indices,
+                &groups,
+                &placement,
+                bounds,
+                StepControlPolicy::ObserveConfigLimits,
+                &mut scope,
+            );
+            assert!(FINAL_UNDO.load(Ordering::SeqCst));
+            assert_eq!(scope.stats().moves_evaluated(), 2);
+            assert_eq!(scope.stats().moves_applied(), u64::from(!cancel));
+            let items = &scope.working_solution().items;
+            if cancel {
+                assert_eq!(
+                    scope.terminal_reason(),
+                    crate::SolverTerminalReason::Cancelled
+                );
+                assert_eq!(items, &[WIDTH.to_string()]);
+            } else {
+                assert!(items
+                    .iter()
+                    .map(|s| s.parse::<usize>().unwrap())
+                    .eq(0..=WIDTH));
+            }
+        }
+    }
+}
+
+#[test]
 fn interrupted_unit_setup_retries_without_taking_members() {
     use crate::phase::control::GENERATION_POLL_INTERVAL as N;
     let plan = Route {

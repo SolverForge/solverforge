@@ -110,6 +110,56 @@ impl CheapestInsertionObserver<Plan, Access> for Observer {
 }
 
 #[test]
+fn cheapest_settles_cancellation_from_the_last_invalid_owner_without_a_trial() {
+    use super::super::super::regret::ListRegretInsertionPhase;
+    use super::super::PhaseCheapestInsertionObserver;
+    use crate::phase::construction::run_construction_phase;
+    use crate::scope::{SolverScope, StepControlPolicy};
+    use solverforge_core::domain::SolutionDescriptor;
+    use solverforge_scoring::ScoreDirector;
+    use std::any::TypeId;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    // Use the shared scored-list adapter that exposes an owner hook.
+    let access = ListRegretInsertionPhase::<Plan, usize>::new(
+        |_| 1,
+        |_| Vec::new(),
+        |_| 1,
+        |_, _| unreachable!(),
+        |_, _, _, _| unreachable!(),
+        |_, _, _| unreachable!(),
+        |_, index| index,
+        |_, &element| element,
+        0,
+    )
+    .with_element_owner_fn(Some(|_, _| {
+        CANCEL.store(true, Ordering::SeqCst);
+        Some(1)
+    }));
+    let plan = Plan::default();
+    let (mut source, entries) = bind_runtime_list_source(&access, &plan)
+        .unwrap()
+        .into_parts();
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+    let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+    let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+    scope.start_solving();
+    run_construction_phase(&mut scope, 0, "Cheapest", |phase| {
+        let mut observer =
+            PhaseCheapestInsertionObserver::new(phase, StepControlPolicy::ObserveConfigLimits);
+        run_cheapest(&access, &mut source, &entries, &mut observer);
+    });
+    assert_eq!(
+        scope.terminal_reason(),
+        crate::SolverTerminalReason::Cancelled
+    );
+    assert_eq!(scope.stats().moves_evaluated(), 0);
+    assert_eq!(scope.stats().moves_applied(), 0);
+    assert_eq!(*source.element(0), 0);
+}
+
+#[test]
 fn one_shot_stop_at_each_setup_poll_settles_once_before_any_trial() {
     let access = Access::new(
         |_| COUNT,

@@ -167,6 +167,37 @@ fn dispatch_preserves_priority_and_source_ties_across_ready_removal() {
 }
 
 #[test]
+fn dispatch_ranks_ready_entries_by_their_live_owner_after_commit() {
+    let mut graph = PrecedenceGraph {
+        successors: vec![vec![]; 3],
+        predecessor_counts: vec![0; 3],
+        durations: vec![3, 2, 1],
+    };
+    let owners = [0, 1, 1];
+    let (walk, fits) = frontier_order(&mut graph, &owners, vec![1; 2], 0, || false).unwrap();
+    assert!(!fits);
+    let mut order = Vec::new();
+    dispatch_ready(
+        graph,
+        &walk,
+        2,
+        &[0; 3],
+        &mut order,
+        |_| false,
+        |order, index| {
+            // Entry 1 moves to the busy owner, so entry 2 can start first.
+            if index == 1 && !order.is_empty() {
+                Some(0)
+            } else {
+                Some(owners[index])
+            }
+        },
+        |order, index, owner| order.push((index, owner)),
+    );
+    assert_eq!(order, [(0, 0), (2, 1), (1, 0)]);
+}
+
+#[test]
 fn dispatch_reopens_blocked_predecessors_before_releasing_successors() {
     let mut graph = PrecedenceGraph {
         successors: vec![vec![2], vec![], vec![]],

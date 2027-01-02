@@ -16,13 +16,16 @@ pub(super) struct PrecedenceGraph {
 }
 
 // Count edges as well as vertices so a single dense row cannot defer control.
-fn scan_guard(mut stopped: impl FnMut() -> bool) -> impl FnMut() -> Option<()> {
+fn scan_guard(mut stopped: impl FnMut() -> bool) -> impl FnMut(bool) -> Option<()> {
     let mut work = 0usize;
-    move || {
-        if work.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-            return None;
+    move |restart| {
+        if restart || work == 0 {
+            if stopped() {
+                return None;
+            }
+            work = GENERATION_POLL_INTERVAL;
         }
-        work = work.wrapping_add(1);
+        work -= 1;
         Some(())
     }
 }
@@ -56,12 +59,16 @@ where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
 {
-    let mut positions = source_positions(source_index.source_count(), &mut stopped)?;
+    let source_count = source_index.source_count();
+    let mut positions = source_positions(source_count, &mut stopped)?;
+    if (!entries.is_empty() || source_count >= GENERATION_POLL_INTERVAL) && stopped() {
+        return None;
+    }
     let mut successors = Vec::with_capacity(entries.len());
     let mut predecessor_counts = Vec::with_capacity(entries.len());
     let mut durations = Vec::with_capacity(entries.len());
     for (position, entry) in entries.iter().enumerate() {
-        if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
+        if position != 0 && position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
         }
         let slot = positions.get_mut(*entry)?;
@@ -76,7 +83,7 @@ where
     let mut check = scan_guard(stopped);
     let mut successor_sources = Vec::new();
     for (from_position, entry) in entries.iter().enumerate() {
-        check()?;
+        check(false)?;
         successor_sources.clear();
         if !access.extend_precedence_successor_source_indices(
             solution,
@@ -86,8 +93,12 @@ where
         ) {
             return None;
         }
+        // The access hook emits a whole row at once. Check control before
+        // indexing a large result rather than spending another interval first.
+        let mut restart = successor_sources.len() >= GENERATION_POLL_INTERVAL;
         for successor_source in &successor_sources {
-            check()?;
+            check(restart)?;
+            restart = false;
             if let Some(&to_position) = positions
                 .get(*successor_source)
                 .filter(|&&pos| pos != usize::MAX)
@@ -118,7 +129,7 @@ pub(super) fn topological_order(
     let mut check = scan_guard(stopped);
     let mut ready = Vec::new();
     for (index, &count) in remaining.iter().enumerate() {
-        check()?;
+        check(false)?;
         if count == 0 {
             observe(FrontierEvent::Ready(index));
             ready.push(index);
@@ -126,11 +137,11 @@ pub(super) fn topological_order(
     }
     let mut order = Vec::with_capacity(successors.len());
     while let Some(index) = ready.pop() {
-        check()?;
+        check(false)?;
         observe(FrontierEvent::Placed(index));
         order.push(index);
         for &successor in &successors[index] {
-            check()?;
+            check(false)?;
             remaining[successor] -= 1;
             if remaining[successor] == 0 {
                 observe(FrontierEvent::Ready(successor));
@@ -151,10 +162,10 @@ pub(super) fn downstream_durations(
 ) -> Option<Vec<usize>> {
     let mut check = scan_guard(stopped);
     for &index in topological_order.iter().rev() {
-        check()?;
+        check(false)?;
         let mut tail = 0;
         for &successor in &successors[index] {
-            check()?;
+            check(false)?;
             visit_edge(successor);
             tail = tail.max(downstream[successor]);
         }

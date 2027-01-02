@@ -1,5 +1,8 @@
 //! Bounded owner-restricted fallback behavior for regret construction.
 
+#[cfg(test)]
+mod tests;
+
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -88,7 +91,12 @@ where
         slots,
         control_policy,
     ) {
-        PrecedenceOutcome::Handled => return true,
+        PrecedenceOutcome::Handled => {
+            if phase_scope.solver_scope().is_terminate_early() {
+                phase_scope.solver_scope_mut().mark_cancelled();
+            }
+            return true;
+        }
         PrecedenceOutcome::Unsupported => {
             // A read-only graph scan can also stop for cancellation or a limit.
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
@@ -161,6 +169,10 @@ where
         step_scope.complete();
         pending.committed();
     }
+    // A blocked final owner or a cancellation during the last commit has no next poll.
+    if phase_scope.solver_scope().is_terminate_early() {
+        phase_scope.solver_scope_mut().mark_cancelled();
+    }
     true
 }
 
@@ -207,6 +219,12 @@ pub(super) fn append_entry<S, A, D, BestCb>(
     let descriptor_index = access.descriptor_index();
     let insertion_position =
         access.list_len(phase_scope.score_director().working_solution(), owner);
+    // Live owner and length hooks run after the last poll. Stop before opening
+    // a trace or taking the source; an append has no speculative trial to undo.
+    if phase_scope.solver_scope().is_terminate_early() {
+        phase_scope.solver_scope_mut().mark_cancelled();
+        return;
+    }
     let trace_token = phase_scope.record_candidate_operation(
         CandidateTraceSource::ListRegretOwnerAppend,
         None,
@@ -221,13 +239,26 @@ pub(super) fn append_entry<S, A, D, BestCb>(
     );
     if let Some(token) = trace_token {
         phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
-        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
     }
     record_construction_candidate(
         phase_scope,
         std::time::Duration::ZERO,
         std::time::Duration::ZERO,
     );
+    // Reporting progress can cancel the solve after the owner check.
+    if phase_scope.solver_scope().is_terminate_early() {
+        phase_scope.solver_scope_mut().mark_cancelled();
+        if let Some(token) = trace_token {
+            phase_scope.record_candidate_trace_disposition(
+                token,
+                CandidateTraceDisposition::ForagerIgnored,
+            );
+        }
+        return;
+    }
+    if let Some(token) = trace_token {
+        phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
+    }
     let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
     step_scope.phase_scope_mut().record_move_accepted();
     step_scope.apply_committed_change(|director| {

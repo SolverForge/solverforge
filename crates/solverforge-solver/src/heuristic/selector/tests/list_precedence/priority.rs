@@ -6,6 +6,7 @@ use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
 use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
 
 mod compiled_shift;
+mod extension;
 mod rank_pruning;
 
 fn scored(
@@ -109,6 +110,11 @@ fn remaining_path_promotes_the_only_improving_adjacent_change() {
 }
 // Independent topological schedule over fixed and current machine edges.
 pub(super) fn makespan(p: &Plan) -> Option<usize> {
+    rebuilt_timing(p).map(|(span, _)| span)
+}
+
+fn rebuilt_timing(p: &Plan) -> Option<(usize, Vec<i64>)> {
+    let mut earliest = vec![0; p.tasks.len()];
     let mut end = vec![None; p.tasks.len()];
     for _ in 0..end.len() {
         let (row, finish) = p
@@ -132,9 +138,10 @@ pub(super) fn makespan(p: &Plan) -> Option<usize> {
                     .try_fold(0usize, |s, j| Some(s.max(end[j]?)))?;
                 Some((i, start + t.duration))
             })?;
+        earliest[row] = (finish - p.tasks[row].duration) as i64;
         end[row] = Some(finish);
     }
-    end.into_iter().flatten().max()
+    Some((end.into_iter().flatten().max()?, earliest))
 }
 #[test]
 fn two_equal_critical_paths_remain_visible() {
@@ -304,33 +311,6 @@ fn endpoint_waiting_for_a_fixed_predecessor_moves_inside_the_block() {
     baseline.sort();
     promoted.sort();
     assert_eq!(baseline, promoted);
-}
-
-#[test]
-fn first_shift_advances_both_tied_tails_when_no_swap_can() {
-    use ListMoveUnion::{ListChange, ListSwap};
-    let tasks = [3, 1, 4, 9, 5]
-        .into_iter()
-        .zip([None, Some(3), Some(4), None, None])
-        .map(|(duration, next)| Task { duration, next })
-        .collect();
-    let routes = vec![vec![0, 1, 2], vec![3], vec![4]];
-    let mut d = scored(create_director(tasks, routes));
-    assert_eq!(d.calculate_score(), HardSoftScore::of(0, -13));
-    let moves = order(&d, true);
-    assert!(matches!(&moves[0], ListChange(m)
-        if m.source_position() == 0 && m.dest_position() == 3));
-    for (i, candidate) in moves.iter().enumerate() {
-        if !matches!(candidate, ListChange(_) | ListSwap(_)) {
-            continue;
-        }
-        let undo = candidate.do_move(&mut d);
-        let span = makespan(d.working_solution()).unwrap();
-        assert_eq!(span < 13, i == 0);
-        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -(span as i64)));
-        candidate.undo_move(&mut d, undo);
-        assert_eq!(d.calculate_score(), HardSoftScore::of(0, -13));
-    }
 }
 
 #[test]

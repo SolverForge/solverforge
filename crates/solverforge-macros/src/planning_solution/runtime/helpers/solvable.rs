@@ -90,7 +90,6 @@ pub(super) fn generate_solvable_solution(
                         runtime,
                         qualified_candidate_trace_provenance,
                     )
-                    .map(|_| ())
                 }
             }
 

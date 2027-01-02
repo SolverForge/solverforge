@@ -48,8 +48,16 @@ pub(super) fn generate_runtime_solve_internal(
     /* `score_director.constraint_provider` selects the constraint set; each
     provider is its own monomorphized solve, and binds its own analysis for
     the job's snapshots unless `constraint_match_enabled` is false. */
-    let declared: Vec<String> = providers.iter().map(|provider| provider.name.clone()).collect();
-    let dispatch = |provenance: TokenStream| {
+    let mode = if has_constraint_weights {
+        quote! { ::solverforge::__internal::WeightedMode }
+    } else {
+        quote! { ::solverforge::__internal::UnweightedMode }
+    };
+    let publish_solver = quote! {
+        ::solverforge::__internal::try_publish_solver_with_config_and_search::<_, _, #mode, _, _, _, _, _>
+    };
+    let dispatch = |run_solver: TokenStream, provenance: TokenStream| {
+        let declared = providers.iter().map(|provider| &provider.name);
         let arms = providers.iter().enumerate().map(|(index, provider)| {
             let constraints_fn = &provider.path;
             let name = &provider.name;
@@ -85,10 +93,7 @@ pub(super) fn generate_runtime_solve_internal(
         });
         quote! {
             let snapshot_analysis_enabled = config.constraint_match_enabled();
-            let requested_provider = config
-                .constraint_provider()
-                .map(::std::string::ToString::to_string);
-            match requested_provider.as_deref() {
+            match config.constraint_provider() {
                 #(#arms)*
                 ::core::option::Option::Some(requested) => {
                     ::core::result::Result::Err(
@@ -103,8 +108,11 @@ pub(super) fn generate_runtime_solve_internal(
             }
         }
     };
-    let retained_run = dispatch(quote! { qualified_candidate_trace_provenance });
-    let detached_run = dispatch(quote! { ::core::option::Option::None });
+    let retained_run = dispatch(
+        publish_solver,
+        quote! { qualified_candidate_trace_provenance },
+    );
+    let detached_run = dispatch(run_solver, quote! { ::core::option::Option::None });
     quote! {
         fn solve_internal(
             self,
@@ -112,7 +120,7 @@ pub(super) fn generate_runtime_solve_internal(
             qualified_candidate_trace_provenance: ::core::option::Option<
                 ::solverforge::QualifiedCandidateTraceRunProvenance,
             >,
-        ) -> ::solverforge::RuntimeBuildResult<Self> {
+        ) -> ::solverforge::RuntimeBuildResult<()> {
             ::solverforge::__internal::init_console();
             #config_expr
             #retained_run

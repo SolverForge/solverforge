@@ -1,12 +1,12 @@
 pub(super) fn generate_runtime_phase_support(
     fields: &syn::punctuated::Punctuated<syn::Field, syn::token::Comma>,
-    constraints_path: &Option<syn::Path>,
+    has_constraints: bool,
     conflict_repairs_path: &Option<syn::Path>,
     scalar_groups_path: &Option<syn::Path>,
     search_path: &Option<syn::Path>,
     solution_name: &Ident,
 ) -> TokenStream {
-    if constraints_path.is_none() {
+    if !has_constraints {
         return TokenStream::new();
     }
 
@@ -46,6 +46,12 @@ pub(super) fn generate_runtime_phase_support(
                 )
             }
         });
+    let entity_counts = fields
+        .iter()
+        .filter(|field| has_attribute(&field.attrs, "planning_entity_collection"))
+        .filter_map(|field| field.ident.as_ref())
+        .map(|field| quote! { + solution.#field.len() });
+    let total_entities = quote! { 0usize #(#entity_counts)* };
     let scalar_candidate_count_helper =
         generate_scalar_candidate_count_helper(fields, solution_name);
 
@@ -263,7 +269,6 @@ pub(super) fn generate_runtime_phase_support(
                 }
 
                 fn __solverforge_log_scale(solution: &Self) {
-                    let descriptor = Self::descriptor();
                     if Self::__solverforge_has_list_variable() {
                         ::solverforge::__internal::log_solve_start(
                             Self::__solverforge_total_list_entities(solution),
@@ -274,9 +279,7 @@ pub(super) fn generate_runtime_phase_support(
                         );
                     } else {
                         ::solverforge::__internal::log_solve_start(
-                            descriptor
-                                .total_entity_count(solution as &dyn ::std::any::Any)
-                                .unwrap_or(0),
+                            #total_entities,
                             ::core::option::Option::None,
                             ::core::option::Option::Some(
                                 Self::__solverforge_scalar_candidate_count(solution),
@@ -303,11 +306,8 @@ pub(super) fn generate_runtime_phase_support(
             #scalar_candidate_count_helper
 
             fn __solverforge_log_scale(solution: &Self) {
-                let descriptor = Self::descriptor();
                 ::solverforge::__internal::log_solve_start(
-                    descriptor
-                        .total_entity_count(solution as &dyn ::std::any::Any)
-                        .unwrap_or(0),
+                    #total_entities,
                     ::core::option::Option::None,
                     ::core::option::Option::Some(
                         Self::__solverforge_scalar_candidate_count(solution),

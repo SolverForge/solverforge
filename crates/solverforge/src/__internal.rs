@@ -19,7 +19,9 @@ pub use solverforge_core::domain::{
 pub use solverforge_scoring::api::{
     ConstraintSet, ConstraintSetChain, ConstraintSetSource, OrderedConstraintSetChain,
 };
-pub use solverforge_scoring::{Director, ScoreDirector, SolvableSolution};
+pub use solverforge_scoring::{
+    Director, ScoreDirector, SolvableSolution, UnweightedMode, WeightedMode,
+};
 
 // Solver infrastructure
 pub use solverforge_solver::DefaultCrossEntityDistanceMeter;
@@ -30,8 +32,9 @@ pub use solverforge_solver::{
     VariableSlot,
 };
 pub use solverforge_solver::{
-    log_solve_start, try_run_solver_with_config_and_search,
-    try_run_weighted_solver_with_config_and_search, RuntimeBuildResult,
+    log_solve_start, try_publish_solver_with_config_and_search,
+    try_run_solver_with_config_and_search, try_run_weighted_solver_with_config_and_search,
+    RuntimeBuildResult,
 };
 pub use solverforge_solver::{ListVariableEntity, ListVariableMetadata};
 

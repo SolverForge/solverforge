@@ -120,7 +120,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
     let shadow_config = parse_shadow_config(&input.attrs);
     let shadow_support_impl = generate_shadow_support(&shadow_config, fields, name)?;
     let constraints_path = parse_constraints_path(&input.attrs)?;
-    let constraint_providers = parse_constraint_providers(&input.attrs, &constraints_path)?;
+    let constraint_providers = parse_constraint_providers(&input.attrs, constraints_path)?;
     let config_path = parse_config_path(&input.attrs)?;
     let solver_toml_path = parse_solver_toml_path(&input.attrs);
     let search_path = parse_search_path(&input.attrs)?;
@@ -193,7 +193,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
     let list_operations = generate_list_operations(fields);
     let runtime_phase_support = generate_runtime_phase_support(
         fields,
-        &constraints_path,
+        !constraint_providers.is_empty(),
         &conflict_repairs_path,
         &scalar_groups_path,
         &search_path,

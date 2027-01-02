@@ -54,7 +54,7 @@ src/
 │   ├── bindings/variable.rs             — VariableBinding and ResolvedVariableBinding metadata/value-source helpers
 │   ├── move_types/*.rs                  — Descriptor move implementations split by move family
 │   ├── selectors/dispatch/*.rs          — Descriptor selector dispatch build/type chunks
-├── run.rs                               — log_solve_start(), try_run_solver_with_config_and_search(), and hidden try_run_weighted_solver_with_config_and_search(); crate-private configured termination and progress adapter
+├── run.rs                               — log_solve_start(), try_run_solver_with_config_and_search(), and hidden try_run_weighted_solver_with_config_and_search() and try_publish_solver_with_config_and_search(); crate-private configured termination and progress adapter
 ├── run/termination.rs                   — Configured termination parsing, build_director_termination(), and the execution-policy description
 ├── run/weight_modes.rs                  — Per-solve weight-mode choice and the director-switching solve loop
 ├── run_tests.rs                         — Tests

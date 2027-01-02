@@ -72,7 +72,9 @@ where
         log_scale,
         qualified_candidate_trace_provenance,
         build_search,
+        Delivery::Return,
     )
+    .map(|solution| solution.expect("return delivery retains the solution"))
 }
 
 enum Running<A, B> {

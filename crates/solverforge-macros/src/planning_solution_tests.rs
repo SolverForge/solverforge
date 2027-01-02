@@ -34,6 +34,19 @@ fn golden_solution_expansion_emits_model_sources_and_descriptor() {
     assert!(expanded.contains("pub fn __solverforge_entity_tasks"));
     assert!(expanded.contains("pub fn __solverforge_collection_tasks"));
     assert!(expanded.contains("create_constraints"));
+    assert!(expanded.contains("0usize + solution . tasks . len ()"));
+    assert!(expanded.contains("__solverforge_scalar_countable_range_by_index"));
+    assert!(expanded.contains("__solverforge_scalar_value_range_provider_by_index"));
+    assert!(!expanded.contains("let descriptor = Self :: descriptor ()"));
+    assert_eq!(
+        expanded
+            .matches("match config . constraint_provider ()")
+            .count(),
+        2
+    );
+    assert!(!expanded.contains("constraint_provider () . map"));
+    assert!(expanded.contains("try_publish_solver_with_config_and_search"));
+    assert!(!expanded.contains(". map (| _ | ())"));
     assert!(expanded.contains("pub trait PlanConstraintStreams"));
     assert!(expanded.contains(
         "impl < Sc : :: solverforge :: Score + 'static > PlanConstraintStreams < Sc > for :: solverforge :: stream :: ConstraintFactory < Plan , Sc >"

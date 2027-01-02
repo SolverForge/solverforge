@@ -20,13 +20,13 @@ pub(super) struct ShadowConfig {
     pub(super) entity_computes: Vec<String>,
 }
 
-fn hidden_string_attr(attrs: &[syn::Attribute], attr_name: &str) -> Option<LitStr> {
+fn hidden_string_attr<'a>(attrs: &'a [syn::Attribute], attr_name: &str) -> Option<&'a LitStr> {
     for attr in attrs {
         if attr.path().is_ident(attr_name) {
             if let Meta::NameValue(nv) = &attr.meta {
                 if let syn::Expr::Lit(expr_lit) = &nv.value {
                     if let Lit::Str(lit_str) = &expr_lit.lit {
-                        return Some(lit_str.clone());
+                        return Some(lit_str);
                     }
                 }
             }
@@ -42,7 +42,7 @@ fn hidden_rust_path_attr(attrs: &[syn::Attribute], attr_name: &str) -> Result<Op
         .map(|lit| {
             lit.parse::<syn::Path>().map_err(|_| {
                 Error::new_spanned(
-                    &lit,
+                    lit,
                     format!("`{attr_name}` must be a valid Rust path string"),
                 )
             })
@@ -67,14 +67,14 @@ pub(super) struct ConstraintProvider {
 /// `constraint_provider` comes with `constraints` and that names are unique.
 pub(super) fn parse_constraint_providers(
     attrs: &[syn::Attribute],
-    constraints_path: &Option<syn::Path>,
+    constraints_path: Option<syn::Path>,
 ) -> Result<Vec<ConstraintProvider>> {
     let Some(constraints_path) = constraints_path else {
         return Ok(Vec::new());
     };
     let mut providers = vec![ConstraintProvider {
-        name: constraint_provider_name(constraints_path),
-        path: constraints_path.clone(),
+        name: constraint_provider_name(&constraints_path),
+        path: constraints_path,
     }];
     for attr in attrs
         .iter()

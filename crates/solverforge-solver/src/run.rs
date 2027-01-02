@@ -186,7 +186,65 @@ where
         log_scale,
         qualified_candidate_trace_provenance,
         build_search,
+        Delivery::Return,
     )
+    .map(|solution| solution.expect("return delivery retains the solution"))
+}
+
+/// Generated manager jobs transfer their final solution to the runtime.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn try_publish_solver_with_config_and_search<S, C, M, V, DM, IDM, Declaration, BuildSearch>(
+    solution: S,
+    constraints: fn(&S) -> C,
+    descriptor: SolutionDescriptor,
+    entity_count_by_descriptor: fn(&S, usize) -> usize,
+    runtime: SolverRuntime<S>,
+    config: SolverConfig,
+    log_scale: fn(&S),
+    qualified_candidate_trace_provenance: Option<QualifiedCandidateTraceRunProvenance>,
+    build_search: BuildSearch,
+) -> RuntimeBuildResult<()>
+where
+    S: PlanningSolution + Clone + Send + Sync + 'static,
+    S::Score: Score + Copy + Ord + ParseableScore,
+    C: ConstraintSet<S, S::Score>,
+    M: WeightMode,
+    V: Clone + PartialEq + Send + Sync + fmt::Debug + 'static,
+    DM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
+        + Clone
+        + Send
+        + Sync
+        + fmt::Debug
+        + 'static,
+    IDM: crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter<S>
+        + Clone
+        + Send
+        + Sync
+        + fmt::Debug
+        + 'static,
+    Declaration: Search<S, V, DM, IDM>,
+    Declaration::Extensions: RuntimeExtensionRegistry<S, V, DM, IDM>,
+    BuildSearch: FnOnce(&SolverConfig, SolutionDescriptor) -> RuntimeBuildResult<Declaration>,
+{
+    try_run_solver_with_config_and_search_request::<S, C, M, V, DM, IDM, _, _>(
+        solution,
+        constraints,
+        descriptor,
+        entity_count_by_descriptor,
+        runtime,
+        config,
+        log_scale,
+        qualified_candidate_trace_provenance,
+        build_search,
+        Delivery::Publish,
+    )
+    .map(drop)
+}
+
+enum Delivery {
+    Publish,
+    Return,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +258,8 @@ fn try_run_solver_with_config_and_search_request<S, C, M, V, DM, IDM, Declaratio
     log_scale: fn(&S),
     qualified_candidate_trace_provenance: Option<QualifiedCandidateTraceRunProvenance>,
     build_search: BuildSearch,
-) -> RuntimeBuildResult<S>
+    delivery: Delivery,
+) -> RuntimeBuildResult<Option<S>>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
@@ -304,10 +363,15 @@ where
     } else {
         Default::default()
     };
+    let mut result = None;
     match terminal_reason {
         SolverTerminalReason::Completed | SolverTerminalReason::TerminatedByConfig => {
+            let publication = match delivery {
+                Delivery::Publish => std::borrow::Cow::Owned(solution),
+                Delivery::Return => std::borrow::Cow::Borrowed(&*result.insert(solution)),
+            };
             runtime.complete(
-                std::borrow::Cow::Borrowed(&solution),
+                publication,
                 current_score,
                 final_score,
                 final_telemetry,
@@ -315,6 +379,7 @@ where
             );
         }
         SolverTerminalReason::Cancelled => {
+            result = Some(solution);
             runtime.emit_cancelled(current_score, Some(final_score), final_telemetry);
         }
         SolverTerminalReason::Failed => {
@@ -341,7 +406,7 @@ where
         moves_speed = final_move_speed,
         acceptance_rate = format!("{:.1}%", acceptance_rate * 100.0),
     );
-    Ok(solution)
+    Ok(result)
 }
 
 /// Compiles one search declaration into the retained phase runner a

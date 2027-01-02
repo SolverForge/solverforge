@@ -121,6 +121,7 @@ pub use planning::scalar::target::ScalarTarget;
 pub use realtime::problem_change::ClosureProblemChange;
 pub use realtime::problem_change::ProblemChange;
 pub use run::log_solve_start;
+pub use run::try_publish_solver_with_config_and_search;
 pub use run::try_run_solver_with_config_and_search;
 pub use run::weight_modes::try_run_weighted_solver_with_config_and_search;
 pub use runtime::ListVariableEntity;

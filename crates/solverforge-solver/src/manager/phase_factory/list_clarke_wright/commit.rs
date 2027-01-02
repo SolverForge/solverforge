@@ -43,6 +43,12 @@ pub(super) fn try_commit_balanced_assignment<S, A, D, BestCb>(
         telemetry.record_discarded(phase_scope);
         return;
     };
+    // The final feasibility hook can cancel after the last insertion poll.
+    // Buffered merge publication has its own interruption policy.
+    if phase_scope.solver_scope().is_terminate_early() {
+        telemetry.record_discarded(phase_scope);
+        return;
+    }
     commit_complete_routes(
         phase_scope,
         access,

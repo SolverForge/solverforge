@@ -1,5 +1,6 @@
 use super::super::super::recreate_scope::recreates_nearby;
 use super::*;
+use crate::heuristic::r#move::list_kernel::RECREATE_NEARBY_OWNERS;
 use crate::heuristic::selector::move_selector::SearchBias;
 
 mod entities;
@@ -141,9 +142,22 @@ where
             }
         }
     }
+    let mut emitter = RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations);
+    if S::HAS_PINNED_ENTITIES
+        && context.escape()
+        && work.ledger().is_some_and(|ledger| ledger.extended_escape)
+        && recreates_nearby(slot)
+        && !slot.ownership_policy().is_explicit()
+    {
+        let count = ListAccess::entity_count(slot, solution);
+        if count > RECREATE_NEARBY_OWNERS {
+            let outside = count - RECREATE_NEARBY_OWNERS;
+            emitter.escape_rank = u16::try_from(context.step_index() % outside as u64).ok();
+        }
+    }
     Some(RuntimeListSlotCursor::Ruin(
         RuinCursor::new(
-            RuntimeListEmitter::for_ruin(move_access, skip_empty_destinations),
+            emitter,
             SmallRng::seed_from_u64(seed),
             source_pool,
             moves_per_step,

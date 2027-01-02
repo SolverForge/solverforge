@@ -1,3 +1,5 @@
+mod ordinary_ruin;
+
 use super::{director, initial_plan, run, ListPlan};
 use crate::scope::SolverScope;
 use crate::stats::choice::{TurnTrace, TURN_TRACE};

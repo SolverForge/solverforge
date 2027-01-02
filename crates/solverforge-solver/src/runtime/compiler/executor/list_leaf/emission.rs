@@ -36,6 +36,8 @@ pub(super) struct RuntimeListEmitter<'a, S, V, DM, IDM> {
     variable_id: u64,
     skip_empty_destinations: bool,
     recreate_nearby: bool,
+    /// Rank outside the nearby owners for a sustained escape opening.
+    pub(super) escape_rank: Option<u16>,
 }
 
 impl<'a, S, V, DM, IDM> RuntimeListEmitter<'a, S, V, DM, IDM>
@@ -56,6 +58,7 @@ where
             variable_id: hash_str(variable_name),
             skip_empty_destinations,
             recreate_nearby: false,
+            escape_rank: None,
         }
     }
 
@@ -82,10 +85,49 @@ where
     where
         S: PlanningSolution,
     {
-        self.recreate_scope()
-            .map_or(RecreateDestinations::ALL, |slot| {
-                nearby_recreate_destinations(slot, solution, sources)
-            })
+        let Some(slot) = self.recreate_scope() else {
+            return RecreateDestinations::ALL;
+        };
+        let nearby = nearby_recreate_destinations(slot, solution, sources);
+        let Some(mut extra) = self.escape_rank.map(usize::from) else {
+            return nearby;
+        };
+        // Pins still participate in the distance ranking. Reuse one unusable
+        // place without displacing any legal destination or a ruined source.
+        let Some(owners) = nearby.owners() else {
+            return nearby;
+        };
+        let mut vacant = None;
+        let descriptor = slot.descriptor_index();
+        for owner in owners {
+            // Owners are sorted. Skip listed indices to resolve a rank in
+            // the complement without scanning the fleet again.
+            if owner <= extra {
+                extra += 1;
+            }
+            if vacant.is_none()
+                && solution.is_entity_pinned(descriptor, owner)
+                && !sources.iter().any(|(source, _)| source == owner)
+            {
+                vacant = Some(owner);
+            }
+        }
+        let Some(vacant) = vacant else {
+            return nearby;
+        };
+        if extra > usize::from(u16::MAX)
+            || solution.is_entity_pinned(descriptor, extra)
+            || ListAccess::list_len(slot, solution, extra) == 0
+        {
+            return nearby;
+        }
+        RecreateDestinations::nearby(nearby.owners().unwrap().map(|owner| {
+            if owner == vacant {
+                extra
+            } else {
+                owner
+            }
+        }))
     }
 
     pub(super) fn move_from_recipe(

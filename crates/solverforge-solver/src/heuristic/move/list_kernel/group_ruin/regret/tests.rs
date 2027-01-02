@@ -87,9 +87,8 @@ fn repair_allowances_stop_locally_and_charge_only_granted_work() {
     assert!(parent.poll());
 }
 
-#[test]
-fn sampled_windows_borrow_sorted_owners_even_when_the_subset_wraps() {
-    let plan = super::GroupRuinPlan {
+fn singleton_plan() -> super::GroupRuinPlan {
+    super::GroupRuinPlan {
         removed: (0..8).map(|p| (0, p)).collect(),
         unit_ends: (1..=8).collect(),
         bounds: JointBounds::default(),
@@ -98,19 +97,114 @@ fn sampled_windows_borrow_sorted_owners_even_when_the_subset_wraps() {
         widen: false,
         chain: false,
         skip_empty_destinations: false,
-    };
+    }
+}
+
+#[test]
+fn sampled_windows_borrow_sorted_owners_even_when_the_subset_wraps() {
+    let plan = singleton_plan();
     let owners = [1, 3, 5, 7, 9, 11, 13, 15];
-    let (all, limit) = super::owner_window(&plan, &owners[..5], &[20; 5], 3);
+    let window = super::owner_window(&plan, &owners[..5], 3, |_| Some(20)).unwrap();
+    let all = window.targets;
     assert!(std::ptr::eq(all[0], &owners[..5]));
-    assert_eq!(limit, Some(2));
-    let (subset, limit) = super::owner_window(&plan, &owners, &[20; 8], 2);
+    assert_eq!(window.sample, Some(2));
+    let window = super::owner_window(&plan, &owners, 2, |_| Some(20)).unwrap();
+    let subset = window.targets;
     assert!(std::ptr::eq(subset[0], &owners[2..]));
-    assert_eq!(limit, Some(2));
-    let (wrapped, limit) = super::owner_window(&plan, &owners, &[20; 8], 5);
+    assert_eq!(window.sample, Some(2));
+    let window = super::owner_window(&plan, &owners, 5, |_| Some(20)).unwrap();
+    let wrapped = window.targets;
     assert!(all[1].is_empty() && subset[1].is_empty());
     assert!(std::ptr::eq(wrapped[0], &owners[..3]));
     assert!(std::ptr::eq(wrapped[1], &owners[5..]));
-    assert_eq!(limit, Some(2));
+    assert_eq!(window.sample, Some(2));
+}
+
+#[test]
+fn large_windows_read_only_rotated_targets_and_keep_low_id_ties() {
+    let mut plan = singleton_plan();
+    let owners: Vec<_> = (0..4096).map(|i| 2 * i + 1).collect();
+    plan.removed[0].0 = owners[4092] - 1;
+    let mut reads = Vec::new();
+    let window = super::owner_window(&plan, &owners, 2, |owner| {
+        reads.push(owner);
+        Some(owner + 1)
+    })
+    .unwrap();
+    assert_eq!(reads, [1, 3, 5, 7, 8189, 8191]);
+    assert_eq!(window.sample, Some(2));
+    let mut parent = RepairBudget::new(&|| false, None);
+    let mut allowance = Allowance::new(&mut parent);
+    let result = probe_window(window.targets, false, |batch| {
+        search_eligible_placement(
+            batch,
+            1,
+            |owner| window.length(owner),
+            plan.bounds,
+            window.sample,
+            |owner, positions, _| {
+                assert!(allowance.edit() && allowance.score());
+                assert!(positions[0] == 0 || positions[0] == owner + 1);
+                Placement::Scored(1)
+            },
+        )
+    });
+    assert_eq!((parent.record.edits, parent.record.scores), (12, 12));
+    assert_eq!(
+        result,
+        JointSearch::Done {
+            best: Some(JointChoice {
+                entity: 1,
+                positions: smallvec::smallvec![0],
+                score: 1,
+            }),
+            second: Some(1),
+        }
+    );
+    let mut polls = 0;
+    assert!(super::owner_window(&plan, &owners, 2, |_| {
+        polls += 1;
+        (polls != 3).then_some(1)
+    })
+    .is_none());
+    assert_eq!(polls, 3);
+}
+
+#[test]
+fn grouped_window_keeps_first_denied_edit_after_excluded_placements() {
+    let mut plan = singleton_plan();
+    plan.unit_ends.remove(0);
+    let owners: Vec<_> = (0..4096).collect();
+    let mut reads = 0;
+    let window = super::owner_window(&plan, &owners, 0, |_| {
+        reads += 1;
+        Some(0)
+    })
+    .unwrap();
+    assert_eq!(reads, 641);
+    assert_eq!(window.targets[0], owners.as_slice());
+    let mut parent = RepairBudget::new(&|| false, None);
+    let mut allowance = Allowance::new(&mut parent);
+    let result = probe_window(window.targets, false, |batch| {
+        search_eligible_placement(
+            batch,
+            2,
+            |owner| window.length(owner),
+            plan.bounds,
+            window.sample,
+            |_, _, _| {
+                if allowance.edit() {
+                    Placement::<usize>::Excluded
+                } else {
+                    Placement::Stop
+                }
+            },
+        )
+    });
+    assert_eq!(result, JointSearch::Interrupted);
+    assert!(!allowance.poll());
+    assert_eq!((parent.record.edits, parent.record.scores), (640, 0));
+    assert!(parent.poll());
 }
 
 #[test]

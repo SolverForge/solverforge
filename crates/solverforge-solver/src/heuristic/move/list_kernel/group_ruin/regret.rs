@@ -6,54 +6,95 @@ use crate::list_groups::RegretValue;
 use std::ops::Range;
 
 const MAX_SCORES: usize = 512;
+const MAX_EDITS: usize = 640;
 
-// Reserve room for all subsequent singleton regret
-// rounds and descent before spending the allowance on the first stop.
+struct OwnerWindow<'a> {
+    targets: [&'a [usize]; 2],
+    measured: [&'a [usize]; 2],
+    lengths: SmallVec<[usize; 16]>,
+    sample: Option<usize>,
+}
+
+impl OwnerWindow<'_> {
+    fn length(&self, owner: usize) -> usize {
+        let [first, second] = self.measured;
+        let index = first
+            .binary_search(&owner)
+            .unwrap_or_else(|_| first.len() + second.binary_search(&owner).unwrap());
+        self.lengths[index]
+    }
+}
+
 fn owner_window<'a>(
     plan: &GroupRuinPlan,
     owners: &'a [usize],
-    lengths: &[usize],
     placed: usize,
-) -> ([&'a [usize]; 2], Option<usize>) {
+    mut length: impl FnMut(usize) -> Option<usize>,
+) -> Option<OwnerWindow<'a>> {
     let n = plan.removed.len();
-    if n != plan.unit_ends.len() || owners.is_empty() {
-        return ([owners, &[]], None);
-    }
-    let probes = n.saturating_mul(n + 1) / 2;
-    let mut gaps = if n == 1 {
+    let singleton = n == plan.unit_ends.len() && !owners.is_empty();
+    // Each unsampled owner attempts at least one edit. Keep the first
+    // denied attempt in the length cache. Pass all targets to the search
+    // so the owner count still selects the same shortlist strategy.
+    let measured = if singleton {
+        owners
+    } else {
+        &owners[..owners.len().min(MAX_EDITS + 1)]
+    };
+    let mut window = OwnerWindow {
+        targets: [owners, &[]],
+        measured: [measured, &[]],
+        lengths: SmallVec::new(),
+        sample: None,
+    };
+    // Reserve room for subsequent singleton rounds and descent.
+    let mut gaps = if n <= 1 {
         MAX_SCORES
     } else {
+        let probes = n.saturating_mul(n + 1) / 2;
         (MAX_SCORES - 1 - super::descent::MAX_TRIALS) / probes
     };
-    if lengths.iter().map(|&len| len + 1).sum::<usize>() <= gaps {
-        return ([owners, &[]], None);
-    }
-    // Reserve endpoints before sampling interiors, even when each route
-    // fits individually. Short routes return their unused share.
-    let start = (owners.partition_point(|&e| e < plan.removed[0].0) + placed) % owners.len();
     let count = owners.len().min((gaps / 2).max(1));
-    let mut window = SmallVec::<[usize; MAX_SCORES / 2]>::new();
-    window.extend((0..count).map(|offset| (start + offset) % owners.len()));
-    window.sort_unstable_by_key(|&i| lengths[i]);
-    let mut limit = None;
-    for (rank, &i) in window.iter().enumerate() {
+    let mut start = 0;
+    if singleton && count < owners.len() {
+        start = (owners.partition_point(|&e| e < plan.removed[0].0) + placed) % owners.len();
+        let end = start + count;
+        // Probe low owner IDs first even when sampling started in the suffix.
+        window.targets = if end <= owners.len() {
+            [&owners[start..end], &[]]
+        } else {
+            [&owners[..end - owners.len()], &owners[start..]]
+        };
+        // Even an empty route needs one gap. When all routes cannot fit,
+        // only the sampled routes need their lengths read or retained.
+        if owners.len() > gaps {
+            window.measured = window.targets;
+            start = 0;
+        }
+    }
+    for &owner in window.measured.into_iter().flatten() {
+        window.lengths.push(length(owner)?);
+    }
+    if !singleton || window.lengths.iter().map(|&len| len + 1).sum::<usize>() <= gaps {
+        if window.measured[0].len() == owners.len() {
+            window.targets = window.measured;
+        }
+        return Some(window);
+    }
+    // Short routes return their unused share before sampling interiors.
+    let lengths = &window.lengths;
+    let mut order = SmallVec::<[usize; MAX_SCORES / 2]>::new();
+    order.extend((0..count).map(|offset| (start + offset) % lengths.len()));
+    order.sort_unstable_by_key(|&i| lengths[i]);
+    for (rank, &i) in order.iter().enumerate() {
         let share = gaps / (count - rank);
         if lengths[i] >= share {
-            limit = Some(share);
+            window.sample = Some(share);
             break;
         }
         gaps -= lengths[i] + 1;
     }
-    // Probe the low owner IDs first even when sampling started in the suffix.
-    let end = start + count;
-    let targets: [&[usize]; 2] = if count == owners.len() {
-        [owners, &[]]
-    } else if end <= owners.len() {
-        [&owners[start..end], &[]]
-    } else {
-        [&owners[..end - owners.len()], &owners[start..]]
-    };
-    (targets, limit)
+    Some(window)
 }
 
 pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
@@ -65,20 +106,16 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
     gaps: &super::joint::PlacedGaps,
     owners: &[usize],
 ) -> Option<(Range<usize>, JointChoice<S::Score>)> {
-    let lengths: SmallVec<[usize; 16]> = owners
-        .iter()
-        .take_while(|_| control.poll())
-        .map(|&e| access.list_len(d.working_solution(), e))
-        .collect();
-    if lengths.len() != owners.len() {
-        return None;
-    }
-    let (targets, sample) = owner_window(
+    let window = owner_window(
         plan,
         owners,
-        &lengths,
         values.iter().filter(|v| v.is_none()).count(),
-    );
+        |owner| {
+            control
+                .poll()
+                .then(|| access.list_len(d.working_solution(), owner))
+        },
+    )?;
     let mut winner = None;
     let mut rank = None;
     for unit in plan.units() {
@@ -88,7 +125,7 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         if values[unit.start].is_none() {
             continue;
         }
-        let result = probe_window(targets, plan.regional, |destinations| {
+        let result = probe_window(window.targets, plan.regional, |destinations| {
             super::probe(
                 access,
                 plan,
@@ -97,8 +134,8 @@ pub(super) fn choose<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                 &mut values[unit.start..unit.end],
                 gaps,
                 destinations,
-                sample,
-                |owner| lengths[owners.binary_search(&owner).unwrap()],
+                window.sample,
+                |owner| window.length(owner),
             )
         });
         let JointSearch::Done {
@@ -166,7 +203,7 @@ impl<'a, C> Allowance<'a, C> {
     pub(super) fn new(parent: &'a mut C) -> Self {
         Self {
             parent,
-            edits: 640,
+            edits: MAX_EDITS,
             scores: MAX_SCORES,
             exhausted: false,
         }

@@ -5,9 +5,9 @@ use crate::phase::control::{sort_observed, GENERATION_POLL_INTERVAL};
 mod key;
 #[cfg(test)]
 mod tests;
-pub(super) use key::AssignmentMoveIndex;
 #[cfg(test)]
 pub(super) use key::{normalized_move_key, AssignmentMoveKey};
+pub(super) use key::{AssignmentMoveIndex, PrefixScan};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScalarAssignmentMoveOptions {

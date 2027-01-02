@@ -38,7 +38,7 @@ where
 {
     pub(super) group_index: usize,
     pub(super) assignment: &'a ScalarAssignmentBinding<S>,
-    pub(super) cursor: ScalarAssignmentMoveCursor<S, true>,
+    pub(super) cursor: ScalarAssignmentMoveCursor<'a, S, true>,
     pub(super) pending: Option<CompoundScalarMove<'a, S>>,
     pub(super) options: ScalarAssignmentMoveOptions,
     pub(super) accepted: usize,

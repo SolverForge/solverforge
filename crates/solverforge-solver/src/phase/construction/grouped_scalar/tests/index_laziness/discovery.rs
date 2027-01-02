@@ -2,11 +2,11 @@ use super::*;
 use crate::phase::construction::grouped_scalar::FAMILY_COUNT;
 use crate::stats::choice::{Ledger, Trial};
 
-fn cursor(
-    binding: &ScalarAssignmentBinding<Plan>,
+fn cursor<'a>(
+    binding: &'a ScalarAssignmentBinding<Plan>,
     plan: &Plan,
     family: AssignmentMoveFamily,
-) -> ScalarAssignmentMoveCursor<Plan> {
+) -> ScalarAssignmentMoveCursor<'a, Plan> {
     let options =
         ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, usize::MAX, 0);
     ScalarAssignmentMoveCursor::from_family_range_with_state(
@@ -16,6 +16,57 @@ fn cursor(
         false,
         ScalarAssignmentState::new(binding, plan),
     )
+}
+
+#[test]
+fn last_interval_poll_resumes_the_discovered_allocation_and_turn() {
+    let (binding, mut plan) = fixture("interval");
+    plan.values = (0..512).map(|row| Some(row % 2)).collect();
+    let open = || {
+        let mut stream = cursor(&binding, &plan, AssignmentMoveFamily::ValueLongWindowSwap)
+            .with_interval_prefixes(true);
+        stream.options.max_rematch_size = plan.values.len();
+        stream
+    };
+    let mut total = 0;
+    let expected = open()
+        .pull_family(
+            &binding,
+            &plan,
+            &mut || {
+                total += 1;
+                false
+            },
+            &mut (),
+        )
+        .unwrap();
+    assert!(expected.edits().len() >= crate::phase::control::GENERATION_POLL_INTERVAL);
+    let mut stream = open();
+    let mut polls = 0;
+    assert!(stream
+        .pull_family(
+            &binding,
+            &plan,
+            &mut || {
+                polls += 1;
+                polls == total
+            },
+            &mut ()
+        )
+        .is_none());
+    let storage = stream.pending.as_ref().unwrap().0.edits().as_ptr();
+    assert_eq!(stream.retry_slot, Some(0));
+    assert_eq!(stream.yielded, 0);
+    let resumed = stream
+        .pull_family(&binding, &plan, &mut || false, &mut ())
+        .unwrap();
+    assert_eq!(resumed.edits().as_ptr(), storage);
+    assert_eq!(resumed.prefix_ends(), expected.prefix_ends());
+    assert_eq!(
+        normalized_move_key(&resumed),
+        normalized_move_key(&expected)
+    );
+    assert_eq!(stream.yielded, 1);
 }
 
 #[test]

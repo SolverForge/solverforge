@@ -2,7 +2,7 @@ use solverforge_core::domain::PlanningSolution;
 
 #[cfg(test)]
 use super::assignment_candidate::{normalized_move_key, AssignmentMoveKey};
-use super::assignment_candidate::{AssignmentMoveIndex, ScalarAssignmentMoveOptions};
+use super::assignment_candidate::{AssignmentMoveIndex, PrefixScan, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{CapacityCursor, OptionalAdjustmentCursor};
 use super::assignment_family::{AssignmentFamilyCursor, AssignmentMoveFamily};
@@ -19,11 +19,11 @@ pub(super) struct ResumeScratch {
     changed: Vec<(usize, Option<usize>)>,
 }
 
-pub(crate) struct ScalarAssignmentMoveCursor<S, const PLACEMENT: bool = false>
+pub(crate) struct ScalarAssignmentMoveCursor<'a, S, const PLACEMENT: bool = false>
 where
     S: PlanningSolution,
 {
-    marker: std::marker::PhantomData<fn() -> S>,
+    pending: Option<Box<(CompoundScalarMove<'a, S>, PrefixScan)>>,
     options: ScalarAssignmentMoveOptions,
     state: ScalarAssignmentState,
     // All value families borrow the same rotated coordinates.
@@ -54,7 +54,7 @@ struct AssignmentFamilySlot {
     exhausted: bool,
 }
 
-impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<'_, S> {
     #[cfg(test)]
     pub(crate) fn new(
         group: &ScalarAssignmentBinding<S>,
@@ -86,7 +86,7 @@ impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S> {
 
 // Construction opens a single entity domain. Keep window and repair-family
 // dispatch out of the generated placement loop for each control callback.
-impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S, true> {
+impl<S: PlanningSolution> ScalarAssignmentMoveCursor<'_, S, true> {
     pub(super) fn exclude_completed_optional_entities(
         &mut self,
         group: &ScalarAssignmentBinding<S>,
@@ -151,7 +151,7 @@ impl<S: PlanningSolution> ScalarAssignmentMoveCursor<S, true> {
     }
 }
 
-impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
+impl<'a, S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<'a, S, PLACEMENT> {
     fn from_family_range_with_state(
         options: ScalarAssignmentMoveOptions,
         family: AssignmentMoveFamily,
@@ -166,7 +166,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         };
         Self {
             state,
-            marker: std::marker::PhantomData,
+            pending: None,
             options,
             family_slots: families
                 .into_iter()
@@ -225,12 +225,14 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 slot.cursor.resume_after_placement(placed);
             }
         }
+        self.pending = None;
+        self.retry_slot = None;
         self.seen.clear();
         self.yielded = 0;
         any_changed
     }
 
-    pub(crate) fn next_move_with_control<'a>(
+    pub(crate) fn next_move_with_control(
         &mut self,
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
@@ -242,7 +244,7 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
         self.pull_family(group, solution, should_stop, &mut ())
     }
 
-    pub(crate) fn pull_family<'a>(
+    pub(crate) fn pull_family(
         &mut self,
         group: &'a ScalarAssignmentBinding<S>,
         solution: &S,
@@ -283,7 +285,15 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 stopped = stopped || should_stop();
                 stopped
             };
-            let candidate = self.next_slot_move(group, solution, slot_index, &mut stop, work);
+            let (candidate, mut scan) = if let Some(pending) = self.pending.take() {
+                let (candidate, scan) = *pending;
+                (Some(candidate), scan)
+            } else {
+                (
+                    self.next_slot_move(group, solution, slot_index, &mut stop, work),
+                    self.seen.begin(),
+                )
+            };
             let Some(mut candidate) = candidate else {
                 if stopped || work.stopped() {
                     self.retry_slot = Some(slot_index);
@@ -295,12 +305,20 @@ impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, P
                 exhausted_turns += 1;
                 continue;
             };
-            if work.stopped() {
-                return None;
-            }
             exhausted_turns = 0;
             let interval = candidate.prefix_ends().is_some();
-            let unique = self.seen.retain_unique(&mut candidate);
+            let unique = if work.stopped() {
+                None
+            } else {
+                self.seen
+                    .scan(&mut candidate, &mut scan, || stop() || work.stopped())
+            };
+            let Some(unique) = unique else {
+                // Discovery already advanced. Resume this turn without regenerating the move.
+                self.pending = Some(Box::new((candidate, scan)));
+                self.retry_slot = Some(slot_index);
+                return None;
+            };
             if let Some(w) = work.ledger() {
                 w.family(family, unique, !unique, start.unwrap());
                 if interval && unique {

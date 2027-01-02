@@ -169,7 +169,7 @@ where
     candidate
 }
 
-impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<S, PLACEMENT> {
+impl<S: PlanningSolution, const PLACEMENT: bool> ScalarAssignmentMoveCursor<'_, S, PLACEMENT> {
     /// Return the maintained base and rotated buffers to the solve-owned pool.
     pub(crate) fn into_state(mut self) -> ScalarAssignmentState {
         if !PLACEMENT {

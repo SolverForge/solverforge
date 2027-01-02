@@ -241,18 +241,28 @@ impl<'a, S> CompoundScalarMove<'a, S> {
         self.pending_prefix.then_some(&self.indices)
     }
 
-    /// Filter score points without removing edits needed by a longer endpoint.
+    /// Filter score points in place. On interruption the unread tail stays intact.
     pub(crate) fn retain_prefixes(
         &mut self,
-        mut keep: impl FnMut(&[CompoundScalarEdit<'a, S>]) -> bool,
-    ) -> bool {
+        read: &mut usize,
+        kept: &mut usize,
+        mut keep: impl FnMut(&[CompoundScalarEdit<'a, S>]) -> Option<bool>,
+    ) -> Option<bool> {
         debug_assert!(self.pending_prefix);
-        self.indices.retain(|&end| keep(&self.edits[..end]));
+        while *read < self.indices.len() {
+            let end = self.indices[*read];
+            if keep(&self.edits[..end])? {
+                self.indices[*kept] = end;
+                *kept += 1;
+            }
+            *read += 1;
+        }
+        self.indices.truncate(*kept);
         let Some(&last) = self.indices.last() else {
-            return false;
+            return Some(false);
         };
         self.edits.truncate(last);
-        true
+        Some(true)
     }
 
     /// Resolve a retained trial only after its winning legal boundary is known.

@@ -32,37 +32,78 @@ pub(in super::super) struct AssignmentMoveIndex {
     starts: FastMap<(usize, u64), SmallVec<[usize; 1]>>,
 }
 
+#[derive(Default)]
+pub(in super::super) struct PrefixScan {
+    start: usize,
+    read: usize,
+    kept: usize,
+    processed: usize,
+    fingerprint: u64,
+    matched: MatchedPrefix,
+}
+
 impl AssignmentMoveIndex {
     pub(in super::super) fn clear(&mut self) {
         self.starts.clear();
         self.arena.clear();
     }
 
+    #[cfg(test)]
     pub(in super::super) fn retain_unique<S>(
         &mut self,
         candidate: &mut CompoundScalarMove<'_, S>,
     ) -> bool {
-        let start = self.arena.len();
-        let mut matched = MatchedPrefix::default();
-        let mut processed = 0;
-        let mut fingerprint = 0_u64;
+        self.scan(candidate, &mut self.begin(), || false).unwrap()
+    }
+
+    pub(in super::super) fn begin(&self) -> PrefixScan {
+        PrefixScan {
+            start: self.arena.len(),
+            ..Default::default()
+        }
+    }
+
+    pub(in super::super) fn scan<S>(
+        &mut self,
+        candidate: &mut CompoundScalarMove<'_, S>,
+        scan: &mut PrefixScan,
+        mut stop: impl FnMut() -> bool,
+    ) -> Option<bool> {
+        let mut remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
+        let mut tick = || {
+            remaining -= 1;
+            if remaining == 0 {
+                remaining = crate::phase::control::GENERATION_POLL_INTERVAL;
+                if stop() {
+                    return None;
+                }
+            }
+            Some(())
+        };
         let mut keep = |edits: &[CompoundScalarEdit<'_, S>]| {
-            // Ends increase, so even rejected prefixes feed the next endpoint.
-            for edit in &edits[processed..] {
+            for edit in &edits[scan.processed..] {
+                tick()?;
                 let mut hasher = FastHasher::default();
                 edit_key(edit).hash(&mut hasher);
-                fingerprint = fingerprint.wrapping_add(hasher.finish());
+                scan.fingerprint = scan.fingerprint.wrapping_add(hasher.finish());
+                scan.processed += 1;
             }
-            processed = edits.len();
-            self.register(start, fingerprint, edits, &mut matched)
+            self.register_observed(
+                scan.start,
+                scan.fingerprint,
+                edits,
+                &mut scan.matched,
+                &mut tick,
+            )
         };
         if candidate.prefix_ends().is_some() {
-            candidate.retain_prefixes(keep)
+            candidate.retain_prefixes(&mut scan.read, &mut scan.kept, keep)
         } else {
             keep(candidate.edits())
         }
     }
 
+    #[cfg(test)]
     fn register<S>(
         &mut self,
         start: usize,
@@ -70,8 +111,21 @@ impl AssignmentMoveIndex {
         edits: &[CompoundScalarEdit<'_, S>],
         matched: &mut MatchedPrefix,
     ) -> bool {
+        self.register_observed(start, fingerprint, edits, matched, &mut || Some(()))
+            .unwrap()
+    }
+
+    fn register_observed<S>(
+        &mut self,
+        start: usize,
+        fingerprint: u64,
+        edits: &[CompoundScalarEdit<'_, S>],
+        matched: &mut MatchedPrefix,
+        tick: &mut impl FnMut() -> Option<()>,
+    ) -> Option<bool> {
         let bucket = self.starts.entry((edits.len(), fingerprint)).or_default();
         for &offset in bucket.iter() {
+            tick()?;
             let skip = if matched.offset == offset {
                 matched.end
             } else {
@@ -84,54 +138,68 @@ impl AssignmentMoveIndex {
             if same_edits(
                 &self.arena[offset + skip..offset + edits.len()],
                 &edits[skip..],
-            ) {
+                tick,
+            )? {
                 matched.offset = offset;
                 matched.end = edits.len();
-                return false;
+                return Some(false);
             }
         }
         // Exact identities must outlive released moves. Only accepted endpoints
         // extend the arena, sharing the prefix already stored for this trial.
         let stored = self.arena.len() - start;
-        self.arena.extend(edits[stored..].iter().map(edit_key));
+        for edit in &edits[stored..] {
+            tick()?;
+            self.arena.push(edit_key(edit));
+        }
         bucket.push(start);
-        true
+        Some(true)
     }
 }
 
 // Both slices come from the same length bucket. Compare borrowed keys so a
 // reordered hit never needs a second copy of the recipe.
-fn same_edits<S>(left: &[EditKey], right: &[CompoundScalarEdit<'_, S>]) -> bool {
-    if left
-        .iter()
-        .zip(right)
-        .all(|(key, edit)| *key == edit_key(edit))
-    {
-        return true;
+fn same_edits<S>(
+    left: &[EditKey],
+    right: &[CompoundScalarEdit<'_, S>],
+    tick: &mut impl FnMut() -> Option<()>,
+) -> Option<bool> {
+    let mut equal = true;
+    for (key, edit) in left.iter().zip(right) {
+        tick()?;
+        if *key != edit_key(edit) {
+            equal = false;
+            break;
+        }
+    }
+    if equal {
+        return Some(true);
     }
     if left.len() <= 8 {
-        return left.iter().all(|edit| {
+        return Some(left.iter().all(|edit| {
             left.iter().filter(|value| *value == edit).count()
                 == right
                     .iter()
                     .filter(|value| edit_key(value) == *edit)
                     .count()
-        });
+        }));
     }
     let mut counts = FastMap::default();
     for edit in left {
+        tick()?;
         *counts.entry(edit).or_insert(0_usize) += 1;
     }
     for edit in right {
+        tick()?;
         let Some(count) = counts.get_mut(&edit_key(edit)) else {
-            return false;
+            return Some(false);
         };
         if *count == 0 {
-            return false;
+            return Some(false);
         }
         *count -= 1;
     }
-    true
+    Some(true)
 }
 
 // Independent sorted oracle for the family traversal tests.
@@ -280,6 +348,40 @@ mod tests {
         reordered.last_mut().unwrap().to_value = None;
         assert!(seen.register(start, 42, &reordered, &mut matched));
         assert_eq!(matched.compared, keys.len());
+    }
+
+    #[test]
+    fn interrupted_compaction_resumes_without_registering_the_same_endpoint_twice() {
+        let keys: Vec<_> = (0..1024).map(|i| (0, i, 0, Some(i))).collect();
+        let mut seen = AssignmentMoveIndex::default();
+        assert!(insert(&mut seen, &keys[..1]));
+        let mut trial = CompoundScalarMove::interval_trial(
+            "interval",
+            edits(&keys),
+            (1..=keys.len()).collect(),
+        );
+        let original = trial.edits().as_ptr();
+        let mut scan = seen.begin();
+        let mut stops = 0;
+        while seen.scan(&mut trial, &mut scan, || true).is_none() {
+            stops += 1;
+            assert!(stops < 12);
+        }
+        assert!(stops > 1);
+        assert_eq!(trial.edits().as_ptr(), original);
+        assert_eq!(trial.prefix_ends().unwrap(), (2..=1024).collect::<Vec<_>>());
+        assert_eq!(&seen.arena[1..], keys);
+        let mut duplicate = CompoundScalarMove::new("ordinary", edits(&keys));
+        let mut scan = seen.begin();
+        let mut polls = 0;
+        assert_eq!(
+            seen.scan(&mut duplicate, &mut scan, || {
+                polls += 1;
+                polls == 6
+            }),
+            None
+        );
+        assert_eq!(seen.scan(&mut duplicate, &mut scan, || false), Some(false));
     }
 
     #[test]

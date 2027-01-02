@@ -82,7 +82,7 @@ where
     group: &'a ScalarGroupBinding<S>,
     activation: Option<GroupedScalarActivation>,
     assignment_cursor:
-        Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<S>>,
+        Option<crate::phase::construction::grouped_scalar::ScalarAssignmentMoveCursor<'a, S>>,
     pooled_assignment: AssignmentPool,
 }
 

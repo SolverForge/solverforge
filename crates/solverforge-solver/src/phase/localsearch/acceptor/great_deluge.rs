@@ -39,18 +39,6 @@ impl<S: PlanningSolution> Debug for GreatDelugeAcceptor<S> {
     }
 }
 
-impl<S: PlanningSolution> Clone for GreatDelugeAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            rain_speed: self.rain_speed,
-            water_level: self.water_level,
-            initial_score: self.initial_score,
-            completed_steps: self.completed_steps,
-            levels: vec![0; S::Score::levels_count()],
-        }
-    }
-}
-
 impl<S: PlanningSolution> GreatDelugeAcceptor<S> {
     /// Creates a new Great Deluge acceptor.
     ///

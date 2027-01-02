@@ -371,3 +371,13 @@ fn check_history(
         history.iter().filter(|&&s| s == worst).count()
     );
 }
+
+#[test]
+fn fixed_history_restarts_in_place() {
+    let mut acceptor = dlas(8);
+    let ring = acceptor.previous_scores.as_ptr();
+    let start = SoftScore::of(-7);
+    acceptor.phase_started(&start);
+    assert_eq!(acceptor.previous_scores.as_ptr(), ring);
+    assert_eq!(acceptor.previous_scores, [start; 8]);
+}

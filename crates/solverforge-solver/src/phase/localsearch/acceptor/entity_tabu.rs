@@ -38,16 +38,6 @@ impl Debug for EntityTabuAcceptor {
     }
 }
 
-impl Clone for EntityTabuAcceptor {
-    fn clone(&self) -> Self {
-        Self {
-            entity_tabu_size: self.entity_tabu_size,
-            entity_tabu_list: self.entity_tabu_list.clone(),
-            current_step_entities: self.current_step_entities.clone(),
-        }
-    }
-}
-
 impl EntityTabuAcceptor {
     /// Creates a new entity tabu acceptor.
     ///

@@ -243,7 +243,7 @@ fn tabu_search_blocks_recent_entities_and_allows_aspiration() {
     let second = signature(0, "worker", &[7], &[], &[12], &[13]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(first.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(first));
 
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-9), Some(&second),));
 
@@ -258,7 +258,7 @@ fn tabu_search_blocks_recent_values() {
     let second = signature(0, "worker", &[], &[42], &[12], &[13]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(first.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(first));
 
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-8), Some(&second),));
 }
@@ -272,7 +272,7 @@ fn tabu_search_blocks_exact_move_and_undo_move() {
     let undo_repeat = signature(0, "worker", &[], &[], &[30, 40], &[10, 20]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(committed.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(committed));
 
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-8), Some(&exact_repeat),));
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-8), Some(&undo_repeat),));
@@ -286,7 +286,7 @@ fn tabu_search_self_undoing_move_blocks_both_memories() {
     let same_id_repeat = signature(0, "worker", &[], &[], &[10, 20], &[10, 20]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(committed.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(committed));
 
     // The reverse memory must hold the real move identity, not an emptied
     // vector: a self-undoing move is tabu under an undo-only policy.
@@ -306,7 +306,7 @@ fn tabu_search_undo_memory_matches_candidate_move_identity() {
     let unrelated_with_same_undo_id = signature(0, "worker", &[], &[], &[30], &[20]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(committed.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(committed));
 
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-8), Some(&reverse)));
     assert!(acceptor.is_accepted(
@@ -353,7 +353,7 @@ fn tabu_search_move_only_policy_blocks_recent_exact_move() {
     let repeated = signature(0, "worker", &[], &[], &[10, 20], &[99]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(committed.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(committed));
 
     assert!(!acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-9), Some(&repeated)));
 }
@@ -388,7 +388,7 @@ fn tabu_search_scoped_tokens_do_not_collide_across_variables() {
     let second = signature(0, "worker_b", &[7], &[42], &[12], &[13]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(first.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(first));
 
     assert!(acceptor.is_accepted(&SoftScore::of(-9), &SoftScore::of(-8), Some(&second)));
 }
@@ -402,8 +402,8 @@ fn tabu_search_reverse_memory_survives_tenure_eviction_transfer() {
     let unrelated = signature(0, "worker", &[], &[], &[30], &[40]);
 
     acceptor.phase_started(&SoftScore::of(-10));
-    acceptor.step_ended(&SoftScore::of(-9), Some(unrelated.clone()));
-    acceptor.step_ended(&SoftScore::of(-9), Some(first.clone()));
+    acceptor.step_ended(&SoftScore::of(-9), Some(unrelated));
+    acceptor.step_ended(&SoftScore::of(-9), Some(first));
 
     // Tenure 1: the unrelated identity was evicted; the reverse of `first`
     // must still be blocked by the surviving owned token.

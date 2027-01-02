@@ -29,20 +29,6 @@ impl<S: PlanningSolution> Debug for DiversifiedLateAcceptanceAcceptor<S> {
     }
 }
 
-impl<S: PlanningSolution> Clone for DiversifiedLateAcceptanceAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            late_acceptance_size: self.late_acceptance_size,
-            horizon: self.horizon,
-            previous_scores: self.previous_scores.clone(),
-            late_score_index: self.late_score_index,
-            best_score: self.best_score,
-            late_worse_score: self.late_worse_score,
-            late_worse_occurrences: self.late_worse_occurrences,
-        }
-    }
-}
-
 impl<S: PlanningSolution> DiversifiedLateAcceptanceAcceptor<S> {
     pub(crate) fn new(late_acceptance_size: usize) -> Self {
         assert!(
@@ -124,7 +110,9 @@ impl<S: PlanningSolution> Acceptor<S> for DiversifiedLateAcceptanceAcceptor<S> {
                 *initial_score,
             );
         } else {
-            self.previous_scores = vec![*initial_score; self.late_acceptance_size];
+            self.previous_scores.clear();
+            self.previous_scores
+                .resize(self.late_acceptance_size, *initial_score);
         }
         self.late_score_index = 0;
         self.late_worse_occurrences = self.late_acceptance_size;

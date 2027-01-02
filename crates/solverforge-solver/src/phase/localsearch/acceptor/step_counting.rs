@@ -34,16 +34,6 @@ impl<S: PlanningSolution> Debug for StepCountingHillClimbingAcceptor<S> {
     }
 }
 
-impl<S: PlanningSolution> Clone for StepCountingHillClimbingAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            step_count_limit: self.step_count_limit,
-            steps_since_improvement: self.steps_since_improvement,
-            best_score: self.best_score,
-        }
-    }
-}
-
 impl<S: PlanningSolution> StepCountingHillClimbingAcceptor<S> {
     /// Creates a new Step Counting Hill Climbing acceptor.
     ///

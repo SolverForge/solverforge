@@ -62,7 +62,7 @@ fn validate_tabu_size(field_name: &str, value: Option<usize>) -> Option<usize> {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct TabuMemory<T> {
     tenure: Option<usize>,
     entries: Vec<T>,
@@ -139,19 +139,6 @@ impl<S: PlanningSolution> Debug for TabuSearchAcceptor<S> {
             .field("undo_move_tabu_size", &self.reverse_move_memory.tenure)
             .field("aspiration_enabled", &self.aspiration_enabled)
             .finish()
-    }
-}
-
-impl<S: PlanningSolution> Clone for TabuSearchAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            entity_memory: self.entity_memory.clone(),
-            value_memory: self.value_memory.clone(),
-            move_memory: self.move_memory.clone(),
-            reverse_move_memory: self.reverse_move_memory.clone(),
-            aspiration_enabled: self.aspiration_enabled,
-            best_score: self.best_score,
-        }
     }
 }
 

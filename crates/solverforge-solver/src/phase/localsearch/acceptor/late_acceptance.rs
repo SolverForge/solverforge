@@ -49,19 +49,6 @@ impl<S: PlanningSolution> Debug for LateAcceptanceAcceptor<S> {
     }
 }
 
-impl<S: PlanningSolution> Clone for LateAcceptanceAcceptor<S> {
-    fn clone(&self) -> Self {
-        Self {
-            late_acceptance_size: self.late_acceptance_size,
-            horizon: self.horizon,
-            lag: self.lag,
-            score_history: self.score_history.clone(),
-            current_index: self.current_index,
-            best_score: self.best_score,
-        }
-    }
-}
-
 impl<S: PlanningSolution> LateAcceptanceAcceptor<S> {
     /// Creates a new late acceptance acceptor.
     ///

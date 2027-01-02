@@ -47,18 +47,6 @@ impl Debug for MoveTabuAcceptor {
     }
 }
 
-impl Clone for MoveTabuAcceptor {
-    fn clone(&self) -> Self {
-        Self {
-            move_tabu_size: self.move_tabu_size,
-            move_tabu_list: self.move_tabu_list.clone(),
-            current_step_move: self.current_step_move,
-            aspiration_enabled: self.aspiration_enabled,
-            best_score: self.best_score,
-        }
-    }
-}
-
 impl MoveTabuAcceptor {
     /// Creates a new move tabu acceptor with aspiration enabled.
     ///

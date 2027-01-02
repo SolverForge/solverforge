@@ -38,16 +38,6 @@ impl Debug for ValueTabuAcceptor {
     }
 }
 
-impl Clone for ValueTabuAcceptor {
-    fn clone(&self) -> Self {
-        Self {
-            value_tabu_size: self.value_tabu_size,
-            value_tabu_list: self.value_tabu_list.clone(),
-            current_step_values: self.current_step_values.clone(),
-        }
-    }
-}
-
 impl ValueTabuAcceptor {
     /// Creates a new value tabu acceptor.
     ///

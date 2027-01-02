@@ -4,7 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use crate::builder::context::SourceElement;
-use crate::phase::control::GENERATION_POLL_INTERVAL;
+use crate::phase::control::{sort_observed, GENERATION_POLL_INTERVAL};
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 
 /// Retry earlier blocked sources in order after each commit. Failed attempts
@@ -56,11 +56,21 @@ pub(super) fn ordered_elements<'a, E: 'a>(
         }
         ranked.push((key(entry.element), entry.source_index));
     }
-    if stopped() {
-        return None;
+    if ranked.len() <= GENERATION_POLL_INTERVAL {
+        if stopped() {
+            return None;
+        }
+        ranked.sort_unstable();
+        return (!stopped()).then(|| ranked.into_iter().map(|(_, entry)| entry).collect());
     }
-    ranked.sort_unstable();
-    (!stopped()).then(|| ranked.into_iter().map(|(_, entry)| entry).collect())
+    sort_observed(&mut ranked, Ord::cmp, &mut stopped)?;
+    ranked
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, source))| {
+            (!index.is_multiple_of(GENERATION_POLL_INTERVAL) || !stopped()).then_some(source)
+        })
+        .collect()
 }
 
 pub(super) fn order_for_phase<'a, S, D, BestCb, E: 'a>(
@@ -86,3 +96,6 @@ where
     }
     ordered
 }
+
+#[cfg(test)]
+mod tests;

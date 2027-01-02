@@ -12,17 +12,19 @@ use crate::stats::{
 };
 use solverforge_config::{ConstructionHeuristicConfig, ConstructionHeuristicType};
 use solverforge_core::domain::SolutionDescriptor;
+use solverforge_core::score::HardSoftScore;
 use solverforge_scoring::ScoreDirector;
 use std::any::TypeId;
 
 #[derive(Clone, Default)]
 struct Plan {
     routes: [Vec<usize>; 2],
-    score: Option<SoftScore>,
+    allow_first_owner: bool,
+    score: Option<HardSoftScore>,
 }
 
 impl PlanningSolution for Plan {
-    type Score = SoftScore;
+    type Score = HardSoftScore;
     const HAS_PINNED_ENTITIES: bool = true;
 
     fn score(&self) -> Option<Self::Score> {
@@ -34,7 +36,7 @@ impl PlanningSolution for Plan {
     }
 
     fn is_entity_pinned(&self, _: usize, owner: usize) -> bool {
-        owner == 0
+        owner == 0 && !self.allow_first_owner
     }
 
     fn generated_list_owner_count(&self, _: usize) -> usize {
@@ -184,6 +186,95 @@ fn first_fit_last_trial_honors_callback_cancellation_but_commits_at_exact_allowa
             dispositions.contains(&CandidateTraceDisposition::Applied),
             !cancel
         );
+    }
+}
+
+#[test]
+fn first_fit_cancelled_alternate_ignores_both_trials_but_exact_allowance_replays_original() {
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+    use std::sync::atomic::AtomicBool;
+
+    static TERMINATE: AtomicBool = AtomicBool::new(false);
+    for cancel in [false, true] {
+        TERMINATE.store(false, Ordering::SeqCst);
+        // Either insertion worsens the baseline equally. Signal cancellation only
+        // while scoring the alternate, before first fit can replay the original.
+        let penalty = IncrementalUniConstraint::new(
+            ConstraintRef::new("", "Occupied route"),
+            ImpactType::Penalty,
+            source(
+                (|p: &Plan| p.routes.as_slice()) as fn(&Plan) -> &[Vec<usize>],
+                ChangeSource::Descriptor(0),
+            ),
+            move |p: &Plan, route: &Vec<usize>| {
+                if p.routes[1] == [0] {
+                    TERMINATE.store(cancel, Ordering::SeqCst);
+                }
+                !route.is_empty()
+            },
+            |_: &Vec<usize>| HardSoftScore::ONE_HARD,
+            true,
+        );
+        let plan = Plan {
+            allow_first_owner: true,
+            ..Default::default()
+        };
+        let mut director = ScoreDirector::new(plan, (penalty,));
+        let baseline = director.calculate_score();
+        assert_eq!(baseline, HardSoftScore::of(0, 0));
+        let mut scope = SolverScope::new_with_callback(director, (), Some(&TERMINATE), None);
+        scope.set_current_score(baseline);
+        scope.inphase_move_count_limit = Some(2);
+        scope.inphase_score_calc_count_limit = Some(2);
+
+        assert_eq!(solve_first_fit(generated_list(), &mut scope), !cancel);
+        assert_eq!(scope.stats().moves_evaluated(), 2);
+        assert_eq!(scope.stats().score_calculations(), 2);
+        assert_eq!(scope.stats().moves_applied(), u64::from(!cancel));
+        assert_eq!(
+            scope.terminal_reason() == crate::SolverTerminalReason::Cancelled,
+            cancel
+        );
+        let original = if cancel { vec![] } else { vec![0] };
+        assert_eq!(scope.working_solution().routes, [original, vec![]]);
+        let score = if cancel {
+            baseline
+        } else {
+            HardSoftScore::of(-1, 0)
+        };
+        assert_eq!(scope.current_score(), Some(&score));
+        assert_eq!(scope.score_director_mut().calculate_score(), score);
+
+        let trace = scope.stats().snapshot().candidate_trace.unwrap();
+        assert_eq!(trace.pulls.len(), 2);
+        for (owner, pull) in trace.pulls.iter().enumerate() {
+            assert_eq!(
+                pull.identity,
+                Some(CandidateTraceIdentity::logical_move(
+                    0,
+                    "visits",
+                    "list_insertion",
+                    [0, owner, 0]
+                ))
+            );
+            let applied = !cancel && owner == 0;
+            let dispositions = &pull.dispositions;
+            assert!(dispositions.contains(&CandidateTraceDisposition::Evaluated));
+            assert_eq!(
+                dispositions.contains(&CandidateTraceDisposition::ForagerIgnored),
+                !applied
+            );
+            assert_eq!(
+                dispositions.contains(&CandidateTraceDisposition::Selected),
+                applied
+            );
+            assert_eq!(
+                dispositions.contains(&CandidateTraceDisposition::Applied),
+                applied
+            );
+        }
     }
 }
 

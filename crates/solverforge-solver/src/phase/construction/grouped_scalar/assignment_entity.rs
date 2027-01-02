@@ -2,7 +2,7 @@ use super::assignment_stream::Discovery;
 use solverforge_core::domain::PlanningSolution;
 
 use super::assignment_candidate::{
-    check_chunk, order_candidates, ordered_entities, AssignmentMoveIntent,
+    check_chunk, ordered_entities, rotate_positions, AssignmentMoveIntent,
     ScalarAssignmentMoveOptions,
 };
 use super::assignment_family::AssignmentPass;
@@ -38,7 +38,7 @@ impl EntityValueCursor {
         should_stop: &mut impl Discovery,
     ) -> Option<CompoundScalarMove<'a, S>> {
         if self.pass == AssignmentPass::RefreshSupport {
-            self.entities = super::assignment_scarcity::required_entities_by_scarcity(
+            let mut entities = super::assignment_scarcity::required_entities_by_scarcity(
                 group,
                 solution,
                 state,
@@ -46,7 +46,8 @@ impl EntityValueCursor {
                 None,
                 should_stop,
             )?;
-            order_candidates(&mut self.entities, self.options);
+            rotate_positions(&mut entities, self.options.entity_offset, should_stop)?;
+            self.entities = entities;
             self.pass = AssignmentPass::Direct;
         }
         if self.pass == AssignmentPass::Augmenting
@@ -362,9 +363,8 @@ impl OptionalAdjustmentCursor {
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut targets = state.assigned_by_pressure(group, solution, true, work, stop)?;
-        order_candidates(&mut targets, options);
-        state.guide_endpoints(group, solution, &mut targets, work);
+        let targets =
+            state.pressure_order(group, solution, true, options.entity_offset, work, stop)?;
         Some(Self {
             kind: OptionalAdjustmentKind::Release,
             targets,
@@ -390,10 +390,11 @@ impl OptionalAdjustmentCursor {
             },
             &mut || stop() || work.stopped(),
         )?;
-        let mut sources = state.assigned_by_pressure(group, solution, true, work, stop)?;
-        order_candidates(&mut targets, options);
-        order_candidates(&mut sources, options);
-        state.guide_endpoints(group, solution, &mut sources, work);
+        rotate_positions(&mut targets, options.entity_offset, &mut || {
+            stop() || work.stopped()
+        })?;
+        let sources =
+            state.pressure_order(group, solution, true, options.entity_offset, work, stop)?;
         Some(Self {
             kind: OptionalAdjustmentKind::Transfer,
             targets,

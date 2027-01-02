@@ -294,39 +294,82 @@ impl ScalarAssignmentState {
     }
 }
 impl ScalarAssignmentState {
+    pub(in super::super) fn pressure_order<S: solverforge_core::domain::PlanningSolution>(
+        &mut self,
+        group: &ScalarAssignmentBinding<S>,
+        solution: &S,
+        optional_only: bool,
+        offset: usize,
+        work: &mut impl crate::stats::choice::Observe,
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<Vec<usize>> {
+        let mut rows = self.assigned_by_pressure(group, solution, optional_only, work, stop)?;
+        let rotated =
+            super::super::assignment_candidate::rotate_positions(&mut rows, offset, &mut || {
+                stop() || work.stopped()
+            });
+        if rotated.is_none()
+            || self
+                .guide_endpoints(group, solution, &mut rows, work, stop)
+                .is_none()
+        {
+            self.recycle_pressure(rows);
+            return None;
+        }
+        Some(rows)
+    }
+
     // Rotate one nominee to the front. History remains in membership, even
     // when it is pinned and cannot itself be nominated.
-    pub(in super::super) fn guide_endpoints<S: solverforge_core::domain::PlanningSolution>(
+    fn guide_endpoints<S: solverforge_core::domain::PlanningSolution>(
         &self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         rows: &mut Vec<usize>,
         work: &mut impl crate::stats::choice::Observe,
-    ) {
+        stop: &mut impl FnMut() -> bool,
+    ) -> Option<()> {
+        use super::super::assignment_candidate::{check_chunk, rotate_positions};
         if !self.guide_penalties {
-            return;
+            return Some(());
         }
+        let large = rows.len() > crate::phase::control::GENERATION_POLL_INTERVAL;
         if S::HAS_PINNED_ENTITIES {
-            rows.retain(|&row| !solution.is_entity_pinned(group.target.descriptor_index, row));
+            let mut kept = 0;
+            for i in 0..rows.len() {
+                if large {
+                    check_chunk(i, &mut || stop() || work.stopped())?;
+                }
+                let row = rows[i];
+                if !solution.is_entity_pinned(group.target.descriptor_index, row) {
+                    rows[kept] = row;
+                    kept += 1;
+                }
+            }
+            rows.truncate(kept);
         }
-        let first = rows.iter().position(|&row| {
+        for (i, &row) in rows.iter().enumerate() {
+            if large {
+                check_chunk(i, &mut || stop() || work.stopped())?;
+            }
             let (Some(key), Some(value)) = (self.rows[row].sequence(), self.rows[row].value())
             else {
-                return false;
+                continue;
             };
             if self.sequence_target.is_some_and(|target| target != value) {
-                return false;
+                continue;
             }
-            adjacent_sequences(key).any(|neighbor| {
+            if adjacent_sequences(key).any(|neighbor| {
                 if let Some(cost) = work.meter() {
                     cost.probes += 1;
                 }
                 !self.sequence_has_value(value, neighbor)
             }) || key == 0
                 || key == usize::MAX
-        });
-        if let Some(first) = first {
-            rows[..=first].rotate_right(1);
+            {
+                return rotate_positions(&mut rows[..=i], i, &mut || stop() || work.stopped());
+            }
         }
+        Some(())
     }
 }

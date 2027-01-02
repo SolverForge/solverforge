@@ -124,6 +124,7 @@ where
     Some(entities)
 }
 
+#[cfg(test)]
 pub(super) fn order_candidates<T>(candidates: &mut [T], options: ScalarAssignmentMoveOptions) {
     if !candidates.is_empty() {
         let len = candidates.len();
@@ -152,11 +153,18 @@ pub(super) struct PositionOrder {
     pub(super) sorts: usize,
 }
 
-fn rotate_positions(
+pub(super) fn rotate_positions(
     rows: &mut [usize],
-    left: usize,
-    stop: &mut impl FnMut() -> bool,
+    offset: usize,
+    stop: &mut impl Discovery,
 ) -> Option<()> {
+    if rows.is_empty() || offset == 0 {
+        return Some(());
+    }
+    let left = offset % rows.len();
+    if left == 0 {
+        return Some(());
+    }
     if rows.len() <= GENERATION_POLL_INTERVAL {
         rows.rotate_left(left);
         return Some(());

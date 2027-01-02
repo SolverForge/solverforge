@@ -4,7 +4,7 @@ use solverforge_core::domain::PlanningSolution;
 use super::assignment_block::{
     ValueBlockReassignmentCursor, ValueLongWindowCursor, ValueWindowCursor,
 };
-use super::assignment_candidate::{order_candidates, ScalarAssignmentMoveOptions};
+use super::assignment_candidate::{rotate_positions, ScalarAssignmentMoveOptions};
 use super::assignment_cycle::CycleWindowCursor;
 use super::assignment_entity::{
     AssignmentMoveKind, CapacityCursor, EntityValueCursor, OptionalAdjustmentCursor,
@@ -73,13 +73,12 @@ impl AssignmentFamilyCursor {
             },
             stop,
         )?;
-        order_candidates(&mut entities, options);
+        rotate_positions(&mut entities, options.entity_offset, stop)?;
         Some(Self::entity_values(
             entities,
             options,
             AssignmentMoveKind::Optional,
             FastMap::default(),
-            None,
         ))
     }
 
@@ -117,7 +116,7 @@ impl AssignmentFamilyCursor {
         if should_stop.poll() {
             return None;
         }
-        order_candidates(&mut entities, options);
+        rotate_positions(&mut entities, options.entity_offset, should_stop)?;
         Some(Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,
@@ -163,9 +162,8 @@ impl AssignmentFamilyCursor {
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Self> {
-        let mut entities = state.assigned_by_pressure(group, solution, false, work, stop)?;
-        order_candidates(&mut entities, options);
-        state.guide_endpoints(group, solution, &mut entities, work);
+        let mut entities =
+            state.pressure_order(group, solution, false, options.entity_offset, work, stop)?;
         let support = if state.guide_penalties {
             let Some(support) = super::assignment_scarcity::available_support(
                 group,
@@ -183,29 +181,26 @@ impl AssignmentFamilyCursor {
         } else {
             FastMap::default()
         };
+        if state.guide_penalties
+            && promote_penalty(&mut entities, group.target.descriptor_index, work, stop).is_none()
+        {
+            state.recycle_pressure(entities);
+            return None;
+        }
         Some(Self::entity_values(
             entities,
             options,
             AssignmentMoveKind::Reassignment,
             support,
-            work.ledger()
-                .filter(|_| state.guide_penalties)
-                .and_then(|w| w.penalties.active(group.target.descriptor_index)),
         ))
     }
 
     fn entity_values(
-        mut entities: Vec<usize>,
+        entities: Vec<usize>,
         options: ScalarAssignmentMoveOptions,
         kind: AssignmentMoveKind,
         value_degrees: FastMap<usize, usize>,
-        penalties: Option<&solverforge_core::fast_hash::FastSet<usize>>,
     ) -> Self {
-        if let Some(penalties) = penalties.filter(|set| !set.is_empty()) {
-            if let Some(first) = entities.iter().position(|row| penalties.contains(row)) {
-                entities[..=first].rotate_right(1);
-            }
-        }
         Self::EntityValues(EntityValueCursor {
             entities,
             entity_pos: 0,
@@ -281,4 +276,30 @@ impl AssignmentMoveFamily {
         }
         families
     }
+}
+
+fn promote_penalty(
+    rows: &mut [usize],
+    descriptor: usize,
+    work: &mut impl crate::stats::choice::Observe,
+    stop: &mut impl FnMut() -> bool,
+) -> Option<()> {
+    use crate::phase::control::GENERATION_POLL_INTERVAL as CHUNK;
+    for (index, chunk) in rows.chunks(CHUNK).enumerate() {
+        if index != 0 && (stop() || work.stopped()) {
+            return None;
+        }
+        let Some(penalties) = work
+            .ledger()
+            .and_then(|w| w.penalties.active(descriptor))
+            .filter(|set| !set.is_empty())
+        else {
+            break;
+        };
+        if let Some(pos) = chunk.iter().position(|row| penalties.contains(row)) {
+            let first = index * CHUNK + pos;
+            return rotate_positions(&mut rows[..=first], first, &mut || stop() || work.stopped());
+        }
+    }
+    Some(())
 }

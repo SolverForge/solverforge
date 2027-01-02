@@ -66,6 +66,57 @@ fn stop_at(cutoff: usize) -> impl FnMut() -> bool {
 }
 
 #[test]
+fn interrupted_pressure_order_recycles_rows_before_retry() {
+    let group = binding();
+    let mut state = ScalarAssignmentState::new(&group, &Plan);
+    let mut polls = 0;
+    let mut expected = state
+        .assigned_by_pressure(&group, &Plan, false, &mut (), &mut || {
+            polls += 1;
+            false
+        })
+        .unwrap();
+    let offset = expected.len() / 2;
+    expected.rotate_left(offset);
+    let scratch = Vec::with_capacity(ROWS);
+    let ptr = scratch.as_ptr();
+    state.recycle_pressure(scratch);
+    assert!(state
+        .pressure_order(
+            &group,
+            &Plan,
+            false,
+            offset,
+            &mut (),
+            &mut stop_at(polls + 2)
+        )
+        .is_none());
+    let retry = state
+        .pressure_order(&group, &Plan, false, offset, &mut (), &mut || false)
+        .unwrap();
+    assert_eq!(retry.as_ptr(), ptr);
+    assert_eq!(retry, expected);
+}
+
+#[test]
+fn seeded_rotation_interrupts_and_retries_in_exact_source_order() {
+    let mut partial: Vec<_> = (0..ROWS).collect();
+    assert!(rotate_positions(&mut partial, ROWS / 2, &mut stop_at(2)).is_none());
+    assert_ne!(partial[0], 0);
+    for len in [0, 1, ROWS, ROWS + 1] {
+        for offset in [0, 1, len, ROWS / 2, usize::MAX] {
+            let mut rows: Vec<_> = (0..len).collect();
+            rotate_positions(&mut rows, offset, &mut || false).unwrap();
+            let mut expected: Vec<_> = (0..len).collect();
+            if len != 0 {
+                expected.rotate_left(offset % len);
+            }
+            assert_eq!(rows, expected);
+        }
+    }
+}
+
+#[test]
 fn entity_ranking_reads_only_eligible_keys_once_and_breaks_ties_by_row() {
     let group = binding();
     let eligible = |row: usize| !row.is_multiple_of(5);

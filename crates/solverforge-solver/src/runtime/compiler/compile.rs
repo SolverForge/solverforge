@@ -37,9 +37,17 @@ where
     let mut found = false;
     let graph = compile_subgraph(config, source, &mut found)?;
     if graph.config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
+        // Without phases the limit decides whether the default search runs at
+        // all, so report a missing limit before asking for other selectors.
+        let missing_limit =
+            graph.config.phases.is_empty() && graph.default_bindings.default_eligible();
         return Err(super::local_search::local_search_shape(
             "search_policy",
-            "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static",
+            if missing_limit {
+                "adaptive needs a limit under [termination]: without declared phases or a limit, the default local search does not run"
+            } else {
+                "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static"
+            },
         ));
     }
     Ok(graph)

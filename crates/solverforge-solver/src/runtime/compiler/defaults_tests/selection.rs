@@ -173,6 +173,32 @@ fn omitted_local_search_requires_an_effective_solver_termination() {
 }
 
 #[test]
+fn adaptive_defaults_without_a_limit_report_the_missing_limit() {
+    let compile = |model, config: SolverConfig| {
+        let context = SearchContext::new(descriptor(), model, config.resolved_random_seed())
+            .expect("search context should bind");
+        compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+            .map(|_| ())
+    };
+    let adaptive = SolverConfig {
+        search_policy: Some(solverforge_config::SearchPolicy::Adaptive),
+        ..SolverConfig::default()
+    };
+
+    for model in [static_model(Scenario::Cvrp), dynamic_model(Scenario::Cvrp)] {
+        let error = compile(model.clone(), adaptive.clone()).expect_err("no limit is set");
+        assert_eq!(error.path, "search_policy");
+        let message = error.to_string();
+        assert!(message.contains("[termination]"), "{message}");
+        assert!(!message.contains("stratified_random"), "{message}");
+
+        compile(model.clone(), adaptive.clone().with_termination_seconds(1))
+            .expect("the same request with a limit is valid");
+        compile(model, SolverConfig::default()).expect("a static solve needs no limit");
+    }
+}
+
+#[test]
 fn equivalent_typed_and_dynamic_cvrp_capabilities_freeze_the_same_default_local_search_order() {
     let typed = default_local_search_plan(static_model(Scenario::Cvrp));
     let dynamic = default_local_search_plan(dynamic_model_with_profile(

@@ -1,4 +1,4 @@
-//! Cancellation on the last owner-restricted append.
+//! Cancellation during owner setup and on the last owner-restricted append.
 
 use super::super::super::ListRegretInsertionPhase;
 use super::super::run_regret;
@@ -14,6 +14,30 @@ use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 use std::any::TypeId;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[test]
+fn owner_slots_stop_before_reservation_and_between_initialization_chunks() {
+    use super::{zeroed_slots, GENERATION_POLL_INTERVAL};
+
+    assert!(zeroed_slots(usize::MAX, || true).is_none());
+    let count = 2 * GENERATION_POLL_INTERVAL + 1;
+    let mut polls = 0;
+    let interrupted = zeroed_slots(count, || {
+        polls += 1;
+        polls == 2
+    });
+    assert!(interrupted.is_none());
+    assert_eq!(polls, 2);
+
+    let mut polls = 0;
+    let slots = zeroed_slots(count, || {
+        polls += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(polls, 3);
+    assert_eq!(slots, vec![0; count]);
+}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Cancel {

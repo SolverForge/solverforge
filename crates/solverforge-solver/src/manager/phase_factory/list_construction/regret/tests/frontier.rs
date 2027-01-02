@@ -98,17 +98,91 @@ fn frontier_cancellation_does_not_select_a_fallback() {
     assert_eq!(
         frontier_order(&mut graph, &[0; N], vec![1], 3, || {
             polls += 1;
-            polls == 2
+            // Owner setup, then two chunks of the topological walk.
+            polls == 3
         }),
         None
     );
-    assert_eq!(polls, 2);
+    assert_eq!(polls, 3);
+}
+
+#[test]
+fn sparse_frontier_stops_during_source_rank_initialization() {
+    use super::super::super::ListRegretInsertionPhase;
+    use crate::builder::context::bind_runtime_list_source;
+    use crate::test_utils::TestSolution;
+    use std::cell::Cell;
+
+    const LAST: usize = GENERATION_POLL_INTERVAL * 2;
+    let solution = TestSolution::new();
+    let access = ListRegretInsertionPhase::<TestSolution, usize>::new(
+        |_| LAST + 1,
+        |_| Vec::new(),
+        |_| 1,
+        |_, _| 0,
+        |_, _, _, _| unreachable!(),
+        |_, _, _| unreachable!(),
+        |_, index| index,
+        |_, element| *element,
+        0,
+    )
+    .with_precedence_hooks(Some(|_, _| 7), Some(|_, _, _| {}));
+    let (source, _) = bind_runtime_list_source(&access, &solution)
+        .unwrap()
+        .into_parts();
+    let polls = Cell::new(0);
+    let entries = [LAST];
+    ranked_durations(&access, &solution, &source, &entries, || {
+        polls.set(polls.get() + 1);
+        false
+    })
+    .unwrap();
+    let cut = polls.get() + 2;
+    polls.set(0);
+    let ranks = precedence_downstream_by_source(&access, &solution, &source, &entries, || {
+        polls.set(polls.get() + 1);
+        polls.get() == cut
+    });
+    assert!(ranks.is_none());
+    assert_eq!(polls.get(), cut);
+    let ranks =
+        precedence_downstream_by_source(&access, &solution, &source, &entries, || false).unwrap();
+    assert_eq!(ranks[LAST], 7);
+    assert!(ranks[..LAST].iter().all(|&rank| rank == 0));
+}
+
+#[test]
+fn dispatch_stops_during_owner_setup_before_reading_live_owners() {
+    let graph = PrecedenceGraph {
+        successors: vec![vec![]],
+        predecessor_counts: vec![0],
+        durations: vec![1],
+    };
+    let mut polls = 0;
+    dispatch_ready(
+        graph,
+        &[0],
+        GENERATION_POLL_INTERVAL * 4,
+        &[0],
+        &mut (),
+        |_| {
+            polls += 1;
+            // Three single-entry passes, then the third owner chunk.
+            polls == 6
+        },
+        |_, _| panic!("cancelled setup reached owner lookup"),
+        |_, _, _| panic!("cancelled setup committed"),
+    );
+    assert_eq!(polls, 6);
 }
 
 #[test]
 fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
     const LEN: usize = GENERATION_POLL_INTERVAL + 1;
-    for cut in [2, 4, 5, 6, usize::MAX] {
+    // Two chunks each for downstream storage, duration walk, predecessor
+    // times and initial ready entries, plus one owner chunk.
+    const SETUP: usize = 4 * 2 + 1;
+    for cut in [SETUP, SETUP + 2, SETUP + 3, SETUP + 4, usize::MAX] {
         let graph = PrecedenceGraph {
             successors: vec![vec![]; LEN],
             predecessor_counts: vec![0; LEN],
@@ -129,13 +203,13 @@ fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
             |_, _| Some(0),
             |count, _, _| *count += 1,
         );
-        // Two downstream polls, one extra wide scan poll, then scan and commit per entry.
-        assert_eq!(polls, cut.min(2 * LEN + 3));
+        // One extra wide scan poll, then scan and commit per entry.
+        assert_eq!(polls, cut.min(SETUP + 2 * LEN + 1));
         assert_eq!(
             commits,
             match cut {
                 usize::MAX => LEN,
-                6 => 1,
+                n if n == SETUP + 4 => 1,
                 _ => 0,
             }
         );

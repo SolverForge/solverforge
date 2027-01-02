@@ -8,7 +8,7 @@ use solverforge_scoring::Director;
 
 use super::super::super::order::Pending;
 use super::evaluation::{apply_insertion, evaluate_regret};
-use super::precedence::{solve_precedence_frontier_regret, PrecedenceOutcome};
+use super::precedence::{solve_precedence_frontier_regret, zeroed_slots, PrecedenceOutcome};
 use super::RegretEvaluation;
 use super::{
     RegretAccess, OWNER_RESTRICTED_BEST_INSERTION_WORK_BUDGET, OWNER_RESTRICTED_REGRET_TRIAL_BUDGET,
@@ -36,7 +36,11 @@ where
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
-    let mut slots = vec![0usize; entity_count];
+    let Some(mut slots) = zeroed_slots(entity_count, || {
+        control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+    }) else {
+        return true;
+    };
     for (index, &entry) in entries.iter().enumerate() {
         if index.is_multiple_of(GENERATION_POLL_INTERVAL)
             && control_policy.should_terminate_construction(phase_scope.solver_scope_mut())

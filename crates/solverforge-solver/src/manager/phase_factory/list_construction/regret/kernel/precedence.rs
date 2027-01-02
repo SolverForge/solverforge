@@ -21,6 +21,35 @@ use super::super::super::graph::{
     FrontierEvent, PrecedenceGraph,
 };
 
+pub(super) fn zeroed_slots(count: usize, mut stopped: impl FnMut() -> bool) -> Option<Vec<usize>> {
+    if count != 0 && stopped() {
+        return None;
+    }
+    let mut slots = Vec::with_capacity(count);
+    while slots.len() < count {
+        if !slots.is_empty() && stopped() {
+            return None;
+        }
+        slots.resize((slots.len() + GENERATION_POLL_INTERVAL).min(count), 0);
+    }
+    Some(slots)
+}
+
+fn initial_ready(
+    topological: &[usize],
+    remaining: &[usize],
+    mut stopped: impl FnMut() -> bool,
+) -> Option<Vec<usize>> {
+    let mut ready = Vec::with_capacity(topological.len());
+    for chunk in topological.chunks(GENERATION_POLL_INTERVAL) {
+        if stopped() {
+            return None;
+        }
+        ready.extend(chunk.iter().copied().filter(|&index| remaining[index] == 0));
+    }
+    Some(ready)
+}
+
 pub(super) fn precedence_downstream_by_source<S, A>(
     access: &A,
     solution: &S,
@@ -33,7 +62,7 @@ where
     A: RegretAccess<S>,
 {
     let downstream = ranked_durations(access, solution, source_index, entries, &stopped)?;
-    let mut by_source = vec![0usize; source_index.source_count()];
+    let mut by_source = zeroed_slots(source_index.source_count(), &stopped)?;
     for (position, &entry) in entries.iter().enumerate() {
         if position.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
             return None;
@@ -97,9 +126,9 @@ fn frontier_order(
     owners: &[usize],
     mut slots: Vec<usize>,
     mut budget: usize,
-    stopped: impl FnMut() -> bool,
+    mut stopped: impl FnMut() -> bool,
 ) -> Option<(Vec<usize>, bool)> {
-    let mut ready = vec![0usize; slots.len()];
+    let mut ready = zeroed_slots(slots.len(), &mut stopped)?;
     let mut width = 0usize;
     let mut fits = true;
     let order = topological_order(
@@ -247,11 +276,11 @@ where
         return PrecedenceOutcome::Handled;
     };
     let mut remaining = graph.predecessor_counts;
-    let mut ready = topological
-        .iter()
-        .copied()
-        .filter(|&index| remaining[index] == 0)
-        .collect::<Vec<_>>();
+    let Some(mut ready) = initial_ready(&topological, &remaining, || {
+        control_policy.should_terminate_construction(phase_scope.solver_scope_mut())
+    }) else {
+        return PrecedenceOutcome::Handled;
+    };
 
     while !ready.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
@@ -390,9 +419,12 @@ fn dispatch_ready<T>(
     mut live_owner: impl FnMut(&T, usize) -> Option<usize>,
     mut commit: impl FnMut(&mut T, usize, usize),
 ) {
+    let Some(buffer) = zeroed_slots(keys.len(), || stopped(state)) else {
+        return;
+    };
     let Some(downstream) = downstream_durations(
         &graph.successors,
-        vec![0; keys.len()],
+        buffer,
         |index, _| graph.durations[index],
         |to| graph.predecessor_counts[to] += 1,
         topological,
@@ -401,13 +433,15 @@ fn dispatch_ready<T>(
         return;
     };
     let mut remaining = graph.predecessor_counts;
-    let mut predecessor_ready = vec![0usize; keys.len()];
-    let mut owner_ready = vec![0usize; entity_count];
-    let mut ready = topological
-        .iter()
-        .copied()
-        .filter(|&index| remaining[index] == 0)
-        .collect::<Vec<_>>();
+    let Some(mut predecessor_ready) = zeroed_slots(keys.len(), || stopped(state)) else {
+        return;
+    };
+    let Some(mut owner_ready) = zeroed_slots(entity_count, || stopped(state)) else {
+        return;
+    };
+    let Some(mut ready) = initial_ready(topological, &remaining, || stopped(state)) else {
+        return;
+    };
     while !ready.is_empty() {
         let mut best = None;
         for (position, &entry) in ready.iter().enumerate() {

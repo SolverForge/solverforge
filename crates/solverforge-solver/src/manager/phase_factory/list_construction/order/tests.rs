@@ -1,4 +1,46 @@
-use super::{ordered_elements, sort_observed, SourceElement, GENERATION_POLL_INTERVAL};
+use super::{ordered_elements, sort_observed, Pending, SourceElement, GENERATION_POLL_INTERVAL};
+
+#[test]
+fn pending_matches_restart_from_first_unplaced_source() {
+    let width = GENERATION_POLL_INTERVAL * 3 + 1;
+    let mut remaining: Vec<_> = (0..width * 2).rev().collect();
+    let mut pending = Pending::new((0..width * 2).rev());
+    // Build a long blocked prefix, commit inside it, then alternate between
+    // its ends and fresh sources. Finish with a fully blocked pass.
+    for winner in [width, width / 2, 0, width - 3, width + 1, 1, 0] {
+        for &source in &remaining[..winner] {
+            assert_eq!(pending.next(), Some(source));
+            pending.defer(source);
+        }
+        assert_eq!(pending.next(), Some(remaining.remove(winner)));
+        pending.committed();
+    }
+    for source in remaining {
+        assert_eq!(pending.next(), Some(source));
+        pending.defer(source);
+    }
+    assert_eq!(pending.next(), None);
+}
+
+#[test]
+fn pending_allocates_only_for_peak_blocked_sources() {
+    let mut pending = Pending::new(0..128);
+    for source in 0..64 {
+        assert_eq!(pending.next(), Some(source));
+        pending.committed();
+    }
+    assert_eq!(pending.blocked.capacity(), 0);
+    for source in (64..128).step_by(2) {
+        assert_eq!(pending.next(), Some(source));
+        pending.defer(source);
+        assert_eq!(pending.next(), Some(source + 1));
+        pending.committed();
+        assert_eq!(pending.next(), Some(source));
+        pending.committed();
+    }
+    assert_eq!(pending.blocked.len(), 1);
+    assert_eq!(pending.next(), None);
+}
 
 struct Payload(i64);
 

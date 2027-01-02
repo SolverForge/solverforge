@@ -7,38 +7,73 @@ use crate::builder::context::SourceElement;
 use crate::phase::control::{sort_observed, GENERATION_POLL_INTERVAL};
 use crate::scope::{PhaseScope, ProgressCallback, StepControlPolicy};
 
-/// Retry earlier blocked sources in order after each commit. Failed attempts
-/// cannot extend the current pass. The all-admitted path allocates no queue.
+const END: usize = usize::MAX;
+
+struct Blocked {
+    source: usize,
+    next: usize,
+}
+
+/// Retry earlier blocked sources in order after each commit. The cursor
+/// separates failures in this pass from untried sources in one linked chain.
+/// The all-admitted path allocates no slots.
 pub(super) struct Pending<I> {
     fresh: I,
-    blocked: std::collections::VecDeque<usize>,
-    retries: usize,
+    blocked: Vec<Blocked>,
+    head: usize,
+    previous: usize,
+    free: usize,
 }
 
 impl<I: Iterator<Item = usize>> Pending<I> {
     pub(super) fn new(fresh: I) -> Self {
         Self {
             fresh,
-            blocked: Default::default(),
-            retries: 0,
+            blocked: Vec::new(),
+            head: END,
+            previous: END,
+            free: END,
+        }
+    }
+
+    fn cursor(&mut self) -> &mut usize {
+        if self.previous == END {
+            &mut self.head
+        } else {
+            &mut self.blocked[self.previous].next
         }
     }
 
     pub(super) fn next(&mut self) -> Option<usize> {
-        if self.retries == 0 {
+        let slot = *self.cursor();
+        if slot == END {
             return self.fresh.next();
         }
-        self.retries -= 1;
-        self.blocked.pop_front()
+        *self.cursor() = self.blocked[slot].next;
+        self.blocked[slot].next = self.free;
+        self.free = slot;
+        Some(self.blocked[slot].source)
     }
 
     pub(super) fn defer(&mut self, source: usize) {
-        self.blocked.push_back(source);
+        // Reinsert a failed retry before the untouched suffix, or append a
+        // fresh failure at the end. Neither is eligible until the next commit.
+        let next = *self.cursor();
+        let slot = if self.free == END {
+            self.blocked.push(Blocked { source, next });
+            self.blocked.len() - 1
+        } else {
+            let slot = self.free;
+            self.free = self.blocked[slot].next;
+            self.blocked[slot] = Blocked { source, next };
+            slot
+        };
+        *self.cursor() = slot;
+        self.previous = slot;
     }
 
     pub(super) fn committed(&mut self) {
-        self.blocked.rotate_left(self.retries);
-        self.retries = self.blocked.len();
+        self.previous = END;
     }
 }
 

@@ -166,14 +166,28 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         if let Some(token) = trace_token {
             phase_scope
                 .record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
-            phase_scope
-                .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
         }
         record_construction_candidate(
             phase_scope,
             std::time::Duration::ZERO,
             std::time::Duration::ZERO,
         );
+        // Progress can cancel even the last candidate. Spending the final
+        // move allowance, unlike cancellation, still permits this commit.
+        if phase_scope.solver_scope().is_terminate_early() {
+            phase_scope.solver_scope_mut().mark_cancelled();
+            if let Some(token) = trace_token {
+                phase_scope.record_candidate_trace_disposition(
+                    token,
+                    CandidateTraceDisposition::ForagerIgnored,
+                );
+            }
+            break;
+        }
+        if let Some(token) = trace_token {
+            phase_scope
+                .record_candidate_trace_disposition(token, CandidateTraceDisposition::Selected);
+        }
 
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
@@ -203,5 +217,9 @@ fn run_round_robin_in_phase<S, A, D, BestCb>(
         }
     }
 
+    // A final blocked source can also end the loop without another poll.
+    if phase_scope.solver_scope().is_terminate_early() {
+        phase_scope.solver_scope_mut().mark_cancelled();
+    }
     phase_scope.update_best_solution();
 }

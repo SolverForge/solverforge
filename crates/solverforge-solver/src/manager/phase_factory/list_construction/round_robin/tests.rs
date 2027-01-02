@@ -160,6 +160,61 @@ fn public_round_robin_streams_progress_from_the_first_candidate() {
 }
 
 #[test]
+fn round_robin_final_progress_cancellation_overrides_exact_move_allowance() {
+    use crate::builder::context::bind_runtime_list_source;
+    use crate::scope::StepControlPolicy;
+    use std::sync::atomic::AtomicBool;
+
+    for cancel in [false, true] {
+        let plan = Plan {
+            elements: vec![7],
+            routes: vec![vec![]],
+            pinned_element: None,
+            score: None,
+        };
+        let access = phase();
+        let (mut source, unassigned) = bind_runtime_list_source(&access, &plan)
+            .unwrap()
+            .into_parts();
+        let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+        let director = ScoreDirector::simple(plan, descriptor, |plan, _| plan.routes.len());
+        let flag = AtomicBool::new(false);
+        let mut scope = SolverScope::new_with_callback(
+            director,
+            |progress: SolverProgressRef<'_, Plan>| {
+                if cancel && progress.kind == SolverProgressKind::Progress {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            },
+            Some(&flag),
+            None,
+        );
+        scope.start_solving();
+        scope.inphase_move_count_limit = Some(1);
+        let scores = scope.stats().score_calculations();
+        run_round_robin(
+            &access,
+            &mut source,
+            &unassigned,
+            StepControlPolicy::ObserveConfigLimits,
+            &mut scope,
+        );
+        let committed = u64::from(!cancel);
+        assert_eq!(scope.stats().moves_evaluated(), 1);
+        assert_eq!(scope.stats().moves_accepted(), committed);
+        assert_eq!(scope.stats().moves_applied(), committed);
+        assert_eq!(scope.stats().score_calculations(), scores + committed);
+        if cancel {
+            assert_eq!(scope.terminal_reason(), SolverTerminalReason::Cancelled);
+            assert!(scope.working_solution().routes[0].is_empty());
+            assert_eq!(*source.element(0), 7);
+        } else {
+            assert_eq!(scope.working_solution().routes, [vec![7]]);
+        }
+    }
+}
+
+#[test]
 fn round_robin_moves_non_clone_payloads_only_for_committed_steps() {
     use crate::builder::context::bind_runtime_list_source;
     use crate::scope::StepControlPolicy;

@@ -118,6 +118,36 @@ fn unqualified_value_edit() -> RawProviderEdit {
 }
 
 #[test]
+fn grouped_access_keeps_only_member_hooks_and_distinguishes_candidates_from_legality() {
+    let VariableSlot::Scalar(mut slot) = second_slot() else {
+        unreachable!()
+    };
+    slot.variable_index = 3;
+    slot.candidate_values = Some(|_, row, variable| {
+        assert_eq!((row, variable), (1, 3));
+        &[7, 2, 1]
+    });
+    let target = crate::ScalarTarget::from_descriptor_index(1, "value");
+    let group = crate::ScalarGroupBinding::bind(
+        crate::ScalarGroup::candidates("second", vec![target], |_, _| vec![]),
+        std::slice::from_ref(&slot),
+    );
+    let member = &group.members()[0];
+    assert!(std::mem::size_of_val(member) <= std::mem::size_of_val(&slot) + 4 * size_of::<usize>());
+    let solution = ProviderTestSolution {
+        score: None,
+        first: vec![],
+        second: vec![None, Some(1)],
+    };
+    assert_eq!(member.entity_count(&solution), 2);
+    assert_eq!(member.current_value(&solution, 1), Some(1));
+    assert!(member.candidates(&solution, 1, Some(2)).eq([7, 2]));
+    assert!(!member.value_is_legal(&solution, 1, Some(7)));
+    assert!(member.value_is_legal(&solution, 1, Some(0)));
+    assert!(!member.value_is_legal(&solution, 1, None));
+}
+
+#[test]
 fn assignment_members_borrow_the_inline_target() {
     use solverforge_core::domain::{EntityDescriptor, VariableDescriptor};
     use std::any::TypeId;
@@ -151,6 +181,13 @@ fn assignment_members_borrow_the_inline_target() {
     let assignment = group.assignment().unwrap();
     assert!(std::ptr::eq(&group.members()[0], assignment.target()));
     let bindings = crate::descriptor::collect_bindings(&descriptor);
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(std::mem::size_of_val(&bindings[0]), 3 * size_of::<usize>());
+    for (index, binding) in bindings.iter().enumerate() {
+        assert_eq!(binding.binding_index, index);
+        assert_eq!(binding.descriptor_index, index);
+        assert_eq!(binding.variable_index, 0);
+    }
     assert_eq!(
         assignment.target().construction_binding_index(),
         bindings[1].binding_index
@@ -160,6 +197,47 @@ fn assignment_members_borrow_the_inline_target() {
         group.member_for_edit(&target.set(0, Some(1))).unwrap(),
         assignment.target()
     ));
+}
+
+#[test]
+fn scalar_target_requires_a_unique_match_before_returning_a_slot() {
+    let model = RuntimeModel::new(vec![first_slot(), second_slot()]);
+    assert!(model.scalar_variable_target(None, Some("value")).is_err());
+    let slot = model.scalar_variable_target(Some("Second"), None).unwrap();
+    assert_eq!(slot.descriptor_index, 1);
+    assert_eq!(slot.variable_name, "value");
+}
+
+#[test]
+fn static_group_pull_overrides_only_requested_limits() {
+    let binding = super::StaticScalarGroupProviderBinding {
+        declared_index: 0,
+        group_name: "second",
+        declared_limits: crate::ScalarGroupLimits {
+            value_candidate_limit: Some(3),
+            group_candidate_limit: Some(4),
+            max_moves_per_step: Some(5),
+            max_augmenting_depth: Some(6),
+            max_rematch_size: Some(7),
+        },
+        provider: |expected, limits| {
+            assert_eq!(*expected, limits);
+            vec![crate::ScalarCandidate::new("called", vec![])]
+        },
+    };
+    let overridden = crate::ScalarGroupLimits {
+        group_candidate_limit: Some(2),
+        max_moves_per_step: Some(2),
+        ..binding.declared_limits
+    };
+    assert_eq!(
+        super::native::pull_static_group(&binding, &overridden, None, Some(2)).len(),
+        1
+    );
+    assert_eq!(
+        super::native::pull_static_group(&binding, &binding.declared_limits, None, None).len(),
+        1
+    );
 }
 
 #[test]

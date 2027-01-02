@@ -15,26 +15,20 @@ where
     IDM: Clone,
 {
     let registry = model.runtime_provider_registry();
-    let callback_indices = registry.group_indices(&grouped.group_name);
-    let static_indices = registry
-        .static_groups()
+    let callback = registry
+        .groups()
         .iter()
         .enumerate()
-        .filter_map(|(index, binding)| (binding.group_name == grouped.group_name).then_some(index))
-        .collect::<Vec<_>>();
+        .find(|(_, group)| group.group_name.as_ref() == grouped.group_name.as_str());
+    let static_index = registry
+        .static_groups()
+        .iter()
+        .position(|binding| binding.group_name == grouped.group_name);
     let assignment = model
         .scalar_groups()
         .iter()
         .position(|group| group.group_name == grouped.group_name && group.is_assignment());
-    if assignment.is_some() && !callback_indices.is_empty() {
-        return Err(RuntimeCompileError {
-            path: path.to_string(),
-            kind: RuntimeCompileErrorKind::DuplicateProviderGroupName {
-                group_name: grouped.group_name.clone(),
-            },
-        });
-    }
-    if !callback_indices.is_empty() && !static_indices.is_empty() {
+    if callback.is_some() && (assignment.is_some() || static_index.is_some()) {
         return Err(RuntimeCompileError {
             path: path.to_string(),
             kind: RuntimeCompileErrorKind::DuplicateProviderGroupName {
@@ -56,7 +50,7 @@ where
             candidate_metric,
         }));
     }
-    if let Some(&static_index) = static_indices.first() {
+    if let Some(static_index) = static_index {
         let binding = &registry.static_groups()[static_index];
         let group = model
             .scalar_groups()
@@ -88,24 +82,17 @@ where
             },
         }));
     }
-    if !callback_indices.is_empty() {
+    if let Some((index, binding)) = callback {
         let allowed_slots = unscoped_dynamic_provider_slots(model, path)?;
-        let bindings = callback_indices
-            .into_iter()
-            .map(|index| {
-                let binding = &registry.groups()[index];
-                ProviderBindingPlan {
-                    handle: RuntimeProviderHandle::CallbackGroup(index),
-                    declared_schema_index: binding.declared_index,
-                    policy: ProviderBindingPolicy::CallbackGroup {
-                        rotation_seed_salt: GROUP_PROVIDER_ROTATION_SALT
-                            ^ grouped.group_name.len() as u64,
-                        pull_timing: ProviderPullTiming::FirstReachableNext,
-                    },
-                    candidate_contract: PYTHON_PROVIDER_CANDIDATE_CONTRACT,
-                }
-            })
-            .collect();
+        let binding = ProviderBindingPlan {
+            handle: RuntimeProviderHandle::CallbackGroup(index),
+            declared_schema_index: binding.declared_index,
+            policy: ProviderBindingPolicy::CallbackGroup {
+                rotation_seed_salt: GROUP_PROVIDER_ROTATION_SALT ^ grouped.group_name.len() as u64,
+                pull_timing: ProviderPullTiming::FirstReachableNext,
+            },
+            candidate_contract: PYTHON_PROVIDER_CANDIDATE_CONTRACT,
+        };
         return Ok(builder.push(CompiledSelectorNode::Provider {
             require_hard_improvement: grouped.require_hard_improvement,
             candidate_order,
@@ -118,7 +105,7 @@ where
                 },
                 callback_slots: allowed_slots,
                 static_slots: Vec::new(),
-                bindings,
+                bindings: vec![binding],
             },
         }));
     }

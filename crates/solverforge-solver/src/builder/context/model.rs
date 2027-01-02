@@ -275,8 +275,8 @@ mod tests {
             DynamicListVariableSlot::new(EntityClassId(1), VariableId(0), "Vehicle", "visits");
 
         let model: RuntimeModel<DynamicRows, usize, (), ()> = RuntimeModel::new(vec![
-            VariableSlot::DynamicScalar(scalar.clone()),
-            VariableSlot::DynamicList(list.clone()),
+            VariableSlot::DynamicScalar(scalar),
+            VariableSlot::DynamicList(list),
         ]);
 
         assert!(model.has_scalar_variables());

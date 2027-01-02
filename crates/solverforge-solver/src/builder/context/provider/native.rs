@@ -13,7 +13,7 @@ pub(super) fn pull_static_group<S>(
     value_candidate_limit: Option<usize>,
     max_moves_per_step: Option<usize>,
 ) -> Vec<ScalarCandidate<S>> {
-    let declared = binding.declared_limits;
+    let declared = &binding.declared_limits;
     let limits = ScalarGroupLimits {
         value_candidate_limit: value_candidate_limit.or(declared.value_candidate_limit),
         group_candidate_limit: max_moves_per_step.or(declared.group_candidate_limit),

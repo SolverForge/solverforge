@@ -1,33 +1,13 @@
 use std::fmt::{self, Debug};
 use std::ops::Deref;
 
-use solverforge_core::domain::ValueRangeType;
-
 use crate::phase::construction::ConstructionSlotId;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct VariableBinding {
     pub(crate) binding_index: usize,
     pub(crate) descriptor_index: usize,
     pub(crate) variable_index: usize,
-    pub(crate) entity_type_name: &'static str,
-    pub(crate) variable_name: &'static str,
-    pub(crate) allows_unassigned: bool,
-    pub(crate) range_type: ValueRangeType,
-}
-
-impl Debug for VariableBinding {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VariableBinding")
-            .field("binding_index", &self.binding_index)
-            .field("descriptor_index", &self.descriptor_index)
-            .field("variable_index", &self.variable_index)
-            .field("entity_type_name", &self.entity_type_name)
-            .field("variable_name", &self.variable_name)
-            .field("allows_unassigned", &self.allows_unassigned)
-            .field("range_type", &self.range_type)
-            .finish()
-    }
 }
 
 impl VariableBinding {

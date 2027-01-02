@@ -198,7 +198,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         let mut matches = self
             .scalar_variables()
             .filter(|slot| slot.matches_target(entity_class, variable_name));
-        let Some(first) = matches.next().copied() else {
+        let Some(first) = matches.next() else {
             return Err(match (entity_class, variable_name) {
                 (Some(entity), Some(variable)) => {
                     format!("no scalar variable `{entity}.{variable}` exists in the runtime model")
@@ -221,7 +221,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                     .to_string(),
             );
         }
-        Ok(first)
+        Ok(*first)
     }
 
     /// Product of the per-entity candidate counts of `slot` (each capped at

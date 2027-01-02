@@ -67,7 +67,6 @@ impl<S> ScalarGroupBinding<S> {
                 .find(|slot| {
                     slot.descriptor_index == descriptor_index && slot.variable_name == variable_name
                 })
-                .copied()
                 .unwrap_or_else(|| {
                     panic!(
                         "scalar group `{}` targets unknown scalar variable `{}` on descriptor {}",

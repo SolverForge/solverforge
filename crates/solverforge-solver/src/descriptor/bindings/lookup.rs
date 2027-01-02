@@ -15,10 +15,6 @@ pub(crate) fn collect_bindings(descriptor: &SolutionDescriptor) -> Vec<VariableB
                 binding_index: bindings.len(),
                 descriptor_index,
                 variable_index,
-                entity_type_name: entity_descriptor.type_name,
-                variable_name: variable.name,
-                allows_unassigned: variable.allows_unassigned,
-                range_type: variable.value_range_type.clone(),
             });
             variable_index += 1;
         }

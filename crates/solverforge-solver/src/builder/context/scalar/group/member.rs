@@ -4,10 +4,29 @@ use solverforge_core::domain::{DynamicScalarVariableSlot, EntityClassId, Variabl
 
 use crate::heuristic::r#move::CompoundScalarEdit;
 
-use super::super::variable::{CandidateValues, ScalarVariableSlot};
+use super::super::value_source::ValueSource;
+use super::super::variable::{
+    CandidateValues, ScalarCandidateValues, ScalarGetter, ScalarSetter, ScalarVariableSlot,
+};
+
+struct StaticMemberAccess<S> {
+    entity_count: fn(&S) -> usize,
+    getter: ScalarGetter<S>,
+    setter: ScalarSetter<S>,
+    value_source: ValueSource<S>,
+    candidate_values: Option<ScalarCandidateValues<S>>,
+}
+
+impl<S> Copy for StaticMemberAccess<S> {}
+
+impl<S> Clone for StaticMemberAccess<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 enum ScalarGroupMemberAccess<S> {
-    Static(ScalarVariableSlot<S>),
+    Static(StaticMemberAccess<S>),
     Dynamic(DynamicScalarVariableSlot<S>),
 }
 
@@ -50,7 +69,7 @@ impl<S> Clone for ScalarGroupMemberBinding<S> {
 }
 
 impl<S> ScalarGroupMemberBinding<S> {
-    pub(crate) fn from_scalar_slot(slot: ScalarVariableSlot<S>) -> Self {
+    pub(crate) fn from_scalar_slot(slot: &ScalarVariableSlot<S>) -> Self {
         Self {
             descriptor_index: slot.descriptor_index,
             variable_index: slot.variable_index,
@@ -58,7 +77,13 @@ impl<S> ScalarGroupMemberBinding<S> {
             variable_name: slot.variable_name,
             allows_unassigned: slot.allows_unassigned,
             construction_binding_index: None,
-            access: ScalarGroupMemberAccess::Static(slot),
+            access: ScalarGroupMemberAccess::Static(StaticMemberAccess {
+                entity_count: slot.entity_count,
+                getter: slot.getter,
+                setter: slot.setter,
+                value_source: slot.value_source,
+                candidate_values: slot.candidate_values,
+            }),
         }
     }
 
@@ -134,7 +159,9 @@ impl<S> ScalarGroupMemberBinding<S> {
 impl<S> ScalarGroupMemberBinding<S> {
     pub(crate) fn current_value(&self, solution: &S, entity_index: usize) -> Option<usize> {
         match &self.access {
-            ScalarGroupMemberAccess::Static(slot) => slot.current_value(solution, entity_index),
+            ScalarGroupMemberAccess::Static(slot) => {
+                (slot.getter)(solution, entity_index, self.variable_index)
+            }
             ScalarGroupMemberAccess::Dynamic(slot) => slot.current_value(solution, entity_index),
         }
     }
@@ -143,10 +170,8 @@ impl<S> ScalarGroupMemberBinding<S> {
     // Borrow the latter only for this immutable placement boundary.
     pub(crate) fn legal_slice<'a>(&self, solution: &'a S, row: usize) -> Option<&'a [usize]> {
         if let ScalarGroupMemberAccess::Static(slot) = &self.access {
-            if let super::super::value_source::ValueSource::EntitySlice { values_for_entity } =
-                slot.value_source
-            {
-                return Some(values_for_entity(solution, row, slot.variable_index));
+            if let ValueSource::EntitySlice { values_for_entity } = slot.value_source {
+                return Some(values_for_entity(solution, row, self.variable_index));
             }
         }
         None
@@ -159,9 +184,13 @@ impl<S> ScalarGroupMemberBinding<S> {
         candidate: Option<usize>,
     ) -> bool {
         match &self.access {
-            ScalarGroupMemberAccess::Static(slot) => {
-                slot.value_is_legal(solution, entity_index, candidate)
-            }
+            ScalarGroupMemberAccess::Static(slot) => slot.value_source.is_legal(
+                solution,
+                entity_index,
+                self.variable_index,
+                self.allows_unassigned,
+                candidate,
+            ),
             ScalarGroupMemberAccess::Dynamic(slot) => {
                 slot.value_is_legal(solution, entity_index, candidate)
             }
@@ -182,9 +211,13 @@ impl<S> ScalarGroupMemberBinding<S> {
         limit: Option<usize>,
     ) -> CandidateValues<'a> {
         match &self.access {
-            ScalarGroupMemberAccess::Static(slot) => {
-                slot.candidate_values_of(solution, entity_index, limit)
-            }
+            ScalarGroupMemberAccess::Static(slot) => slot.value_source.candidates(
+                solution,
+                entity_index,
+                self.variable_index,
+                slot.candidate_values,
+                limit,
+            ),
             ScalarGroupMemberAccess::Dynamic(slot) => {
                 let values = slot.candidate_values(solution, entity_index);
                 CandidateValues::Slice(&values[..limit.unwrap_or(usize::MAX).min(values.len())])

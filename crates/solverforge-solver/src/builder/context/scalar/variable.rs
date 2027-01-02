@@ -260,28 +260,13 @@ impl<S> ScalarVariableSlot<S> {
         entity_index: usize,
         value_candidate_limit: Option<usize>,
     ) -> CandidateValues<'a> {
-        let limit = value_candidate_limit.unwrap_or(usize::MAX);
-        let truncate = |values: &'a [usize]| &values[..limit.min(values.len())];
-        if let Some(provider) = self.candidate_values {
-            return CandidateValues::Slice(truncate(provider(
-                solution,
-                entity_index,
-                self.variable_index,
-            )));
-        }
-        match self.value_source {
-            ValueSource::Empty => CandidateValues::Range(0..0),
-            ValueSource::CountableRange { from, to } => {
-                CandidateValues::Range(from..from.saturating_add(limit).min(to))
-            }
-            ValueSource::SolutionCount {
-                count_fn,
-                provider_index,
-            } => CandidateValues::Range(0..limit.min(count_fn(solution, provider_index))),
-            ValueSource::EntitySlice { values_for_entity } => CandidateValues::Slice(truncate(
-                values_for_entity(solution, entity_index, self.variable_index),
-            )),
-        }
+        self.value_source.candidates(
+            solution,
+            entity_index,
+            self.variable_index,
+            self.candidate_values,
+            value_candidate_limit,
+        )
     }
 
     /// Whether the value source offers any value for the entity.
@@ -307,20 +292,13 @@ impl<S> ScalarVariableSlot<S> {
         entity_index: usize,
         candidate: Option<usize>,
     ) -> bool {
-        let Some(value) = candidate else {
-            return self.allows_unassigned;
-        };
-        match self.value_source {
-            ValueSource::Empty => false,
-            ValueSource::CountableRange { from, to } => from <= value && value < to,
-            ValueSource::SolutionCount {
-                count_fn,
-                provider_index,
-            } => value < count_fn(solution, provider_index),
-            ValueSource::EntitySlice { values_for_entity } => {
-                values_for_entity(solution, entity_index, self.variable_index).contains(&value)
-            }
-        }
+        self.value_source.is_legal(
+            solution,
+            entity_index,
+            self.variable_index,
+            self.allows_unassigned,
+            candidate,
+        )
     }
 
     /// Nearby distance from the entity to `value`; `None` without a meter or

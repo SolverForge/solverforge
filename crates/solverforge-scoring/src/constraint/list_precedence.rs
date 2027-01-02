@@ -301,7 +301,7 @@ struct ListPrecedenceState {
     finish_maxima: Vec<i64>,
     scratch_queued: Vec<usize>,
     scratch_queue: Vec<NodeId>,
-    scratch_order: BinaryHeap<Reverse<(i64, usize)>>,
+    scratch_order: BinaryHeap<Reverse<(i64, bool, usize)>>,
     scratch_keys: Vec<i64>,
     scratch_visited_stamp: usize,
     #[cfg(test)]

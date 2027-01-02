@@ -72,7 +72,7 @@ impl ListPrecedenceState {
         // Old start times order surviving arcs. Visiting in that order lets a
         // join see all its changed branches before its own tail is retimed.
         let mut visited = 0;
-        while let Some(Reverse((key, index))) = self.scratch_order.pop() {
+        while let Some(Reverse((key, _, index))) = self.scratch_order.pop() {
             let node = self.scratch_queue[index];
             // Zero durations and added arcs can still change a predecessor
             // later, so a popped node may be queued again.
@@ -127,8 +127,12 @@ impl ListPrecedenceState {
         }
         self.scratch_queued[node] = self.scratch_visited_stamp;
         self.scratch_keys[node] = key;
+        // A zero-duration chain carries a change through a whole time tie.
+        // Drain it before a join can propagate a temporary drop into its tail.
+        // Keep discovery order within each class, including between joins.
+        let relay = self.durations[node] == 0 && self.predecessors[node].len() <= 1;
         self.scratch_order
-            .push(Reverse((key, self.scratch_queue.len())));
+            .push(Reverse((key, !relay, self.scratch_queue.len())));
         self.scratch_queue.push(node);
     }
 

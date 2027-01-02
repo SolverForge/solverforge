@@ -99,7 +99,13 @@ fn visits(c: &ListPrecedenceMakespanConstraint<Plan>) -> usize {
 
 #[test]
 fn opposite_edits_on_two_owners_do_not_retime_their_shared_tail() {
-    for (chain, tail) in [(4, 8), (4, 512), (64, 512)] {
+    for (chain, tail, duration) in [
+        (4, 8, 1),
+        (4, 512, 1),
+        (64, 512, 1),
+        (4, 512, 0),
+        (64, 512, 0),
+    ] {
         // Node 0 moves between the head of node 1 and the head of the chain.
         // Either way the later branch releases the join at the same time.
         let join = 2 + chain;
@@ -109,7 +115,11 @@ fn opposite_edits_on_two_owners_do_not_retime_their_shared_tail() {
             (join..join + tail).collect(),
         ]);
         p.tasks[0].duration = 5;
-        p.tasks[1].duration = chain;
+        // With zero durations all relays tie with the join in the heap.
+        for task in &mut p.tasks[2..=join] {
+            task.duration = duration;
+        }
+        p.tasks[1].duration = chain * duration;
         p.tasks[1].next = Some(join);
         p.tasks[join - 1].next = Some(join);
         let mut c = constraint();
@@ -125,7 +135,9 @@ fn opposite_edits_on_two_owners_do_not_retime_their_shared_tail() {
             assert!(check(&c, &p, score));
             assert_eq!(score, initial);
             // Node 1, the chain and the join, each once, and none of the tail.
-            assert_eq!(visits(&c), chain + 2);
+            let mut visited = c.state.as_ref().unwrap().scratch_queue.to_vec();
+            visited.sort_unstable();
+            assert_eq!(visited, (1..=join).collect::<Vec<_>>());
         }
     }
 }

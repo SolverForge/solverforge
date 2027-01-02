@@ -38,6 +38,123 @@ pub(super) fn assert_committed_edit(
 }
 
 #[test]
+fn row_nomination_changes_the_scored_reassignment_at_equal_and_learned_shares() {
+    use crate::heuristic::r#move::Move;
+    use crate::stats::choice::Trial;
+
+    let groups = [row_group()];
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(1), false);
+    let reassignment = AssignmentMoveFamily::Reassignment as usize;
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "Avoid two"),
+        ImpactType::Penalty,
+        source(
+            (|p: &Plan| p.values.as_slice()) as fn(&Plan) -> &[Option<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &Plan, v: &Option<usize>| *v == Some(2),
+        |_: &Option<usize>| SoftScore::of(1),
+        false,
+    );
+    let initial = [Some(0), Some(0), Some(2)];
+    let mut director = ScoreDirector::new(
+        Plan {
+            values: initial.into(),
+            score: None,
+        },
+        (penalty,),
+    );
+    let mut replay = |learn: bool, guided: bool| {
+        let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+        work.learn_family = true;
+        work.protect_effects = true;
+        let warmup = 16 * FAMILY_COUNT;
+        let mut attempts = Vec::new();
+        let mut observed = 0;
+        for step in 0..warmup + 8 * FAMILY_COUNT {
+            let measuring = step >= warmup;
+            if step == warmup && learn {
+                assert!(work.policies[1].as_mut().unwrap().finish());
+            }
+            work.start_step();
+            assert_eq!(director.calculate_score(), SoftScore::of(-1));
+            // Refresh the cached nomination only after identical training histories.
+            let generation = if measuring { 2 } else { 0 };
+            let mut cursor = selector.open_group(
+                &groups,
+                &mut None,
+                &director,
+                MoveStreamContext::default().at_generation(generation),
+            );
+            let id = cursor
+                .pull_group(
+                    director.working_solution(),
+                    &mut || false,
+                    &mut work,
+                    |d, subset, rows| {
+                        let reads = director.penalized_rows(d, subset, rows);
+                        assert_eq!(rows.as_slice(), [2]);
+                        if measuring && !guided {
+                            rows.clear();
+                        }
+                        reads
+                    },
+                    |_, _| panic!("no sequence metadata"),
+                )
+                .unwrap();
+            let candidate = cursor.take_candidate(id);
+            let undo = candidate.do_move(&mut director);
+            let score = director.calculate_score();
+            let reward = !measuring && candidate.edits().len() == 1 && score == SoftScore::of(0);
+            work.attempt(0, 0, true, false);
+            work.trial(0, 1, true);
+            work.report.consumed.clear();
+            let trial = if reward {
+                Trial::Retain(step)
+            } else {
+                Trial::Reject
+            };
+            work.consume(0, trial);
+            if reward {
+                work.commit(step, None, |_, _, counts| counts.direct_gain += 1);
+            }
+            if measuring {
+                let active = work.penalties.active(0).unwrap();
+                assert_eq!(active.contains(&2), guided);
+                for &(_, edge, count, yielded, _) in &work.report.consumed {
+                    if edge == 0 {
+                        continue;
+                    }
+                    attempts.push((edge, count, yielded));
+                    if yielded && edge == reassignment + 1 {
+                        observed += 1;
+                        let [edit] = candidate.edits() else { panic!() };
+                        let row = if guided { 2 } else { 0 };
+                        assert_eq!((edit.descriptor_index, edit.entity_index), (0, row));
+                        assert_eq!(edit.to_value, Some(1));
+                        let mut expected = initial;
+                        expected[row] = Some(1);
+                        assert_eq!(director.working_solution().values, expected);
+                        assert_eq!(score, SoftScore::of(if guided { 0 } else { -1 }));
+                    }
+                }
+            }
+            candidate.undo_move(&mut director, undo);
+            assert_eq!(director.working_solution().values, initial);
+        }
+        assert!(observed > 0);
+        let shares = work.policies[1].as_ref().unwrap().weights();
+        assert_eq!(shares.iter().min() != shares.iter().max(), learn);
+        (shares, attempts)
+    };
+    let fixed = replay(false, false);
+    assert_eq!(fixed, replay(false, true));
+    let learned = replay(true, false);
+    assert_eq!(learned, replay(true, true));
+    assert_ne!(fixed.1, learned.1);
+}
+
+#[test]
 fn pressure_orders_return_on_exhaustion_and_early_step_close() {
     use AssignmentMoveFamily::{OptionalRelease, OptionalTransfer, Reassignment};
     let (binding, mut plan) = fixture_with("optional", |s| s.with_required_entity(|_, _| false));

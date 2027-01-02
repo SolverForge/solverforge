@@ -22,7 +22,20 @@ impl AnalysisPlanningId for Job {
 }
 
 #[derive(Clone, Debug)]
+struct Worker {
+    id: usize,
+    unavailable: bool,
+}
+
+impl AnalysisPlanningId for Worker {
+    fn analysis_planning_id(&self) -> Option<String> {
+        Some(self.id.to_string())
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Schedule {
+    workers: [Worker; 2],
     jobs: [Job; 3],
     weights: ConstraintWeights,
     score: Option<SoftScore>,
@@ -63,6 +76,17 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
             false,
         )
     };
+    let unavailable = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "unavailable"),
+        ImpactType::Penalty,
+        model_source(
+            (|s: &Schedule| s.workers.as_slice()) as fn(&Schedule) -> &[Worker],
+            ChangeSource::Descriptor(1),
+        ),
+        |_: &Schedule, worker: &Worker| worker.unavailable,
+        |_: &Worker| SoftScore::of(1),
+        false,
+    );
     let gaps = ConstraintFactory::<Schedule, SoftScore>::new()
         .for_each(jobs())
         .group_by(
@@ -73,6 +97,16 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
         .named("gaps");
     let mut director = ScoreDirector::<Schedule, _, _, WeightedMode>::with_descriptor_in_mode(
         Schedule {
+            workers: [
+                Worker {
+                    id: 41,
+                    unavailable: true,
+                },
+                Worker {
+                    id: 12,
+                    unavailable: false,
+                },
+            ],
             jobs: [
                 Job { id: 41, flags: 3 },
                 Job { id: 12, flags: 0 },
@@ -81,9 +115,13 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
             weights: ConstraintWeights::new(),
             score: None,
         },
-        (direct("first", 1), direct("second", 2), gaps),
+        (direct("first", 1), direct("second", 2), unavailable, gaps),
         SolutionDescriptor::new("Schedule", TypeId::of::<Schedule>()),
-        |s, _| s.jobs.len(),
+        |s, d| match d {
+            0 => s.jobs.len(),
+            1 => s.workers.len(),
+            _ => unreachable!(),
+        },
     );
     let mut index = Penalties::default();
     let mut generation = NonZeroU64::MIN;
@@ -94,17 +132,21 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
         Initial,
         Edit(usize, u8),
         Replace,
+        UndoWorkerTrial,
+        CommitWorker,
         Disable(&'static str),
     }
     use Change::*;
     for (change, expected, count) in [
-        (Initial, 6, 2),
-        (Edit(0, 2), 2, 2),
-        (Edit(0, 0), 2, 1),
-        (Edit(2, 0), 2, 0),
-        (Replace, 6, 2),
-        (Disable("first"), 3, 1),
-        (Disable("second"), 0, 0),
+        (Initial, [6, 2], [2, 1]),
+        (Edit(0, 2), [2, 0], [2, 1]),
+        (Edit(0, 0), [2, 0], [1, 1]),
+        (Edit(2, 0), [2, 0], [0, 1]),
+        (Replace, [6, 2], [2, 1]),
+        (UndoWorkerTrial, [0, 0], [2, 1]),
+        (CommitWorker, [0, 1], [2, 0]),
+        (Disable("first"), [3, 2], [1, 0]),
+        (Disable("second"), [0, 2], [0, 0]),
     ] {
         match change {
             Initial => {}
@@ -121,30 +163,55 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
                     Job { id: 41, flags: 1 },
                     Job { id: 23, flags: 2 },
                 ];
+                director.working_solution_mut().workers.swap(0, 1);
                 director.reset();
+            }
+            UndoWorkerTrial | CommitWorker => {
+                // Both types now have planning id 41 at local row 1.
+                let state = director.snapshot_score_state();
+                if matches!(change, CommitWorker) {
+                    index.commit(Some(generation), |p| p.changed(1, 1, true));
+                    assert!(index.active(1).is_none());
+                }
+                assert!(index.active(0).unwrap().contains(&1));
+                director.before_variable_changed(1, 1);
+                director.working_solution_mut().workers[1].unavailable = false;
+                director.after_variable_changed(1, 1);
+                assert_eq!(director.calculate_score(), SoftScore::of(-3));
+                if matches!(change, UndoWorkerTrial) {
+                    assert!(index.active(1).unwrap().contains(&1));
+                    director.before_variable_changed(1, 1);
+                    director.working_solution_mut().workers[1].unavailable = true;
+                    director.after_variable_changed(1, 1);
+                    assert_eq!(director.calculate_score(), SoftScore::of(-4));
+                    director.restore_score_state(state);
+                }
             }
             Disable(name) => {
                 director.working_solution_mut().weights.set(name, 0);
                 director.reset();
             }
         }
-        if !matches!(change, Initial) {
+        if !matches!(change, Initial | UndoWorkerTrial) {
             generation = generation.checked_add(1).unwrap();
         }
         director.calculate_score();
-        let visits = index.refresh(generation, 0, |d, subset, rows| {
-            director.penalized_rows(d, subset, rows)
-        });
-        assert_eq!(visits, expected, "{change:?}");
+        for descriptor in [0, 1] {
+            let visits = index.refresh(generation, descriptor, |d, subset, rows| {
+                director.penalized_rows(d, subset, rows)
+            });
+            assert_eq!(visits, expected[descriptor], "{change:?}: {descriptor}");
+        }
 
         let analyses = director.constraint_analyses();
         let jobs = &director.working_solution().jobs;
-        let mut explained = FastSet::default();
-        for analysis in &analyses[..2] {
+        let workers = &director.working_solution().workers;
+        let mut explained = [FastSet::default(), FastSet::default()];
+        for analysis in &analyses[..3] {
             for m in &analysis.matches {
                 if m.score < SoftScore::of(0) {
                     let [entity] = m.justification.entities.as_slice() else {
-                        panic!("expected one job per direct match");
+                        panic!("expected one entity per direct match");
                     };
                     let id = entity
                         .planning_id
@@ -152,21 +219,29 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
                         .unwrap()
                         .parse::<usize>()
                         .unwrap();
-                    explained.insert(jobs.iter().position(|job| job.id == id).unwrap());
+                    let (descriptor, row) = match entity.short_type_name() {
+                        "Job" => (0, jobs.iter().position(|job| job.id == id)),
+                        "Worker" => (1, workers.iter().position(|worker| worker.id == id)),
+                        other => panic!("unexpected contributor: {other}"),
+                    };
+                    explained[descriptor].insert(row.unwrap());
                 }
             }
         }
         // Every job belongs to a penalized sequence, even with both direct
         // constraints disabled. Those members must not enter the row index.
-        assert_eq!(analyses[2].score, SoftScore::of(-1));
+        assert_eq!(analyses[3].score, SoftScore::of(-1));
         let mut members = Vec::new();
         director.penalized_sequences(0, &mut members);
         assert_eq!(members.len(), jobs.len());
-        assert_eq!(explained.len(), count);
-        assert_eq!(
-            index.active(0),
-            (expected != 0).then_some(&explained),
-            "{change:?}"
-        );
+        for descriptor in [0, 1] {
+            assert_eq!(explained[descriptor].len(), count[descriptor], "{change:?}");
+            let disabled = descriptor == 0 && matches!(change, Disable("second"));
+            assert_eq!(
+                index.active(descriptor),
+                (!disabled).then_some(&explained[descriptor]),
+                "{change:?}: {descriptor}"
+            );
+        }
     }
 }

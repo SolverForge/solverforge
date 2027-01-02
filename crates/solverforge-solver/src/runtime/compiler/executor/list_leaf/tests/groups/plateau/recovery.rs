@@ -197,3 +197,94 @@ fn compiled_escape_order_is_confined_to_adaptive_defaults() {
         );
     }
 }
+
+#[test]
+fn nearby_escape_breaks_a_neutral_cycle_only_when_owners_may_change() {
+    use super::{config, native_slot, selector, ListLeafKind, Slot};
+    use crate::heuristic::r#move::Move;
+    use crate::heuristic::selector::move_selector::SearchBias::{self, *};
+    use crate::heuristic::selector::move_selector::{MoveCursor, MoveStreamContext};
+
+    fn identities<M: Move<ListPlan>>(moves: &[M]) -> Vec<CandidateTraceIdentity> {
+        moves
+            .iter()
+            .map(|m| m.candidate_trace_identity().unwrap())
+            .collect()
+    }
+    let initial = || {
+        let mut plan = initial_plan();
+        plan.elements = (0..4).collect();
+        plan.routes = vec![vec![0, 1], vec![2, 3]];
+        plan
+    };
+    for kind in [ListLeafKind::NearbyChange, ListLeafKind::NearbySwap] {
+        for fixed in [false, true] {
+            let mut slot = native_slot();
+            if fixed {
+                slot = slot.with_element_owner_fn(Some(|_, element| Some(*element / 2)));
+            }
+            let selector = selector(kind, config(kind), Slot::from_static(slot, 0));
+            let open = |state: &mut _,
+                        d: &ScoreDirector<ListPlan, ()>,
+                        bias: SearchBias,
+                        adaptive: bool| {
+                let mut context =
+                    MoveStreamContext::new(3, 7, None).with_adaptive_defaults(adaptive);
+                context.bias = bias;
+                let mut cursor = selector.selector.open_cursor_with_stream_state(
+                    state,
+                    &selector.providers,
+                    d,
+                    context,
+                );
+                let mut moves = Vec::new();
+                while let Some(m) = cursor.next_owned_candidate(d.working_solution()) {
+                    assert!(moves.len() < 32);
+                    moves.push(m);
+                }
+                // An exhausted opening stays exhausted.
+                assert!(cursor.next_owned_candidate(d.working_solution()).is_none());
+                moves
+            };
+            let mut d = director(initial());
+            let mut state = selector.selector.new_stream_state();
+
+            // Taking the nearest move twice reverses a route and restores it.
+            let ordinary = open(&mut state, &d, Ordinary, true);
+            ordinary[0].do_move(&mut d);
+            let turned = [vec![1, 0], vec![2, 3]];
+            assert_eq!(d.working_solution().routes, turned);
+            open(&mut state, &d, Ordinary, true)[0].do_move(&mut d);
+            assert_eq!(d.working_solution().routes, initial().routes);
+
+            for bias in [Broaden, Escape] {
+                let stalled = open(&mut state, &d, bias, true);
+                if fixed {
+                    // One legal destination per stop leaves nothing to widen.
+                    assert_eq!(identities(&stalled), identities(&ordinary));
+                } else {
+                    assert_ne!(identities(&stalled)[0], identities(&ordinary)[0]);
+                }
+                let explicit = open(&mut state, &d, bias, false);
+                assert_eq!(identities(&explicit), identities(&ordinary));
+            }
+
+            open(&mut state, &d, Escape, true)[0].do_move(&mut d);
+            let routes = &d.working_solution().routes;
+            if fixed {
+                assert_eq!(*routes, turned);
+            } else {
+                // The selected move leaves the cycle by crossing routes.
+                assert!(routes[1].contains(&0), "{kind:?}: {routes:?}");
+            }
+
+            // Progress first revisits the changed route, then the same stream
+            // returns to the order an unused static stream gives this plan.
+            let mut fresh = selector.selector.new_stream_state();
+            let expected = identities(&open(&mut fresh, &d, Ordinary, false));
+            let focused = open(&mut state, &d, Focus(0, 1), true);
+            assert_ne!(identities(&focused)[0], expected[0]);
+            assert_eq!(identities(&open(&mut state, &d, Ordinary, true)), expected);
+        }
+    }
+}

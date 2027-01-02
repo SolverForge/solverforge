@@ -4,6 +4,9 @@ mod debt;
 #[cfg(test)]
 #[path = "tests/ownership.rs"]
 mod ownership;
+#[cfg(test)]
+#[path = "tests/recovery.rs"]
+mod recovery;
 const TURN: i128 = 1 << 32;
 const LIMIT: u128 = 1 << 47;
 

@@ -407,3 +407,7 @@ impl GroupedScalarSelector {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "grouped_scalar/tests.rs"]
+mod tests;

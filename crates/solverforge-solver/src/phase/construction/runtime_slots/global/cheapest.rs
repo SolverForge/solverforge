@@ -60,9 +60,14 @@ where
                     {
                         continue;
                     }
-                    let Some(()) =
-                        candidate_values(slot, entity_index, value_limit, phase_scope, &mut values)
-                    else {
+                    let Some(()) = candidate_values(
+                        slot,
+                        entity_index,
+                        value_limit,
+                        None,
+                        phase_scope,
+                        &mut values,
+                    ) else {
                         break 'slots;
                     };
                     let baseline = (!values.is_empty()

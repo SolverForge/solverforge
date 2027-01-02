@@ -206,6 +206,7 @@ fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCal
     slot: ScalarSlotRef<'_, S>,
     entity: usize,
     limit: Option<usize>,
+    first_fit: Option<ConstructionObligation>,
     phase_scope: &mut PhaseScope<'_, '_, S, D, ProgressCb>,
     values: &mut super::placement::Values,
 ) -> Option<()> {
@@ -215,8 +216,17 @@ fn candidate_values<S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCal
             entity,
             limit,
         );
+        let draws = if matches!(slot, ScalarSlotRef::Static(_))
+            && !S::HAS_PINNED_ENTITIES
+            && first_fit.is_some_and(|obligation| {
+                !keep_current_allowed(slot.allows_unassigned(), obligation)
+            }) {
+            1
+        } else {
+            usize::MAX
+        };
         if values
-            .refill(source, || {
+            .refill(source, draws, || {
                 !matches!(
                     phase_scope.solver_scope().pending_control(),
                     crate::scope::PendingControl::Continue

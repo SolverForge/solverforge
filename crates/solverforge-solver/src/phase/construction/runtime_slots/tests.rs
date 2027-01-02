@@ -377,3 +377,28 @@ fn live_refresh_advances_past_rejected_placements_without_a_commit() {
         .iter()
         .all(|q| q.row.is_none()));
 }
+
+#[test]
+fn canonical_slice_keeps_only_reachable_draws_without_skipping_control_polls() {
+    use super::placement::Values;
+    use crate::builder::context::scalar::variable::CandidateValues;
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    let mut domain = [3; 2 * GENERATION_POLL_INTERVAL + 1];
+    domain[0] = usize::MAX;
+    let mut values = Values::default();
+    for cap in [1, 3, usize::MAX] {
+        let mut polls = 0;
+        values
+            .refill(CandidateValues::Slice(&domain), cap, || {
+                polls += 1;
+                false
+            })
+            .unwrap();
+        assert_eq!(polls, 2);
+        let Values::Canonical { ref snapshot, .. } = values else {
+            panic!()
+        };
+        assert_eq!(snapshot.len(), domain.len().min(cap));
+        assert!(values.by_ref().eq(domain.iter().copied().take(cap)));
+    }
+}

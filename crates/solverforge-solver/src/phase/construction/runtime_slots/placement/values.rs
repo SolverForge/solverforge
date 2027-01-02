@@ -26,6 +26,7 @@ impl Values {
     pub(in super::super) fn refill(
         &mut self,
         source: CandidateValues<'_>,
+        draws: usize,
         mut stopped: impl FnMut() -> bool,
     ) -> Option<()> {
         let Self::Canonical {
@@ -39,16 +40,21 @@ impl Values {
         *remaining = match source {
             CandidateValues::Range(range) => range,
             CandidateValues::Slice(values) => {
-                snapshot.reserve(values.len().min(GENERATION_POLL_INTERVAL));
+                // Keep the original interruption points, but never snapshot
+                // the unreachable tail beyond a decisive draw or work limit.
+                let len = values.len().min(draws);
+                snapshot.reserve(len.min(GENERATION_POLL_INTERVAL));
                 for (i, chunk) in values.chunks(GENERATION_POLL_INTERVAL).enumerate() {
                     if i != 0 && stopped() {
                         snapshot.clear();
                         *remaining = 0..0;
                         return None;
                     }
-                    snapshot.extend_from_slice(chunk);
+                    if snapshot.len() < len {
+                        snapshot.extend_from_slice(&chunk[..chunk.len().min(len - snapshot.len())]);
+                    }
                 }
-                0..values.len()
+                0..len
             }
         };
         Some(())

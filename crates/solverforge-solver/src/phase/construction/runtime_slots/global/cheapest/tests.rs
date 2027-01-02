@@ -37,6 +37,7 @@ fn global_snapshot_yields_to_pending_change_before_any_trial() {
         ScalarSlotRef::Static(&slot),
         0,
         None,
+        None,
         &mut phase,
         &mut values
     )

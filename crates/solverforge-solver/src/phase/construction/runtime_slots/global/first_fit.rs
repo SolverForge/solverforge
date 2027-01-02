@@ -58,9 +58,14 @@ where
                     {
                         continue;
                     }
-                    let Some(()) =
-                        candidate_values(slot, entity_index, value_limit, phase_scope, &mut values)
-                    else {
+                    let Some(()) = candidate_values(
+                        slot,
+                        entity_index,
+                        value_limit,
+                        Some(obligation),
+                        phase_scope,
+                        &mut values,
+                    ) else {
                         return Iteration::None;
                     };
                     if values.is_empty() {

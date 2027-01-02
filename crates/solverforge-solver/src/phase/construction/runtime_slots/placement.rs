@@ -67,8 +67,15 @@ where
 {
     let heuristic = config.construction_heuristic_type;
     let mut plan = descriptor_placer(config, slot_order);
-    if plan.value_order == ValueOrder::AscendingKey {
-        // Every queued draw costs a move. An unpinned static row cannot fail
+    if matches!(
+        heuristic,
+        ConstructionHeuristicType::FirstFit
+            | ConstructionHeuristicType::FirstFitDecreasing
+            | ConstructionHeuristicType::AllocateEntityFromQueue
+            | ConstructionHeuristicType::AllocateToValueFromQueue
+    ) {
+        plan.first_fit = true;
+        // Every first-fit draw costs a move. An unpinned static row cannot fail
         // legality: first fit takes the first draw or scores every attempt.
         let bound = |left: Option<u64>| {
             left.and_then(|n| usize::try_from(n).ok())
@@ -134,6 +141,7 @@ pub(crate) fn descriptor_placer(
         entity_order: entity_order_for(heuristic),
         value_order: value_order_for(heuristic),
         value_candidate_limit: config.value_candidate_limit,
+        first_fit: heuristic == ConstructionHeuristicType::AllocateToValueFromQueue,
         draw_limit: usize::MAX,
         static_limit: usize::MAX,
         live_refresh: requires_live_refresh(heuristic),
@@ -185,6 +193,7 @@ pub(crate) struct RuntimeScalarConstructionPlacer {
     entity_order: EntityOrder,
     value_order: ValueOrder,
     value_candidate_limit: Option<usize>,
+    first_fit: bool,
     draw_limit: usize,
     static_limit: usize,
     live_refresh: bool,
@@ -373,21 +382,24 @@ where
                 entity_index,
                 self.plan.value_candidate_limit,
             );
+            let mut draws = self.plan.draw_limit;
+            if self.plan.first_fit
+                && matches!(slot, ScalarSlotRef::Static(_))
+                && !S::HAS_PINNED_ENTITIES
+            {
+                draws = draws.min(if slot.allows_unassigned() {
+                    self.plan.static_limit
+                } else {
+                    1
+                });
+            }
             if self.plan.value_order == ValueOrder::AscendingKey {
-                let mut draws = self.plan.draw_limit;
-                if matches!(slot, ScalarSlotRef::Static(_)) && !S::HAS_PINNED_ENTITIES {
-                    draws = draws.min(if slot.allows_unassigned() {
-                        self.plan.static_limit
-                    } else {
-                        1
-                    });
-                }
                 self.spare_values.rank(source, draws, |value| {
                     slot.construction_value_order_key(solution, entity_index, value)
                         .expect("validated runtime scalar queue construction must provide a value order key")
                 }, &mut should_stop)?;
             } else {
-                self.spare_values.refill(source, &mut should_stop)?;
+                self.spare_values.refill(source, draws, &mut should_stop)?;
             }
             // An interrupted refill must not consume this entity on retry.
             self.entity_indices.advance();

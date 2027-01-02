@@ -417,6 +417,15 @@ pub(crate) fn group_ruin_candidate_trace_identity<S, A>(
 where
     A: ListMoveAccess<S>,
 {
+    use crate::CandidateTraceCoordinate as Coordinate;
+    // Singleton boundaries are implicit; otherwise identify each joint unit.
+    let boundaries = (plan.unit_ends.len() != plan.removed.len()).then(|| {
+        std::iter::once(Coordinate::from("unit_ends")).chain(
+            plan.unit_ends
+                .iter()
+                .map(|&end| Coordinate::from(usize::from(end))),
+        )
+    });
     CandidateTraceIdentity::logical_move(
         access.descriptor_index(),
         access.variable_name(),
@@ -431,6 +440,8 @@ where
         },
         plan.removed
             .iter()
-            .flat_map(|&(entity, position)| [entity, position]),
+            .flat_map(|&(entity, position)| [entity, position])
+            .map(Coordinate::from)
+            .chain(boundaries.into_iter().flatten()),
     )
 }

@@ -22,6 +22,9 @@ use crate::stats::CandidateTraceIdentity;
 
 use super::spec::RuntimeListRecipe;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn recipe_tabu_signature<S, V, DM, IDM, D: Director<S>>(
     recipe: &RuntimeListRecipe<'_, S, V, DM, IDM>,
     entity_indices: &[usize],

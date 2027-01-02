@@ -1,6 +1,8 @@
 use super::*;
 use crate::stats::choice::{Trial, FREEZE_SHARES};
 
+#[path = "link/published.rs"]
+mod published;
 #[path = "link/recovery.rs"]
 mod recovery;
 

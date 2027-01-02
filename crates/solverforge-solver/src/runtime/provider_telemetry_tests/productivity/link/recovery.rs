@@ -70,22 +70,7 @@ fn run(steps: usize, threads: MoveThreadCount) -> WorkReport {
         usize::from(i == 0) * s.workers.len()
     });
     let mut scope = SolverScope::new(director).with_seed(7);
-    use crate::stats::{
-        CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
-    };
-    scope.enable_candidate_trace(
-        CandidateTraceHeader::new(
-            "compiled-choices".to_string(),
-            CandidateTraceExecutionPolicy::known("test", std::iter::empty::<(String, String)>()),
-            CandidateTracePhasePlan::known(
-                "test",
-                std::iter::empty::<(String, String)>(),
-                Vec::new(),
-            ),
-            None,
-        ),
-        16384,
-    );
+    enable_recovery_trace(&mut scope);
     scope.start_solving();
     runner.solve(&mut scope);
     let mut trace = scope.stats().snapshot().candidate_trace.unwrap();
@@ -111,6 +96,28 @@ fn run(steps: usize, threads: MoveThreadCount) -> WorkReport {
     assert_eq!(report.context_changes, 1);
     report
 }
+
+fn enable_recovery_trace<D: Director<Shifts>>(scope: &mut SolverScope<'_, Shifts, D>) {
+    use crate::stats::{
+        CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
+    };
+    scope.enable_candidate_trace(
+        CandidateTraceHeader::new(
+            "compiled-choices".to_string(),
+            CandidateTraceExecutionPolicy::known("test", std::iter::empty::<(String, String)>()),
+            CandidateTracePhasePlan::known(
+                "test",
+                std::iter::empty::<(String, String)>(),
+                Vec::new(),
+            ),
+            None,
+        ),
+        16384,
+    );
+}
+
+#[path = "recovery/providers.rs"]
+mod providers;
 
 #[test]
 fn grouped_family_recovers_after_objective_shift() {

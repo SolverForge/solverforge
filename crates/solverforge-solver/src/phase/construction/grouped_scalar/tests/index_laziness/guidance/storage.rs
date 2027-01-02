@@ -30,6 +30,117 @@ impl solverforge_core::domain::PlanningSolution for Disk {
 }
 
 #[test]
+fn fixed_history_boundary_promotes_scarce_edit_then_restores_ordinary_order() {
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Page",
+        |disk: &Disk| disk.pages.len(),
+        "file",
+        |disk, row, _| disk.pages[row].0,
+        |disk, row, _, value| disk.pages[row].0 = value,
+        ValueSource::EntitySlice {
+            values_for_entity: |_, row, _| match row {
+                0 => &[0, 1],
+                1 => &[0, 2],
+                _ => &[0, 1, 2, 2],
+            },
+        },
+        true,
+    );
+    let groups = bind_scalar_groups(
+        vec![
+            ScalarGroup::assignment("storage", ScalarTarget::from_descriptor_index(0, "file"))
+                .with_required_entity(|_: &Disk, _| true)
+                .with_sequence_key(|disk: &Disk, row, _| Some(disk.pages[row].1))
+                // Only one page may move into the shared spare allocation.
+                .with_capacity_key(|_, _, file| (file != 0).then_some(7)),
+        ],
+        &[slot],
+    );
+    let penalty = ConstraintFactory::<Disk, SoftScore>::new()
+        .for_each(source(
+            (|d: &Disk| d.pages.as_slice()) as fn(&Disk) -> &[(Option<usize>, usize)],
+            ChangeSource::Descriptor(0),
+        ))
+        .group_by(
+            |page: &(Option<usize>, usize)| page.0,
+            consecutive_runs(|page: &(Option<usize>, usize)| page.1 as i64),
+        )
+        .penalize(|_: &Option<usize>, runs: &Runs| SoftScore::of(i64::from(runs.len() > 1)))
+        .named("Fragmentation");
+    // Fixed page 43 makes 44 interior but cannot supply file 2. Counting
+    // either its domain or the duplicate at 45 would tie files 1 and 2.
+    let pages = [(Some(0), 44), (Some(0), 43), (Some(0), 45)];
+    let mut director = ScoreDirector::new(
+        Disk {
+            pages: pages.into(),
+            score: None,
+        },
+        (penalty,),
+    );
+    assert_eq!(director.calculate_score(), SoftScore::of(0));
+    let selector = crate::builder::selector::GroupedScalarSelector::new(0, None, Some(16), false);
+    let mut pool = None;
+    let mut work = Ledger::new(vec![vec![FAMILY_COUNT]], 1);
+    work.learn_family = true;
+    work.protect_effects = true;
+    for (generation, guided) in [(0, true), (2, false), (4, true)] {
+        work.start_step();
+        let mut cursor = selector.open_group(
+            &groups,
+            &mut pool,
+            &director,
+            MoveStreamContext::default().at_generation(generation),
+        );
+        let mut trace = Vec::new();
+        loop {
+            let id = cursor.pull_group(
+                director.working_solution(),
+                &mut || false,
+                &mut work,
+                |d, subset, rows| director.penalized_rows(d, subset, rows),
+                |d, members| {
+                    let reads = director.penalized_sequences(d, members);
+                    assert!(members.is_empty());
+                    reads
+                },
+            );
+            work.attempt(0, 0, id.is_some(), false);
+            let Some(id) = id else {
+                work.consume(0, Trial::Unscored);
+                break;
+            };
+            let candidate = cursor.take_candidate(id);
+            let [edit] = candidate.edits() else { panic!() };
+            let row = edit.entity_index;
+            let undo = candidate.do_move(&mut director);
+            let after = &director.working_solution().pages;
+            assert_eq!(after[1], pages[1]);
+            trace.push((row, after[row].0.unwrap()));
+            assert_eq!(
+                director.calculate_score(),
+                SoftScore::of(-i64::from(row == 0))
+            );
+            candidate.undo_move(&mut director, undo);
+            assert_eq!(director.working_solution().pages, pages);
+            assert_eq!(director.calculate_score(), SoftScore::of(0));
+            work.trial(0, 1, true);
+            work.consume(0, Trial::Reject);
+        }
+        pool = cursor.into_pooled_assignment();
+        let state = pool.as_deref().and_then(Option::as_ref).unwrap();
+        assert_eq!(state.guide_penalties, guided);
+        assert_eq!(state.sequence_target, None);
+        if guided {
+            assert_eq!(trace, [(2, 2), (2, 1), (0, 1)]);
+        } else {
+            assert_eq!(trace, [(0, 1), (2, 1), (2, 2)]);
+        }
+    }
+}
+
+#[test]
 fn unrelated_domain_uses_same_cursor() {
     let slot = ScalarVariableSlot::new(
         0,

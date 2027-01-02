@@ -5,6 +5,7 @@ use crate::heuristic::selector::list_kernel::{
 use crate::heuristic::selector::precedence_route::build_precedence_route_graph;
 use solverforge_scoring::{Director, ListPrecedenceMakespanConstraint};
 
+mod compiled_shift;
 mod rank_pruning;
 
 fn scored(

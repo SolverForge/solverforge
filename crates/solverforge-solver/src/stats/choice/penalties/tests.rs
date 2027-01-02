@@ -1,3 +1,5 @@
+mod explanation;
+
 use super::*;
 use solverforge_core::score::SoftScore;
 use solverforge_core::{ConstraintRef, ImpactType};

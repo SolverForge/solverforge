@@ -85,26 +85,8 @@ fn short_steps_do_not_starve() {
         }
     }
 }
-#[test]
-fn equal_yield_favors_cheaper_child_and_reward_shift_recovers() {
-    let mut p = Productivity::new(vec![1, 1], 0, 1);
-    p.observe(0, 16, 16);
-    assert!(!p.finish());
-    p.observe(1, 8, 96);
-    for i in 0..2 {
-        p.reward(i, 4);
-    }
-    assert!(p.finish());
-    assert!(p.weights()[0] > p.weights()[1]);
-    for _ in 0..8 {
-        for i in 0..2 {
-            p.observe(i, 8, 24);
-        }
-        p.reward(1, 4);
-        assert!(p.finish());
-    }
-    assert!(p.weights()[0] < p.weights()[1]);
-}
+#[path = "productivity/cost.rs"]
+mod cost;
 
 #[test]
 fn debt_remainders_follow_seeded_order_after_exhaustion() {

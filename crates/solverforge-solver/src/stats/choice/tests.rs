@@ -4,6 +4,74 @@ use crate::heuristic::selector::move_selector::{CandidateId, MoveStreamContext};
 use solverforge_config::UnionSelectionOrder;
 
 #[test]
+fn nested_failed_pulls_and_accepted_losers_survive_terminal_drain() {
+    let sequential = || {
+        UnionScheduler::new(
+            2,
+            UnionSelectionOrder::Sequential,
+            MoveStreamContext::default(),
+            vec![1, 1],
+        )
+    };
+    for winner in [1, 2] {
+        let mut ledger = Ledger::new(vec![vec![0, 0], vec![0, 0]], 3);
+        let mut root = sequential();
+        let mut inner = sequential();
+        let mut leaves = [0, 1, 2].map(|i| Some(CandidateId::new(i)));
+        let mut pull = |leaf: usize, w: &mut Ledger| {
+            w.meter.probes += [1_u128, 3, 5][leaf];
+            leaves[leaf].take()
+        };
+        // Both inner lanes exhaust before the root's sibling yields. Its own
+        // failed pull has no following candidate to carry it into consumption.
+        for slot in 0..=3 {
+            ledger.slot(slot);
+            let next = root.next_observed(2, 1, &mut ledger, |lane, w| {
+                if lane == 0 {
+                    inner.next_observed(2, 0, w, &mut pull).map(|(_, id)| id)
+                } else {
+                    pull(2, w)
+                }
+            });
+            assert_eq!(next.map(|(_, id)| id.index()), (slot < 3).then_some(slot));
+        }
+        for slot in 0..3 {
+            ledger.trial(slot, 1, true);
+            let trial = if slot <= winner {
+                Trial::Retain(slot)
+            } else {
+                Trial::Accepted
+            };
+            ledger.consume(slot, trial);
+        }
+        ledger.close_window(true);
+        ledger.commit(winner, None, |_, _, counts| counts.direct_gain += 7);
+        let report = ledger.into_report();
+        assert_eq!(report.commits, 1);
+        let expected = |accepted: u64, probes, won| Counts {
+            attempts: accepted + 1,
+            failed: 1,
+            evaluated: accepted,
+            accepted,
+            committed: u64::from(won),
+            direct_gain: if won { 7 } else { 0 },
+            work: Cost {
+                probes,
+                endpoints: accepted.into(),
+                scores: accepted.into(),
+                undos: accepted.into(),
+                ..Cost::default()
+            },
+            ..Counts::default()
+        };
+        assert_eq!(report.nodes[0][0], expected(1, 2, false));
+        assert_eq!(report.nodes[0][1], expected(1, 6, winner == 1));
+        assert_eq!(report.nodes[1][0], expected(2, 8, winner == 1));
+        assert_eq!(report.nodes[1][1], expected(1, 10, winner == 2));
+    }
+}
+
+#[test]
 fn disabled_observation_keeps_candidate_ids_one_word() {
     assert_eq!(size_of::<CandidateId>(), size_of::<usize>());
     let mut observer = ();

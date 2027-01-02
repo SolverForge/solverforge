@@ -1,3 +1,6 @@
+#[path = "membership/group_shadow.rs"]
+mod group_shadow;
+
 use super::*;
 use crate::builder::context::scalar::group::bind_scalar_groups;
 use crate::planning::ScalarGroup;

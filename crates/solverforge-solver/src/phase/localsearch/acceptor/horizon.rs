@@ -146,6 +146,75 @@ mod tests {
     }
 
     #[test]
+    fn hard_reanchor_between_shrink_and_growth_discards_only_prior_pressure() {
+        use crate::phase::localsearch::{
+            Acceptor, DiversifiedLateAcceptanceAcceptor, LateAcceptanceAcceptor,
+        };
+        use solverforge_core::domain::PlanningSolution;
+        use solverforge_core::score::HardSoftScore;
+
+        #[derive(Clone)]
+        struct Plan;
+        impl PlanningSolution for Plan {
+            type Score = HardSoftScore;
+            fn score(&self) -> Option<Self::Score> {
+                None
+            }
+            fn set_score(&mut self, _: Option<Self::Score>) {}
+        }
+
+        fn check(mut a: impl Acceptor<Plan>, windows: usize, first: i64) {
+            let score = HardSoftScore::of;
+            let mut current = score(-1, 0);
+            a.enable_adaptive_history();
+            a.phase_started(&current);
+            for _ in 0..2 {
+                for _ in 0..3 {
+                    assert!(a.is_accepted(&current, &current, None));
+                }
+                assert!(!a.is_accepted(&current, &score(-2, 0), None));
+                a.step_ended(&current, None);
+                a.search_window(false);
+            }
+            if windows > 0 {
+                let winner = score(0, 0);
+                assert!(a.is_accepted(&current, &winner, None));
+                a.step_ended(&winner, None);
+                current = winner;
+                // Exactly 25% accepted; counting the hard winner would prevent growth.
+                for _ in 0..3 {
+                    assert!(!a.is_accepted(&current, &score(0, -1), None));
+                }
+                assert!(a.is_accepted(&current, &current, None));
+                a.step_ended(&current, None);
+                a.search_window(false);
+            }
+            for soft in 1..=12 {
+                let next = score(current.hard(), soft);
+                assert!(a.is_accepted(&current, &next, None));
+                a.step_ended(&next, None);
+                current = next;
+                if windows == 2 && soft == 1 {
+                    a.search_window(true);
+                }
+            }
+            assert!(!a.is_accepted(&current, &score(current.hard(), first - 1), None));
+            assert!(a.is_accepted(&current, &score(current.hard(), first), None));
+        }
+
+        // First admissible soft score after 12 gains: plain resets its lag to
+        // nominal on commit; diversified refills its live ring and is strict.
+        for (windows, plain, diversified) in [(0, 9, 10), (1, 3, 8), (2, 5, 6)] {
+            check(LateAcceptanceAcceptor::new(8), windows, plain);
+            check(
+                DiversifiedLateAcceptanceAcceptor::new(8),
+                windows,
+                diversified,
+            );
+        }
+    }
+
+    #[test]
     fn ring_wrap_resize_matches_oracle() {
         for n in 1usize..=17 {
             let mut h = Horizon::default();

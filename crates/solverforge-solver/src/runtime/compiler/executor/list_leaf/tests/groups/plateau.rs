@@ -67,6 +67,24 @@ fn run<D: solverforge_scoring::Director<ListPlan>>(
     threads: solverforge_config::MoveThreadCount,
     steps: u64,
 ) -> crate::stats::CandidateTraceTelemetry {
+    run_configured(
+        scope,
+        freeze,
+        threads,
+        steps,
+        solverforge_config::SearchPolicy::Adaptive,
+        None,
+    )
+}
+
+fn run_configured<D: solverforge_scoring::Director<ListPlan>>(
+    scope: &mut crate::scope::SolverScope<'_, ListPlan, D>,
+    freeze: bool,
+    threads: solverforge_config::MoveThreadCount,
+    steps: u64,
+    policy: solverforge_config::SearchPolicy,
+    move_selector: Option<MoveSelectorConfig>,
+) -> crate::stats::CandidateTraceTelemetry {
     use crate::__bench::CompiledRuntimeRunner;
     use crate::builder::{RuntimeModel, SearchContext, VariableSlot};
     use crate::phase::Phase;
@@ -74,14 +92,15 @@ fn run<D: solverforge_scoring::Director<ListPlan>>(
         CandidateTraceExecutionPolicy, CandidateTraceHeader, CandidateTracePhasePlan,
     };
     use solverforge_config::{
-        AcceptorConfig, ForagerConfig, LocalSearchConfig, PhaseConfig, SearchPolicy, SolverConfig,
+        AcceptorConfig, ForagerConfig, LocalSearchConfig, PhaseConfig, SolverConfig,
         TerminationConfig,
     };
     let mut cfg = SolverConfig {
         random_seed: Some(7),
         move_thread_count: threads,
-        search_policy: Some(SearchPolicy::Adaptive),
+        search_policy: Some(policy),
         phases: vec![PhaseConfig::LocalSearch(LocalSearchConfig {
+            move_selector,
             acceptor: Some(AcceptorConfig::LateAcceptance(Default::default())),
             forager: Some(ForagerConfig::FirstAccepted {}),
             termination: Some(TerminationConfig {

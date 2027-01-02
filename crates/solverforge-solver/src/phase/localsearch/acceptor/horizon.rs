@@ -74,6 +74,78 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
+    fn consecutive_progress_windows_override_pressure_until_history_matches_frozen() {
+        use crate::phase::localsearch::{
+            Acceptor, DiversifiedLateAcceptanceAcceptor, LateAcceptanceAcceptor,
+        };
+        use crate::test_utils::TestSolution;
+        use solverforge_core::score::SoftScore;
+
+        fn check(
+            mut a: impl Acceptor<TestSolution>,
+            adaptive: bool,
+            neutral: bool,
+            gains: i64,
+            strict: i64,
+        ) {
+            if adaptive {
+                a.enable_adaptive_history();
+            }
+            let score = SoftScore::of;
+            let mut current = 0;
+            a.phase_started(&score(current));
+            for window in 0..2 + gains {
+                let progress = window >= 2;
+                for _ in 0..2 {
+                    let trial = if neutral { current } else { -1 };
+                    for _ in 0..3 {
+                        assert_eq!(a.is_accepted(&score(current), &score(trial), None), neutral);
+                    }
+                    if progress {
+                        assert!(a.is_accepted(&score(current), &score(current + 1), None));
+                        current += 1;
+                    }
+                    a.step_ended(&score(current), None);
+                }
+                // Even with two gains, the sample still meets the 75% neutral
+                // or 25% accepted cutoff. Progress must win exactly once.
+                a.search_window(progress);
+            }
+
+            // Fill every live slot before the next window closes. Both clocks
+            // now see the same staircase; only diversified acceptance is strict.
+            for _ in 0..12 {
+                assert!(a.is_accepted(&score(current), &score(current + 1), None));
+                current += 1;
+                a.step_ended(&score(current), None);
+            }
+            let lag = match (adaptive, neutral) {
+                (false, _) => 8,
+                (true, true) => 4 + 2 * gains,
+                (true, false) => 12 - 2 * gains,
+            };
+            let first = current - lag + 1 + strict;
+            assert!(!a.is_accepted(&score(current), &score(first - 1), None));
+            assert!(a.is_accepted(&score(current), &score(first), None));
+        }
+
+        for adaptive in [false, true] {
+            for neutral in [false, true] {
+                for gains in 0..=2 {
+                    check(LateAcceptanceAcceptor::new(8), adaptive, neutral, gains, 0);
+                    check(
+                        DiversifiedLateAcceptanceAcceptor::new(8),
+                        adaptive,
+                        neutral,
+                        gains,
+                        1,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ring_wrap_resize_matches_oracle() {
         for n in 1usize..=17 {
             let mut h = Horizon::default();

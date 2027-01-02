@@ -23,6 +23,28 @@ fn winners(trace: &CandidateTraceTelemetry) -> Vec<&CandidateTraceIdentity> {
         .collect()
 }
 
+fn rewarded(initial: ListPlan, target: &[usize], end: u64) -> CandidateTraceTelemetry {
+    let reward = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "target route"),
+        ImpactType::Reward,
+        source(
+            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &ListPlan, route: &Vec<usize>| route == target,
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let scored = ScoreDirector::with_descriptor(
+        initial,
+        (reward,),
+        super::super::super::support::descriptor(),
+        |p, index| usize::from(index == 0) * p.routes.len(),
+    );
+    let mut recovered = SolverScope::new(scored).with_seed(7);
+    run(&mut recovered, false, MoveThreadCount::None, end)
+}
+
 #[test]
 fn compiled_new_best_resumes_live_families_immediately_after_two_dry_windows() {
     let flat = || SolverScope::new(director(plan())).with_seed(7);
@@ -60,27 +82,9 @@ fn compiled_new_best_resumes_live_families_immediately_after_two_dry_windows() {
         .map(|(new, _)| new)
         .max_by_key(|route| route.len())
         .expect("escape changes a route");
-    let reward = IncrementalUniConstraint::new(
-        ConstraintRef::new("", "target route"),
-        ImpactType::Reward,
-        source(
-            (|p: &ListPlan| p.routes.as_slice()) as fn(&ListPlan) -> &[Vec<usize>],
-            ChangeSource::Descriptor(0),
-        ),
-        |_: &ListPlan, route: &Vec<usize>| route == target,
-        |_: &Vec<usize>| SoftScore::of(1),
-        false,
-    );
-    let scored = ScoreDirector::with_descriptor(
-        plan(),
-        (reward,),
-        super::super::super::support::descriptor(),
-        |p, index| usize::from(index == 0) * p.routes.len(),
-    );
-    let mut recovered = SolverScope::new(scored).with_seed(7);
     let end = win + 5 * lanes.len() as u64;
     TURN_TRACE.set(Some(TurnTrace::default()));
-    let trace = run(&mut recovered, false, MoveThreadCount::None, end);
+    let trace = rewarded(plan(), target, end);
     let turns = TURN_TRACE.take().unwrap();
     let moves = winners(&trace);
     assert_eq!(moves.len(), end as usize);
@@ -108,5 +112,88 @@ fn compiled_new_best_resumes_live_families_immediately_after_two_dry_windows() {
         if prior.commits > 0 {
             assert!(current.commits > prior.commits, "starved lane {prior:?}");
         }
+    }
+}
+
+#[test]
+fn compiled_single_region_progress_prevents_plateau_entry() {
+    // Every edit has the same source region, independently of the score.
+    let single = || {
+        let mut p = plan();
+        p.routes = vec![(0..p.elements.len()).collect()];
+        p
+    };
+    let flat = |steps| {
+        let mut scope = SolverScope::new(director(single())).with_seed(7);
+        let trace = run(&mut scope, false, MoveThreadCount::None, steps);
+        (trace, scope)
+    };
+    let (dry, _) = flat(256);
+    let union = dry.search_choices().find(|r| r.lane > 0).unwrap().node;
+    let lanes: Vec<_> = dry.search_choices().filter(|r| r.node == union).collect();
+    assert!(lanes
+        .iter()
+        .all(|r| r.context_changes == 1 && r.new_bests == 0));
+    let ordinary: u64 = lanes.iter().map(|r| r.commits - r.plateau_commits).sum();
+    let end = ordinary + lanes.len() as u64;
+    let dry_moves = winners(&dry);
+    assert_eq!(dry_moves.len(), 256);
+    assert!(end < 256);
+
+    // Reward the closing move of the second window, before any escape turn.
+    let (_, before_escape) = flat(ordinary);
+    let productive = rewarded(single(), &before_escape.working_solution().routes[0], end);
+    let moves = winners(&productive);
+    assert_eq!(moves.len(), end as usize);
+    let split = ordinary as usize;
+    assert_eq!(moves[..split], dry_moves[..split]);
+    let rows: Vec<_> = productive
+        .search_choices()
+        .filter(|r| r.node == union)
+        .collect();
+    assert_eq!(rows.iter().map(|r| r.new_bests).sum::<u64>(), 1);
+    assert!(rows
+        .iter()
+        .all(|r| r.plateau_commits == 0 && r.context_changes == 0));
+    assert_ne!(moves[split..], dry_moves[split..end as usize]);
+}
+
+#[test]
+fn compiled_escape_order_is_confined_to_adaptive_defaults() {
+    use super::{config, run_configured, ListLeafKind, MoveSelectorConfig};
+    use solverforge_config::{SearchPolicy, UnionMoveSelectorConfig};
+
+    for policy in [SearchPolicy::Static, SearchPolicy::Adaptive] {
+        let trace = |freeze| {
+            let explicit = (policy == SearchPolicy::Adaptive).then(|| {
+                MoveSelectorConfig::UnionMoveSelector(UnionMoveSelectorConfig {
+                    selectors: vec![
+                        config(ListLeafKind::NearbyChange),
+                        config(ListLeafKind::NearbySwap),
+                        config(ListLeafKind::Ruin),
+                    ],
+                    ..Default::default()
+                })
+            });
+            let mut scope = SolverScope::new(director(initial_plan())).with_seed(7);
+            run_configured(
+                &mut scope,
+                freeze,
+                MoveThreadCount::None,
+                128,
+                policy,
+                explicit,
+            )
+        };
+        let live = trace(false);
+        let frozen = trace(true);
+        assert_eq!(winners(&live).len(), 128);
+        assert_eq!(live.pulls, frozen.pulls);
+        // Explicit selectors still learn and enter plateau, but their declared
+        // ordering stays intact. Static defaults never enter that context.
+        assert_eq!(
+            live.search_choices().any(|row| row.plateau_commits > 0),
+            policy == SearchPolicy::Adaptive
+        );
     }
 }

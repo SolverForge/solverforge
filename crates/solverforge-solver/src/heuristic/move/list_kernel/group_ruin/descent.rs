@@ -214,18 +214,24 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
 ) {
     let mut best = d.calculate_score();
     if plan.regional {
-        let lengths: SmallVec<[usize; 5]> = destinations
+        let mut lengths: SmallVec<[usize; 5]> = destinations
             .iter()
             .map(|&e| access.list_len(d.working_solution(), e))
             .collect();
-        regional::search(plan, destinations, &lengths, rows, |pair, rows, edit| {
-            if !control.poll() {
-                return None;
-            }
-            trial::<S, _>(d, control, &mut best, |d, undo| {
-                regional::replace(access, d, values, pair, rows, edit, undo);
-            })
-        });
+        regional::search(
+            plan,
+            destinations,
+            &mut lengths,
+            rows,
+            |pair, rows, edit| {
+                if !control.poll() {
+                    return None;
+                }
+                trial::<S, _>(d, control, &mut best, |d, undo| {
+                    regional::replace(access, d, values, pair, rows, edit, undo);
+                })
+            },
+        );
         return;
     }
     let mut remaining = MAX_TRIALS;

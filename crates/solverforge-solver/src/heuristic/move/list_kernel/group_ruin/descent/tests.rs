@@ -132,7 +132,7 @@ fn regional_adjacent_exchanges_spend_one_trial_in_either_insertion_order() {
         plan.removed.truncate(2);
         let mut rows: RuinUndo = order.into_iter().map(|pos| (0, pos, pos)).collect();
         let mut probes = 0;
-        regional::search(&plan, &[0], &[2], &mut rows, |_, rows, edit| {
+        regional::search(&plan, &[0], &mut [2], &mut rows, |_, rows, edit| {
             edit.apply(rows, false);
             assert!(rows.iter().all(|&(_, pos, id)| pos == 1 - id));
             edit.apply(rows, true);
@@ -152,7 +152,7 @@ fn regional_stop_returns_the_last_gain_in_seed_storage() {
     let storage = steps.as_ptr();
     let mut probes = 0;
     with_final_rows(&mut steps, |rows| {
-        regional::search(&plan, &[0, 1], &[5, 4], rows, |pair, rows, edit| {
+        regional::search(&plan, &[0, 1], &mut [5, 4], rows, |pair, rows, edit| {
             assert_eq!(pair, [0, 0]);
             assert_eq!(rows.as_ptr(), storage);
             probes += 1;

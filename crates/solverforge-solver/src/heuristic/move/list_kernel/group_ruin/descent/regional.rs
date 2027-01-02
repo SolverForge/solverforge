@@ -6,6 +6,10 @@ use super::{
 };
 
 const OWNERS: usize = 5;
+
+#[cfg(test)]
+mod tests;
+
 // Visit the centre first, then alternate sides until one side runs out.
 fn gap(center: usize, last: usize, rank: usize) -> usize {
     let paired = center.min(last - center) * 2;
@@ -66,14 +70,12 @@ pub(super) fn replace<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>
 pub(super) fn search(
     plan: &GroupRuinPlan,
     owners: &[usize],
-    lengths: &[usize],
+    lengths: &mut [usize],
     rows: &mut RuinUndo,
     mut score: impl FnMut([usize; 2], &mut RuinUndo, &Edit<'_>) -> Option<bool>,
 ) {
-    let mut retained = [0; OWNERS];
-    for (a, &e) in owners.iter().enumerate() {
-        retained[a] = lengths[a] - rows.iter().filter(|r| r.0 == e).count();
-    }
+    // Rejected trials restore both lists. Only accepted cross-owner edits
+    // can change the lengths used by later pair visits.
     let n = owners.len();
     let pairs = || (0..n).flat_map(|a| (a..n).map(move |b| (a, b)));
     let mut depth = [[Some(0usize); OWNERS]; OWNERS];
@@ -87,10 +89,12 @@ pub(super) fn search(
             break;
         };
         let mut more = false;
+        let len_a = lengths[a];
+        let len_b = lengths[b];
         let outcome = visit(
             rows,
             plan,
-            [(owners[a], retained[a]), (owners[b], retained[b])],
+            [(owners[a], len_a), (owners[b], len_b)],
             rank,
             &mut more,
             |rows, edit| {
@@ -98,9 +102,23 @@ pub(super) fn search(
                     return None;
                 }
                 remaining -= 1;
-                edit.probe(rows, plan, |rows| {
+                let accepted = edit.probe(rows, plan, |rows| {
                     score([owners[a], owners[b]], rows, &edit)
-                })
+                })?;
+                if accepted && a != b {
+                    // Tail swaps start on side zero; transfers run both ways.
+                    let (out, incoming) = match edit {
+                        Edit::SwapRuns(left, right) => (left.len(), right.len()),
+                        Edit::Transfer(run, (owner, _), _, _) if owner == owners[a] => {
+                            (run.len(), 0)
+                        }
+                        Edit::Transfer(run, ..) => (0, run.len()),
+                        Edit::Exchange(..) | Edit::Reverse(_) => (0, 0),
+                    };
+                    lengths[a] = len_a - out + incoming;
+                    lengths[b] = len_b - incoming + out;
+                }
+                Some(accepted)
             },
         );
         match outcome {
@@ -127,11 +145,8 @@ fn visit(
 ) -> Option<bool> {
     let same = pair[0].0 == pair[1].0;
     for side in 0..if same { 1 } else { 2 } {
-        let (owner, base) = pair[side];
-        let (target, other) = pair[1 - side];
-        let count = |e| rows.iter().filter(|r| r.0 == e).count();
-        let len = base + count(owner);
-        let dest_len = other + count(target);
+        let (owner, len) = pair[side];
+        let (target, dest_len) = pair[1 - side];
         // If no insertion landed here, target the hole left by removal.
         let anchor = rows
             .iter()

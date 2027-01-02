@@ -109,7 +109,7 @@ where
                 phase_with_outcome(
                     *phase_index,
                     outcome.trace_label(),
-                    prepared_construction_plan(construction),
+                    prepared_construction_plan(construction, config),
                 )
             }
             Self::Extension {
@@ -136,7 +136,7 @@ where
             } => {
                 let mut children = construction_execution
                     .as_ref()
-                    .map(default_construction_plan)
+                    .map(|record| default_construction_plan(record, config))
                     .into_iter()
                     .collect::<Vec<_>>();
                 if let Some(search) = local_search {

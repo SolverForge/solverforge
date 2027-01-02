@@ -18,6 +18,7 @@ use crate::runtime::compiler::{
 use crate::stats::CandidateTracePhasePlan;
 use crate::CandidateTracePhaseAttribute;
 
+use super::execution_record::ConstructionRequest;
 use super::{
     DefaultConstructionStageExecutionRecord, DefaultRuntimeConstructionExecution,
     PreparedConstruction, ResolvedConstructionExecutionStep,
@@ -31,6 +32,7 @@ pub(super) fn prepared_construction_plan<
     K: std::borrow::Borrow<ConstructionHeuristicConfig>,
 >(
     construction: &PreparedConstruction<S, V, DM, IDM, K>,
+    solver: &impl RuntimeConfig,
 ) -> CandidateTracePhasePlan
 where
     S: PlanningSolution,
@@ -74,10 +76,13 @@ where
             ("solverforge.runtime.construction.grouped_scalar", config, 1)
         }
     };
+    let (ordering, reason) = ConstructionRequest::from_config(solver).ordering(None);
     CandidateTracePhasePlan::known(
         kind,
         [
             ("config", construction_config_signature(config.borrow())),
+            ("construction_ordering", ordering.into()),
+            ("construction_ordering_reason", reason.into()),
             ("target_count", target_count.to_string()),
         ],
         Vec::new(),
@@ -86,11 +91,17 @@ where
 
 pub(super) fn default_construction_plan(
     execution: &DefaultRuntimeConstructionExecution,
+    solver: &impl RuntimeConfig,
 ) -> CandidateTracePhasePlan {
+    let request = ConstructionRequest::from_config(solver);
     CandidateTracePhasePlan::known(
         "solverforge.runtime.default_construction",
         [("ran_child_phase", execution.ran_child_phase.to_string())],
-        execution.stages.iter().map(default_stage_plan).collect(),
+        execution
+            .stages
+            .iter()
+            .map(|stage| default_stage_plan(stage, request))
+            .collect(),
     )
 }
 
@@ -223,19 +234,35 @@ pub(super) fn policy_plan(
     plan
 }
 
-fn default_stage_plan(record: &DefaultConstructionStageExecutionRecord) -> CandidateTracePhasePlan {
+fn default_stage_plan(
+    record: &DefaultConstructionStageExecutionRecord,
+    request: ConstructionRequest,
+) -> CandidateTracePhasePlan {
     CandidateTracePhasePlan::known(
         "solverforge.runtime.default_construction.stage",
         [
             ("outcome", record.outcome.as_str().to_string()),
             ("stage", default_stage_label(record.stage).to_string()),
         ],
-        record.steps.iter().map(default_step_plan).collect(),
+        record
+            .steps
+            .iter()
+            .map(|step| default_step_plan(step, request))
+            .collect(),
     )
 }
 
-fn default_step_plan(step: &ResolvedConstructionExecutionStep) -> CandidateTracePhasePlan {
+fn default_step_plan(
+    step: &ResolvedConstructionExecutionStep,
+    request: ConstructionRequest,
+) -> CandidateTracePhasePlan {
+    let (ordering, reason) = request.ordering(Some(step));
     let mut attributes = vec![
+        ("construction_ordering".to_string(), ordering.to_string()),
+        (
+            "construction_ordering_reason".to_string(),
+            reason.to_string(),
+        ),
         (
             "kind".to_string(),
             default_step_kind_label(step.kind).to_string(),

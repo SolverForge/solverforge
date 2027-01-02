@@ -194,7 +194,7 @@ where
         let time_budget = (step.kind == DefaultConstructionStepKind::AssignmentOptional)
             .then(|| optional_construction_budget(solver_scope))
             .flatten();
-        let execution = with_default_construction(
+        let (execution, rank_support) = with_default_construction(
             default.phase_index,
             step.kind,
             step.binding_index,
@@ -216,6 +216,7 @@ where
             kind: step.kind,
             reason: step.reason,
             required_only: step.required_only,
+            rank_support,
             target: step.target,
             list_policies: step.list_policies,
             time_budget_ms: time_budget.map(|budget| budget.as_millis() as u64),

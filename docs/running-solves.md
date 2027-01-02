@@ -165,6 +165,14 @@ that child's limit can. Child indexes start at zero. Disabled branches and
 Cartesian products stop the inspection. Eligibility describes the selector
 structure; `search_policy` tells you whether learning is enabled.
 
+On construction steps, `construction_ordering` tells you whether required
+assignment rows were ranked by current support (`live_support`) or kept their
+static order (`static`). Check `construction_ordering_reason`: only a solver-wide
+adaptive request enables live ranking. A local phase request (`phase_only`)
+leaves construction unchanged. Under adaptive search, explicit construction,
+optional assignments and unsupported steps keep their static order. Skipped
+default steps report `not_run` with `skipped_no_work` or `skipped_terminated`.
+
 The plan lists a partitioned search's configured child phases once, with their
 policies, not once per partition. Its node stays `opaque` because the
 partitioner decides the split and merge. Child choices are absent from the

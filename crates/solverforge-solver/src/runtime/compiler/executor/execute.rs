@@ -87,6 +87,7 @@ where
         time_budget,
         solver_scope,
     )
+    .map(|(result, _)| result)
 }
 
 impl<S, V, DM, IDM, K: std::borrow::Borrow<ConstructionHeuristicConfig>>
@@ -175,7 +176,7 @@ pub(super) fn execute_borrowed_construction<S, V, DM, IDM, Extension, D, Progres
     required_only: bool,
     time_budget: Option<Duration>,
     solver_scope: &mut SolverScope<'_, S, D, ProgressCb>,
-) -> Result<ConstructionExecution, RuntimeInstantiationError>
+) -> Result<(ConstructionExecution, bool), RuntimeInstantiationError>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
     S::Score: Score + Copy + Ord + ParseableScore,
@@ -186,7 +187,8 @@ where
     ProgressCb: ProgressCallback<S>,
 {
     let control_policy = StepControlPolicy::for_required_construction(required_only);
-    execute_with_construction_termination(
+    let mut rank_support = false;
+    let result = execute_with_construction_termination(
         config,
         control_policy,
         time_budget,
@@ -257,13 +259,14 @@ where
                     return Ok(false);
                 }
                 record_scalar_assignment_remaining(group, solver_scope);
+                rank_support = required_only && execution.adaptive_construction;
                 let mut phase = build_scalar_group_construction(
                     Some(config),
                     group_index,
                     group,
                     scalar_bindings,
                     required_only,
-                    required_only && execution.adaptive_construction,
+                    rank_support,
                 );
                 phase.solve(solver_scope);
                 record_scalar_assignment_remaining(group, solver_scope);
@@ -331,7 +334,8 @@ where
                 },
             ),
         },
-    )
+    )?;
+    Ok((result, rank_support))
 }
 
 /// Applies the configured construction termination overlay and captures its

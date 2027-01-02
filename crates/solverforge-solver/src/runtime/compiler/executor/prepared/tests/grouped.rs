@@ -36,9 +36,8 @@ fn target() -> ScalarTarget<Plan> {
     ScalarTarget::from_descriptor_index(0, "first")
 }
 
-#[test]
-fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
-    let slot = ScalarVariableSlot::new(
+fn assignment_slot() -> ScalarVariableSlot<Plan> {
+    ScalarVariableSlot::new(
         0,
         0,
         "Vehicle",
@@ -53,7 +52,108 @@ fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
             values_for_entity: |p, _, _| &p.elements,
         },
         true,
-    );
+    )
+}
+
+#[test]
+fn resolved_construction_ordering_follows_required_dispatch() {
+    use crate::phase::Phase;
+    use solverforge_config::SearchPolicy::{Adaptive, Static};
+
+    for (policy, explicit, ordering, reason) in [
+        (None, false, "static", "not_qualified"),
+        (Some(Static), false, "static", "solver_request"),
+        (Some(Adaptive), false, "live_support", "solver_request"),
+        (Some(Adaptive), true, "static", "explicit_construction"),
+        (None, true, "static", "phase_only"),
+    ] {
+        let slot = assignment_slot();
+        let groups = bind_scalar_groups(
+            vec![ScalarGroup::assignment("fill", target()).with_required_entity(|_, _| true)],
+            &[slot],
+        );
+        let model: Model =
+            RuntimeModel::new(vec![VariableSlot::Scalar(slot)]).with_scalar_groups(groups);
+        let mut config = SolverConfig {
+            search_policy: policy,
+            random_seed: Some(11),
+            termination: Some(TerminationConfig {
+                step_count_limit: Some(2),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        if explicit {
+            config.phases.push(PhaseConfig::ConstructionHeuristic(
+                ConstructionHeuristicConfig {
+                    construction_heuristic_type: ConstructionHeuristicType::FirstFit,
+                    group_name: Some("fill".into()),
+                    construction_obligation:
+                        solverforge_config::ConstructionObligation::AssignWhenCandidateExists,
+                    ..Default::default()
+                },
+            ));
+            config.phases.push(PhaseConfig::LocalSearch(
+                solverforge_config::LocalSearchConfig {
+                    search_policy: policy.is_none().then_some(Adaptive),
+                    ..Default::default()
+                },
+            ));
+        }
+        let context =
+            SearchContext::new(scalar_descriptor(), model, config.resolved_random_seed()).unwrap();
+        let graph =
+            compile_runtime_graph(config, RuntimeGraphInput::new(context, NoDynamicExtensions))
+                .unwrap();
+        let mut runner =
+            CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
+        let director = ScoreDirector::simple(
+            plan(vec![0, 1], vec![vec![], vec![]]),
+            scalar_descriptor(),
+            |p, _| entity_count(p),
+        );
+        let mut scope = SolverScope::new(director);
+        scope.inphase_step_count_limit = Some(2);
+        scope.start_solving();
+        runner.solve(&mut scope);
+        runner.on_solver_terminal(&mut scope);
+        assert!(scope
+            .working_solution()
+            .routes
+            .iter()
+            .all(|row| row.len() == 1));
+        let terminal = scope.stats().snapshot().resolved_phase_plan.unwrap();
+        let construction = &terminal.children[0].children[0];
+        let step = if explicit {
+            construction
+        } else {
+            construction
+                .children
+                .iter()
+                .flat_map(|stage| &stage.children)
+                .find(|step| {
+                    step.attributes
+                        .iter()
+                        .any(|a| a.key == "kind" && a.value == "assignment_required")
+                })
+                .unwrap()
+        };
+        let attribute = |key: &str| {
+            step.attributes
+                .iter()
+                .find(|a| a.key == key)
+                .unwrap()
+                .value
+                .as_str()
+        };
+        assert_eq!(attribute("construction_ordering"), ordering);
+        assert_eq!(attribute("construction_ordering_reason"), reason);
+    }
+}
+
+#[test]
+fn named_group_phases_reuse_model_groups_and_one_resolved_table() {
+    let slot = assignment_slot();
     let groups = bind_scalar_groups(
         vec![
             ScalarGroup::candidates("seed", vec![target()], |_, _| {

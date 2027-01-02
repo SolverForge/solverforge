@@ -979,7 +979,10 @@ as `SolverTelemetry::move_telemetry` and `applied_move_trace`.
 compiled runtime actually ran, set when the solve ends whether or not
 candidate tracing is enabled and `None` before that. Local search nodes report
 `search_policy` (the effective policy) and `search_policy_reason` (why it was
-selected). See [policy resolution](../../docs/running-solves.md) for examples.
+selected), including configured children of opaque partition nodes.
+Construction steps report `construction_ordering` and
+`construction_ordering_reason` to distinguish live support ranking from static
+order and skipped work. See [policy resolution](../../docs/running-solves.md) for examples.
 Default construction steps
 carry a `reason` attribute naming the model declaration that selected them
 (`savings_hooks_declared`, `precedence_construction_order_and_ownership_declared`,

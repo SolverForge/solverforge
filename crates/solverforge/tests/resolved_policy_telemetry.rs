@@ -119,6 +119,11 @@ fn final_telemetry_names_the_default_construction_and_why() {
     let construction = find(&plan, "solverforge.runtime.construction.clarke_wright")
         .unwrap_or_else(|| panic!("default construction ran Clarke-Wright: {plan:#?}"));
     assert_eq!(attribute(construction, "reason"), "savings_hooks_declared");
+    assert_eq!(attribute(construction, "construction_ordering"), "static");
+    assert_eq!(
+        attribute(construction, "construction_ordering_reason"),
+        "not_qualified"
+    );
 
     let local_search = find(&plan, "solverforge.runtime.default_local_search")
         .unwrap_or_else(|| panic!("default local search is reported: {plan:#?}"));

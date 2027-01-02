@@ -89,10 +89,20 @@ fn candidate_kind_placements_stream_from_a_retained_provider_scan() {
             )
             .is_none());
         assert_eq!(PROVIDER_CALLS.load(Ordering::SeqCst), calls);
+        // An interrupted batch must restart once, then stream to exhaustion.
+        for row in 0..4 {
+            let placement = interrupted
+                .next_placement(&director, |_| false, || false)
+                .unwrap();
+            assert_eq!(
+                placement.construction_target().scalar_slots(),
+                [bindings[0].slot_id(row)]
+            );
+        }
         assert!(interrupted
             .next_placement(&director, |_| false, || false)
             .is_none());
-        assert_eq!(PROVIDER_CALLS.load(Ordering::SeqCst), calls);
+        assert_eq!(PROVIDER_CALLS.load(Ordering::SeqCst), calls + 1);
     }
     PROVIDER_CALLS.store(0, Ordering::SeqCst);
     let mut cursor = placer.open_cursor(&director);

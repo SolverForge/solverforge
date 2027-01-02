@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use super::*;
 use crate::heuristic::selector::decorator::UnionScheduler;
 use crate::heuristic::selector::move_selector::ResourceMoveCursor;

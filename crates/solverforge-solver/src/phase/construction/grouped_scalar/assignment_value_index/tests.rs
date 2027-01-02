@@ -8,6 +8,8 @@ use crate::stats::choice::{Cost, Observe};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_core::score::SoftScore;
 
+mod writers;
+
 #[derive(Clone)]
 struct Plan {
     start: usize,

@@ -9,6 +9,7 @@ use super::{Accumulator, Collector};
 #[derive(Debug)]
 pub struct CollectedVec<T> {
     slots: Vec<Option<T>>,
+    // Live slots in insertion order, followed by the slots available for reuse.
     order: Vec<usize>,
     len: usize,
 }
@@ -51,9 +52,15 @@ impl<T> CollectedVec<T> {
     }
 
     fn push(&mut self, value: T) -> usize {
-        let slot = self.slots.len();
-        self.slots.push(Some(value));
-        self.order.push(slot);
+        let slot = if let Some(&slot) = self.order.get(self.len) {
+            self.slots[slot] = Some(value);
+            slot
+        } else {
+            let slot = self.slots.len();
+            self.slots.push(Some(value));
+            self.order.push(slot);
+            slot
+        };
         self.len += 1;
         slot
     }
@@ -63,8 +70,13 @@ impl<T> CollectedVec<T> {
             return;
         };
         if value.take().is_some() {
+            let live = &mut self.order[..self.len];
+            let index = live
+                .iter()
+                .position(|&current| current == slot)
+                .expect("occupied slot is live");
+            live[index..].rotate_left(1);
             self.len -= 1;
-            self.order.retain(|current| *current != slot);
         }
     }
 
@@ -84,7 +96,7 @@ impl<'a, T> Iterator for CollectedVecIter<'a, T> {
     type Item = &'a T;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some(&slot) = self.values.order.get(self.order_index) {
+        while let Some(&slot) = self.values.order[..self.values.len].get(self.order_index) {
             self.order_index += 1;
             if let Some(value) = self.values.slots.get(slot).and_then(Option::as_ref) {
                 return Some(value);
@@ -177,5 +189,30 @@ where
     #[inline]
     fn reset(&mut self) {
         self.values.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reuses_retracted_slots_in_insertion_order() {
+        let mut acc = collect_vec(|value: usize| value).create_accumulator();
+        let mut moving = acc.accumulate(0);
+        let retained = acc.accumulate(1);
+        for value in 2..100 {
+            acc.retract(moving);
+            moving = acc.accumulate(value);
+            acc.with_result(|values| {
+                assert_eq!(values.to_vec(), [1, value]);
+                assert_eq!(values.slots.len(), 2);
+            });
+        }
+        acc.retract(retained);
+        acc.with_result(|values| assert_eq!(values.to_vec(), [99]));
+        acc.reset();
+        acc.accumulate(100);
+        acc.with_result(|values| assert_eq!(values.to_vec(), [100]));
     }
 }

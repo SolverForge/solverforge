@@ -32,7 +32,9 @@ use crate::stats::CandidateTracePhasePlan;
 
 use super::completion::{publish_if_mandatory_complete, require_mandatory_completion};
 use super::local_search::{ProviderExecutionState, RuntimeNeighborhoodState};
-use super::partitioned::{solve_partitioned_instance, RuntimeExtensionInstance, SourceExtension};
+use super::partitioned::{
+    solve_partitioned_instance, PartitionPhases, RuntimeExtensionInstance, SourceExtension,
+};
 use super::{
     CompiledRuntimeExecutor, ConstructionExecution, DefaultRuntimeConstructionExecution,
     PreparedConstruction, PreparedRuntimeExecution, PreparedRuntimePhase,
@@ -74,6 +76,7 @@ pub(crate) struct CompiledRuntimePhaseRunner<
     execution: PreparedRuntimeExecution<S, V, DM, IDM, SourceExtension<S, V, DM, IDM, H>>,
     prepared_phases: Vec<RetainedPhase<S, V, DM, IDM, H, C::Construction>>,
     phases: Vec<RunnerPhase<S, V, DM, IDM>>,
+    partitions: Vec<PartitionPhases<S, V, DM, IDM>>,
     // Configured phases with omitted selectors run serially against this one arena.
     omitted_selector: Option<RuntimeNeighborhoodState<S, V, DM, IDM>>,
     omitted_eligibility: Eligibility,
@@ -207,6 +210,7 @@ where
             execution,
             prepared_phases,
             phases,
+            partitions: graph.partitions,
             omitted_selector,
             omitted_eligibility,
             config: graph.config,

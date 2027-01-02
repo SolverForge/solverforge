@@ -7,6 +7,7 @@ use crate::builder::{RuntimeExtensionPolicy, RuntimeExtensionRegistry};
 use super::construction::compile_construction;
 use super::default_local_search::DefaultLocalSearchPlan;
 use super::defaults::compile_default_runtime_bindings;
+use super::executor::PartitionPhases;
 use super::graph::{CompiledRuntimeExtension, CompiledRuntimeGraph, CompiledRuntimePhase};
 use super::input::{RuntimeGraphInput, RuntimeSource};
 use super::local_search::compile_local_search;
@@ -118,7 +119,7 @@ where
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    validate_partition_children(config, source.input(), found)?;
+    let partitions = compile_partition_children(config, source.input(), found)?;
     use solverforge_config::SearchPolicy::Adaptive;
     let phase_opt_in = config.phases().iter().any(
         |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
@@ -141,17 +142,19 @@ where
         _model: std::marker::PhantomData,
         default_bindings,
         phases,
+        partitions,
     })
 }
 
 /// Compiles each partitioned phase's child configuration exactly as a
 /// partition's solve will, so a child phase that cannot compile fails here,
 /// with its path under the partitioned phase, instead of inside a partition.
-fn validate_partition_children<S, V, DM, IDM, E>(
+/// The declarations are kept for the resolved phase plan.
+fn compile_partition_children<S, V, DM, IDM, E>(
     config: &impl RuntimeConfig,
     input: &RuntimeGraphInput<S, V, DM, IDM, E>,
     found: &mut bool,
-) -> Result<(), RuntimeCompileError>
+) -> Result<Vec<PartitionPhases<S, V, DM, IDM>>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
     S::Score: ParseableScore,
@@ -160,21 +163,24 @@ where
     IDM: Clone,
     E: RuntimeExtensionRegistry<S, V, DM, IDM>,
 {
+    let mut partitions = Vec::new();
     for (index, phase) in config.phases().iter().enumerate() {
         let PhaseConfig::PartitionedSearch(partitioned) = phase else {
             continue;
         };
-        compile_subgraph(&partition_child_config(config, partitioned), input, found).map_err(
-            |error| RuntimeCompileError {
+        let child = partition_child_config(config, partitioned);
+        let mut graph =
+            compile_subgraph(&child, input, found).map_err(|error| RuntimeCompileError {
                 path: match error.path.strip_prefix("phases") {
                     Some(rest) => format!("phases[{index}].partitioned_search.child_phases{rest}"),
                     None => format!("phases[{index}].partitioned_search.{}", error.path),
                 },
                 kind: error.kind,
-            },
-        )?;
+            })?;
+        let nested = std::mem::take(&mut graph.partitions);
+        partitions.push(PartitionPhases::retain(index, graph, nested));
     }
-    Ok(())
+    Ok(partitions)
 }
 
 pub(super) fn compile_phase<S, V, DM, IDM, E>(

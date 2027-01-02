@@ -400,6 +400,8 @@ pub(crate) struct CompiledRuntimeGraph<
     /// reconstructs a model/schema or delegates construction to a wrapper.
     pub(super) default_bindings: DefaultRuntimeBindings<S, V, DM, IDM>,
     pub(super) phases: Vec<CompiledRuntimePhase<S, V, DM, IDM>>,
+    /// The compiled children of each partitioned phase, for its plan node.
+    pub(super) partitions: Vec<super::executor::PartitionPhases<S, V, DM, IDM>>,
 }
 
 impl<S, V, DM, IDM, C: RuntimeConfig + std::fmt::Debug, H> std::fmt::Debug

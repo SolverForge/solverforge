@@ -4,16 +4,19 @@
 //! They never inspect a live model, rebuild a selector, or turn an extension
 //! into a made-up candidate source.
 
-use solverforge_config::{ConstructionHeuristicConfig, LocalSearchConfig};
+use solverforge_config::{ConstructionHeuristicConfig, LocalSearchConfig, SearchPolicy};
 use solverforge_core::domain::PlanningSolution;
 
 use crate::runtime::compiler::default_local_search::{
     selection_order_label, slot_signature, DefaultLocalSearchPlan,
 };
+use crate::runtime::compiler::graph::Eligibility;
 use crate::runtime::compiler::{
     DefaultConstructionStage, DefaultConstructionStepKind, DefaultLocalSearchComponents,
+    RuntimeConfig,
 };
 use crate::stats::CandidateTracePhasePlan;
+use crate::CandidateTracePhaseAttribute;
 
 use super::{
     DefaultConstructionStageExecutionRecord, DefaultRuntimeConstructionExecution,
@@ -161,6 +164,63 @@ pub(super) fn extension_plan(kind: &str) -> CandidateTracePhasePlan {
     // Extensions have no candidate-trace contract. Preserve that fact rather
     // than fabricating an equivalent selector/phase plan.
     CandidateTracePhasePlan::opaque(format!("solverforge.runtime.extension.{kind}"))
+}
+
+/// The partitioner decides the split and the merge, so the node stays opaque
+/// and the plan incomplete even though its child declarations are known.
+pub(super) fn partitioned_extension_plan(
+    children: Vec<CandidateTracePhasePlan>,
+) -> CandidateTracePhasePlan {
+    CandidateTracePhasePlan {
+        children,
+        ..extension_plan("partitioned_search")
+    }
+}
+
+/// Adds `key` to a plan node, keeping its attributes sorted and unique.
+pub(super) fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
+    let position = plan
+        .attributes
+        .binary_search_by(|attribute| attribute.key.as_str().cmp(key))
+        .expect_err("a resolved attribute is added once");
+    plan.attributes.insert(
+        position,
+        CandidateTracePhaseAttribute {
+            key: key.to_string(),
+            value,
+        },
+    );
+}
+
+pub(super) fn add_eligibility(plan: &mut CandidateTracePhasePlan, facts: &Eligibility) {
+    let report = facts.report();
+    if !report.is_empty() {
+        insert_attribute(plan, "selector_eligibility", report);
+    }
+}
+
+/// Keep the resolved choice distinct from its source: a solver-wide request
+/// can skip an incompatible phase while still adapting a later one.
+pub(super) fn policy_plan(
+    mut plan: CandidateTracePhasePlan,
+    solver: &impl RuntimeConfig,
+    requested: Option<SearchPolicy>,
+    resolved: Option<SearchPolicy>,
+) -> CandidateTracePhasePlan {
+    let active = resolved == Some(SearchPolicy::Adaptive);
+    let reason = match (requested, solver.root().search_policy) {
+        (Some(_), _) => "phase_request",
+        (None, Some(SearchPolicy::Adaptive)) if !active => "incompatible_selector",
+        (None, Some(_)) => "solver_request",
+        (None, None) => "not_qualified",
+    };
+    insert_attribute(
+        &mut plan,
+        "search_policy",
+        if active { "adaptive" } else { "static" }.into(),
+    );
+    insert_attribute(&mut plan, "search_policy_reason", reason.into());
+    plan
 }
 
 fn default_stage_plan(record: &DefaultConstructionStageExecutionRecord) -> CandidateTracePhasePlan {

@@ -31,6 +31,7 @@ pub(crate) use list_leaf::{
     RuntimeListNeighborhoodCursor, RuntimeListNeighborhoodLeaf, RuntimeListNeighborhoodSpec,
     RuntimeListNeighborhoodStreamState,
 };
+pub(crate) use partitioned::PartitionPhases;
 pub(crate) use prepared::{
     CompiledRuntimeExecutor, PreparedConstruction, PreparedDefaultRuntime, PreparedListSlot,
     PreparedRuntimeExecution, PreparedRuntimePhase, RuntimeInstantiationError,

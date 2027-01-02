@@ -8,11 +8,12 @@ use solverforge_core::score::Score;
 
 use crate::heuristic::selector::nearby_list_change::CrossEntityDistanceMeter;
 use crate::stats::CandidateTracePhasePlan;
-use crate::CandidateTracePhaseAttribute;
 
+use super::super::partitioned::{partitioned_plan, PartitionPhases};
 use super::super::trace::{
-    default_construction_plan, effective_accepted_count_limit, extension_plan,
-    local_search_config_plan, phase_with_outcome, prepared_construction_plan,
+    add_eligibility, default_construction_plan, effective_accepted_count_limit, extension_plan,
+    insert_attribute, local_search_config_plan, phase_with_outcome, policy_plan,
+    prepared_construction_plan,
 };
 use super::local_search::{RuntimeLocalSearch, SelectorBinding};
 use super::{
@@ -58,6 +59,7 @@ where
         >,
         defaults: &DefaultRuntimeBindings<S, V, DM, IDM>,
         omitted: &Eligibility,
+        partitions: &[PartitionPhases<S, V, DM, IDM>],
     ) -> CandidateTracePhasePlan {
         match self {
             Self::LocalSearch {
@@ -117,11 +119,13 @@ where
                 let PreparedRuntimePhase::Extension(extension) = prepared else {
                     unreachable!("prepared extension phase must match its runner")
                 };
-                let kind = match extension {
-                    RuntimeExtensionInstance::Custom(_) => "custom",
-                    RuntimeExtensionInstance::Partitioned(_) => "partitioned_search",
+                let plan = match extension {
+                    RuntimeExtensionInstance::Custom(_) => extension_plan("custom"),
+                    RuntimeExtensionInstance::Partitioned(_) => {
+                        partitioned_plan(config, *phase_index, partitions)
+                    }
                 };
-                phase_with_outcome(*phase_index, outcome.trace_label(), extension_plan(kind))
+                phase_with_outcome(*phase_index, outcome.trace_label(), plan)
             }
             Self::DefaultRuntime {
                 phase_index,
@@ -190,51 +194,6 @@ where
     }
 }
 
-/// Adds `key` to a plan node, keeping its attributes sorted and unique.
-fn insert_attribute(plan: &mut CandidateTracePhasePlan, key: &str, value: String) {
-    let position = plan
-        .attributes
-        .binary_search_by(|attribute| attribute.key.as_str().cmp(key))
-        .expect_err("a resolved attribute is added once");
-    plan.attributes.insert(
-        position,
-        CandidateTracePhaseAttribute {
-            key: key.to_string(),
-            value,
-        },
-    );
-}
-fn add_eligibility(plan: &mut CandidateTracePhasePlan, facts: &Eligibility) {
-    let report = facts.report();
-    if !report.is_empty() {
-        insert_attribute(plan, "selector_eligibility", report);
-    }
-}
-
-/// Keep the resolved choice distinct from its source: a solver-wide request
-/// can skip an incompatible phase while still adapting a later one.
-fn policy_plan(
-    mut plan: CandidateTracePhasePlan,
-    solver: &impl RuntimeConfig,
-    requested: Option<SearchPolicy>,
-    resolved: Option<SearchPolicy>,
-) -> CandidateTracePhasePlan {
-    let active = resolved == Some(SearchPolicy::Adaptive);
-    let reason = match (requested, solver.root().search_policy) {
-        (Some(_), _) => "phase_request",
-        (None, Some(SearchPolicy::Adaptive)) if !active => "incompatible_selector",
-        (None, Some(_)) => "solver_request",
-        (None, None) => "not_qualified",
-    };
-    insert_attribute(
-        &mut plan,
-        "search_policy",
-        if active { "adaptive" } else { "static" }.into(),
-    );
-    insert_attribute(&mut plan, "search_policy_reason", reason.into());
-    plan
-}
-
 impl<S, V, DM, IDM, C: RuntimeConfig, H> CompiledRuntimePhaseRunner<S, V, DM, IDM, H, C>
 where
     S: PlanningSolution + Clone + Send + Sync + 'static,
@@ -264,6 +223,7 @@ where
                         prepared,
                         &self.mandatory_bindings,
                         &self.omitted_eligibility,
+                        &self.partitions,
                     )
                 })
                 .collect(),

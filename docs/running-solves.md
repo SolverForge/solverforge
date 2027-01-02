@@ -145,8 +145,9 @@ history to that score. Soft-only improvements leave earlier scores in place.
 An explicitly configured acceptor keeps its configured history length.
 
 With the default simulated annealing acceptor, adaptive search can reheat
-objective levels when progress stalls. It does not reheat hard levels, but
-it can still accept a hard regression while those levels are cooling.
+objective levels when progress stalls. A hard level that is still violated
+reheats too. Once a step satisfies it, that level only cools for the rest of the
+phase, but the search can still accept a hard regression while it is warm.
 See [configuration](configuration.md) for Rust literal migration.
 
 Use `SolverManager::solve` and read `metadata.telemetry.resolved_phase_plan`
@@ -164,9 +165,10 @@ that child's limit can. Child indexes start at zero. Disabled branches and
 Cartesian products stop the inspection. Eligibility describes the selector
 structure; `search_policy` tells you whether learning is enabled.
 
-The plan shows partitioned search as a node with `opaque` set and no children,
-so it does not report the policies of the child phases. Their choices are also
-absent from the candidate trace. To make an unusable adaptive request in a
+The plan lists a partitioned search's configured child phases once, with their
+policies, not once per partition. Its node stays `opaque` because the
+partitioner decides the split and merge. Child choices are absent from the
+candidate trace. To make an unusable adaptive request in a
 partition fail during compilation, set `search_policy = "adaptive"` on the child
 local-search phase itself. The error path then names that phase.
 

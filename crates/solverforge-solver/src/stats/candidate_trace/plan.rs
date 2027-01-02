@@ -13,8 +13,8 @@ pub struct CandidateTracePhasePlan {
     /// a display-only label from hiding material selector/acceptor/forager or
     /// termination differences.
     pub attributes: Vec<CandidateTracePhaseAttribute>,
-    /// Whether this node supplied only opaque provenance; an opaque node makes
-    /// the plan incomplete.
+    /// Whether part of this node's behavior is unknown; an opaque node makes
+    /// the plan incomplete. It can still list the children that are known.
     pub opaque: bool,
     /// Child plan nodes in execution order.
     pub children: Vec<Self>,

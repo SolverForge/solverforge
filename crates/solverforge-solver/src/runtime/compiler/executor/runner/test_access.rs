@@ -36,6 +36,7 @@ where
             &self.prepared_phases[phase_index],
             &self.mandatory_bindings,
             &self.omitted_eligibility,
+            &self.partitions,
         )
     }
 

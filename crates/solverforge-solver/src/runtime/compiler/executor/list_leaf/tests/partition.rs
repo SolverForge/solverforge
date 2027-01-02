@@ -205,6 +205,17 @@ type="list_swap_move_selector"
     scope.start_solving();
     runner.solve(&mut scope);
     assert!(scope.stats().moves_applied() > 0);
+    runner.on_solver_terminal(&mut scope);
+    let snapshot = scope.stats().snapshot();
+    let plan = snapshot.resolved_phase_plan.as_ref().unwrap();
+    let policy = |search: &CandidateTracePhasePlan| {
+        let attribute = search.attributes.iter().find(|a| a.key == "search_policy");
+        attribute.unwrap().value.clone()
+    };
+    let partition = &plan.children[0].children[0];
+    assert!(partition.opaque && !plan.is_complete());
+    assert_eq!(policy(&partition.children[0].children[0]), "static");
+    assert_eq!(policy(&plan.children[1].children[0]), "adaptive");
     let only_static = SolverConfig::from_toml_str(child).unwrap();
     let error = compile_runtime_graph(only_static, &input).err().unwrap();
     assert_eq!(error.path, "search_policy");

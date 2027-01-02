@@ -20,14 +20,17 @@ pub(crate) fn nearest(
         return nearest_by_rank(metric, locations, k, out);
     }
     let coordinates = metric.coordinates();
-    let Some(points) = locations
+    if locations
         .iter()
-        .map(|&location| coordinates.get(location).copied())
-        .collect::<Option<Vec<_>>>()
-    else {
+        .any(|&location| location >= coordinates.len())
+    {
         // A location outside the coordinates has no position to index; the
         // provided ranking handles its undefined legs.
         return nearest_by_rank(metric, locations, k, out);
+    }
+    let points = Points {
+        coordinates,
+        locations,
     };
     let grid = Grid::new(&points);
     // Beyond this span a distance can saturate to UNREACHABLE, whose
@@ -108,6 +111,29 @@ pub(crate) fn nearest(
 // Small cells are cheaper to scan than to sort and binary-search.
 const DIRECT_SCAN: usize = 32;
 
+/// Locations can repeat and need not be in coordinate-table order.
+struct Points<'a> {
+    coordinates: &'a [(f64, f64)],
+    locations: &'a [usize],
+}
+
+impl<'a> Points<'a> {
+    fn iter(&self) -> impl Iterator<Item = &'a (f64, f64)> + 'a {
+        let coordinates = self.coordinates;
+        self.locations
+            .iter()
+            .map(move |&location| &coordinates[location])
+    }
+}
+
+impl std::ops::Index<usize> for Points<'_> {
+    type Output = (f64, f64);
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.coordinates[self.locations[index]]
+    }
+}
+
 /// Location indexes bucketed by cell in row-major order.
 struct Grid {
     min_x: f64,
@@ -121,10 +147,10 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(points: &[(f64, f64)]) -> Self {
+    fn new(points: &Points<'_>) -> Self {
         let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
         let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for &(x, y) in points {
+        for &(x, y) in points.iter() {
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);
@@ -135,9 +161,9 @@ impl Grid {
         // About two locations per cell over the bounding box.
         let area = (span_x.max(1.0)) * (span_y.max(1.0));
         // Even a one-cell-wide strip needs at most one interval per stop.
-        let cell = (2.0 * area / points.len() as f64)
+        let cell = (2.0 * area / points.locations.len() as f64)
             .sqrt()
-            .max(span_x.max(span_y) / points.len() as f64)
+            .max(span_x.max(span_y) / points.locations.len() as f64)
             .max(1e-9);
         let width = (span_x / cell) as usize + 1;
         let height = (span_y / cell) as usize + 1;
@@ -148,7 +174,7 @@ impl Grid {
             width,
             height,
             cell_start: vec![0; width * height + 1],
-            members: vec![0; points.len()],
+            members: vec![0; points.locations.len()],
             vertical: Vec::new(),
         };
         let cells: Vec<usize> = points
@@ -161,15 +187,19 @@ impl Grid {
         for &cell_index in &cells {
             grid.cell_start[cell_index + 1] += 1;
         }
+        // Fill through the end offsets, starting each at its cell's beginning.
         let mut crowded = false;
-        for cell_index in 0..width * height {
-            crowded |= grid.cell_start[cell_index + 1] > DIRECT_SCAN;
-            grid.cell_start[cell_index + 1] += grid.cell_start[cell_index];
+        let mut start = 0;
+        for end in &mut grid.cell_start[1..] {
+            let size = *end;
+            crowded |= size > DIRECT_SCAN;
+            *end = start;
+            start += size;
         }
-        let mut next = grid.cell_start.clone();
         for (index, &cell_index) in cells.iter().enumerate() {
-            grid.members[next[cell_index]] = index;
-            next[cell_index] += 1;
+            let end = &mut grid.cell_start[cell_index + 1];
+            grid.members[*end] = index;
+            *end += 1;
         }
         if crowded {
             grid.order_dense_cells(points);
@@ -178,7 +208,7 @@ impl Grid {
     }
 
     /// Use the wider local axis, independent of the shape of the whole map.
-    fn order_dense_cells(&mut self, points: &[(f64, f64)]) {
+    fn order_dense_cells(&mut self, points: &Points<'_>) {
         self.vertical = vec![false; self.width * self.height];
         for (cell, range) in self.cell_start.windows(2).enumerate() {
             let members = &mut self.members[range[0]..range[1]];
@@ -275,20 +305,38 @@ impl Grid {
 
 #[cfg(test)]
 mod tests {
-    use super::Grid;
+    use super::{Grid, Points};
     use crate::metric::nearest_by_rank;
     use crate::{EuclideanMetric, RouteMetric};
+
+    #[test]
+    fn sparse_cells_keep_repeated_location_indexes_in_input_order() {
+        let coordinates = [(0.0, 0.0), (1000.0, 0.0)];
+        let points = Points {
+            coordinates: &coordinates,
+            locations: &[1, 0, 1, 0, 1],
+        };
+        assert!(std::ptr::eq(&points[2], &coordinates[1]));
+        let grid = Grid::new(&points);
+        assert_eq!(grid.members, [1, 3, 0, 2, 4]);
+        assert_eq!(grid.cell_start[0], 0);
+        assert!(grid.cell_start[1..grid.width].iter().all(|&end| end == 2));
+        assert_eq!(grid.cell_start[grid.width], 5);
+    }
 
     #[test]
     fn grid_for_a_long_narrow_corridor_keeps_cell_count_linear() {
         let points: Vec<_> = (0..512)
             .map(|i| (f64::from(i) * 1000.0, f64::from(i % 2)))
             .collect();
-        let grid = Grid::new(&points);
+        let locations: Vec<_> = (0..512).rev().collect();
+        let grid = Grid::new(&Points {
+            coordinates: &points,
+            locations: &locations,
+        });
         assert!(grid.width * grid.height <= 2 * points.len());
 
         let metric = EuclideanMetric::new(points, 1.0);
-        let locations: Vec<_> = (0..512).rev().collect();
         let (mut grid_result, mut scan_result) = (Vec::new(), Vec::new());
         metric.nearest(&locations, 8, &mut grid_result);
         nearest_by_rank(&metric, &locations, 8, &mut scan_result);
@@ -308,7 +356,11 @@ mod tests {
                     }
                 })
                 .collect();
-            let grid = Grid::new(&points);
+            let locations: Vec<_> = (0..512).collect();
+            let grid = Grid::new(&Points {
+                coordinates: &points,
+                locations: &locations,
+            });
             assert!(grid.width * grid.height <= 2 * points.len());
         }
     }

@@ -155,7 +155,13 @@ where
             if let Some(mut outputs) = self.left_outputs.take(handle) {
                 for h in outputs.drain(..) {
                     if self.rows.get(h).is_some() {
-                        self.remove_output(h);
+                        Self::remove_output(
+                            &mut self.rows,
+                            &mut self.default_outputs,
+                            &mut self.left_outputs,
+                            &mut self.right_outputs,
+                            h,
+                        );
                         removed.push(h);
                     }
                 }
@@ -177,7 +183,13 @@ where
             if let Some(mut outputs) = self.right_outputs.take(handle) {
                 for h in outputs.drain(..) {
                     if self.rows.get(h).is_some() {
-                        self.remove_output(h);
+                        Self::remove_output(
+                            &mut self.rows,
+                            &mut self.default_outputs,
+                            &mut self.left_outputs,
+                            &mut self.right_outputs,
+                            h,
+                        );
                         removed.push(h);
                     }
                 }
@@ -199,44 +211,31 @@ where
         }
         for handle in left_inserted.iter().copied() {
             // New target: emit its matching real rows, or its default.
-            let candidates = self.target_candidates(&handle, solution);
-            let emitted = !candidates.is_empty();
-            for right in candidates {
-                Self::emit_real(
-                    &mut self.rows,
-                    &mut self.left_outputs,
-                    &mut self.right_outputs,
-                    handle,
-                    right,
-                    inserted,
-                );
-            }
-            if !emitted {
-                self.emit_default(solution, handle, inserted);
-            }
+            self.emit_target(solution, handle, inserted);
         }
         for handle in right_inserted.iter().copied() {
             // New result row: emit a real row for every matching target.
             let Some(row) = self.results.resolve(solution, handle) else {
                 continue;
             };
-            let matches: Vec<RowHandle> = self
-                .plan
-                .left_candidates(&self.indexes, &row)
-                .iter()
-                .copied()
-                .filter(|&left| {
-                    self.target_changes.get(left) != Some(&change)
-                        && self
-                            .targets
-                            .resolve(solution, left)
-                            .is_some_and(|lrow| self.plan.left_candidate_matches(&lrow, &row))
-                })
-                .collect();
-            for left in matches {
+            for &left in self.plan.left_candidates(&self.indexes, &row).iter() {
+                if self.target_changes.get(left) == Some(&change)
+                    || !self
+                        .targets
+                        .resolve(solution, left)
+                        .is_some_and(|lrow| self.plan.left_candidate_matches(&lrow, &row))
+                {
+                    continue;
+                }
                 // A target that only had a default loses it to the real row.
                 if let Some(default_h) = self.default_outputs.get(left).copied() {
-                    self.remove_output(default_h);
+                    Self::remove_output(
+                        &mut self.rows,
+                        &mut self.default_outputs,
+                        &mut self.left_outputs,
+                        &mut self.right_outputs,
+                        default_h,
+                    );
                     removed.push(default_h);
                 }
                 Self::emit_real(
@@ -261,20 +260,32 @@ where
         }
         self.regain = regain;
     }
-    fn target_candidates(&self, handle: &RowHandle, solution: &S) -> Vec<RowHandle> {
-        let Some(row) = self.targets.resolve(solution, *handle) else {
-            return Vec::new();
-        };
-        self.plan
-            .right_candidates(&self.indexes, &row)
-            .iter()
-            .copied()
-            .filter(|&right| {
-                self.results
+    /// Publishes a target's matching real rows in index order, or its default
+    /// when no result row matches.
+    fn emit_target(&mut self, solution: &S, handle: RowHandle, inserted: &mut Vec<RowHandle>) {
+        let mut matched = false;
+        if let Some(row) = self.targets.resolve(solution, handle) {
+            for &right in self.plan.right_candidates(&self.indexes, &row).iter() {
+                if self
+                    .results
                     .resolve(solution, right)
                     .is_some_and(|rrow| self.plan.right_candidate_matches(&row, &rrow))
-            })
-            .collect()
+                {
+                    matched = true;
+                    Self::emit_real(
+                        &mut self.rows,
+                        &mut self.left_outputs,
+                        &mut self.right_outputs,
+                        handle,
+                        right,
+                        inserted,
+                    );
+                }
+            }
+        }
+        if !matched {
+            self.emit_default(solution, handle, inserted);
+        }
     }
 }
 impl<
@@ -364,23 +375,11 @@ where
                 self.plan.insert_right(&mut self.indexes, handle, &row);
             }
         }
+        // Initial rows are read from the store, not from this change list.
+        let mut inserted = Vec::new();
         for handle in self.targets.handles() {
-            let candidates = self.target_candidates(&handle, solution);
-            let mut inserted = Vec::new();
-            let emitted = !candidates.is_empty();
-            for right in candidates {
-                Self::emit_real(
-                    &mut self.rows,
-                    &mut self.left_outputs,
-                    &mut self.right_outputs,
-                    handle,
-                    right,
-                    &mut inserted,
-                );
-            }
-            if !emitted {
-                self.emit_default(solution, handle, &mut inserted);
-            }
+            inserted.clear();
+            self.emit_target(solution, handle, &mut inserted);
         }
     }
     fn handles(&self) -> Vec<RowHandle> {

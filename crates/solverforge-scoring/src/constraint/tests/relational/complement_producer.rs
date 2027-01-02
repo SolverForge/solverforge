@@ -281,3 +281,51 @@ fn one_change_inserting_a_target_and_its_result_emits_the_pair_once() {
         assert_eq!(c.get_matches(&m).len(), c.match_count(&m));
     }
 }
+
+#[test]
+fn shared_keys_switch_between_defaults_and_real_rows_like_a_fresh_evaluation() {
+    let group = GroupNode::new(
+        CollectionNode::new(
+            source(
+                entities as fn(&Model) -> &[Entity],
+                ChangeSource::Descriptor(0),
+            ),
+            0,
+        ),
+        key,
+        count(),
+    );
+    let targets = CollectionNode::new(
+        source(targets as fn(&Model) -> &[u32], ChangeSource::Descriptor(1)),
+        1,
+    );
+    let tree = ComplementNode::new(targets, group, equal_bi(target_key, group_key), default);
+    let mut c = OperatorTerminal::new(
+        ConstraintRef::new("test", "shared complement keys"),
+        ImpactType::Reward,
+        tree,
+        weight,
+        false,
+    );
+    let mut m = Model {
+        entities: vec![Entity { key: 1 }, Entity { key: 1 }],
+        targets: vec![1, 1, 1, 2, 3],
+    };
+    let mut score = c.initialize(&m);
+    assert_eq!(score, c.evaluate(&m));
+    for step in 0..36usize {
+        if step % 3 == 2 {
+            let target = step % m.targets.len();
+            score = score + c.on_retract(&m, target, 1);
+            m.targets[target] = (step as u32 / 3) % 4;
+            score = score + c.on_insert(&m, target, 1);
+        } else {
+            let entity = step % 2;
+            score = score + c.on_retract(&m, entity, 0);
+            m.entities[entity].key = (step as u32 * 5 / 2) % 4;
+            score = score + c.on_insert(&m, entity, 0);
+        }
+        assert_eq!(score, c.evaluate(&m), "step {step}");
+        assert_eq!(c.get_matches(&m).len(), m.targets.len(), "step {step}");
+    }
+}

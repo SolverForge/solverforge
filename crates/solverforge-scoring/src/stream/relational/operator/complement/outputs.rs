@@ -7,35 +7,35 @@ where
     for<'a> P: ExecutablePlan<L::View<'a>, R::View<'a>>,
     F: for<'a> Fn(&S, &L::View<'a>) -> T,
 {
-    pub(super) fn remove_output(&mut self, h: RowHandle) {
-        if let Some(row) = self.rows.retract(h) {
+    /// Retracts one output row and its links. Takes the output fields alone, so
+    /// a pass that borrows the inputs and indexes can call it.
+    pub(super) fn remove_output(
+        rows: &mut DenseRowStore<Output<T>>,
+        default_outputs: &mut HandleMap<RowHandle>,
+        left_outputs: &mut Links<RowHandle>,
+        right_outputs: &mut Links<RowHandle>,
+        h: RowHandle,
+    ) {
+        if let Some(row) = rows.retract(h) {
             match row.value {
                 OutputValue::Real(id) => {
-                    if let Some(moved) =
-                        self.left_outputs
-                            .remove_link(id.left(), h, row.left_position)
-                    {
-                        self.rows
-                            .get_mut(moved)
+                    if let Some(moved) = left_outputs.remove_link(id.left(), h, row.left_position) {
+                        rows.get_mut(moved)
                             .expect("moved complement target")
                             .left_position = row.left_position;
                     }
                     if let Some(moved) =
-                        self.right_outputs
-                            .remove_link(id.right(), h, row.right_position)
+                        right_outputs.remove_link(id.right(), h, row.right_position)
                     {
-                        self.rows
-                            .get_mut(moved)
+                        rows.get_mut(moved)
                             .expect("moved complement result")
                             .right_position = row.right_position;
                     }
                 }
                 OutputValue::Default(input, _) => {
-                    self.default_outputs.remove(input);
-                    if let Some(moved) = self.left_outputs.remove_link(input, h, row.left_position)
-                    {
-                        self.rows
-                            .get_mut(moved)
+                    default_outputs.remove(input);
+                    if let Some(moved) = left_outputs.remove_link(input, h, row.left_position) {
+                        rows.get_mut(moved)
                             .expect("moved complement target")
                             .left_position = row.left_position;
                     }

@@ -10,6 +10,7 @@
 //! against every owner on each attempt. Every admit/reject decision equals the
 //! full recomputation it replaces.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use solverforge_core::domain::PlanningSolution;
@@ -45,18 +46,34 @@ impl ClassStanding {
     }
 }
 
+/// Class-wide results borrow the frozen table. Route-specific results lend
+/// the reusable buffer until admission decides whether to retain it.
+pub(crate) enum CandidateOwners<'class, 'scratch> {
+    Shared(&'class [usize]),
+    Scratch(&'scratch mut Vec<usize>),
+}
+
+impl CandidateOwners<'_, '_> {
+    pub(super) fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::Shared(owners) => owners,
+            Self::Scratch(owners) => owners,
+        }
+    }
+}
+
 /// One merge under evaluation: route `merged` absorbs route `removed` as the
 /// candidate route, scored in `metric_class`, whose feasible owners are
 /// `feasible_owners`.
-pub(crate) struct MergeProposal<'a> {
+pub(crate) struct MergeProposal<'class, 'scratch> {
     pub(crate) merged: usize,
     pub(crate) removed: usize,
     pub(crate) metric_class: usize,
     pub(crate) feasible_for_all_metric_class_owners: bool,
-    pub(crate) feasible_owners: &'a [usize],
+    pub(crate) feasible_owners: CandidateOwners<'class, 'scratch>,
 }
 
-impl MergeProposal<'_> {
+impl MergeProposal<'_, '_> {
     fn standing(&self) -> ClassStanding {
         if self.feasible_for_all_metric_class_owners {
             ClassStanding::Class(self.metric_class)
@@ -78,7 +95,7 @@ where
     pub(crate) entity_count: usize,
 }
 
-pub(crate) struct OwnerAdmission {
+pub(crate) struct OwnerAdmission<'class> {
     owner_slot_count: usize,
     owner_count_by_class: BTreeMap<usize, usize>,
     live_routes: usize,
@@ -92,11 +109,11 @@ pub(crate) struct OwnerAdmission {
     ownerless_routes: usize,
     /// Owner sets, kept once at most one route per owner slot (plus the route
     /// a merge removes) is live, which is when a matching decides admission.
-    owner_sets: Vec<Option<Vec<usize>>>,
+    owner_sets: Vec<Option<Cow<'class, [usize]>>>,
     values_scratch: Vec<usize>,
 }
 
-impl OwnerAdmission {
+impl<'class> OwnerAdmission<'class> {
     pub(crate) fn new(routes: &[ConstructedRoute], owner_slots: &[OwnerSlot]) -> Self {
         let mut owner_count_by_class = BTreeMap::new();
         for slot in owner_slots {
@@ -138,7 +155,7 @@ impl OwnerAdmission {
         query: &OwnerQuery<'_, S, A>,
         routes: &[ConstructedRoute],
         feasibility: &mut SavingsFeasibility,
-        proposal: &MergeProposal<'_>,
+        proposal: &MergeProposal<'_, '_>,
     ) -> bool
     where
         S: PlanningSolution,
@@ -151,7 +168,7 @@ impl OwnerAdmission {
         let ownerless_after = self.ownerless_routes
             - usize::from(self.is_ownerless(proposal.merged))
             - usize::from(self.is_ownerless(proposal.removed))
-            + usize::from(proposal.feasible_owners.is_empty());
+            + usize::from(proposal.feasible_owners.as_slice().is_empty());
         if ownerless_after > 0 {
             return false;
         }
@@ -165,7 +182,7 @@ impl OwnerAdmission {
             .enumerate()
             .filter_map(|(route_idx, owners)| {
                 if route_idx == proposal.merged {
-                    Some(proposal.feasible_owners)
+                    Some(proposal.feasible_owners.as_slice())
                 } else if route_idx == proposal.removed {
                     None
                 } else {
@@ -181,21 +198,36 @@ impl OwnerAdmission {
     /// Records an admitted merge before the kernel rewrites `routes`: route
     /// `proposal.merged` becomes the candidate route and `proposal.removed`
     /// becomes empty.
-    pub(crate) fn commit(&mut self, routes: &[ConstructedRoute], proposal: &MergeProposal<'_>) {
+    pub(crate) fn commit(
+        &mut self,
+        routes: &[ConstructedRoute],
+        proposal: MergeProposal<'class, '_>,
+    ) {
         self.remove_standing(ClassStanding::of(&routes[proposal.merged]));
         self.remove_standing(ClassStanding::of(&routes[proposal.removed]));
         self.add_standing(proposal.standing());
         self.live_routes -= 1;
         self.ownerless_routes -= usize::from(self.is_ownerless(proposal.merged));
         self.ownerless_routes -= usize::from(self.is_ownerless(proposal.removed));
-        let ownerless = proposal.feasible_owners.is_empty();
+        let ownerless = proposal.feasible_owners.as_slice().is_empty();
         self.ownerless_routes += usize::from(ownerless);
         self.ownerless[proposal.merged] = Some(ownerless);
         self.ownerless[proposal.removed] = None;
-        self.owner_sets[proposal.removed] = None;
-        self.owner_sets[proposal.merged] = self
-            .keeps_owner_sets()
-            .then(|| proposal.feasible_owners.to_vec());
+        let removed = self.owner_sets[proposal.removed].take();
+        let merged = self.owner_sets[proposal.merged].take();
+        if self.keeps_owner_sets() {
+            self.owner_sets[proposal.merged] = Some(match proposal.feasible_owners {
+                CandidateOwners::Shared(owners) => Cow::Borrowed(owners),
+                CandidateOwners::Scratch(owners) => {
+                    let mut spare = match (merged, removed) {
+                        (Some(Cow::Owned(buffer)), _) | (_, Some(Cow::Owned(buffer))) => buffer,
+                        _ => Vec::new(),
+                    };
+                    spare.clear();
+                    Cow::Owned(std::mem::replace(owners, spare))
+                }
+            });
+        }
     }
 
     /// Feasible owners of every live route, in route order.
@@ -204,7 +236,7 @@ impl OwnerAdmission {
         query: &OwnerQuery<'_, S, A>,
         routes: &[ConstructedRoute],
         feasibility: &mut SavingsFeasibility,
-    ) -> Vec<Vec<usize>>
+    ) -> Vec<Cow<'class, [usize]>>
     where
         S: PlanningSolution,
         A: ClarkeWrightAccess<S>,
@@ -217,7 +249,7 @@ impl OwnerAdmission {
             }
             let owners = match self.owner_sets[route_idx].take() {
                 Some(owners) => owners,
-                None => self.route_owners(query, route, feasibility, &mut elements),
+                None => Cow::Owned(self.route_owners(query, route, feasibility, &mut elements)),
             };
             sets.push(owners);
         }
@@ -231,7 +263,7 @@ impl OwnerAdmission {
     fn admits_by_metric_class(
         &self,
         routes: &[ConstructedRoute],
-        proposal: &MergeProposal<'_>,
+        proposal: &MergeProposal<'_, '_>,
     ) -> bool {
         let merged_before = ClassStanding::of(&routes[proposal.merged]);
         let removed_before = ClassStanding::of(&routes[proposal.removed]);
@@ -363,7 +395,7 @@ impl OwnerAdmission {
                 continue;
             }
             let owners = self.route_owners(query, route, feasibility, &mut elements);
-            self.owner_sets[route_idx] = Some(owners);
+            self.owner_sets[route_idx] = Some(Cow::Owned(owners));
         }
     }
 

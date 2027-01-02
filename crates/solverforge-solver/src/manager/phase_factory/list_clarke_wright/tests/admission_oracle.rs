@@ -3,9 +3,9 @@
 
 use std::cell::Cell;
 
-use super::super::owner_admission::{MergeProposal, OwnerAdmission, OwnerQuery};
+use super::super::owner_admission::{CandidateOwners, MergeProposal, OwnerAdmission, OwnerQuery};
 use super::super::owner_assignment::{
-    feasible_owners_for_scored_elements, match_route_owners, owner_slots, OwnerSlot,
+    feasible_owners_for_scored_elements, match_route_owners, owner_slots, ClassOwners, OwnerSlot,
     SavingsFeasibility,
 };
 use super::super::route_state::{ConstructedRoute, RouteSource};
@@ -75,7 +75,7 @@ fn recomputed_admission<A>(
     plan: &Plan,
     source_index: &RouteSource<'_, A::Element>,
     routes: &[ConstructedRoute],
-    proposal: &MergeProposal<'_>,
+    proposal: &MergeProposal<'_, '_>,
     candidate_route: &[usize],
     owner_slots: &[OwnerSlot],
     entity_count: usize,
@@ -162,7 +162,7 @@ where
     match_route_owners(&sets).iter().all(Option::is_some)
 }
 
-fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
+fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize, bool) {
     SEED.with(|cell| cell.set(seed));
     let roll = mix(seed);
     let n_elements = 3 + (roll % 12) as usize;
@@ -216,6 +216,9 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
             ConstructedRoute::singleton(element, all)
         })
         .collect::<Vec<_>>();
+    let class_owners = ClassOwners::new(&slots);
+    let mut scratch = Vec::with_capacity(owner_count);
+    let mut retained = vec![None; routes.len()];
     let mut admission = OwnerAdmission::new(&routes, &slots);
     let classes = CLASSES.with(Cell::get);
     let (mut attempts, mut admitted) = (0, 0);
@@ -249,26 +252,29 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
             .collect::<Vec<_>>();
         let elements =
             route_elements::<ListClarkeWrightPhase<Plan, usize>>(&source_index, &candidate);
-        let owners = feasible_owners_for_scored_elements(
+        let owners = feasibility.class_owners_admitting(
             &access,
             &plan,
             &slots,
-            &mut feasibility,
+            &class_owners,
             &values,
             &elements,
-            Some(metric_class),
+            metric_class,
             owner_count,
+            &mut scratch,
         );
-        if owners.is_empty() {
+        if owners.as_slice().is_empty() {
             continue;
         }
+        let original = owners.as_slice().as_ptr();
+        let shared = matches!(&owners, CandidateOwners::Shared(_));
         let proposal = MergeProposal {
             merged,
             removed,
             metric_class,
-            feasible_for_all_metric_class_owners: owners.len()
+            feasible_for_all_metric_class_owners: owners.as_slice().len()
                 == admission.class_owner_count(metric_class),
-            feasible_owners: &owners,
+            feasible_owners: owners,
         };
         let expected = recomputed_admission(
             &access,
@@ -292,8 +298,14 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
         attempts += 1;
         if actual {
             admitted += 1;
-            admission.commit(&routes, &proposal);
             let all_class = proposal.feasible_for_all_metric_class_owners;
+            admission.commit(&routes, proposal);
+            let keep = live.len() - 1 <= owner_count + 1;
+            retained[merged] = keep.then_some((original, shared));
+            retained[removed] = None;
+            if !shared && !keep {
+                assert_eq!(scratch.as_ptr(), original);
+            }
             routes[merged].visits = candidate;
             routes[merged].scored_metric_class = Some(metric_class);
             routes[merged].feasible_for_all_owners = false;
@@ -335,19 +347,35 @@ fn run_case(seed: u64, shared_by_class: bool) -> (usize, usize) {
         })
         .collect::<Vec<_>>();
     assert_eq!(kept, recomputed, "seed {seed}: final owner sets");
-    (attempts, admitted)
+    let mut checked = false;
+    for (owners, origin) in kept.iter().zip(
+        retained
+            .into_iter()
+            .zip(&routes)
+            .filter_map(|(origin, route)| (!route.visits.is_empty()).then_some(origin)),
+    ) {
+        if let Some((original, shared)) = origin {
+            assert_eq!(owners.as_ptr(), original, "seed {seed}: owner storage");
+            assert_eq!(matches!(owners, std::borrow::Cow::Borrowed(_)), shared);
+            checked |= shared == shared_by_class;
+        }
+    }
+    (attempts, admitted, checked)
 }
 
 #[test]
 fn incremental_admission_matches_whole_set_recomputation() {
     let (mut attempts, mut admitted) = (0, 0);
+    let mut storage_checked = [false; 2];
     for seed in 0..400 {
         for shared_by_class in [false, true] {
-            let (case_attempts, case_admitted) = run_case(seed, shared_by_class);
+            let (case_attempts, case_admitted, checked) = run_case(seed, shared_by_class);
+            storage_checked[usize::from(shared_by_class)] |= checked;
             attempts += case_attempts;
             admitted += case_admitted;
         }
     }
+    assert_eq!(storage_checked, [true, true]);
     // The instances must exercise both outcomes, not only one of them.
     assert!(attempts > 2_000, "attempts {attempts}");
     assert!(

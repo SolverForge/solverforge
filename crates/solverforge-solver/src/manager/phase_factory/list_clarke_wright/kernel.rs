@@ -284,7 +284,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 n_entities,
                 &mut candidate_owner_scratch,
             );
-            if candidate_feasible_owners.is_empty() {
+            if candidate_feasible_owners.as_slice().is_empty() {
                 if let Some(token) = trace_token {
                     phase_scope.record_candidate_trace_disposition(
                         token,
@@ -297,7 +297,7 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 merged: ri,
                 removed: rj,
                 metric_class: entry.metric_class,
-                feasible_for_all_metric_class_owners: candidate_feasible_owners.len()
+                feasible_for_all_metric_class_owners: candidate_feasible_owners.as_slice().len()
                     == admission.class_owner_count(entry.metric_class),
                 feasible_owners: candidate_feasible_owners,
             };
@@ -318,9 +318,9 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 continue;
             }
 
-            admission.commit(&routes, &proposal);
             let feasible_for_all_metric_class_owners =
                 proposal.feasible_for_all_metric_class_owners;
+            admission.commit(&routes, proposal);
             pending_move_telemetry.record_accepted(phase_scope, trace_token);
             std::mem::swap(&mut routes[ri].visits, &mut candidate_indices);
             routes[ri].scored_metric_class = Some(entry.metric_class);

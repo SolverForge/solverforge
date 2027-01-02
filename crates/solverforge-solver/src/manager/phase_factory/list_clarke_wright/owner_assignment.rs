@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use solverforge_core::domain::PlanningSolution;
 
+use super::owner_admission::CandidateOwners;
 use super::route_state::{ConstructedRoute, RouteSource};
 use super::{route_restriction, ClarkeWrightAccess};
 use crate::list_placement::OwnerRestriction;
@@ -148,18 +149,18 @@ impl SavingsFeasibility {
     /// the owner count. Otherwise every owner of the class is asked, into
     /// `scratch`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn class_owners_admitting<'a, S, A>(
+    pub(crate) fn class_owners_admitting<'class, 'scratch, S, A>(
         &mut self,
         access: &A,
         solution: &S,
         owner_slots: &[OwnerSlot],
-        class_owners: &'a ClassOwners,
+        class_owners: &'class ClassOwners,
         route_values: &[usize],
         route_elements: &[&A::Element],
         metric_class: usize,
         entity_count: usize,
-        scratch: &'a mut Vec<usize>,
-    ) -> &'a [usize]
+        scratch: &'scratch mut Vec<usize>,
+    ) -> CandidateOwners<'class, 'scratch>
     where
         S: PlanningSolution,
         A: ClarkeWrightAccess<S>,
@@ -168,10 +169,10 @@ impl SavingsFeasibility {
         scratch.clear();
         let restriction = route_restriction(access, solution, entity_count, route_elements);
         let Some(members) = class_owners.by_class.get(&metric_class) else {
-            return scratch;
+            return CandidateOwners::Scratch(scratch);
         };
         if restriction == OwnerRestriction::Invalid {
-            return scratch;
+            return CandidateOwners::Scratch(scratch);
         }
         if self.shared_by_metric_class {
             if !self.feasible(
@@ -181,17 +182,17 @@ impl SavingsFeasibility {
                 members.first_slot_position,
                 route_values,
             ) {
-                return scratch;
+                return CandidateOwners::Scratch(scratch);
             }
             return match restriction {
-                OwnerRestriction::Unrestricted => &members.owners,
+                OwnerRestriction::Unrestricted => CandidateOwners::Shared(&members.owners),
                 OwnerRestriction::Fixed(owner_idx) => {
                     if members.owners.binary_search(&owner_idx).is_ok() {
                         scratch.push(owner_idx);
                     }
-                    scratch
+                    CandidateOwners::Scratch(scratch)
                 }
-                OwnerRestriction::Invalid => scratch,
+                OwnerRestriction::Invalid => CandidateOwners::Scratch(scratch),
             };
         }
         for (slot_position, slot) in owner_slots.iter().enumerate() {
@@ -202,7 +203,7 @@ impl SavingsFeasibility {
                 scratch.push(slot.owner_idx);
             }
         }
-        scratch
+        CandidateOwners::Scratch(scratch)
     }
 
     /// How many owners admit a route under `restriction`; with feasibility
@@ -316,22 +317,27 @@ where
         })
 }
 
+struct OwnerMatch {
+    route: usize,
+    // Each route starts exactly one search, so its index is a unique visit stamp.
+    seen_from: usize,
+}
+
 pub(crate) fn match_route_owners<T>(feasible_sets: &[T]) -> Vec<Option<usize>>
 where
     T: AsRef<[usize]>,
 {
     let mut route_order: Vec<usize> = (0..feasible_sets.len()).collect();
-    route_order.sort_by_key(|&route_idx| (feasible_sets[route_idx].as_ref().len(), route_idx));
+    route_order.sort_unstable_by_key(|&idx| (feasible_sets[idx].as_ref().len(), idx));
 
-    let mut owner_to_route: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut owner_to_route = BTreeMap::new();
     for route_idx in route_order {
-        let mut seen = BTreeSet::new();
-        let _ = assign_route(route_idx, feasible_sets, &mut owner_to_route, &mut seen);
+        assign_route(route_idx, feasible_sets, &mut owner_to_route, route_idx);
     }
 
     let mut route_to_owner = vec![None; feasible_sets.len()];
-    for (owner_idx, route_idx) in owner_to_route {
-        route_to_owner[route_idx] = Some(owner_idx);
+    for (owner_idx, matched) in owner_to_route {
+        route_to_owner[matched.route] = Some(owner_idx);
     }
     route_to_owner
 }
@@ -405,24 +411,31 @@ pub(crate) fn assign_buffered_routes<E>(
 fn assign_route<T>(
     route_idx: usize,
     feasible_sets: &[T],
-    owner_to_route: &mut BTreeMap<usize, usize>,
-    seen: &mut BTreeSet<usize>,
+    owner_to_route: &mut BTreeMap<usize, OwnerMatch>,
+    root: usize,
 ) -> bool
 where
     T: AsRef<[usize]>,
 {
     for &owner_idx in feasible_sets[route_idx].as_ref() {
-        if !seen.insert(owner_idx) {
-            continue;
+        if let Some(matched) = owner_to_route.get_mut(&owner_idx) {
+            if matched.seen_from == root {
+                continue;
+            }
+            matched.seen_from = root;
+            let displaced = matched.route;
+            if !assign_route(displaced, feasible_sets, owner_to_route, root) {
+                continue;
+            }
         }
-
-        let displaced = owner_to_route.get(&owner_idx).copied();
-        if displaced.is_none_or(|existing_route| {
-            assign_route(existing_route, feasible_sets, owner_to_route, seen)
-        }) {
-            owner_to_route.insert(owner_idx, route_idx);
-            return true;
-        }
+        owner_to_route.insert(
+            owner_idx,
+            OwnerMatch {
+                route: route_idx,
+                seen_from: root,
+            },
+        );
+        return true;
     }
 
     false

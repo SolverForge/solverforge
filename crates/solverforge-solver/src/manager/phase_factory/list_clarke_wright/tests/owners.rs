@@ -3,6 +3,18 @@ use crate::phase::Phase;
 use crate::scope::solver::SolverScope;
 
 #[test]
+fn route_matching_keeps_tie_order_and_revisits_owners_after_failed_search() {
+    use super::super::owner_assignment::match_route_owners;
+
+    let high = usize::MAX;
+    let sets = [[high, 7], [high, 7], [high, 7], [7, 9]];
+    assert_eq!(
+        match_route_owners(&sets),
+        [Some(7), Some(high), None, Some(9)]
+    );
+}
+
+#[test]
 fn clarke_wright_preserves_preassigned_routes() {
     let plan = Plan {
         customer_values: vec![0, 10, 20, 30],

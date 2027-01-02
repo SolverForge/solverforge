@@ -237,7 +237,7 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
         let mut total: usize = 1;
         for entity_index in 0..entity_count {
             let candidate_count = slot
-                .candidate_values_for_entity(solution, entity_index, value_candidate_limit)
+                .candidate_values_of(solution, entity_index, value_candidate_limit)
                 .len();
             if candidate_count == 0 {
                 return Some(0);
@@ -270,4 +270,29 @@ impl<S, V, DM, IDM> RuntimeModel<S, V, DM, IDM> {
                 | VariableSlot::DynamicScalar(_) => None,
             })
     }
+}
+
+#[test]
+fn scalar_space_counts_ranges_without_materializing_them() {
+    use crate::builder::context::ValueSource;
+    let model = RuntimeModel::<usize, usize, (), ()>::new(Vec::new());
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Row",
+        |rows: &usize| *rows,
+        "value",
+        |_, _, _| None,
+        |_, _, _, _| {},
+        ValueSource::CountableRange {
+            from: 0,
+            to: usize::MAX,
+        },
+        false,
+    );
+    let estimate = |rows, limit| model.finite_scalar_candidate_space_estimate(&rows, slot, limit);
+    assert_eq!(estimate(1, None), Some(usize::MAX));
+    assert_eq!(estimate(2, None), None);
+    assert_eq!(estimate(2, Some(3)), Some(9));
+    assert_eq!(estimate(2, Some(0)), Some(0));
 }

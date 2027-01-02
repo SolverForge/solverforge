@@ -63,6 +63,24 @@ fn rank<T: Ord>(
     Some(spill(heap))
 }
 
+fn fill_short_candidates(
+    source: CandidateValues<'_>,
+    values: &mut Vec<usize>,
+    numeric: bool,
+    sort: impl FnOnce(&mut [usize]),
+) {
+    match source {
+        CandidateValues::Range(range) => {
+            values.extend(range);
+            if numeric {
+                return;
+            }
+        }
+        CandidateValues::Slice(slice) => values.extend_from_slice(slice),
+    }
+    sort(values);
+}
+
 impl<S> ScalarAssignmentBinding<S> {
     pub(crate) fn path_alternatives(
         &self,
@@ -86,15 +104,15 @@ impl<S> ScalarAssignmentBinding<S> {
         values.clear();
         let source = self.target.candidates(solution, row, limit);
         if source.len() <= GENERATION_POLL_INTERVAL {
-            match source {
-                CandidateValues::Range(range) => values.extend(range),
-                CandidateValues::Slice(slice) => values.extend_from_slice(slice),
-            }
-            if self.numeric_order() {
-                values.sort_unstable();
-            } else {
-                values.sort_by_key(|&value| (self.value_order_key(solution, row, value), value));
-            }
+            let numeric = self.numeric_order();
+            fill_short_candidates(source, values, numeric, |values| {
+                if numeric {
+                    values.sort_unstable();
+                } else {
+                    values
+                        .sort_by_key(|&value| (self.value_order_key(solution, row, value), value));
+                }
+            });
             return Some(());
         }
         let ordered = self.ordered_alternatives(solution, row, source, &mut stopped)?;

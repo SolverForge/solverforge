@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn only_numeric_ranges_skip_short_candidate_sorting() {
+    let mut values = Vec::with_capacity(GENERATION_POLL_INTERVAL);
+    let storage = values.as_ptr();
+    let range = || CandidateValues::Range(3..3 + GENERATION_POLL_INTERVAL);
+    fill_short_candidates(range(), &mut values, true, |_| {
+        panic!("sorted numeric range")
+    });
+    assert!(values.iter().copied().eq(range()));
+
+    values.clear();
+    fill_short_candidates(range(), &mut values, false, |v| v.reverse());
+    assert!(values.iter().rev().copied().eq(range()));
+
+    values.clear();
+    let slice = [4, 1, 4, 2];
+    fill_short_candidates(CandidateValues::Slice(&slice), &mut values, true, |v| {
+        v.sort_unstable();
+    });
+    assert_eq!(values, [1, 2, 4, 4]);
+    assert_eq!(values.as_ptr(), storage);
+}
+
+#[test]
 fn recursive_carrier_fits_six_words() {
     assert!(size_of::<Alternatives>() <= 6 * size_of::<usize>());
     assert!(size_of::<Option<Alternatives>>() <= 6 * size_of::<usize>());

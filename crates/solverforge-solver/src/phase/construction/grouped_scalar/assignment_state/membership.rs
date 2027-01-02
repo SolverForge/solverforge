@@ -1,6 +1,10 @@
 use super::*;
 use smallvec::SmallVec;
 
+#[cfg(test)]
+#[path = "membership/tests.rs"]
+mod tests;
+
 struct MembershipUpdate {
     entity: usize,
     value: Option<usize>,
@@ -121,7 +125,10 @@ impl ScalarAssignmentState {
                         axes.remove(value, sequence);
                     }
                 }
-                if let Some(key) = self.rows[entity].capacity() {
+                // A value or metadata change need not move the capacity member.
+                // Retracting it from a pair would force a full conflict-key scan.
+                let old_capacity = self.rows[entity].capacity();
+                if let Some(key) = old_capacity.filter(|&k| Some(k) != update.capacity_key) {
                     if let Some(keys) = &mut self.conflict_keys {
                         let members = self.occupancy.get_mut(&key).unwrap();
                         let pos = members.iter().position(|&row| row == entity).unwrap();
@@ -139,15 +146,15 @@ impl ScalarAssignmentState {
                 }
             }
         }
-        let new_obligation = updates
-            .iter()
-            .any(|u| u.value.is_none() && u.required && !self.required[u.entity]);
+        let mut new_obligation = false;
         for update in updates {
             let entity = update.entity;
+            let old_capacity = self.rows[entity].capacity();
             self.rows[entity] = Row::new(update.value, update.capacity_key, update.sequence_key);
             let required = update.required || (keep_required && self.required[entity]);
             if required != self.required[entity] {
                 if required {
+                    new_obligation |= update.value.is_none();
                     self.required_count += 1;
                 } else {
                     self.required_count -= 1;
@@ -172,7 +179,7 @@ impl ScalarAssignmentState {
                         axes.insert(value, sequence);
                     }
                 }
-                if let Some(key) = update.capacity_key {
+                if let Some(key) = update.capacity_key.filter(|&k| Some(k) != old_capacity) {
                     if let Some(keys) = &mut self.conflict_keys {
                         let members = self.occupancy.entry(key).or_default();
                         members.push(entity);

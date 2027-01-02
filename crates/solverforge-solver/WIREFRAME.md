@@ -245,11 +245,13 @@ src/
 │   │   ├── grouped_scalar/assignment_overlay.rs — Sparse final-edit capacity and sequence-rule validation without mutating assignment indexes
 │   │   ├── grouped_scalar/assignment_pressure.rs — Current-value and sequence-pressure candidate ordering
 │   │   ├── grouped_scalar/assignment_stream.rs — Cursor-backed assignment move streaming for construction and selectors
+│   │   ├── grouped_scalar/assignment_stream/placement.rs — Single-domain streams of required and optional construction
 │   │   ├── grouped_scalar/assignment_value_coordinates.rs — Lazy rotated pair and oriented-triple traversal without eager Cartesian products
 │   │   ├── grouped_scalar/assignment_value_cycle.rs — Value-cycle rematch generation
 │   │   ├── grouped_scalar/assignment_value_index.rs — Value-index helpers for assignment state
 │   │   ├── grouped_scalar/assignment_value_release.rs — Optional occupant release planning
 │   │   ├── grouped_scalar/assignment_value_run.rs — Same-sequence value-run rematch generation
+│   │   ├── grouped_scalar/assignment_value_run/run_exchange.rs — Whole-gap fills paired with unequal released stretches
 │   │   ├── grouped_scalar/move_build.rs — CompoundScalarMove construction from public ScalarCandidate edits
 │   │   ├── grouped_scalar/placement.rs  — Grouped scalar construction-target and move-strength helpers
 │   │   ├── grouped_scalar/phase.rs      — ScalarGroupConstruction builder that feeds grouped scalar placements into stock ConstructionHeuristicPhase

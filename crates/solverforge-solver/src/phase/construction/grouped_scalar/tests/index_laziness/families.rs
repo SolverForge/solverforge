@@ -297,7 +297,7 @@ fn adaptive_family_order_preserves_unique_finite_edits() {
     let drain = |mut work: Ledger| {
         work.start_step();
         let mut cursor = ScalarAssignmentMoveCursor::new(&binding, &plan, options);
-        let mut edits = FastSet::default();
+        let mut edits = solverforge_core::fast_hash::FastSet::default();
         loop {
             let candidate = cursor.pull_family(&binding, &plan, &mut || false, &mut work);
             work.attempt(0, 0, candidate.is_some(), false);

@@ -14,9 +14,14 @@ use crate::phase::control::sort_observed;
 #[cfg(test)]
 #[path = "tests/release_order.rs"]
 mod release_order;
+mod run_exchange;
+#[cfg(test)]
+mod tests;
 
 pub(super) struct ValueRunGapSwapCursor {
     pairs: ValuePairCoordinates,
+    // Longer exchanges, after every single-key exchange of every pair.
+    runs: Option<run_exchange::RunExchangeCursor>,
     fill_pos: usize,
     release_pos: usize,
     fill_sequences: Vec<usize>,
@@ -28,19 +33,29 @@ impl ValueRunGapSwapCursor {
         options: ScalarAssignmentMoveOptions,
         index: &AssignedValueSequenceIndex,
     ) -> Self {
-        let mut pairs =
-            ValuePairCoordinates::new(index.values.len(), ValuePairKind::Directed, options);
-        if let Some(target) = index.target {
-            pairs.start_at_target(&index.values, target);
-        }
-
         Self {
-            pairs,
+            pairs: directed_pairs(options, index),
+            runs: None,
             fill_pos: 0,
             release_pos: 0,
             fill_sequences: Vec::new(),
             release_sequences: Vec::new(),
         }
+    }
+
+    /// Opens the family. `run_exchanges` adds exchanges of unequal stretches
+    /// after the single-key ones; static searches leave them out, so their
+    /// move stream stays the same.
+    pub(super) fn open(
+        options: ScalarAssignmentMoveOptions,
+        run_exchanges: bool,
+        index: &AssignedValueSequenceIndex,
+    ) -> Self {
+        let mut cursor = Self::new(options, index);
+        if run_exchanges {
+            cursor.runs = Some(run_exchange::RunExchangeCursor::new(options, index));
+        }
+        cursor
     }
 
     pub(super) fn next<'a, S>(
@@ -105,7 +120,9 @@ impl ValueRunGapSwapCursor {
             }
             self.advance_pair();
         }
-        None
+        self.runs
+            .as_mut()?
+            .next(index, group, solution, state, stop_scan)
     }
 
     fn ensure_pair_loaded(
@@ -154,6 +171,23 @@ impl ValueRunGapSwapCursor {
         self.fill_sequences.clear();
         self.release_sequences.clear();
     }
+}
+
+/// Whether the pull belongs to a search that learns family shares.
+pub(super) fn learning(work: &mut impl crate::stats::choice::Observe) -> bool {
+    work.ledger()
+        .is_some_and(|w| w.protect_effects && w.learn_family)
+}
+
+fn directed_pairs(
+    options: ScalarAssignmentMoveOptions,
+    index: &AssignedValueSequenceIndex,
+) -> ValuePairCoordinates {
+    let mut pairs = ValuePairCoordinates::new(index.values.len(), ValuePairKind::Directed, options);
+    if let Some(target) = index.target {
+        pairs.start_at_target(&index.values, target);
+    }
+    pairs
 }
 
 fn is_single_gap(state: &ScalarAssignmentState, value: usize, sequence: usize) -> bool {

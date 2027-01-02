@@ -91,6 +91,28 @@ where
         .flatten()
 }
 
+// Only a completed scan can establish that no optional blocker exists.
+fn first_blocker(
+    rows: &[usize],
+    required: bool,
+    is_required: impl Fn(usize) -> bool,
+    scan: &mut impl Discovery,
+) -> Option<Option<usize>> {
+    for &row in rows {
+        if scan.poll() {
+            return None;
+        }
+        if is_required(row) == required {
+            return Some(Some(row));
+        }
+    }
+    Some(None)
+}
+
+#[cfg(test)]
+#[path = "tests/blocker_selection.rs"]
+mod blocker_selection;
+
 #[derive(Clone, Copy)]
 pub(super) struct AssignmentRequest {
     entity_index: usize,
@@ -215,11 +237,18 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         }
         // A non-displacing path can only rematch required rows. Neither
         // sequence conflicts nor deeper searches can free these slots.
-        if !self.allow_optional_displacement
-            && !work.blockers.is_empty()
-            && (assignment.depth == 0 || work.blockers.iter().any(|&row| !state.is_required(row)))
-        {
-            return false;
+        if !self.allow_optional_displacement && !work.blockers.is_empty() {
+            if assignment.depth == 0 {
+                return false;
+            }
+            let Some(None) = first_blocker(
+                work.blockers,
+                false,
+                |row| state.is_required(row),
+                &mut scan,
+            ) else {
+                return false;
+            };
         }
         let Some(mut rule_verdict) = work.overlay.complete_blockers(
             state,
@@ -276,11 +305,8 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
             return false;
         }
 
-        let Some(blocker) = work
-            .blockers
-            .iter()
-            .copied()
-            .find(|blocker| state.is_required(*blocker))
+        let Some(Some(blocker)) =
+            first_blocker(work.blockers, true, |row| state.is_required(row), &mut scan)
         else {
             work.visiting.remove(&entity_index);
             return false;

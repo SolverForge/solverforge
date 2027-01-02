@@ -283,6 +283,8 @@ fn enable_trace(scope: &mut SolverScope<'_, Shifts, ShiftDirector, ()>, capacity
     );
 }
 
+#[path = "provider_telemetry_tests/explicit_acceptors.rs"]
+mod explicit_acceptors;
 #[path = "provider_telemetry_tests/feedback.rs"]
 mod feedback;
 #[path = "provider_telemetry_tests/line.rs"]

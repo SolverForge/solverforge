@@ -125,7 +125,7 @@ fn host_borrows_original_repair_names_in_root_and_partition_neighborhoods() {
         ..Default::default()
     };
     let child = partition_child_config(&config, &partition);
-    let graph = compile_subgraph(&child, &input, &mut false).unwrap();
+    let graph = compile_subgraph(&child, &input).unwrap();
     let mut runner =
         CompiledRuntimePhaseRunner::try_new(CompiledRuntimeExecutor::new(graph)).unwrap();
     let mut scope = SolverScope::new(scalar_director(vec![Some(0)], vec![1])).with_seed(17);

@@ -35,16 +35,18 @@ where
     // Both validators walk the full tree and report root-relative paths.
     validate_best_score_limits::<S::Score>(&config)?;
     validate_selector_values(&config)?;
-    let mut found = false;
-    let graph = compile_subgraph(config, source, &mut found)?;
-    if graph.config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive) && !found {
-        // Without phases the limit decides whether the default search runs at
-        // all, so report a missing limit before asking for other selectors.
-        let missing_limit =
-            graph.config.phases.is_empty() && graph.default_bindings.default_eligible();
+    let mut policy = AdaptiveCoverage::default();
+    let graph = compile_tree(config, source, &mut policy)?;
+    if graph.config.search_policy == Some(solverforge_config::SearchPolicy::Adaptive)
+        && !policy.found
+    {
         return Err(super::local_search::local_search_shape(
             "search_policy",
-            if missing_limit {
+            if policy.opted_out {
+                "all compatible local search phases explicitly set search_policy = \"static\"; remove that override from at least one phase or set the solver policy to static"
+            } else if policy.missing_limit && !graph.config.phases.is_empty() {
+                "adaptive needs a time or step limit under [termination] for the default local search in a partition"
+            } else if policy.missing_limit {
                 "adaptive needs a limit under [termination]: without declared phases or a limit, the default local search does not run"
             } else {
                 "adaptive needs a random assignment group or a stratified_random union with 2 to 65535 positive fixed or equal weights; otherwise use static"
@@ -56,10 +58,32 @@ where
 
 // A solver-wide request needs one eligible phase across the whole tree.
 // A partition may opt out while a sibling still consumes that request.
+#[derive(Default)]
+struct AdaptiveCoverage {
+    found: bool,
+    opted_out: bool,
+    missing_limit: bool,
+}
+
 pub(super) fn compile_subgraph<S, V, DM, IDM, H, C: RuntimeConfig>(
     owned: C,
     source: H,
-    found: &mut bool,
+) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H, C>, RuntimeCompileError>
+where
+    S: PlanningSolution + 'static,
+    S::Score: ParseableScore,
+    V: Clone,
+    DM: Clone,
+    IDM: Clone,
+    H: RuntimeSource<S, V, DM, IDM>,
+{
+    compile_tree(owned, source, &mut AdaptiveCoverage::default())
+}
+
+fn compile_tree<S, V, DM, IDM, H, C: RuntimeConfig>(
+    owned: C,
+    source: H,
+    policy: &mut AdaptiveCoverage,
 ) -> Result<CompiledRuntimeGraph<S, V, DM, IDM, H, C>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
@@ -119,21 +143,26 @@ where
             })
             .collect::<Result<Vec<_>, _>>()?
     };
-    let partitions = compile_partition_children(config, source.input(), found)?;
+    let partitions = compile_partition_children(config, source.input(), policy)?;
     use solverforge_config::SearchPolicy::Adaptive;
     let phase_opt_in = config.phases().iter().any(
         |phase| matches!(phase, PhaseConfig::LocalSearch(ls) if ls.search_policy == Some(Adaptive)),
     );
     if config.root().search_policy == Some(Adaptive) || phase_opt_in {
-        let eligible_default = default_bindings.default_eligible()
-            && (!config.phases().is_empty()
-                || matches!(
-                    default_bindings
-                        .local_search_policy
-                        .eligibility::<S>(config.termination()),
-                    super::DefaultLocalSearchEligibility::Eligible
-                ));
-        *found |= resolve_policy(config, &mut phases, eligible_default)?;
+        let default = default_bindings.default_eligible();
+        if config.phases().is_empty() && default {
+            match default_bindings
+                .local_search_policy
+                .eligibility::<S>(config.termination())
+            {
+                super::DefaultLocalSearchEligibility::Eligible => policy.found = true,
+                super::DefaultLocalSearchEligibility::IneligibleWithoutEffectiveTermination => {
+                    policy.missing_limit = true;
+                }
+            }
+        } else {
+            resolve_policy(config, &mut phases, default, policy)?;
+        }
     }
 
     Ok(CompiledRuntimeGraph {
@@ -153,7 +182,7 @@ where
 fn compile_partition_children<S, V, DM, IDM, E>(
     config: &impl RuntimeConfig,
     input: &RuntimeGraphInput<S, V, DM, IDM, E>,
-    found: &mut bool,
+    policy: &mut AdaptiveCoverage,
 ) -> Result<Vec<PartitionPhases<S, V, DM, IDM>>, RuntimeCompileError>
 where
     S: PlanningSolution + 'static,
@@ -170,7 +199,7 @@ where
         };
         let child = partition_child_config(config, partitioned);
         let mut graph =
-            compile_subgraph(&child, input, found).map_err(|error| RuntimeCompileError {
+            compile_tree(&child, input, policy).map_err(|error| RuntimeCompileError {
                 path: match error.path.strip_prefix("phases") {
                     Some(rest) => format!("phases[{index}].partitioned_search.child_phases{rest}"),
                     None => format!("phases[{index}].partitioned_search.{}", error.path),
@@ -304,18 +333,15 @@ fn resolve_policy<S, V, DM, IDM>(
     config: &impl RuntimeConfig,
     phases: &mut [CompiledRuntimePhase<S, V, DM, IDM>],
     default: bool,
-) -> Result<bool, RuntimeCompileError> {
+    policy: &mut AdaptiveCoverage,
+) -> Result<(), RuntimeCompileError> {
     use super::graph::{CompiledAcceptorForagerSelector, CompiledLocalSearch};
     use super::local_search::local_search_shape;
     use solverforge_config::SearchPolicy::Adaptive;
-    let mut found = config.phases().is_empty() && default;
     for (i, phase) in config.phases().iter().enumerate() {
         let PhaseConfig::LocalSearch(ls) = phase else {
             continue;
         };
-        if ls.search_policy.or(config.root().search_policy) != Some(Adaptive) {
-            continue;
-        }
         let eligible = match &phases[i] {
             CompiledRuntimePhase::LocalSearch(CompiledLocalSearch::AcceptorForager {
                 selector,
@@ -326,6 +352,10 @@ fn resolve_policy<S, V, DM, IDM>(
             },
             _ => false,
         };
+        if ls.search_policy.or(config.root().search_policy) != Some(Adaptive) {
+            policy.opted_out |= eligible;
+            continue;
+        }
         if ls.search_policy == Some(Adaptive) && !eligible {
             return Err(local_search_shape(
                 &format!("phases[{i}].search_policy"),
@@ -340,8 +370,8 @@ fn resolve_policy<S, V, DM, IDM>(
             {
                 *resolved_policy = Some(Adaptive);
             }
-            found = true;
+            policy.found = true;
         }
     }
-    Ok(found)
+    Ok(())
 }

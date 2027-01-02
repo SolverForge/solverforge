@@ -1,6 +1,7 @@
 use super::*;
 
 mod mixed_policy;
+mod opt_out;
 
 #[test]
 fn dynamic_and_native_default_construction_have_equal_cvrp_and_jssp_profiles() {

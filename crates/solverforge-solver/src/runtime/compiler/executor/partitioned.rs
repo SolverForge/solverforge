@@ -116,7 +116,7 @@ pub(super) fn solve_partitioned_instance<S, V, DM, IDM, E, D, ProgressCb>(
     };
     let child = partition_child_config(parent, phase);
     let solve_children = |child_scope: &mut SolverScope<'_, S, D>| {
-        let graph = compile_subgraph(&child, input, &mut false).unwrap_or_else(|error| {
+        let graph = compile_subgraph(&child, input).unwrap_or_else(|error| {
             let message = error.to_string();
             panic_runtime_execution_error(RuntimeBuildError::Compilation {
                 path: error.path,

@@ -34,7 +34,7 @@ where
         };
         let child = partition_child_config(config, phase);
         let nested = retain(&&child, input);
-        let graph = compile_subgraph(&child, input, &mut false)
+        let graph = compile_subgraph(&child, input)
             .unwrap_or_else(|error| panic!("child phases compile: {error}"));
         partitions.push(PartitionPhases::retain(index, graph, nested));
     }

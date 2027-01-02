@@ -148,11 +148,9 @@ fn trace_inherited_default_policy_requires_a_reachable_choice_in_this_partition(
     ] {
         let context =
             SearchContext::new(descriptor(), model, config.resolved_random_seed()).unwrap();
-        let mut found = true; // An eligible sibling already consumed the request.
         let mut graph = super::super::compile::compile_subgraph(
             config.clone(),
             RuntimeGraphInput::new(context, NoDynamicExtensions),
-            &mut found,
         )
         .unwrap();
         // Isolate one declared family: only the assignment has an inner decision.

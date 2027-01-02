@@ -157,6 +157,94 @@ fn a_kiln_blocked_by_its_neighbor_does_not_hide_the_scarcer_repair() {
 }
 
 #[test]
+fn adjacent_departures_can_repair_a_pinned_boundary_without_both_being_direct_support() {
+    let group = kilns();
+    let mut plan = Pottery {
+        firings: vec![
+            firing(0, 0, 0, &[0, 1, 2]),
+            firing(0, 4, 1, &[0, 2]),
+            firing(0, 5, 1, &[0, 3]),
+            firing(0, 4, 0, &[0]),
+            firing(0, 8, 0, &[0, 1]),
+        ],
+        score: None,
+    };
+    plan.firings[3].sealed = true;
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    // Moving row 1 alone frees capacity but leaves the sealed load next to
+    // an incompatible glaze. Moving row 2 as well removes that edge.
+    let pair = [(1, Some(2)), (2, Some(3))];
+    assert!(!state.assignment_feasible_after_edits(&group, &plan, &pair[..1]));
+    assert!(state.assignment_feasible_after_edits(&group, &plan, &pair));
+    let support = available_support(
+        &group,
+        &plan,
+        &state,
+        &[0, 1, 2, 4],
+        None,
+        &mut (),
+        &mut || false,
+    )
+    .unwrap();
+    assert_eq!(support, [(1, 2), (2, 1), (3, 1)].into_iter().collect());
+
+    let options = ScalarAssignmentMoveOptions::for_selector(ScalarGroupLimits::new(), None, 64, 0);
+    for (guided, expected) in [(true, [2, 1]), (false, [1, 2])] {
+        state.guide_penalties = guided;
+        let AssignmentFamilyCursor::EntityValues(mut cursor) =
+            AssignmentFamilyCursor::reassignment(
+                &group,
+                &plan,
+                &mut state,
+                options,
+                &mut (),
+                &mut || false,
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let mut order = Vec::new();
+        while let Some(mov) = cursor.next(&group, &plan, &mut state, &mut Vec::new(), &mut || false)
+        {
+            let [edit] = mov.edits() else {
+                panic!("all target kilns are empty")
+            };
+            if edit.entity_index == 0 {
+                order.push(edit.to_value.unwrap());
+            }
+        }
+        assert_eq!(order, expected);
+    }
+}
+
+#[test]
+fn dense_departure_scan_cancels_and_retries_without_counting_the_departing_load() {
+    let group = kilns();
+    let mut firings = vec![firing(0, 4, 1, &[0, 2]), firing(0, 4, 0, &[0])];
+    firings[1].sealed = true;
+    firings.extend((0..3 * N).map(|_| firing(0, 5, 0, &[0])));
+    let plan = Pottery {
+        firings,
+        score: None,
+    };
+    let state = ScalarAssignmentState::new(&group, &plan);
+    EDGES.set(0);
+    assert!(
+        available_support(&group, &plan, &state, &[0], None, &mut (), &mut || EDGES
+            .get()
+            != 0)
+        .is_none()
+    );
+    assert_eq!(EDGES.get(), N - 1);
+    EDGES.set(0);
+    let support =
+        available_support(&group, &plan, &state, &[0], None, &mut (), &mut || false).unwrap();
+    assert_eq!(support, [(2, 1)].into_iter().collect());
+    assert_eq!(EDGES.get(), 3 * N);
+}
+
+#[test]
 fn dense_neighbor_scan_stops_without_partial_support_and_retries() {
     let group = kilns();
     let mut firings = vec![firing(0, 4, 0, &[0, 2])];

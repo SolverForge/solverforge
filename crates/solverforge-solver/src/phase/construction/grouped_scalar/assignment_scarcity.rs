@@ -221,7 +221,7 @@ fn arrival_edges_allowed<S>(
     state: &ScalarAssignmentState,
     row: usize,
     value: usize,
-    mut edge_allowed: impl FnMut(usize, usize) -> Option<bool>,
+    edge_allowed: impl FnMut(usize, usize) -> Option<bool>,
 ) -> Option<bool> {
     debug_assert!(state.current_value(row) != Some(value));
     if !group.has_assignment_rule() {
@@ -230,16 +230,61 @@ fn arrival_edges_allowed<S>(
     let Some(seq) = group.sequence_key(solution, row, value) else {
         return Some(true);
     };
-    // A single value can connect two arbitrarily large sequence slots.
-    // Propagate cancellation separately from infeasibility to discard the rank.
-    for other in super::assignment_state::adjacent_sequences(seq) {
-        for &neighbor in state.sequence_members(value, other) {
-            for peer in state
+    slot_edges_allowed(
+        state,
+        value,
+        seq,
+        || {
+            state
                 .sequence_members(value, seq)
                 .iter()
                 .copied()
                 .chain(std::iter::once(row))
-            {
+        },
+        edge_allowed,
+    )
+}
+
+// The final overlay checks both touched slots. A departure can leave a
+// conflicting edge between a surviving peer and the adjacent slot.
+fn departure_edges_allowed<S>(
+    group: &ScalarAssignmentBinding<S>,
+    state: &ScalarAssignmentState,
+    row: usize,
+    mut edge_allowed: impl FnMut(usize, usize, usize) -> Option<bool>,
+) -> Option<bool> {
+    if !group.has_assignment_rule() {
+        return Some(true);
+    }
+    let (Some(value), Some(seq)) = (state.current_value(row), state.recorded_sequence_key(row))
+    else {
+        return Some(true);
+    };
+    let peers = state.sequence_members(value, seq);
+    if peers.len() <= 1 {
+        return Some(true);
+    }
+    slot_edges_allowed(
+        state,
+        value,
+        seq,
+        || peers.iter().copied().filter(|&peer| peer != row),
+        |left, right| edge_allowed(left, value, right),
+    )
+}
+
+fn slot_edges_allowed<I: Iterator<Item = usize>>(
+    state: &ScalarAssignmentState,
+    value: usize,
+    seq: usize,
+    peers: impl Fn() -> I,
+    mut edge_allowed: impl FnMut(usize, usize) -> Option<bool>,
+) -> Option<bool> {
+    // A single value can connect two arbitrarily large sequence slots.
+    // Propagate cancellation separately from infeasibility to discard the rank.
+    for other in super::assignment_state::adjacent_sequences(seq) {
+        for &neighbor in state.sequence_members(value, other) {
+            for peer in peers() {
                 let (left, right) = if other < seq {
                     (neighbor, peer)
                 } else {
@@ -338,6 +383,7 @@ pub(super) fn available_support<S>(
             cost.probes += 1;
         }
         let values = group.path_alternatives(solution, row, limit, || stop() || work.stopped())?;
+        let mut departure_checked = false;
         // Poll on raw alternatives: a single duplicate run may span the domain.
         let mut previous = None;
         for (i, value) in values.enumerate() {
@@ -369,25 +415,37 @@ pub(super) fn available_support<S>(
             } else {
                 group.value_is_legal(solution, row, Some(value))
             };
-            if legal
-                && group.capacity_key(solution, row, value).is_none_or(|key| {
+            if !legal
+                || group.capacity_key(solution, row, value).is_some_and(|key| {
                     state
                         .capacity_occupants(key)
                         .iter()
-                        .all(|&other| other == row)
+                        .any(|&other| other != row)
                 })
-                && arrival_edges_allowed(group, solution, state, row, value, |left, right| {
-                    edges += 1;
-                    if edges.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped())
-                    {
-                        return None;
-                    }
-                    if let Some(cost) = work.meter() {
-                        cost.probes += 1;
-                    }
-                    Some(group.assignment_edge_allowed(solution, left, value, right, value))
-                })?
             {
+                continue;
+            }
+            let mut allowed = |left, target, right| {
+                edges += 1;
+                if edges.is_multiple_of(GENERATION_POLL_INTERVAL) && (stop() || work.stopped()) {
+                    return None;
+                }
+                if let Some(cost) = work.meter() {
+                    cost.probes += 1;
+                }
+                Some(group.assignment_edge_allowed(solution, left, target, right, target))
+            };
+            // Every alternative leaves the same source slot. A blocked departure
+            // rules out direct support, not a later compound repair.
+            if !departure_checked {
+                if !departure_edges_allowed(group, state, row, &mut allowed)? {
+                    break;
+                }
+                departure_checked = true;
+            }
+            if arrival_edges_allowed(group, solution, state, row, value, |left, right| {
+                allowed(left, value, right)
+            })? {
                 *support.entry(value).or_default() += 1;
             }
         }

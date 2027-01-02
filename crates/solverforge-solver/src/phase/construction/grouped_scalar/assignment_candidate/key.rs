@@ -16,6 +16,16 @@ fn edit_key<S>(edit: &CompoundScalarEdit<'_, S>) -> EditKey {
     )
 }
 
+// Scoped to one trial. Equal multisets at the same arena offset cancel
+// from both sides of every longer comparison, even when reordered.
+#[derive(Default)]
+struct MatchedPrefix {
+    offset: usize,
+    end: usize,
+    #[cfg(test)]
+    compared: usize,
+}
+
 #[derive(Default)]
 pub(in super::super) struct AssignmentMoveIndex {
     arena: Vec<EditKey>,
@@ -33,6 +43,7 @@ impl AssignmentMoveIndex {
         candidate: &mut CompoundScalarMove<'_, S>,
     ) -> bool {
         let start = self.arena.len();
+        let mut matched = MatchedPrefix::default();
         let mut processed = 0;
         let mut fingerprint = 0_u64;
         let mut keep = |edits: &[CompoundScalarEdit<'_, S>]| {
@@ -43,7 +54,7 @@ impl AssignmentMoveIndex {
                 fingerprint = fingerprint.wrapping_add(hasher.finish());
             }
             processed = edits.len();
-            self.register(start, fingerprint, edits)
+            self.register(start, fingerprint, edits, &mut matched)
         };
         if candidate.prefix_ends().is_some() {
             candidate.retain_prefixes(keep)
@@ -57,10 +68,25 @@ impl AssignmentMoveIndex {
         start: usize,
         fingerprint: u64,
         edits: &[CompoundScalarEdit<'_, S>],
+        matched: &mut MatchedPrefix,
     ) -> bool {
         let bucket = self.starts.entry((edits.len(), fingerprint)).or_default();
         for &offset in bucket.iter() {
-            if same_edits(&self.arena[offset..offset + edits.len()], edits) {
+            let skip = if matched.offset == offset {
+                matched.end
+            } else {
+                0
+            };
+            #[cfg(test)]
+            {
+                matched.compared += edits.len() - skip;
+            }
+            if same_edits(
+                &self.arena[offset + skip..offset + edits.len()],
+                &edits[skip..],
+            ) {
+                matched.offset = offset;
+                matched.end = edits.len();
                 return false;
             }
         }
@@ -211,18 +237,49 @@ mod tests {
                 (0, 1, 0, None),
             ] {
                 let mut seen = AssignmentMoveIndex::default();
+                let mut colliding = |recipe: &[EditKey]| {
+                    seen.register(
+                        seen.arena.len(),
+                        42,
+                        &edits(recipe),
+                        &mut MatchedPrefix::default(),
+                    )
+                };
                 let mut recipe = vec![base; len];
                 recipe[0] = changed;
-                assert!(seen.register(seen.arena.len(), 42, &edits(&recipe)));
+                assert!(colliding(&recipe));
                 recipe[1] = changed;
-                assert!(seen.register(seen.arena.len(), 42, &edits(&recipe)));
+                assert!(colliding(&recipe));
                 recipe.reverse();
-                assert!(!seen.register(seen.arena.len(), 42, &edits(&recipe)));
+                assert!(!colliding(&recipe));
                 recipe[len - 1] = base;
-                assert!(!seen.register(seen.arena.len(), 42, &edits(&recipe)));
+                assert!(!colliding(&recipe));
                 assert_eq!(&seen.starts[&(len, 42)][..], &[0, len]);
             }
         }
+    }
+
+    #[test]
+    fn repeated_interval_compares_each_reordered_pair_once_and_checks_colliding_tail() {
+        let keys: Vec<_> = (0..1024).map(|i| (0, i, 0, Some(i))).collect();
+        let mut seen = AssignmentMoveIndex::default();
+        let original = edits(&keys);
+        let mut reordered = edits(&keys);
+        for pair in reordered.chunks_exact_mut(2) {
+            pair.swap(0, 1);
+        }
+        let mut first = MatchedPrefix::default();
+        for end in (2..=keys.len()).step_by(2) {
+            assert!(seen.register(0, 42, &original[..end], &mut first));
+        }
+        let start = seen.arena.len();
+        let mut matched = MatchedPrefix::default();
+        for end in (2..keys.len()).step_by(2) {
+            assert!(!seen.register(start, 42, &reordered[..end], &mut matched));
+        }
+        reordered.last_mut().unwrap().to_value = None;
+        assert!(seen.register(start, 42, &reordered, &mut matched));
+        assert_eq!(matched.compared, keys.len());
     }
 
     #[test]

@@ -65,10 +65,12 @@ fn in_place_usize_order_gather_matches_canonical_rotation() {
             let canonical: Vec<usize> = (0..len)
                 .map(|offset| 100 + offset * 7 % (len + 3))
                 .collect();
-            let mut expected = canonical.clone();
-            context.apply_selection_order(&mut expected, 0xAB ^ len as u64);
-            let mut actual = canonical.clone();
-            context.apply_selection_order_usize(&mut actual, 0xAB ^ len as u64);
+            let salt = 0xAB ^ len as u64;
+            let expected: Vec<_> = (0..len)
+                .map(|offset| canonical[context.selection_index(offset, len, salt)])
+                .collect();
+            let mut actual = canonical;
+            context.apply_selection_order(&mut actual, salt);
             assert_eq!(
                 actual, expected,
                 "in-place gather must equal the canonical rotation (order {index}, len {len})"

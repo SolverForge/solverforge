@@ -226,6 +226,10 @@ impl MoveStreamContext {
     }
 
     pub(crate) fn apply_selection_order<T: Copy>(self, values: &mut [T], salt: u64) {
+        self.gather(values, salt, |value| *value);
+    }
+
+    fn gather<T>(self, values: &mut [T], salt: u64, duplicate: impl Fn(&T) -> T) {
         let len = values.len();
         if self.is_canonical() || len < 2 {
             return;
@@ -235,7 +239,7 @@ impl MoveStreamContext {
             return;
         }
         // Random draws may repeat. Fill destinations whose original payload is
-        // no longer needed. Repeated draws copy coordinates or shared references.
+        // no longer needed. Only repeat draws need another owned value.
         let mut draws = vec![(0usize, 0usize); len];
         for dst in 0..len {
             let src = self.selection_index(dst, len, salt);
@@ -249,7 +253,7 @@ impl MoveStreamContext {
                 draws[dst].0 = dst;
                 draws[src].1 -= 1;
                 if draws[src].1 != 0 {
-                    values[dst] = values[src];
+                    values[dst] = duplicate(&values[src]);
                     break;
                 }
                 values.swap(dst, src);
@@ -265,54 +269,6 @@ impl MoveStreamContext {
                 dst = src;
             }
             draws[dst].0 = dst;
-        }
-    }
-
-    /// In-place gather for position/value slices without the canonical copy:
-    /// the seeded permutation is walked as one rotation per cycle over the
-    /// slice. The resulting order is exactly the `apply_selection_order`
-    /// rotation.
-    #[cfg(test)]
-    pub(crate) fn apply_selection_order_usize(self, values: &mut [usize], salt: u64) {
-        if self.is_canonical() {
-            return;
-        }
-        let len = values.len();
-        if len <= 1 {
-            return;
-        }
-        if !matches!(self.selection_order, SelectionOrder::Shuffled) {
-            // Random selects coordinates WITH REPLACEMENT, so the gather is
-            // not a permutation and must read a fixed source snapshot.
-            let canonical = values.to_vec();
-            for (offset, value) in values.iter_mut().enumerate() {
-                *value = canonical[self.selection_index(offset, len, salt)];
-            }
-            return;
-        }
-        // Shuffled is a source permutation: the gather new[i] = old[sel(i)]
-        // applies by cycling along the inverse chain new[inv[j]] = old[j].
-        let mut inverse = vec![0usize; len];
-        for offset in 0..len {
-            inverse[self.selection_index(offset, len, salt)] = offset;
-        }
-        let mut visited = vec![false; len];
-        for start in 0..len {
-            if visited[start] {
-                continue;
-            }
-            let mut i = start;
-            let mut carry = values[start];
-            loop {
-                visited[i] = true;
-                let destination = inverse[i];
-                let taken = std::mem::replace(&mut values[destination], carry);
-                carry = taken;
-                i = destination;
-                if visited[i] {
-                    break;
-                }
-            }
         }
     }
 

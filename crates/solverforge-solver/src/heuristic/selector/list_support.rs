@@ -20,8 +20,8 @@ impl SelectedEntities {
         if len <= 1 {
             return;
         }
-        context.apply_selection_order_usize(&mut self.entities, salt);
-        context.apply_selection_order_usize(&mut self.route_lens, salt);
+        context.apply_selection_order(&mut self.entities, salt);
+        context.apply_selection_order(&mut self.route_lens, salt);
     }
 
     pub(crate) fn total_elements(&self) -> usize {

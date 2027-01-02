@@ -344,3 +344,44 @@ fn test_change_do_and_undo() {
     let val = get_priority(director.working_solution(), 0, 0);
     assert_eq!(val, Some(1));
 }
+
+#[test]
+fn change_order_clones_only_repeated_draws_after_materialization() {
+    use crate::heuristic::selector::move_selector::MoveStreamContext;
+    use solverforge_config::SelectionOrder;
+    use std::collections::HashSet;
+
+    let director = create_counted_director(vec![CountedTask { value: None }]);
+    let cloned = Arc::new(AtomicUsize::new(0));
+    let values = (0..32)
+        .map(|id| CountedValue {
+            id,
+            cloned: Arc::clone(&cloned),
+        })
+        .collect();
+    let selector = ChangeMoveSelector::simple(
+        get_counted_value,
+        set_counted_value,
+        0,
+        0,
+        "counted",
+        values,
+    );
+    for order in [SelectionOrder::Shuffled, SelectionOrder::Random] {
+        let context = MoveStreamContext::default().with_selection_order(order);
+        let expected: Vec<_> = (0..32)
+            .map(|i| context.selection_index(i, 32, 0xC4A4_6E00_0000_0000))
+            .collect();
+        let repeats = expected.len() - expected.iter().collect::<HashSet<_>>().len();
+        assert_eq!(repeats > 0, matches!(order, SelectionOrder::Random));
+        cloned.store(0, Ordering::SeqCst);
+        let mut cursor = selector.open_cursor_with_context(&director, context);
+        for id in expected {
+            let mov = cursor
+                .next_owned_candidate(director.working_solution())
+                .unwrap();
+            assert_eq!(mov.to_value().unwrap().id, id);
+        }
+        assert_eq!(cloned.load(Ordering::SeqCst), 32 + repeats);
+    }
+}

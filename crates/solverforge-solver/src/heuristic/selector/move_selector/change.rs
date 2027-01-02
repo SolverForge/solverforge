@@ -122,10 +122,7 @@ where
         Some(self.store.push(mov))
     }
 
-    fn candidate(
-        &self,
-        id: CandidateId,
-    ) -> Option<MoveCandidateRef<'_, S, ChangeMove<S, V>>> {
+    fn candidate(&self, id: CandidateId) -> Option<MoveCandidateRef<'_, S, ChangeMove<S, V>>> {
         self.store.candidate(id)
     }
 
@@ -139,8 +136,11 @@ where
     }
 
     #[inline(always)]
-    fn next_owned_candidate_inspected<T, F>(&mut self,
-        _solution: &S, mut inspect: F) -> Option<(ChangeMove<S, V>, T)>
+    fn next_owned_candidate_inspected<T, F>(
+        &mut self,
+        _solution: &S,
+        mut inspect: F,
+    ) -> Option<(ChangeMove<S, V>, T)>
     where
         F: for<'a> FnMut(MoveCandidateRef<'a, S, ChangeMove<S, V>>) -> Option<T>,
     {
@@ -171,7 +171,6 @@ impl<S, V: Debug, ES: Debug, VS: Debug> Debug for ChangeMoveSelector<S, V, ES, V
 }
 
 impl<S: PlanningSolution, V: Clone, ES, VS> ChangeMoveSelector<S, V, ES, VS> {
-
     #[cfg(test)]
     pub(crate) fn with_allows_unassigned(mut self, allows_unassigned: bool) -> Self {
         self.allows_unassigned = allows_unassigned;
@@ -226,7 +225,10 @@ where
         context: MoveStreamContext,
     ) -> Self::Cursor<'a> {
         let solution = score_director.working_solution();
-        let canonical_entities = self.entity_selector.iter(score_director).collect::<Vec<_>>();
+        let canonical_entities = self
+            .entity_selector
+            .iter(score_director)
+            .collect::<Vec<_>>();
         let entity_count = canonical_entities.len();
         let entity_salt = 0xC4A4_6E00_0000_0001
             ^ ((self.descriptor_index as u64) << 32)
@@ -235,13 +237,9 @@ where
             .map(|entity_offset| {
                 let entity_ref = canonical_entities
                     [context.selection_index(entity_offset, entity_count, entity_salt)];
-                let current_assigned = (self.getter)(
-                    solution,
-                    entity_ref.entity_index,
-                    self.variable_index,
-                )
-                .is_some();
-                let canonical_values = self
+                let current_assigned =
+                    (self.getter)(solution, entity_ref.entity_index, self.variable_index).is_some();
+                let mut values = self
                     .value_selector
                     .iter(
                         score_director,
@@ -249,22 +247,12 @@ where
                         entity_ref.entity_index,
                     )
                     .collect::<Vec<_>>();
-                let value_count = canonical_values.len();
+                let value_count = values.len();
                 let value_salt = 0xC4A4_6E00_0000_0000
                     ^ entity_ref.entity_index as u64
                     ^ ((self.descriptor_index as u64) << 32)
                     ^ self.variable_index as u64;
-                let values = if context.is_canonical() {
-                    canonical_values
-                } else {
-                    (0..value_count)
-                        .map(|value_offset| {
-                            canonical_values
-                                [context.selection_index(value_offset, value_count, value_salt)]
-                            .clone()
-                        })
-                        .collect()
-                };
+                context.gather(&mut values, value_salt, Clone::clone);
                 ChangeEntityValues {
                     entity_ref,
                     total_values: value_count,

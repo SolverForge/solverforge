@@ -65,9 +65,14 @@ fn regional_relocates_one_stop_after_a_later_placement() {
 }
 
 fn handoff_cost(row: &[usize]) -> i64 {
+    assignment_cost(row, [[17, 24, 21], [5, 4, 10], [26, 17, 25]])
+}
+
+/// Prices one of stops 0 to 2 after one of stops 3 to 5.
+fn assignment_cost(row: &[usize], prices: [[i64; 3]; 3]) -> i64 {
     match row {
         [3..=5] | [6, 7] => 0,
-        [e @ 3..=5, x @ 0..=2] => [[17, 24, 21], [5, 4, 10], [26, 17, 25]][e - 3][*x],
+        [e @ 3..=5, x @ 0..=2] => prices[e - 3][*x],
         _ => 200,
     }
 }

@@ -172,16 +172,29 @@ fn interrupted_first_pull_pays_work_without_reward() {
 #[test]
 fn interrupted_prefetch_only_settles_requested_turn() {
     let serial = interrupt(SequentialEvaluator, 0, true);
-    for yielded in [false, true] {
-        let (report, next) = interrupt(EvaluatorPool::new(4), 1, yielded);
-        assert_eq!(report.consumed, serial.0.consumed);
-        assert_eq!(next, serial.1);
-        let requested = serial.0.consumed[0].1;
-        let suffix = &report.nodes[0][1 - requested];
-        assert_eq!((suffix.attempts, suffix.work.probes), (0, 0));
-        assert_eq!((suffix.speculative, suffix.speculative_work.probes), (1, 1));
-        let first = &report.nodes[0][requested];
-        assert_eq!((first.attempts, first.work.probes), (1, 1));
-        assert_eq!(first.speculative, u64::from(!yielded));
+    let requested = serial.0.consumed[0].1;
+    // The last stop falls on the final slot of a full window.
+    for after in 1..4 {
+        for yielded in [false, true] {
+            let (report, next) = interrupt(EvaluatorPool::new(4), after, yielded);
+            assert_eq!(report.consumed, serial.0.consumed);
+            assert_eq!(next, serial.1);
+            // Equal lanes alternate after the requested turn. A stopped pull
+            // without a candidate tries each lane once.
+            let (pulled, failed) = if yielded { (after, 0) } else { (after - 1, 1) };
+            for (lane, attempts, prefetched) in [
+                (requested, 1_u64, pulled / 2 + failed),
+                (1 - requested, 0, pulled.div_ceil(2) + failed),
+            ] {
+                let row = &report.nodes[0][lane];
+                assert_eq!(
+                    (row.attempts, row.work.probes),
+                    (attempts, u128::from(attempts))
+                );
+                assert_eq!(row.speculative, prefetched as u64);
+                assert_eq!(row.speculative_work.probes, prefetched as u128);
+                assert_eq!((row.evaluated, row.direct_gain), (0, 0));
+            }
+        }
     }
 }

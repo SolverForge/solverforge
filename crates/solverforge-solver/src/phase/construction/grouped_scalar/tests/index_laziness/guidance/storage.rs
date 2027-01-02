@@ -1,3 +1,6 @@
+#[path = "nomination.rs"]
+mod nomination;
+
 use super::*;
 use crate::heuristic::r#move::Move;
 use crate::stats::choice::Trial;

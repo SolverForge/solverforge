@@ -1,7 +1,7 @@
 use super::*;
 
 /// Unit tasks without fixed arcs, assigned to the given routes.
-fn unit_plan(routes: Vec<Vec<usize>>) -> Plan {
+pub(super) fn unit_plan(routes: Vec<Vec<usize>>) -> Plan {
     let size: usize = routes.iter().map(Vec::len).sum();
     Plan {
         tasks: (0..size)
@@ -50,7 +50,11 @@ fn topological_starts(p: &Plan) -> Option<Vec<i64>> {
 }
 
 /// Checks the running score and every cached time. Returns whether the graph is acyclic.
-fn check(c: &ListPrecedenceMakespanConstraint<Plan>, p: &Plan, score: HardSoftScore) -> bool {
+pub(super) fn check(
+    c: &ListPrecedenceMakespanConstraint<Plan>,
+    p: &Plan,
+    score: HardSoftScore,
+) -> bool {
     let state = c.state.as_ref().unwrap();
     let Some(starts) = topological_starts(p) else {
         assert_eq!(score, HardSoftScore::of(-(p.tasks.len() as i64), 0));

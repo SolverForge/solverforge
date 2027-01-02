@@ -1,5 +1,7 @@
 //! Interrupt nested and windowed trials at an actual score call, not a reported charge.
 
+mod limits;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
 use solverforge_core::domain::SolutionDescriptor;
@@ -354,9 +356,10 @@ impl ResourceMoveCursor<NQueensSolution, QueenMove, ()> for PairCursor {
         budget: &mut RepairBudget<'_, F>,
     ) -> <QueenMove as Move<NQueensSolution>>::Undo {
         let undo = m.do_move(d);
-        assert!(budget.score());
         assert_eq!(d.working_solution().queens[0].row, Some(0));
-        d.calculate_score();
+        if budget.score() {
+            d.calculate_score();
+        }
         undo
     }
 
@@ -389,10 +392,12 @@ impl ResourceMoveCursor<NQueensSolution, QueenMove, ()> for PairCursor {
     }
 
     fn take_candidate(&mut self, _: CandidateId) -> QueenMove {
-        panic!("interrupted pair selected")
+        panic!("a pair commits through its borrowed children")
     }
-    fn apply_owned_candidate<D: Director<NQueensSolution>>(&mut self, _: CandidateId, _: &mut D) {
-        panic!("interrupted pair committed")
+    fn apply_owned_candidate<D: Director<NQueensSolution>>(&mut self, id: CandidateId, d: &mut D) {
+        let right = self.right.take_candidate(id);
+        self.left.do_move(d);
+        right.do_move(d);
     }
     fn release_candidate(&mut self, id: CandidateId) -> bool {
         self.right.release_candidate(id)

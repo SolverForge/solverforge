@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 
 use rand::{rngs::StdRng, RngExt, SeedableRng};
@@ -343,4 +344,80 @@ fn earlier_window_repair_replays_on_every_replica_without_placement_search() {
         !pool.sync(&scope),
         "commit must mark the replicas synchronized"
     );
+}
+
+fn trial_until<D: Director<Plan>>(
+    access: &StaticListRuinAccess<Plan, usize>,
+    sources: &RuinSources,
+    d: &mut D,
+    cancel_at: usize,
+) -> (RuinUndo, bool, usize) {
+    let polls = Cell::new(0);
+    let stop = || {
+        polls.set(polls.get() + 1);
+        polls.get() == cancel_at
+    };
+    let mut budget = RepairBudget::new(&stop, None);
+    let undo = ruin_trial(
+        access,
+        sources,
+        false,
+        &RecreateDestinations::ALL,
+        d,
+        &mut budget,
+    );
+    (undo, budget.interrupted, polls.get())
+}
+
+#[test]
+fn cancellation_at_each_repair_poll_restores_shadows_and_incremental_score() {
+    // The owner hook of ACCESS feeds the replay test's process-wide counters.
+    let access = StaticListRuinAccess {
+        element_owner_fn: None,
+        ..ACCESS
+    };
+    let sources = RuinSources::single(0, (1..=3).collect());
+    let mut root = Plan {
+        routes: vec![(0..4).collect(), vec![4]],
+        stops: (0..5).map(|id| Stop { id, location: None }).collect(),
+        score: None,
+    };
+    root.update_all_shadows();
+    let set = constraints(&root);
+    let mut d = ScoreDirector::new(root.clone(), set);
+    let baseline = d.calculate_score();
+    let mark = d.snapshot_score_state();
+
+    let (steps, interrupted, polls) = trial_until(&access, &sources, &mut d, 0);
+    assert!(!interrupted);
+    let repaired = d.working_solution().routes.clone();
+    assert_eq!(repaired[0], [0]);
+    let score = d.calculate_score();
+    assert!(score > baseline);
+    assert_eq!(d.fresh_score(), Some(score));
+    ruin_undo_move(&access, &sources, &steps, &mut d);
+
+    for cancel_at in 1..=polls {
+        let (partial, interrupted, _) = trial_until(&access, &sources, &mut d, cancel_at);
+        assert!(interrupted && partial.is_empty(), "poll {cancel_at}");
+        // The repair itself must restore the root, before any outer rollback.
+        let plan = d.working_solution();
+        assert_eq!(plan.routes, root.routes, "poll {cancel_at}");
+        assert!(
+            plan.stops
+                .iter()
+                .map(|stop| stop.location)
+                .eq(root.stops.iter().map(|stop| stop.location)),
+            "poll {cancel_at}"
+        );
+        assert_eq!(d.calculate_score(), baseline, "poll {cancel_at}");
+        assert_eq!(d.snapshot_score_state(), mark, "poll {cancel_at}");
+
+        let (retry, interrupted, _) = trial_until(&access, &sources, &mut d, 0);
+        assert!(!interrupted);
+        assert_eq!(retry, steps, "poll {cancel_at}");
+        assert_eq!(d.working_solution().routes, repaired);
+        assert_eq!(d.calculate_score(), score, "poll {cancel_at}");
+        ruin_undo_move(&access, &sources, &retry, &mut d);
+    }
 }

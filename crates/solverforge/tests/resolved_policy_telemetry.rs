@@ -402,6 +402,9 @@ fn first_use_override_and_static_replay() {
     assert!(SolverConfig::from_toml_str("search_polcy = \"adaptive\"").is_err());
 }
 
+#[path = "resolved_policy_telemetry/activation.rs"]
+mod activation;
+
 #[path = "resolved_policy_telemetry/choices.rs"]
 mod choices;
 

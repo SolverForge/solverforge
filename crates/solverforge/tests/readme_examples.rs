@@ -103,17 +103,21 @@ const SOURCES: &[(&str, &str)] = &[
     ("weights.rs", include_str!("readme_examples/weights.rs")),
 ];
 
-/// Every document's ```rust blocks, with the document and line each starts on.
-fn documented_blocks() -> Vec<(&'static str, usize, String)> {
+/// The documents' blocks opened by `fence`, with the document and line each
+/// starts on.
+fn documented_blocks(
+    documents: impl IntoIterator<Item = (&'static str, &'static str)>,
+    fence: &str,
+) -> Vec<(&'static str, usize, String)> {
     let mut blocks = Vec::new();
-    for (document, text) in DOCUMENTS {
+    for (document, text) in documents {
         let mut open: Option<(usize, Vec<&str>)> = None;
         for (index, line) in text.lines().enumerate() {
             match open.as_mut() {
-                None if line == "```rust" => open = Some((index + 2, Vec::new())),
+                None if line == fence => open = Some((index + 2, Vec::new())),
                 Some(_) if line == "```" => {
                     let (start, lines) = open.take().unwrap();
-                    blocks.push((*document, start, lines.join("\n")));
+                    blocks.push((document, start, lines.join("\n")));
                 }
                 Some((_, lines)) => lines.push(line),
                 None => {}
@@ -121,7 +125,7 @@ fn documented_blocks() -> Vec<(&'static str, usize, String)> {
         }
         assert!(
             open.is_none(),
-            "{document} has an unterminated ```rust block"
+            "{document} has an unterminated {fence} block"
         );
     }
     blocks
@@ -149,7 +153,7 @@ fn compiled_regions() -> Vec<(&'static str, String)> {
 
 #[test]
 fn every_documented_rust_block_is_compiled() {
-    let blocks = documented_blocks();
+    let blocks = documented_blocks(DOCUMENTS.iter().copied(), "```rust");
     let regions = compiled_regions();
     for (document, line, block) in &blocks {
         assert!(
@@ -163,6 +167,42 @@ fn every_documented_rust_block_is_compiled() {
             "a readme region in readme_examples/{file} is in no compiled document:\n{region}"
         );
     }
+}
+
+#[test]
+fn every_documented_solver_config_round_trips() {
+    const SELECTOR_FRAGMENT: &str = "[[phases.move_selector.selectors]]";
+    let documents = DOCUMENTS.iter().copied().chain([(
+        "docs/extend-solver.md",
+        include_str!("../../../docs/extend-solver.md"),
+    )]);
+    let mut checked = 0;
+    for (document, line, block) in documented_blocks(documents, "```toml") {
+        if block.starts_with("[dependencies]") {
+            continue;
+        }
+        let text = if block.starts_with(SELECTOR_FRAGMENT) {
+            format!(
+                "[[phases]]\ntype = \"local_search\"\n\
+                 [phases.move_selector]\ntype = \"union_move_selector\"\n{block}"
+            )
+        } else {
+            block
+        };
+        let parse = |text: &str| {
+            solverforge::SolverConfig::from_toml_str(text)
+                .unwrap_or_else(|error| panic!("{document}:{line}: {error}"))
+        };
+        let config = parse(&text);
+        let replayed = parse(&config.canonical_toml());
+        assert_eq!(
+            format!("{config:?}"),
+            format!("{replayed:?}"),
+            "{document}:{line}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "no documented solver configuration was found");
 }
 
 #[test]

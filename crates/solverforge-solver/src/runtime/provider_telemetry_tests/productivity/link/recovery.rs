@@ -116,6 +116,8 @@ fn enable_recovery_trace<D: Director<Shifts>>(scope: &mut SolverScope<'_, Shifts
     );
 }
 
+#[path = "recovery/feasible.rs"]
+mod feasible;
 #[path = "recovery/providers.rs"]
 mod providers;
 

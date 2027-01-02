@@ -2,6 +2,7 @@ use super::*;
 use crate::ListSplice;
 use std::cell::Cell;
 
+mod random;
 mod shared_downstream;
 
 thread_local! {

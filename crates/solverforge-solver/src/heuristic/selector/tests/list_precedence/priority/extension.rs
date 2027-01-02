@@ -221,3 +221,59 @@ fn interior_task_leaves_its_block_when_no_other_relocation_helps() {
         assert_eq!(baseline, promoted);
     }
 }
+
+#[test]
+fn guided_moves_on_random_plans_match_rebuilt_schedules_through_commits() {
+    let size = 9;
+    let mut promoted = 0;
+    for seed in 0..24u64 {
+        // A deterministic pseudo-random sequence (64-bit LCG).
+        let mut state = seed;
+        let mut below = |bound: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) as usize) % bound
+        };
+        let mut routes = vec![Vec::new(); 3];
+        for node in 0..size {
+            routes[below(3)].push(node);
+        }
+        // Zero durations and repeated lengths make tied critical paths common.
+        let tasks = (0..size)
+            .map(|node| Task {
+                duration: [0, 1, 1, 2, 6][below(5)],
+                next: (node + 1 < size && below(2) == 0).then(|| node + 1 + below(size - node - 1)),
+            })
+            .collect();
+        let mut d = scored(create_director(tasks, routes));
+        for _ in 0..3 {
+            let before = check_timing(&mut d);
+            let ordinary = order(&d, false);
+            let guided = order(&d, true);
+            for candidate in &guided {
+                if matches!(candidate, ListMoveUnion::ListRuin(_)) {
+                    continue;
+                }
+                let undo = candidate.do_move(&mut d);
+                check_timing(&mut d);
+                candidate.undo_move(&mut d, undo);
+                assert_eq!(check_timing(&mut d), before);
+            }
+            let commit = guided
+                .iter()
+                .find(|m| !matches!(m, ListMoveUnion::ListRuin(_)));
+            if let Some(commit) = commit {
+                commit.do_move(&mut d);
+                check_timing(&mut d);
+            }
+            let mut baseline = move_debug_order(ordinary);
+            let mut reordered = move_debug_order(guided);
+            promoted += usize::from(baseline != reordered);
+            baseline.sort();
+            reordered.sort();
+            assert_eq!(baseline, reordered);
+        }
+    }
+    assert!(promoted > 0);
+}

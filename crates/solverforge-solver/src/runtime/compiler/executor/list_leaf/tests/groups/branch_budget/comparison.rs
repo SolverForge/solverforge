@@ -26,7 +26,16 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
     // and when its first leg costs 10 even that improvement is impossible.
     // Mirror the prices, not the emitted move. In the reverse case the best
     // closure is the last sibling after both intermediate owners change roles.
-    for (first_leg, reverse) in [(5, false), (5, true), (10, false), (10, true)] {
+    // When sharing pays instead, only 1 should leave home. A chain must move
+    // every displaced stop, so regional repair wins with the same allowance.
+    for (first_leg, reverse, sharing) in [
+        (5, false, false),
+        (5, true, false),
+        (10, false, false),
+        (10, true, false),
+        (10, false, true),
+        (10, true, true),
+    ] {
         let mut initial = initial_plan();
         initial.elements.truncate(6);
         initial.routes = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
@@ -36,10 +45,12 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
             [[0, 5], [2, 1], [4, 3]]
         };
         let cost = move |row: &[usize]| match row {
-            [_] | [0, 1] => 0,
-            [2, 3] | [4, 5] => 4,
+            [_] => 0,
+            [0, 1] => 4 * i64::from(sharing),
+            [2, 3] | [4, 5] => 4 - 2 * i64::from(sharing),
+            [2, 1, 3] if sharing => 3,
             _ if rotation.iter().any(|target| row == target) => {
-                if row[1] == 1 {
+                if sharing || row[1] == 1 {
                     first_leg
                 } else {
                     1
@@ -48,7 +59,12 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
             _ => 100,
         };
         let optimum = best_cost(&mut [vec![0], vec![2], vec![4]], &[1, 3, 5], &cost);
-        assert_eq!(optimum, if first_leg == 5 { 7 } else { 8 });
+        let expected_optimum = match (sharing, first_leg) {
+            (true, _) => 5,
+            (false, 5) => 7,
+            _ => 8,
+        };
+        assert_eq!(optimum, expected_optimum);
         let penalty = IncrementalUniConstraint::new(
             ConstraintRef::new("", "rotation"),
             ImpactType::Penalty,
@@ -103,15 +119,28 @@ fn chain_and_regional_repair_share_score_limits_and_restore_interrupted_trials()
                     let score = d.calculate_score();
                     if regional {
                         assert!((REGRET + 2..=CAP).contains(&budget.record.scores));
-                        assert_eq!(d.working_solution().routes, initial.routes);
-                        assert_eq!(score, before);
+                        let (routes, cost) = if sharing {
+                            (vec![vec![0], vec![2, 1, 3], vec![4, 5]], optimum)
+                        } else {
+                            (initial.routes.clone(), 8)
+                        };
+                        assert_eq!(d.working_solution().routes, routes);
+                        assert_eq!(score, SoftScore::of(-cost));
                     } else {
                         assert_eq!(budget.record.scores, 8);
                         assert_eq!(d.working_solution().routes, rotation);
-                        assert_eq!(score, SoftScore::of(-first_leg - 2));
-                        assert_eq!(score.max(before), SoftScore::of(-optimum));
+                        let others = if sharing { 2 * first_leg } else { 2 };
+                        assert_eq!(score, SoftScore::of(-first_leg - others));
+                        if !sharing {
+                            assert_eq!(score.max(before), SoftScore::of(-optimum));
+                        }
                     }
-                    assert_eq!(score > before, !regional && first_leg == 5);
+                    let wins = if sharing {
+                        regional
+                    } else {
+                        !regional && first_leg == 5
+                    };
+                    assert_eq!(score > before, wins);
                 }
                 m.undo_trial(&mut d, undo, &mut budget.record.placements);
                 assert_eq!(budget.record.placements.is_some(), limit == CAP);

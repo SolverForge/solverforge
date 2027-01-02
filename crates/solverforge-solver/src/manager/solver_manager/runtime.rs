@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use solverforge_config::SolverConfig;
 use solverforge_core::domain::PlanningSolution;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::slot::{
     JobSlot, SnapshotAnalysisBinding, CONTROL_PAUSE, SLOT_CANCELLED, SLOT_COMPLETED, SLOT_FAILED,
@@ -83,12 +84,20 @@ enum EventKind {
     Cancelled,
 }
 
+/// Why a completion was not published; its payload is handed back to the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompletionDisposition {
-    Published,
+enum CompletionDeferral {
     Pause,
     Cancel,
     AlreadyTerminal,
+}
+
+/// The job's event sender, unless its receiver is gone and a payload copied
+/// for the event would only be dropped.
+fn live_sender<S: PlanningSolution>(
+    sender: Option<UnboundedSender<SolverEvent<S>>>,
+) -> Option<UnboundedSender<SolverEvent<S>>> {
+    sender.filter(|sender| !sender.is_closed())
 }
 
 impl<S: PlanningSolution> SolverRuntime<S> {
@@ -222,6 +231,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             record.best_score = Some(best_score);
             record.publish_telemetry(telemetry);
 
+            let delivery = live_sender(sender).map(|sender| (sender, solution.clone()));
             let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                 job_id: self.job_id,
                 snapshot_revision: 0,
@@ -230,11 +240,11 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 current_score,
                 best_score: Some(best_score),
                 telemetry: record.telemetry.clone(),
-                solution: solution.clone(),
+                solution,
             });
 
             let metadata = record.next_metadata(self.job_id, state, Some(snapshot_revision));
-            if let Some(sender) = sender {
+            if let Some((sender, solution)) = delivery {
                 let _ = sender.send(SolverEvent::BestSolution { metadata, solution });
             }
         });
@@ -248,19 +258,19 @@ impl<S: PlanningSolution> SolverRuntime<S> {
     /// the job resumes. A no-op once the job is terminal.
     pub fn emit_completed(
         &self,
-        solution: S,
+        mut solution: S,
         current_score: Option<S::Score>,
         best_score: S::Score,
-        telemetry: SolverTelemetry,
+        mut telemetry: SolverTelemetry,
         terminal_reason: SolverTerminalReason,
     ) {
         loop {
-            let disposition = self.slot.with_publication(|sender, record| {
+            let deferred = self.slot.with_publication(|sender, record| {
                 if self.current_state().is_terminal() {
-                    return CompletionDisposition::AlreadyTerminal;
+                    return Some((CompletionDeferral::AlreadyTerminal, solution, telemetry));
                 }
                 if self.is_cancel_requested() {
-                    return CompletionDisposition::Cancel;
+                    return Some((CompletionDeferral::Cancel, solution, telemetry));
                 }
                 if self.is_pause_requested()
                     || matches!(
@@ -268,7 +278,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                         SolverLifecycleState::PauseRequested | SolverLifecycleState::Paused
                     )
                 {
-                    return CompletionDisposition::Pause;
+                    return Some((CompletionDeferral::Pause, solution, telemetry));
                 }
 
                 self.slot.state.store(SLOT_COMPLETED, Ordering::SeqCst);
@@ -276,8 +286,9 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 record.checkpoint_available = false;
                 record.current_score = current_score;
                 record.best_score = Some(best_score);
-                record.publish_telemetry(telemetry.clone());
+                record.publish_telemetry(telemetry);
 
+                let delivery = live_sender(sender).map(|sender| (sender, solution.clone()));
                 let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                     job_id: self.job_id,
                     snapshot_revision: 0,
@@ -286,7 +297,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                     current_score,
                     best_score: Some(best_score),
                     telemetry: record.telemetry.clone(),
-                    solution: solution.clone(),
+                    solution,
                 });
 
                 let metadata = record.next_metadata(
@@ -294,30 +305,33 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                     SolverLifecycleState::Completed,
                     Some(snapshot_revision),
                 );
-                if let Some(sender) = sender {
-                    let _ = sender.send(SolverEvent::Completed {
-                        metadata,
-                        solution: solution.clone(),
-                    });
+                if let Some((sender, solution)) = delivery {
+                    let _ = sender.send(SolverEvent::Completed { metadata, solution });
                 }
-                CompletionDisposition::Published
+                None
             });
+            let Some((deferral, unpublished_solution, unpublished_telemetry)) = deferred else {
+                return;
+            };
+            solution = unpublished_solution;
+            telemetry = unpublished_telemetry;
 
-            match disposition {
-                CompletionDisposition::Published | CompletionDisposition::AlreadyTerminal => {
-                    return;
-                }
-                CompletionDisposition::Cancel => {
+            match deferral {
+                CompletionDeferral::AlreadyTerminal => return,
+                CompletionDeferral::Cancel => {
                     self.emit_cancelled(current_score, Some(best_score), telemetry);
                     return;
                 }
-                CompletionDisposition::Pause => {
-                    if self.pause_with_snapshot(
-                        solution.clone(),
-                        current_score,
-                        Some(best_score),
-                        telemetry.clone(),
-                    ) {
+                CompletionDeferral::Pause => {
+                    // The pause snapshot and the later completion each own a copy.
+                    if self.can_settle_pause()
+                        && self.pause_with_snapshot(
+                            solution.clone(),
+                            current_score,
+                            Some(best_score),
+                            telemetry.clone(),
+                        )
+                    {
                         continue;
                     }
                     if self.is_cancel_requested() {
@@ -362,10 +376,11 @@ impl<S: PlanningSolution> SolverRuntime<S> {
             self.slot.state.store(SLOT_FAILED, Ordering::SeqCst);
             record.terminal_reason = Some(SolverTerminalReason::Failed);
             record.checkpoint_available = false;
-            record.failure_message = Some(error.clone());
+            let delivery = live_sender(sender).map(|sender| (sender, error.clone()));
+            record.failure_message = Some(error);
             record.clear_candidate_trace_detail();
             let metadata = record.next_metadata(self.job_id, SolverLifecycleState::Failed, None);
-            if let Some(sender) = sender {
+            if let Some((sender, error)) = delivery {
                 let _ = sender.send(SolverEvent::Failed { metadata, error });
             }
         });
@@ -458,14 +473,17 @@ impl<S: PlanningSolution> SolverRuntime<S> {
 }
 
 pub(super) fn panic_payload_to_string(payload: Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&'static str>() {
-        (*message).to_string()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else if let Some(payload) = payload.downcast_ref::<SolverPanicPayload>() {
-        payload.message().to_string()
-    } else {
-        "solver panicked with a non-string payload".to_string()
+    let payload = match payload.downcast::<String>() {
+        Ok(message) => return *message,
+        Err(payload) => payload,
+    };
+    let payload = match payload.downcast::<SolverPanicPayload>() {
+        Ok(foreign) => return foreign.into_parts().0,
+        Err(payload) => payload,
+    };
+    match payload.downcast_ref::<&'static str>() {
+        Some(message) => (*message).to_string(),
+        None => "solver panicked with a non-string payload".to_string(),
     }
 }
 

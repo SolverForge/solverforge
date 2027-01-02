@@ -16,7 +16,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         D: solverforge_scoring::Director<S>,
         ProgressCb: ProgressCallback<S>,
     {
-        if !self.is_pause_requested() || self.is_cancel_requested() {
+        if !self.can_settle_pause() {
             return;
         }
 
@@ -33,6 +33,11 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         solver_scope.resume_timers();
     }
 
+    /// Whether a pause is requested and no cancel overrides it.
+    pub(super) fn can_settle_pause(&self) -> bool {
+        self.is_pause_requested() && !self.is_cancel_requested()
+    }
+
     /// Settles a requested pause at this point: retains `solution` as a
     /// snapshot, emits [`SolverEvent::Paused`](crate::SolverEvent::Paused) and
     /// blocks until the job is resumed or cancelled.
@@ -47,16 +52,13 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         best_score: Option<S::Score>,
         telemetry: SolverTelemetry,
     ) -> bool {
-        if !self.is_pause_requested() || self.is_cancel_requested() {
+        if !self.can_settle_pause() {
             return false;
         }
 
         let (telemetry, candidate_trace) = telemetry.split_candidate_trace();
         let published = self.slot.with_publication(|sender, record| {
-            if !self.is_pause_requested()
-                || self.is_cancel_requested()
-                || self.current_state().is_terminal()
-            {
+            if !self.can_settle_pause() || self.current_state().is_terminal() {
                 return false;
             }
             self.slot.state.store(SLOT_PAUSED, Ordering::SeqCst);
@@ -99,10 +101,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
     ) -> bool {
         let (telemetry, candidate_trace) = telemetry.split_candidate_trace();
         let published = self.slot.with_publication(|sender, record| {
-            if !self.is_pause_requested()
-                || self.is_cancel_requested()
-                || self.current_state().is_terminal()
-            {
+            if !self.can_settle_pause() || self.current_state().is_terminal() {
                 return false;
             }
             self.slot.state.store(SLOT_PAUSED, Ordering::SeqCst);

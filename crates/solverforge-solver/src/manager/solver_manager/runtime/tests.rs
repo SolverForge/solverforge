@@ -1,5 +1,7 @@
 use super::{panic_payload_to_string, SolverPanicPayload};
 
+mod payload_ownership;
+
 #[test]
 fn retained_failure_uses_foreign_runtime_message() {
     let payload = SolverPanicPayload::new("foreign traceback", 41_u8);

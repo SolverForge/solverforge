@@ -61,8 +61,7 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                 return;
             };
             let solution = phase_scope.score_director().working_solution();
-            let mut units =
-                construction_units(access, solution, source_index, &ordered, groups, placement);
+            let mut units = construction_units(source_index, &ordered, groups, placement);
             if access.entity_count(solution) == 0 {
                 phase_scope.update_best_solution();
                 return;
@@ -171,7 +170,7 @@ where
     D: Director<S>,
     BestCb: ProgressCallback<S>,
 {
-    let (owners, lens) = unit_owners(access, unit.restriction, phase_scope);
+    let (owners, lens) = unit_owners(access, unit, source_index, phase_scope);
     let first_source = unit.members[0];
     let mut members = None;
     let mut best_token = None;

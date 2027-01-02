@@ -4,7 +4,7 @@
 //! placement over every owner it allows, so a group's members are always
 //! placed together.
 
-use super::super::order::order_for_phase;
+use super::super::order::{order_for_phase, Pending};
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -52,18 +52,19 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                 return;
             };
             let solution = phase_scope.score_director().working_solution();
-            let units =
-                construction_units(access, solution, source_index, &ordered, groups, placement);
+            let units = construction_units(source_index, &ordered, groups, placement);
             if units.is_empty() || access.entity_count(solution) == 0 {
                 phase_scope.calculate_score();
                 phase_scope.update_best_solution();
                 return;
             }
-            for unit in &units {
+            let mut pending = Pending::new(0..units.len());
+            while let Some(index) = pending.next() {
+                let unit = &units[index];
                 if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                     break;
                 }
-                let (owners, lens) = unit_owners(access, unit.restriction, phase_scope);
+                let (owners, lens) = unit_owners(access, unit, source_index, phase_scope);
                 let first_source = unit.members[0];
                 let mut members = None;
                 let mut best_token = None;
@@ -115,6 +116,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         control_policy,
                         phase_scope,
                     );
+                    pending.committed();
                     continue;
                 }
                 if let Some(members) = members {
@@ -129,6 +131,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                     }
                     break;
                 }
+                pending.defer(index);
             }
             phase_scope.update_best_solution();
             phase_scope.promote_current_solution_on_score_tie();

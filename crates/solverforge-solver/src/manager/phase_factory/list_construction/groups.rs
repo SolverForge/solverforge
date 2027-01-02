@@ -26,7 +26,8 @@ use crate::stats::{
 pub(crate) struct ConstructionUnit {
     /// Unassigned members in declared order.
     pub(crate) members: SmallVec<[usize; 4]>,
-    pub(crate) restriction: OwnerRestriction,
+    // Only already placed members have a fixed owner across commits.
+    pub(crate) placed_owner: OwnerRestriction,
 }
 
 impl ConstructionUnit {
@@ -52,19 +53,12 @@ impl ConstructionUnit {
 
 /// Splits `ordered` unassigned elements into units, each unit at the place
 /// of its first member in `ordered`.
-pub(crate) fn construction_units<S, A>(
-    access: &A,
-    solution: &S,
-    source_index: &RuntimeListSourceIndex<A::Element>,
+pub(crate) fn construction_units<E>(
+    source_index: &RuntimeListSourceIndex<E>,
     ordered: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
-) -> Vec<ConstructionUnit>
-where
-    S: PlanningSolution,
-    A: ScoredListConstructionAccess<S>,
-{
-    let entity_count = access.entity_count(solution);
+) -> Vec<ConstructionUnit> {
     let source_count = source_index.source_count();
     let mut unassigned = vec![false; source_count];
     for &source in ordered {
@@ -84,11 +78,7 @@ where
         let Some(group) = group_by_source[source] else {
             units.push(ConstructionUnit {
                 members: smallvec::smallvec![source],
-                restriction: access.owner_restriction(
-                    solution,
-                    entity_count,
-                    source_index.element(source),
-                ),
+                placed_owner: OwnerRestriction::Unrestricted,
             });
             continue;
         };
@@ -102,11 +92,6 @@ where
                 .source_index_for_key(key)
                 .filter(|&source| unassigned[source])
             {
-                restriction = restriction.and(access.owner_restriction(
-                    solution,
-                    entity_count,
-                    source_index.element(source),
-                ));
                 members.push(source);
             } else if let Some((owner, _)) = placement.member_position(groups, group, member) {
                 restriction = restriction.and(OwnerRestriction::Fixed(owner));
@@ -114,7 +99,7 @@ where
         }
         units.push(ConstructionUnit {
             members,
-            restriction,
+            placed_owner: restriction,
         });
     }
     units
@@ -123,7 +108,8 @@ where
 /// The unpinned owners a unit may go to, and every owner's list length.
 pub(crate) fn unit_owners<S, A, D, BestCb>(
     access: &A,
-    unit_restriction: OwnerRestriction,
+    unit: &ConstructionUnit,
+    source_index: &RuntimeListSourceIndex<A::Element>,
     phase_scope: &PhaseScope<'_, '_, S, D, BestCb>,
 ) -> (SmallVec<[usize; 16]>, SmallVec<[usize; 16]>)
 where
@@ -134,6 +120,14 @@ where
 {
     let solution = phase_scope.score_director().working_solution();
     let entity_count = access.entity_count(solution);
+    let mut unit_restriction = unit.placed_owner;
+    for &source in &unit.members {
+        unit_restriction = unit_restriction.and(access.owner_restriction(
+            solution,
+            entity_count,
+            source_index.element(source),
+        ));
+    }
     let owners = unit_restriction
         .candidates(entity_count)
         .filter(|&entity| {

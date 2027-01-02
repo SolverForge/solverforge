@@ -47,6 +47,57 @@ fn phase(insert: fn(&mut Plan, usize, usize, usize)) -> ListRegretInsertionPhase
 }
 
 #[test]
+fn grouped_units_retry_blocked_members_and_recheck_fixed_owners_after_commit() {
+    use crate::builder::context::bind_runtime_list_source;
+    use crate::list_groups::{JointBounds, ListElementGroups, ListGroupPlacement};
+    use crate::manager::{run_cheapest_grouped, run_regret_grouped};
+    use crate::scope::StepControlPolicy;
+    let groups =
+        ListElementGroups::from_hook(4, Some, |i| *i, |i, out| out.extend([i & !1, i | 1]));
+    let placement = ListGroupPlacement::locate(&groups, 2, |_| 0, |_, _| None);
+    for regret in [false, true] {
+        let access =
+            phase(|plan, owner, position, value| plan.routes[owner].insert(position, value))
+                .with_element_owner_fn(Some(|plan, &value| match value {
+                    0 => Some(1),
+                    1 if plan.routes[0].is_empty() => Some(0),
+                    1 => Some(1),
+                    _ => Some(0),
+                }));
+        let plan = Plan::default();
+        let (mut source, entries) = bind_runtime_list_source(&access, &plan)
+            .unwrap()
+            .into_parts();
+        let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+        let director = ScoreDirector::simple(plan, descriptor, |_, _| 2);
+        let mut scope = SolverScope::new(director);
+        scope.start_solving();
+        let run = if regret {
+            run_regret_grouped
+        } else {
+            run_cheapest_grouped
+        };
+        run(
+            &access,
+            &mut source,
+            &entries,
+            &groups,
+            &placement,
+            JointBounds::default(),
+            StepControlPolicy::ObserveConfigLimits,
+            &mut scope,
+        );
+        assert_eq!(
+            scope.working_solution().routes,
+            [vec![2, 3], vec![0, 1]],
+            "regret={regret}"
+        );
+        assert_eq!(scope.stats().moves_evaluated(), 2);
+        assert_eq!(scope.stats().moves_applied(), 2);
+    }
+}
+
+#[test]
 fn live_owner_change_removes_both_a_winner_and_a_runner_up() {
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
     let director = ScoreDirector::simple(Plan::default(), descriptor, |_, _| 2);

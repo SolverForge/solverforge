@@ -58,19 +58,12 @@ fn interrupted_joint_search_returns_original_payloads_in_source_order() {
         },
     );
     let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(12));
-    let units = construction_units(
-        &access,
-        &plan,
-        &source,
-        &[3, 1, 0, 4, 6, 5],
-        &groups,
-        &placement,
-    );
+    let units = construction_units(&source, &[3, 1, 0, 4, 6, 5], &groups, &placement);
     assert_eq!(units.len(), 2);
     assert_eq!(units[1].members.as_slice(), &[1]);
     let unit = &units[0];
     assert_eq!(unit.members.as_slice(), &[4, 6, 0, 5, 3]);
-    assert!(matches!(unit.restriction, OwnerRestriction::Fixed(0)));
+    assert!(matches!(unit.placed_owner, OwnerRestriction::Fixed(0)));
 
     let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
     let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);

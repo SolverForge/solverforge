@@ -1,5 +1,7 @@
 use super::*;
 
+mod static_policy;
+
 #[derive(Debug)]
 struct DynamicAccess {
     profile: DynamicListProfile,

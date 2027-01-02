@@ -28,7 +28,7 @@ pub(crate) fn seeded_plan(phases: Phases) -> Plan {
             .collect(),
         weights: ConstraintWeights::new(),
         score: None,
-        phases,
+        config: phases.config(),
     }
 }
 

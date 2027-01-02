@@ -19,7 +19,8 @@ pub struct Plan {
     #[planning_score]
     pub score: Option<HardSoftScore>,
 
-    pub phases: Phases,
+    /// The solver configuration the job runs.
+    pub config: &'static str,
 }
 
 /// Which configured phase sequence the job runs.
@@ -31,8 +32,6 @@ pub enum Phases {
     ConstructionAndSearch,
     /// Traced adaptive search with restartable assignment.
     Adaptive,
-    /// Fixed-step adaptive search over an already assigned plan.
-    BoundedAdaptive,
     /// No configured phases: the default runtime constructs and searches.
     Default,
 }
@@ -93,30 +92,6 @@ environment_mode = "full_assert"
 random_seed = 7
 "#;
 
-const BOUNDED_TOML: &str = r#"
-environment_mode = "full_assert"
-random_seed = 7
-move_thread_count = "none"
-search_policy = "adaptive"
-[candidate_trace]
-max_entries = 512
-[[phases]]
-type = "local_search"
-score_tie_break = "first"
-[phases.termination]
-step_count_limit = 8
-[phases.acceptor]
-type = "hill_climbing"
-[phases.move_selector]
-type = "union_move_selector"
-[[phases.move_selector.selectors]]
-type = "change_move_selector"
-selection_order = "original"
-[[phases.move_selector.selectors]]
-type = "swap_move_selector"
-selection_order = "original"
-"#;
-
 const ADAPTIVE_TOML: &str = r#"
 environment_mode = "full_assert"
 random_seed = 7
@@ -137,13 +112,18 @@ type = "change_move_selector"
 type = "swap_move_selector"
 "#;
 
+impl Phases {
+    /// The solver configuration of this phase sequence.
+    pub fn config(self) -> &'static str {
+        match self {
+            Phases::ConstructionOnly => CONSTRUCTION_TOML,
+            Phases::ConstructionAndSearch => SEARCH_TOML,
+            Phases::Default => DEFAULT_TOML,
+            Phases::Adaptive => ADAPTIVE_TOML,
+        }
+    }
+}
+
 fn realtime_config(solution: &Plan, _base: SolverConfig) -> SolverConfig {
-    let toml = match solution.phases {
-        Phases::ConstructionOnly => CONSTRUCTION_TOML,
-        Phases::ConstructionAndSearch => SEARCH_TOML,
-        Phases::Default => DEFAULT_TOML,
-        Phases::BoundedAdaptive => BOUNDED_TOML,
-        Phases::Adaptive => ADAPTIVE_TOML,
-    };
-    SolverConfig::from_toml_str(toml).expect("real-time fixture config must parse")
+    SolverConfig::from_toml_str(solution.config).expect("real-time fixture config must parse")
 }

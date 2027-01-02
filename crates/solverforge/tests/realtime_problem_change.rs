@@ -14,6 +14,31 @@ mod support;
 use domain::{Phases, Plan, Task};
 use support::{assert_fully_assigned_and_rescored, next_matching, seeded_plan};
 
+// Fixed-step adaptive search over an already assigned plan.
+const BOUNDED_TOML: &str = r#"
+environment_mode = "full_assert"
+random_seed = 7
+move_thread_count = "none"
+search_policy = "adaptive"
+[candidate_trace]
+max_entries = 512
+[[phases]]
+type = "local_search"
+score_tie_break = "first"
+[phases.termination]
+step_count_limit = 8
+[phases.acceptor]
+type = "hill_climbing"
+[phases.move_selector]
+type = "union_move_selector"
+[[phases.move_selector.selectors]]
+type = "change_move_selector"
+selection_order = "original"
+[[phases.move_selector.selectors]]
+type = "swap_move_selector"
+selection_order = "original"
+"#;
+
 /// Moves a new task into the solution; construction must assign it.
 #[derive(Debug)]
 struct AddTask {
@@ -351,7 +376,8 @@ fn fact_change_inside_preview_restarts_and_next_job_matches_fresh_manager() {
     static SUBMIT: Once = Once::new();
 
     fn assigned() -> Plan {
-        let mut plan = seeded_plan(Phases::BoundedAdaptive);
+        let mut plan = seeded_plan(Phases::Adaptive);
+        plan.config = BOUNDED_TOML;
         for task in &mut plan.tasks {
             task.resource_idx = Some(0);
         }

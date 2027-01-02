@@ -121,7 +121,6 @@ fn config(plan: &Plan) -> SolverConfig {
         weighting: Some(UnionWeighting::Fixed),
         weights: vec![2, 1],
         selectors: vec![branch("advance"), branch("alternative")],
-        ..Default::default()
     };
     SolverConfig {
         random_seed: Some(7),

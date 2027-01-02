@@ -237,9 +237,11 @@ where
         }
         dispatch_ready(
             graph,
-            &topological,
+            ReadyOrder {
+                topological: &topological,
+                keys: &keys,
+            },
             entity_count,
-            &keys,
             &mut (phase_scope, source_index),
             |(phase, _)| control_policy.should_terminate_construction(phase.solver_scope_mut()),
             |(phase, source), position| {
@@ -404,13 +406,18 @@ where
     PrecedenceOutcome::Handled
 }
 
+/// The graph's topological walk and each entry's construction order key.
+struct ReadyOrder<'a> {
+    topological: &'a [usize],
+    keys: &'a [i64],
+}
+
 // Release successors only after a live, unpinned placement. A blocked
 // ready entry stays eligible for reconsideration after the next commit.
 fn dispatch_ready<T>(
     mut graph: PrecedenceGraph,
-    topological: &[usize],
+    ReadyOrder { topological, keys }: ReadyOrder<'_>,
     entity_count: usize,
-    keys: &[i64],
     state: &mut T,
     mut stopped: impl FnMut(&mut T) -> bool,
     mut live_owner: impl FnMut(&T, usize) -> Option<usize>,

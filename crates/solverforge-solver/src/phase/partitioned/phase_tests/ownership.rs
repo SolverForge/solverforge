@@ -55,7 +55,6 @@ fn partitioner_reads_the_working_solution_in_place() {
         );
 
         phase.solve(&mut solver_scope);
-        drop(phase);
 
         assert_eq!(partitioned.into_inner(), working);
         assert_eq!(merged.into_inner(), working);

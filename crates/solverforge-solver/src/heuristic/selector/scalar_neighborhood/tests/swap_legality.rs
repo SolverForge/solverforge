@@ -377,7 +377,7 @@ fn scalar_moves_lend_recipe_coordinates_in_sampled_order() {
     use crate::builder::context::scalar_access::ScalarSlotRef;
     use crate::heuristic::r#move::Move;
     use crate::heuristic::selector::scalar_neighborhood::RuntimeScalarMove;
-    assert!(size_of::<RuntimeScalarMove<Plan>>() <= 8 * size_of::<usize>());
+    assert!(size_of::<RuntimeScalarMove<Plan>>() <= size_of::<[usize; 8]>());
     assert_eq!(
         size_of::<RuntimeScalarMove<Plan>>(),
         size_of::<RuntimeScalarRecipe<Plan>>()

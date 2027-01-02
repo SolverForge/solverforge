@@ -161,9 +161,11 @@ fn dispatch_stops_during_owner_setup_before_reading_live_owners() {
     let mut polls = 0;
     dispatch_ready(
         graph,
-        &[0],
+        ReadyOrder {
+            topological: &[0],
+            keys: &[0],
+        },
         GENERATION_POLL_INTERVAL * 4,
-        &[0],
         &mut (),
         |_| {
             polls += 1;
@@ -192,9 +194,11 @@ fn dispatch_observes_cancellation_inside_a_wide_ready_set() {
         let mut commits = 0;
         dispatch_ready(
             graph,
-            &(0..LEN).collect::<Vec<_>>(),
+            ReadyOrder {
+                topological: &(0..LEN).collect::<Vec<_>>(),
+                keys: &[0; LEN],
+            },
             1,
-            &[0; LEN],
             &mut commits,
             |_| {
                 polls += 1;
@@ -229,9 +233,11 @@ fn dispatch_preserves_priority_and_source_ties_across_ready_removal() {
     let mut order = Vec::new();
     dispatch_ready(
         graph,
-        &walk,
+        ReadyOrder {
+            topological: &walk,
+            keys: &[1, 9, 0, 0, 0],
+        },
         2,
-        &[1, 9, 0, 0, 0],
         &mut order,
         |_| false,
         |_, index| Some([0, 1, 0, 1, 0][index]),
@@ -253,9 +259,11 @@ fn dispatch_ranks_ready_entries_by_their_live_owner_after_commit() {
     let mut order = Vec::new();
     dispatch_ready(
         graph,
-        &walk,
+        ReadyOrder {
+            topological: &walk,
+            keys: &[0; 3],
+        },
         2,
-        &[0; 3],
         &mut order,
         |_| false,
         |order, index| {
@@ -283,9 +291,11 @@ fn dispatch_reopens_blocked_predecessors_before_releasing_successors() {
     let mut order = Vec::new();
     dispatch_ready(
         graph,
-        &walk,
+        ReadyOrder {
+            topological: &walk,
+            keys: &[0; 3],
+        },
         2,
-        &[0; 3],
         &mut order,
         |_| false,
         |order, index| match index {

@@ -21,19 +21,71 @@ impl SolverStats {
         self.snapshot_with_applied_move_trace(false)
     }
 
-    fn snapshot_totals(&self) -> Cow<'_, PhaseStats> {
-        let Some(phase) = self.phase() else {
-            return Cow::Borrowed(&self.folded);
+    /// Ends the statistics and returns what [`Self::snapshot`] would, handing
+    /// over the recorded entries instead of copying them.
+    pub(crate) fn into_snapshot(mut self) -> SolverTelemetry {
+        self.end_phase();
+        let mut telemetry = self.counter_telemetry(&self.folded);
+        // The trace header keeps its own plan, so only a solve without a trace
+        // can hand its plan over.
+        telemetry.resolved_phase_plan = match self.resolved_phase_plan.take() {
+            Some(plan) => Some(*plan),
+            None => self.terminal_plan().cloned(),
         };
-        let mut totals = self.folded.clone();
-        totals.absorb(phase);
-        Cow::Owned(totals)
+        telemetry.candidate_trace = self
+            .candidate_trace
+            .take()
+            .map(|trace| trace.into_snapshot());
+        (
+            telemetry.selector_telemetry,
+            telemetry.move_telemetry,
+            telemetry.applied_move_trace,
+        ) = self.folded.into_breakdowns();
+        telemetry
+    }
+
+    fn snapshot_totals(&self, include_applied_move_trace: bool) -> Cow<'_, PhaseStats> {
+        match self.phase() {
+            Some(phase) => Cow::Owned(self.folded.merged(phase, include_applied_move_trace)),
+            None => Cow::Borrowed(&self.folded),
+        }
     }
 
     fn snapshot_with_applied_move_trace(
         &self,
         include_applied_move_trace: bool,
     ) -> SolverTelemetry {
+        let totals = self.snapshot_totals(include_applied_move_trace);
+        let mut telemetry = self.counter_telemetry(&totals);
+        telemetry.resolved_phase_plan = self.terminal_plan().cloned();
+        if include_applied_move_trace {
+            telemetry.candidate_trace = self
+                .candidate_trace
+                .as_deref()
+                .map(CandidateTraceTelemetry::snapshot);
+        }
+        match totals {
+            Cow::Owned(totals) => {
+                (
+                    telemetry.selector_telemetry,
+                    telemetry.move_telemetry,
+                    telemetry.applied_move_trace,
+                ) = totals.into_breakdowns();
+            }
+            Cow::Borrowed(totals) => {
+                telemetry.selector_telemetry = totals.selector_telemetry().to_vec();
+                telemetry.move_telemetry = totals.move_telemetry();
+                if include_applied_move_trace {
+                    telemetry.applied_move_trace = totals.applied_move_trace().to_vec();
+                }
+            }
+        }
+        telemetry
+    }
+
+    /// The counters of `totals` and one entry per started phase; breakdowns,
+    /// traces and the phase plan are left empty.
+    fn counter_telemetry(&self, totals: &PhaseStats) -> SolverTelemetry {
         let mut phases = Vec::<PhaseTelemetry>::with_capacity(
             self.finished_phases.len() + usize::from(self.current_phase.is_some()),
         );
@@ -42,7 +94,6 @@ impl SolverStats {
                 .iter()
                 .map(|phase| phase.stats.snapshot_with_elapsed(phase.elapsed)),
         );
-        let totals = self.snapshot_totals();
         if let Some(phase) = &self.current_phase {
             phases.push(
                 phase
@@ -81,21 +132,11 @@ impl SolverStats {
             generation_time: totals.generation_time(),
             evaluation_time: totals.evaluation_time(),
             phases,
-            selector_telemetry: totals.selector_telemetry().to_vec(),
-            move_telemetry: totals.move_telemetry(),
-            applied_move_trace: if include_applied_move_trace {
-                totals.applied_move_trace().to_vec()
-            } else {
-                Vec::new()
-            },
-            candidate_trace: if include_applied_move_trace {
-                self.candidate_trace
-                    .as_deref()
-                    .map(CandidateTraceTelemetry::snapshot)
-            } else {
-                None
-            },
-            resolved_phase_plan: self.terminal_plan().cloned(),
+            selector_telemetry: Vec::new(),
+            move_telemetry: Vec::new(),
+            applied_move_trace: Vec::new(),
+            candidate_trace: None,
+            resolved_phase_plan: None,
         }
     }
 }

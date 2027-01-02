@@ -4,13 +4,56 @@
 //! counter recorded once per phase can never disagree with its run total.
 
 use super::{PhaseStats, APPLIED_MOVE_TRACE_LIMIT};
-use crate::stats::{MoveTelemetry, SelectorTelemetry};
+use crate::stats::{AppliedMoveTelemetry, MoveTelemetry, SelectorTelemetry};
 
 impl PhaseStats {
     /// Adds `other`'s counters, durations, selector and move-kind entries,
     /// and applied-move trace to `self`. The required-remaining gauge is a
     /// level, not a count, so it takes `other`'s value instead of a sum.
     pub(crate) fn absorb(&mut self, other: &PhaseStats) {
+        self.absorb_counters(other);
+        let room = APPLIED_MOVE_TRACE_LIMIT.saturating_sub(self.applied_move_trace.len());
+        self.applied_move_trace
+            .extend(other.applied_move_trace.iter().take(room).copied());
+    }
+
+    /// Returns `self` plus `other` as one owned record. The applied-move trace
+    /// stays empty unless the caller publishes it.
+    pub(crate) fn merged(&self, other: &PhaseStats, include_trace: bool) -> PhaseStats {
+        let mut totals = PhaseStats {
+            selector_stats: self.selector_stats.clone(),
+            move_stats: self.move_stats.clone(),
+            applied_move_trace: Vec::new(),
+            ..*self
+        };
+        if include_trace {
+            totals
+                .applied_move_trace
+                .extend_from_slice(&self.applied_move_trace);
+            totals.absorb(other);
+        } else {
+            totals.absorb_counters(other);
+        }
+        totals
+    }
+
+    /// Gives up the record's selector entries, move-kind entries and
+    /// applied-move trace, in publication order.
+    pub(crate) fn into_breakdowns(
+        self,
+    ) -> (
+        Vec<SelectorTelemetry>,
+        Vec<MoveTelemetry>,
+        Vec<AppliedMoveTelemetry>,
+    ) {
+        (
+            self.selector_stats,
+            self.move_stats.into_values().collect(),
+            self.applied_move_trace,
+        )
+    }
+
+    fn absorb_counters(&mut self, other: &PhaseStats) {
         self.step_count += other.step_count;
         self.moves_generated += other.moves_generated;
         self.moves_evaluated += other.moves_evaluated;
@@ -44,9 +87,6 @@ impl PhaseStats {
         for (label, entry) in &other.move_stats {
             add_move(self.move_stats_entry(label), entry);
         }
-        let room = APPLIED_MOVE_TRACE_LIMIT.saturating_sub(self.applied_move_trace.len());
-        self.applied_move_trace
-            .extend(other.applied_move_trace.iter().take(room).copied());
     }
 }
 

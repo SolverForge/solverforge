@@ -422,6 +422,10 @@ fn candidate_trace_plan_stays_provisional_across_pause_and_resume_until_finaliza
         CandidateTraceQualificationStatus::NotRequested
     );
 
+    let moved = stats.into_snapshot();
+    assert_eq!(moved.candidate_trace.as_ref(), Some(&terminal));
+    assert_eq!(moved.resolved_phase_plan.as_ref(), Some(&terminal_plan));
+
     assert!(!paused.header.resolved_phase_plan_complete);
     assert_eq!(paused.header.resolved_phase_plan_digest, provisional_digest);
 }

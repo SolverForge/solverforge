@@ -376,14 +376,20 @@ impl CandidateTraceTelemetry {
     /// snapshots never call this because trace detail is deliberately
     /// detached from control-plane telemetry.
     pub(crate) fn snapshot(&self) -> Self {
-        let mut snapshot = self.clone();
-        snapshot.prefix_digest = CandidateTraceDigest::empty();
-        for pull in &snapshot.pulls {
-            let mut bytes = Vec::new();
+        self.clone().into_snapshot()
+    }
+
+    /// Refreshes the canonical prefix checksum and gives up the trace, for a
+    /// solve that records nothing after it.
+    pub(crate) fn into_snapshot(mut self) -> Self {
+        self.prefix_digest = CandidateTraceDigest::empty();
+        let mut bytes = Vec::new();
+        for pull in &self.pulls {
+            bytes.clear();
             pull.append_canonical_bytes(&mut bytes);
-            snapshot.prefix_digest.update(&bytes);
+            self.prefix_digest.update(&bytes);
         }
-        snapshot
+        self
     }
 }
 

@@ -289,8 +289,13 @@ where
         terminal_reason,
         stats,
     } = result;
-    let final_telemetry = stats.snapshot();
     let final_move_speed = whole_units_per_second(stats.moves_evaluated(), stats.elapsed());
+    let acceptance_rate = stats.acceptance_rate();
+    let (steps, score_calculations) = (stats.step_count(), stats.score_calculations());
+    let generated = stats.generated_throughput();
+    let evaluated = stats.evaluated_throughput();
+    let accepted = stats.moves_accepted();
+    let final_telemetry = stats.into_snapshot();
     match terminal_reason {
         SolverTerminalReason::Completed | SolverTerminalReason::TerminatedByConfig => {
             runtime.emit_completed(
@@ -318,15 +323,15 @@ where
         event = "solve_end",
         score = %final_score,
         feasible = final_score.is_feasible(),
-        steps = stats.step_count(),
-        moves_generated = stats.moves_generated(),
-        moves_evaluated = stats.moves_evaluated(),
-        moves_accepted = stats.moves_accepted(),
-        score_calculations = stats.score_calculations(),
-        generation_time = %format_duration(stats.generation_time()),
-        evaluation_time = %format_duration(stats.evaluation_time()),
+        steps,
+        moves_generated = generated.count,
+        moves_evaluated = evaluated.count,
+        moves_accepted = accepted,
+        score_calculations,
+        generation_time = %format_duration(generated.elapsed),
+        evaluation_time = %format_duration(evaluated.elapsed),
         moves_speed = final_move_speed,
-        acceptance_rate = format!("{:.1}%", stats.acceptance_rate() * 100.0),
+        acceptance_rate = format!("{:.1}%", acceptance_rate * 100.0),
     );
     Ok(solution)
 }

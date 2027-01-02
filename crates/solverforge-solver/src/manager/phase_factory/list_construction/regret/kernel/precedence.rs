@@ -43,34 +43,48 @@ where
     Some(by_source)
 }
 
-fn fixed_owners<S, A>(
+fn prepare_frontier<S, A>(
     access: &A,
     solution: &S,
     source_index: &RuntimeListSourceIndex<A::Element>,
     entries: &[usize],
     entity_count: usize,
-    stopped: impl Fn() -> bool,
-) -> Option<Vec<usize>>
+    mut stopped: impl FnMut() -> bool,
+) -> Result<(Vec<usize>, PrecedenceGraph), PrecedenceOutcome>
 where
     S: PlanningSolution,
     A: RegretAccess<S>,
 {
-    entries
+    let owners = entries
         .iter()
         .enumerate()
         .map(|(index, &entry)| {
             if index.is_multiple_of(GENERATION_POLL_INTERVAL) && stopped() {
-                return None;
+                return Err(PrecedenceOutcome::Handled);
             }
             match access.owner_restriction(solution, entity_count, source_index.element(entry)) {
-                OwnerRestriction::Fixed(owner) if owner < entity_count => Some(owner),
+                OwnerRestriction::Fixed(owner) if owner < entity_count => Ok(owner),
                 OwnerRestriction::Unrestricted
                 | OwnerRestriction::Fixed(_)
-                | OwnerRestriction::Invalid => None,
+                | OwnerRestriction::Invalid => Err(PrecedenceOutcome::Unsupported),
             }
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut outcome = PrecedenceOutcome::Unsupported;
+    let graph = build_precedence_graph(access, solution, source_index, entries, || {
+        if stopped() {
+            outcome = PrecedenceOutcome::Handled;
+            return true;
+        }
+        false
+    })
+    .ok_or(outcome)?;
+    Ok((owners, graph))
 }
+
+#[cfg(test)]
+#[path = "../tests/precedence_setup.rs"]
+mod setup_tests;
 
 #[cfg(test)]
 #[path = "../tests/frontier.rs"]
@@ -144,21 +158,21 @@ where
     if entries.is_empty() {
         return PrecedenceOutcome::Handled;
     }
-    let solution = phase_scope.score_director().working_solution();
-    let stopped = || phase_scope.solver_scope().work_should_stop();
-    let Some(owners) = fixed_owners(
+    let (owners, mut graph) = match prepare_frontier(
         access,
-        solution,
+        phase_scope.score_director().working_solution(),
         source_index,
         entries,
         slots.len(),
-        stopped,
-    ) else {
-        return PrecedenceOutcome::Unsupported;
-    };
-    let Some(mut graph) = build_precedence_graph(access, solution, source_index, entries, stopped)
-    else {
-        return PrecedenceOutcome::Unsupported;
+        || phase_scope.solver_scope().work_should_stop(),
+    ) {
+        Ok(setup) => setup,
+        Err(PrecedenceOutcome::Unsupported) => return PrecedenceOutcome::Unsupported,
+        Err(PrecedenceOutcome::Handled) => {
+            // Settle control for accounting, not to re-decide a transient stop.
+            control_policy.should_terminate_construction(phase_scope.solver_scope_mut());
+            return PrecedenceOutcome::Handled;
+        }
     };
     let entity_count = slots.len();
     let mut interrupted = false;

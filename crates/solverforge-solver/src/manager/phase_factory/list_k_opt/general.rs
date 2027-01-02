@@ -47,6 +47,7 @@ where
     let descriptor_index = access.descriptor_index();
     let mut changed = false;
     let mut candidate_index = 0usize;
+    let mut candidate = Vec::new();
     'scan: loop {
         let n = route.len();
         let costs = {
@@ -93,13 +94,13 @@ where
                     std::time::Duration::ZERO,
                 );
                 if delta < 0 {
-                    let candidate = reconnect(route, &cuts, pattern);
+                    reconnect(route, &cuts, pattern, &mut candidate);
                     if access.route_feasible(
                         phase_scope.score_director().working_solution(),
                         entity_idx,
                         &candidate,
                     ) {
-                        *route = candidate;
+                        std::mem::swap(route, &mut candidate);
                         pending_move_telemetry.record_accepted(phase_scope, trace_token);
                         changed = true;
                         continue 'scan;
@@ -137,29 +138,26 @@ fn next_cut_set(cuts: &mut [usize], n: usize) -> bool {
 }
 
 /// The route after applying `pattern` at `cuts`.
-fn reconnect(route: &[usize], cuts: &[usize], pattern: &KOptReconnection) -> Vec<usize> {
-    let mut bounds = Vec::with_capacity(cuts.len() + 2);
-    bounds.push(0);
-    bounds.extend_from_slice(cuts);
-    bounds.push(route.len());
-    let mut result = Vec::with_capacity(route.len());
+fn reconnect(route: &[usize], cuts: &[usize], pattern: &KOptReconnection, result: &mut Vec<usize>) {
+    result.clear();
+    result.reserve(route.len());
     for position in 0..pattern.segment_count() {
         let segment = pattern.segment_at(position);
-        let slice = &route[bounds[segment]..bounds[segment + 1]];
+        let start = if segment == 0 { 0 } else { cuts[segment - 1] };
+        let end = cuts.get(segment).copied().unwrap_or(route.len());
+        let slice = &route[start..end];
         if pattern.should_reverse(segment) {
             result.extend(slice.iter().rev());
         } else {
             result.extend_from_slice(slice);
         }
     }
-    result
 }
 
 /// Distances of one route: the endpoints, and forward and backward prefix
 /// sums of its inner edges.
 struct RouteCosts {
     depot: usize,
-    route: Vec<usize>,
     forward: Vec<i128>,
     backward: Vec<i128>,
     distance: Vec<Vec<i128>>,
@@ -187,7 +185,6 @@ impl RouteCosts {
         }
         Self {
             depot: n,
-            route: route.to_vec(),
             forward,
             backward,
             distance,
@@ -207,8 +204,6 @@ impl RouteCosts {
     /// Distance change of `pattern` at `cuts`; negative improves.
     fn delta(&self, cuts: &[usize], pattern: &KOptReconnection) -> i128 {
         let k = cuts.len();
-        let n = self.route.len();
-        debug_assert_eq!(self.depot, n);
         // The head ends at `cuts[0] - 1` (or the depot), the tail starts at
         // `cuts[k - 1]` (or the depot); both stay in place.
         let head_end = if cuts[0] == 0 {
@@ -216,11 +211,8 @@ impl RouteCosts {
         } else {
             cuts[0] - 1
         };
-        let tail_start = if cuts[k - 1] == n {
-            self.depot
-        } else {
-            cuts[k - 1]
-        };
+        // The depot occupies index n, including when the tail is empty.
+        let tail_start = cuts[k - 1];
         let middle = |segment: usize| (cuts[segment - 1], cuts[segment]);
         let cost = |order: &mut dyn Iterator<Item = (usize, bool)>| {
             let mut total = 0i128;
@@ -266,10 +258,9 @@ mod tests {
     fn reconnect_reorders_and_reverses_middle_segments() {
         // A=[0] B=[1,2] C=[3] D=[4]; A-C'-B'-D.
         let pattern = KOptReconnection::new([0, 2, 1, 3, 0, 0], 0b0110, 4);
-        assert_eq!(
-            reconnect(&[0, 1, 2, 3, 4], &[1, 3, 4], &pattern),
-            [0, 3, 2, 1, 4]
-        );
+        let mut candidate = Vec::new();
+        reconnect(&[0, 1, 2, 3, 4], &[1, 3, 4], &pattern, &mut candidate);
+        assert_eq!(candidate, [0, 3, 2, 1, 4]);
     }
 
     /// Deterministic asymmetric distances: going "down" costs extra.
@@ -299,12 +290,15 @@ mod tests {
         let costs = RouteCosts::new(depot, &route, asymmetric);
         let base = route_cost(depot, &route);
         let mut checked = 0;
+        let mut candidate = Vec::with_capacity(route.len());
+        let storage = candidate.as_ptr();
         for k in 3..=5 {
             let patterns = enumerate_reconnections(k);
             let mut cuts: Vec<usize> = (0..k).collect();
             loop {
                 for pattern in &patterns {
-                    let candidate = reconnect(&route, &cuts, pattern);
+                    reconnect(&route, &cuts, pattern, &mut candidate);
+                    assert_eq!(candidate.as_ptr(), storage);
                     let mut sorted = candidate.clone();
                     sorted.sort_unstable();
                     assert_eq!(sorted, [1, 2, 3, 4, 5, 6, 7], "{cuts:?}");

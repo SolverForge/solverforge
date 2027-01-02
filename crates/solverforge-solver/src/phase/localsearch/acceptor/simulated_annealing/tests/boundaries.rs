@@ -285,3 +285,68 @@ fn no_deterioration_leaves_calibration_and_first_draw_untouched() {
         assert_eq!(a.current_temperatures(), &[1.0 / std::f64::consts::LN_2]);
     }
 }
+
+#[test]
+fn infeasible_plateau_reheats_only_hard_levels_never_satisfied() {
+    let mut a = SimulatedAnnealingAcceptor::with_calibration_and_seed(
+        1.0,
+        0.0,
+        HardRegressionPolicy::TemperatureControlled,
+        SimulatedAnnealingCalibration {
+            sample_size: 1,
+            target_acceptance_probability: 0.8,
+            fallback_temperature: 0.0,
+        },
+        42,
+    );
+    let mut draws = SmallRng::seed_from_u64(42);
+    let stuck = Levels::of([0, -3], [0, 0]);
+    let first_hard_loss = Levels::of([-1, -3], [0, 0]);
+    let second_hard_loss = Levels::of([0, -4], [0, 0]);
+    Acceptor::<MultiLevelSol>::enable_adaptive_history(&mut a);
+    Acceptor::<MultiLevelSol>::phase_started(&mut a, &stuck);
+    for loss in [&first_hard_loss, &second_hard_loss] {
+        assert_eq!(
+            Acceptor::<MultiLevelSol>::is_accepted(&mut a, &stuck, loss, None),
+            draws.random::<f64>() < 0.8
+        );
+    }
+    let ceiling = a.starting_temperatures[1];
+
+    // 0.875^40 of the ceiling turns a 0.8 acceptance into about 6e-21.
+    for _ in 0..40 {
+        Acceptor::<MultiLevelSol>::search_window(&mut a, true);
+    }
+    let cold = a.current_temperatures[0];
+    assert!((-1.0 / a.current_temperatures[1]).exp() < 1e-20);
+    for _ in 0..8 {
+        Acceptor::<MultiLevelSol>::step_ended(&mut a, &stuck, None);
+        Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+    }
+    assert_eq!(a.current_temperatures[..2], [cold, ceiling]);
+    for _ in 0..64 {
+        assert_eq!(
+            Acceptor::<MultiLevelSol>::is_accepted(&mut a, &stuck, &second_hard_loss, None),
+            draws.random::<f64>() < (-1.0 / ceiling).exp()
+        );
+    }
+    assert_eq!(a.rng.random::<u64>(), draws.random::<u64>());
+
+    // Once satisfied, the second level keeps its cooling even if the working
+    // solution later steps back into violation.
+    let feasible = Levels::of([0, 0], [0, 0]);
+    Acceptor::<MultiLevelSol>::step_ended(&mut a, &feasible, None);
+    Acceptor::<MultiLevelSol>::search_window(&mut a, true);
+    let cooled = a.current_temperatures[1];
+    Acceptor::<MultiLevelSol>::step_ended(&mut a, &stuck, None);
+    Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+    assert_eq!(a.current_temperatures[1], cooled);
+    assert!(cooled < ceiling);
+
+    // A new phase judges the levels from its own starting score.
+    Acceptor::<MultiLevelSol>::phase_started(&mut a, &stuck);
+    Acceptor::<MultiLevelSol>::is_accepted(&mut a, &stuck, &second_hard_loss, None);
+    Acceptor::<MultiLevelSol>::search_window(&mut a, true);
+    Acceptor::<MultiLevelSol>::search_window(&mut a, false);
+    assert_eq!(a.current_temperatures[1], ceiling);
+}

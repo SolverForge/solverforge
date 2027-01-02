@@ -25,7 +25,9 @@ pub(crate) struct CriticalBlock {
 
 impl CriticalBlock {
     pub(super) fn first_shift_index(self, destination: usize) -> usize {
-        debug_assert!(destination >= self.start + 3 && destination <= self.end + 1);
+        debug_assert!(
+            self.len() >= 2 && destination >= self.start + 3 && destination <= self.route_len
+        );
         self.adjacent_change_move_count() + (destination - 3)
     }
 

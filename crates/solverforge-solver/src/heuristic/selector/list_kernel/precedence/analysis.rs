@@ -308,6 +308,35 @@ fn best_critical_change(
                 choice = Some((index, block.first_shift_index(pos + 2)));
             }
         }
+        // A late first task can delay the next task even after leaving the
+        // block. Crossing it helps only while its tail exceeds the first
+        // task's fixed tail; a fixed path between them always ends the scan.
+        // Stop at critical nodes so each slack run is visited once.
+        if block.len() >= 2 {
+            let branch_only = timing.shared[route[block.start + 1]] == 0;
+            for pos in block.end + 1..route.len() {
+                check(work)?;
+                let n = route[pos];
+                if is_critical_node(n, timing) || tail(n) <= first_tail {
+                    break;
+                }
+                let release = maximum(graph.fixed_predecessors(n), finish, work)?;
+                let after = maximum(graph.fixed_successors(n), tail, work)?;
+                prefix_end = prefix_end.max(release).saturating_add(durations[n]);
+                prefix_bound = prefix_bound.max(prefix_end.saturating_add(after));
+                let end_first = prefix_end
+                    .max(timing.earliest[first])
+                    .saturating_add(durations[first]);
+                let successor = route.get(pos + 1).copied().map(tail).unwrap_or(0);
+                let estimate =
+                    prefix_bound.max(end_first.saturating_add(first_tail.max(successor)));
+                let rank = (branch_only, estimate);
+                if estimate < timing.makespan && rank < best {
+                    best = rank;
+                    choice = Some((index, block.first_shift_index(pos + 1)));
+                }
+            }
+        }
         if block.end < 2 || block.len() < 2 {
             continue;
         }

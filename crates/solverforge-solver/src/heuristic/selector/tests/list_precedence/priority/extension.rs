@@ -72,3 +72,57 @@ fn first_shift_advances_both_tied_tails_when_no_swap_can() {
         }
     }
 }
+
+#[test]
+fn late_first_task_crosses_the_noncritical_task_after_its_block() {
+    // Task 2 waits for 3 until 10. The block 2 -> 1 feeds 4 and ends at 21,
+    // while 0 has slack. Swapping 2 and 1 makes 0 critical at 16; moving 2
+    // past both lets 0 run early and ends at 11. A long release through 5
+    // makes that extra step useless, and a fixed edge 2 -> 0 forbids it.
+    for (release, linked, expected, span) in [
+        (0, false, [1, 0, 2], 11),
+        (15, false, [1, 2, 0], 20),
+        (0, true, [1, 2, 0], 16),
+    ] {
+        let tasks = [5, 2, 1, 10, 8, release]
+            .into_iter()
+            .enumerate()
+            .map(|(i, duration)| Task {
+                duration,
+                next: match i {
+                    1 => Some(4),
+                    2 if linked => Some(0),
+                    3 => Some(2),
+                    5 => Some(0),
+                    _ => None,
+                },
+            })
+            .collect();
+        let routes = vec![vec![2, 1, 0], vec![3], vec![4], vec![5]];
+        let mut d = scored(create_director(tasks, routes));
+        assert_eq!(check_timing(&mut d), 21);
+        let ordinary = order(&d, false);
+        let guided = order(&d, true);
+
+        let undo = guided[0].do_move(&mut d);
+        assert_eq!(d.working_solution().machines[0].tasks, expected);
+        assert_eq!(check_timing(&mut d), span);
+        guided[0].undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().machines[0].tasks, [2, 1, 0]);
+        assert_eq!(check_timing(&mut d), 21);
+
+        let crossings = guided
+            .iter()
+            .filter(|m| {
+                matches!(m, ListMoveUnion::ListChange(c) if c.source_entity_index() == 0
+                    && c.source_position() == 0 && c.dest_position() == 3)
+            })
+            .count();
+        assert_eq!(crossings, usize::from(!linked));
+        let mut baseline = move_debug_order(ordinary);
+        let mut promoted = move_debug_order(guided);
+        baseline.sort();
+        promoted.sort();
+        assert_eq!(baseline, promoted);
+    }
+}

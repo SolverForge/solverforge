@@ -131,6 +131,7 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
     enum Change {
         Initial,
         Edit(usize, u8),
+        EditBeforeRescore(usize, u8),
         Replace,
         UndoWorkerTrial,
         CommitWorker,
@@ -142,6 +143,8 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
         (Edit(0, 2), [2, 0], [2, 1]),
         (Edit(0, 0), [2, 0], [1, 1]),
         (Edit(2, 0), [2, 0], [0, 1]),
+        (Edit(1, 2), [2, 0], [1, 1]),
+        (EditBeforeRescore(0, 1), [6, 0], [2, 1]),
         (Replace, [6, 2], [2, 1]),
         (UndoWorkerTrial, [0, 0], [2, 1]),
         (CommitWorker, [0, 1], [2, 0]),
@@ -150,12 +153,24 @@ fn committed_rows_match_explanations_across_retractions_replacement_and_disable(
     ] {
         match change {
             Initial => {}
-            Edit(row, flags) => {
+            Edit(row, flags) | EditBeforeRescore(row, flags) => {
                 index.commit(Some(generation), |p| p.changed(0, row, true));
                 director.before_variable_changed(0, row);
                 director.working_solution_mut().jobs[row].flags = flags;
                 director.after_variable_changed(0, row);
                 assert!(index.active(0).is_none());
+                if matches!(change, EditBeforeRescore(..)) {
+                    // The director cannot attribute rows between reset and scoring.
+                    // An unsupported subset must not expose the old row 1 alone.
+                    director.reset();
+                    let visits =
+                        index.refresh(generation.checked_add(1).unwrap(), 0, |d, subset, rows| {
+                            assert_eq!(subset.unwrap(), [row]);
+                            director.penalized_rows(d, subset, rows)
+                        });
+                    assert_eq!(visits, 0);
+                    assert!(index.active(0).is_none());
+                }
             }
             Replace => {
                 director.working_solution_mut().jobs = [

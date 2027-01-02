@@ -55,7 +55,8 @@ impl Penalties {
         self.scratch.clear();
         let visits = query(descriptor, changed, &mut self.scratch);
         source.active.extend(self.scratch.drain(..));
-        source.initialized = visits != 0 || changed.is_some();
+        // A nonempty dirty subset with no inspections leaves membership unknown.
+        source.initialized = visits != 0;
         if !source.initialized {
             self.sources.remove(&descriptor);
         }

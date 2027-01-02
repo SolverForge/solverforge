@@ -326,14 +326,9 @@ impl ScalarAssignmentState {
         stop: &mut impl FnMut() -> bool,
     ) -> Option<Vec<usize>> {
         let mut rows = self.assigned_by_pressure(group, solution, optional_only, work, stop)?;
-        let rotated =
-            super::super::assignment_candidate::rotate_positions(&mut rows, offset, &mut || {
-                stop() || work.stopped()
-            });
-        if rotated.is_none()
-            || self
-                .guide_endpoints(group, solution, &mut rows, work, stop)
-                .is_none()
+        if self
+            .rotate_and_guide(group, solution, &mut rows, offset, work, stop)
+            .is_none()
         {
             self.recycle_pressure(rows);
             return None;
@@ -341,22 +336,20 @@ impl ScalarAssignmentState {
         Some(rows)
     }
 
-    // Rotate one nominee to the front. History remains in membership, even
-    // when it is pinned and cannot itself be nominated.
-    fn guide_endpoints<S: solverforge_core::domain::PlanningSolution>(
+    // Pinned history still contributes to load and runs, but must not consume
+    // a rotation slot in the guided order.
+    fn rotate_and_guide<S: solverforge_core::domain::PlanningSolution>(
         &self,
         group: &ScalarAssignmentBinding<S>,
         solution: &S,
         rows: &mut Vec<usize>,
+        offset: usize,
         work: &mut impl crate::stats::choice::Observe,
         stop: &mut impl FnMut() -> bool,
     ) -> Option<()> {
         use super::super::assignment_candidate::{check_chunk, rotate_positions};
-        if !self.guide_penalties {
-            return Some(());
-        }
         let large = rows.len() > crate::phase::control::GENERATION_POLL_INTERVAL;
-        if S::HAS_PINNED_ENTITIES {
+        if self.guide_penalties && S::HAS_PINNED_ENTITIES {
             let mut kept = 0;
             for i in 0..rows.len() {
                 if large {
@@ -369,6 +362,10 @@ impl ScalarAssignmentState {
                 }
             }
             rows.truncate(kept);
+        }
+        rotate_positions(rows, offset, &mut || stop() || work.stopped())?;
+        if !self.guide_penalties {
+            return Some(());
         }
         for (i, &row) in rows.iter().enumerate() {
             if large {

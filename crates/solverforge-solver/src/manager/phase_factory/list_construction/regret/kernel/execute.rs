@@ -14,6 +14,49 @@ use super::fallback::solve_oversized_owner_restricted;
 use super::precedence::precedence_downstream_by_source;
 use crate::phase::construction::run_construction_phase;
 
+#[cfg(test)]
+mod tests;
+
+// Link zero is the head; link i + 1 follows source slot i. Retaining the
+// incoming link of the winner lets us unlink it without disturbing ties.
+struct PendingOrder {
+    sources: Vec<usize>,
+    next: Vec<usize>,
+}
+
+impl PendingOrder {
+    fn new(sources: Vec<usize>) -> Self {
+        let mut next = Vec::with_capacity(sources.len() + 1);
+        next.push(0);
+        Self { sources, next }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.next[0] == self.sources.len()
+    }
+
+    fn sweep(&mut self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let mut incoming = 0;
+        std::iter::from_fn(move || {
+            let slot = self.next[incoming];
+            let &source = self.sources.get(slot)?;
+            let link = incoming;
+            incoming = slot + 1;
+            // Initialize links in the first interruptible scoring sweep.
+            if incoming == self.next.len() {
+                self.next.push(incoming);
+            }
+            Some((link, source))
+        })
+    }
+
+    fn unlink(&mut self, incoming: usize) -> usize {
+        let slot = self.next[incoming];
+        self.next[incoming] = self.next[slot + 1];
+        self.sources[slot]
+    }
+}
+
 /// Runs the one canonical regret-insertion algorithm over a frozen source.
 ///
 /// The caller must bind source identity before phase execution.  The kernel
@@ -73,7 +116,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
         return;
     }
 
-    let Some(mut unassigned) = order_for_phase(
+    let Some(unassigned) = order_for_phase(
         source_index.entries(bound_unassigned),
         phase_scope,
         control_policy,
@@ -101,7 +144,8 @@ fn run_regret_in_phase<S, A, D, BestCb>(
         &unassigned,
         || phase_scope.solver_scope().work_should_stop(),
     );
-    while !unassigned.is_empty() {
+    let mut pending = PendingOrder::new(unassigned);
+    while !pending.is_empty() {
         if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
             break;
         }
@@ -115,7 +159,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             Option<CandidateTracePullToken>,
         )> = None;
         let mut interrupted = false;
-        for (list_index, &entry) in unassigned.iter().enumerate() {
+        for (incoming, entry) in pending.sweep() {
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                 interrupted = true;
                 break;
@@ -164,7 +208,7 @@ fn run_regret_in_phase<S, A, D, BestCb>(
                 }
                 best_choice = Some((
                     regret,
-                    list_index,
+                    incoming,
                     entity_index,
                     position,
                     score,
@@ -187,12 +231,11 @@ fn run_regret_in_phase<S, A, D, BestCb>(
             }
             break;
         }
-        let Some((_, list_index, entity_index, position, score, _, trace_token)) = best_choice
-        else {
+        let Some((_, incoming, entity_index, position, score, _, trace_token)) = best_choice else {
             tracing::warn!("No valid insertion found for remaining elements, stopping");
             break;
         };
-        let element = source_index.take(unassigned.remove(list_index));
+        let element = source_index.take(pending.unlink(incoming));
         let mut step_scope = StepScope::new_with_control_policy(phase_scope, control_policy);
         step_scope.phase_scope_mut().record_move_accepted();
         if let Some(token) = trace_token {

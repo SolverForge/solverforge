@@ -6,9 +6,31 @@ use std::cmp::Reverse;
 #[path = "tests/assigned_pressure.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "assignment_pressure/tests.rs"]
+mod pool_tests;
+
 pub(super) type PressureKey = (Reverse<usize>, Reverse<usize>, Option<i64>, usize);
 
 pub(super) type TargetKey = (usize, usize, usize, usize, usize);
+
+// Optional orders can be much shorter than reassignment. Keep the larger
+// buffer available even when the families reopen in a different order.
+fn take_pressure_rows(pool: &mut Vec<Vec<usize>>, len: usize) -> Vec<usize> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let best = pool
+        .iter()
+        .enumerate()
+        .filter(|(_, rows)| rows.capacity() >= len)
+        .min_by_key(|(_, rows)| rows.capacity())
+        .map(|(index, _)| index);
+    match best {
+        Some(index) => pool.swap_remove(index),
+        None => pool.pop().unwrap_or_default(),
+    }
+}
 
 impl ScalarAssignmentState {
     pub(in super::super) fn assigned_by_pressure<S>(
@@ -60,7 +82,7 @@ impl ScalarAssignmentState {
         sorted?;
         // Release, transfer and reassignment can be live together. Each
         // borrows one buffer until exhaustion or the end of the step.
-        let mut rows = self.pressure_rows.pop().unwrap_or_default();
+        let mut rows = take_pressure_rows(&mut self.pressure_rows, self.pressure_keys.len());
         if large {
             rows.reserve(self.pressure_keys.len());
             for chunk in self

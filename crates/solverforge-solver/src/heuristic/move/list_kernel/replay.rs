@@ -26,7 +26,9 @@ impl RuinSources {
             director.after_variable_changed(descriptor, owner);
             first += positions.len();
         }
-        insert_members(access, &[], placements, director, &mut values);
+        insert_members(access, &[], placements, director, &mut values, |rows, i| {
+            rows[i].1
+        });
     }
 }
 
@@ -40,7 +42,14 @@ pub(crate) fn replay_placements<S: PlanningSolution, A: ListRuinAccess<S>, D: Di
     assert_eq!(removed.len(), placements.len());
     let mut values = remove_members(access, removed, director, &mut ())
         .expect("committed replay cannot be interrupted");
-    insert_members(access, units, placements, director, &mut values);
+    insert_members(
+        access,
+        units,
+        placements,
+        director,
+        &mut values,
+        |rows, i| rows[i].1,
+    );
 }
 
 pub(super) fn insert_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
@@ -49,6 +58,7 @@ pub(super) fn insert_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
     placements: &RuinUndo,
     director: &mut D,
     values: &mut [Option<A::Element>],
+    gap: impl Fn(&RuinUndo, usize) -> usize,
 ) {
     let descriptor = access.descriptor_index();
     let mut start = 0;
@@ -58,7 +68,9 @@ pub(super) fn insert_members<S: PlanningSolution, A: ListRuinAccess<S>, D: Direc
         let end = start + unit_len(units, placements[start].2);
         let owner = placements[start].0;
         director.before_variable_changed(descriptor, owner);
-        for &(destination, position, index) in &placements[start..end] {
+        for i in start..end {
+            let (destination, _, index) = placements[i];
+            let position = gap(placements, i);
             assert_eq!(owner, destination);
             let value = values[index]
                 .take()

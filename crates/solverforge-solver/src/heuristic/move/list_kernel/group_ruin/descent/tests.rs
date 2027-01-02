@@ -58,6 +58,20 @@ fn plan(regional: bool) -> GroupRuinPlan {
 }
 
 #[test]
+fn trial_units_preserve_regret_order_and_project_the_exact_replay_gaps() {
+    let mut steps: RuinUndo = [(1, 0, 3), (1, 1, 4), (0, 0, 2), (1, 0, 0), (1, 2, 1)]
+        .into_iter()
+        .collect();
+    with_final_rows(&mut steps, |rows| {
+        assert_eq!(rows[0], (1, 1, 3));
+        assert_eq!(rows[1], (1, 3, 4));
+        assert!((0..rows.len())
+            .map(|i| insertion_gap(rows, i))
+            .eq([0, 1, 0, 0, 2]));
+    });
+}
+
+#[test]
 fn spilled_edits_use_the_seed_storage_in_both_coordinate_orders() {
     let mut plan = plan(false);
     // Inserting every stop at the front makes final and replay positions differ.

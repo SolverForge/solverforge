@@ -247,11 +247,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         };
         let count = rows.len();
         let (owner, from, _) = rows[i];
-        let lengths: SmallVec<[usize; 8]> = rows
-            .iter()
-            .map(|&(e, _, _)| access.list_len(d.working_solution(), e))
-            .collect();
-        let len = lengths[i];
+        let len = access.list_len(d.working_solution(), owner);
         // Reuse the legal, occupied owner set collected before regret repair.
         // Freeze the target lengths for this boundary before any probe.
         let mut targets = SmallVec::<[(usize, usize); 8]>::new();
@@ -276,7 +272,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         }
         let target_gaps = targets.iter().map(|&(_, length)| length + 1).sum::<usize>();
         let transfer_quota = quota.saturating_sub(partner_count);
-        let mut attempt = |rows: &mut RuinUndo, edit: Edit<'_>| -> Option<Probe> {
+        let mut attempt = |d: &mut D, rows: &mut RuinUndo, edit: Edit<'_>| -> Option<Probe> {
             if quota == 0 {
                 return Some(Probe::NextBoundary);
             }
@@ -295,9 +291,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                         d.after_variable_changed(descriptor, owner);
                     }
                     edit.apply(rows, undo);
-                    lower(rows);
-                    insert_members(access, &plan.unit_ends, rows, d, values);
-                    lift(rows);
+                    insert_members(access, &plan.unit_ends, rows, d, values, insertion_gap);
                 })
             })? {
                 schedule::revisit(pending, rows, owner, rows[i].0);
@@ -306,7 +300,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             Some(Probe::KeepSearching)
         };
         for j in (0..count).filter(|&j| compared[j].is_none()) {
-            match attempt(rows, Edit::Exchange(i, j)) {
+            match attempt(d, rows, Edit::Exchange(i, j)) {
                 None => return,
                 Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
@@ -344,6 +338,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                     continue;
                 }
                 match attempt(
+                    d,
                     rows,
                     Edit::Transfer(&left[..width], (owner, from), (target, position), reverse),
                 ) {
@@ -354,7 +349,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             }
         }
         for width in 4..=left.len() {
-            match attempt(rows, Edit::Reverse(&left[..width])) {
+            match attempt(d, rows, Edit::Reverse(&left[..width])) {
                 None => return,
                 Some(Probe::NextBoundary) => continue 'boundary,
                 _ => {}
@@ -376,7 +371,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
                 if owner == other && from.abs_diff(pos) < width {
                     break;
                 }
-                match attempt(rows, Edit::SwapRuns(&left[..width], &right[..width])) {
+                match attempt(d, rows, Edit::SwapRuns(&left[..width], &right[..width])) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => compared[i] = Some((j, width + 1)),
@@ -385,9 +380,9 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             if other != owner
                 && left.len() != right.len()
                 && from + left.len() == len
-                && pos + right.len() == lengths[j]
+                && pos + right.len() == access.list_len(d.working_solution(), other)
             {
-                match attempt(rows, Edit::SwapRuns(&left, &right)) {
+                match attempt(d, rows, Edit::SwapRuns(&left, &right)) {
                     None => return,
                     Some(Probe::NextBoundary) => continue 'boundary,
                     _ => {}
@@ -404,6 +399,7 @@ fn search<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
             .flatten()
             {
                 match attempt(
+                    d,
                     rows,
                     Edit::Transfer(&[i], (owner, from), (owner, to), false),
                 ) {

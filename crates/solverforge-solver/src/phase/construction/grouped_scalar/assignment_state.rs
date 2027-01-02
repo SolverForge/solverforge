@@ -10,6 +10,8 @@ use overlay::OverlayScratch;
 use smallvec::SmallVec;
 use solverforge_core::fast_hash::{FastMap, FastSet};
 
+#[cfg(test)]
+mod index_snapshot;
 mod membership;
 mod row;
 use row::Row;
@@ -65,14 +67,6 @@ pub(super) struct PathScratch {
     pub(super) blockers: Vec<usize>,
 }
 
-#[cfg(test)]
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct AssignmentIndexSnapshot {
-    occupancy: Vec<(usize, Vec<usize>)>,
-    assigned_counts: Vec<(usize, usize)>,
-    assigned_by_sequence: Vec<((usize, usize), Vec<usize>)>,
-}
-
 impl ScalarAssignmentState {
     // A union can skip this leaf for any number of commits. Alternate on
     // distinct eligible opens, not on the parity of unrelated commits.
@@ -84,33 +78,6 @@ impl ScalarAssignmentState {
         };
         self.last_guidance = Some((current, guided));
         guided
-    }
-
-    #[cfg(test)]
-    pub(super) fn index_snapshot(&self) -> AssignmentIndexSnapshot {
-        let mut occupancy = self
-            .occupancy
-            .iter()
-            .map(|(key, entities)| (*key, entities.to_vec()))
-            .collect::<Vec<_>>();
-        occupancy.sort_by_key(|(key, _)| *key);
-        let mut assigned_counts = self
-            .assigned_counts
-            .iter()
-            .map(|(&value, &count)| (value, count))
-            .collect::<Vec<_>>();
-        assigned_counts.sort_by_key(|(key, _)| *key);
-        let mut assigned_by_sequence = self
-            .assigned_by_sequence
-            .iter()
-            .map(|(key, entities)| (*key, entities.to_vec()))
-            .collect::<Vec<_>>();
-        assigned_by_sequence.sort_by_key(|(key, _)| *key);
-        AssignmentIndexSnapshot {
-            occupancy,
-            assigned_counts,
-            assigned_by_sequence,
-        }
     }
 
     pub(crate) fn new<S>(group: &ScalarAssignmentBinding<S>, solution: &S) -> Self {

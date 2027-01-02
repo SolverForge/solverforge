@@ -110,3 +110,50 @@ fn metadata_only_updates_preserve_sequence_runs_until_rekeyed() {
     assert_eq!(state.assigned_count(0), 2);
     assert_eq!(state.assigned_count(1), 2);
 }
+
+#[test]
+fn index_members_keep_their_order_through_trial_commit_and_undo() {
+    let slot = row_slot();
+    let spec = ScalarGroup::assignment("members", ScalarTarget::from_descriptor_index(0, "value"))
+        .with_capacity_key(|_: &Plan, _, value| Some(value))
+        .with_sequence_key(|_, i, _| Some(i / 2));
+    let ScalarGroupBindingKind::Assignment(group) =
+        bind_scalar_groups(vec![spec], &[slot]).remove(0).kind
+    else {
+        unreachable!()
+    };
+    let mut plan = Plan([Some(0), Some(0), Some(0), None]);
+    let mut state = ScalarAssignmentState::new(&group, &plan);
+    let before = state.index_snapshot();
+    assert_eq!(state.capacity_occupants(0), [0, 1, 2]);
+    assert_eq!(state.sequence_members(0, 0), [0, 1]);
+    assert_eq!(state.sequence_members(0, 1), [2]);
+
+    for (value, feasible) in [(0, false), (1, true)] {
+        assert_eq!(
+            state.assignment_feasible_after_edits(&group, &plan, &[(3, Some(value))]),
+            feasible
+        );
+        assert_eq!(state.index_snapshot(), before);
+    }
+
+    plan.0[0] = Some(1);
+    state.refresh_rows(&group, &plan, [(0, Some(1))], false);
+    assert_eq!(state.capacity_occupants(0), [1, 2]);
+    assert_eq!(state.capacity_occupants(1), [0]);
+    assert_eq!(state.sequence_members(0, 0), [1]);
+    assert_eq!(state.sequence_members(1, 0), [0]);
+    let committed = state.index_snapshot();
+    assert_ne!(committed, before);
+    assert_eq!(
+        committed,
+        ScalarAssignmentState::new(&group, &plan).index_snapshot()
+    );
+
+    // Row 0 returns ahead of the members that stayed.
+    plan.0[0] = Some(0);
+    state.refresh_rows(&group, &plan, [(0, Some(0))], false);
+    assert_eq!(state.capacity_occupants(0), [0, 1, 2]);
+    assert_eq!(state.sequence_members(0, 0), [0, 1]);
+    assert_eq!(state.index_snapshot(), before);
+}

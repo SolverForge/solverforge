@@ -1,5 +1,5 @@
 use super::*;
-use crate::list_groups::{search_eligible_placement, Placement};
+use crate::list_groups::{JointPlacements, Placement};
 
 // Track only consecutive members of groups recreated in this trial. Later
 // insertions can widen those gaps, even when the new unit is a singleton.
@@ -93,13 +93,15 @@ pub(super) fn probe<S: PlanningSolution, A: ListRuinAccess<S>, D: Director<S>>(
         positions: SmallVec::new(),
     };
     debug_assert!(trial.members.iter().all(Option::is_some));
-    let search = search_eligible_placement(
+    let search = JointPlacements::search_controlled(
         owners,
         trial.members.len(),
         lens,
         plan.bounds,
         sample,
-        |entity, positions, ranking| {
+        control,
+        |c| c.poll(),
+        |control, entity, positions, ranking| {
             if !control.edit() {
                 return Placement::Stop;
             }

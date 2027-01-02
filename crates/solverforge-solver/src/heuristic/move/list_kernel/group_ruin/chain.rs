@@ -12,36 +12,8 @@ const MAX_CLOSURES: usize = 64;
 #[cfg(test)]
 mod tests;
 
-// The winning prefix stays on the active path. Each winning link moves
-// into the reversed suffix only when its own branch unwinds.
-#[derive(Default)]
-struct Winner {
-    shared: usize,
-    suffix: RuinUndo,
-}
-
-impl Winner {
-    fn select(&mut self, len: usize) {
-        self.shared = len;
-        self.suffix.clear();
-    }
-
-    fn unwind(&mut self, len: usize, entry: (usize, usize, usize)) {
-        if len < self.shared {
-            self.shared = len;
-            self.suffix.push(entry);
-        }
-    }
-
-    fn prefers(&self, candidate: &RuinUndo, source: usize) -> bool {
-        // Every member of the terminal unit has the same owner.
-        let closes = candidate.last().unwrap().0 == source;
-        let incumbent_closes = self.suffix[0].0 == source;
-        (!closes && incumbent_closes)
-            || (closes == incumbent_closes
-                && candidate[self.shared..].iter().lt(self.suffix.iter().rev()))
-    }
-}
+mod winner;
+use winner::Winner;
 
 struct Trail<'a, E> {
     values: &'a mut SmallVec<[Option<E>; 8]>,
@@ -267,9 +239,18 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
         let count = if width == 1 {
             (len + 1).min(self.remaining)
         } else {
-            let mut probe = JointPlacements::new(width, len, gaps);
+            let Ok(mut probe) =
+                JointPlacements::new_controlled(width, len, gaps, || control.poll())
+            else {
+                return false;
+            };
             let mut count = 0;
-            while count < self.remaining && probe.next().is_some() {
+            while count < self.remaining {
+                match probe.next_controlled(|| control.poll()) {
+                    Err(()) => return false,
+                    Ok(None) => break,
+                    Ok(Some(_)) => {}
+                }
                 if !control.poll() {
                     return false;
                 }
@@ -277,7 +258,11 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             }
             count
         };
-        let mut placements = JointPlacements::new(width, len, gaps);
+        let Ok(mut placements) =
+            JointPlacements::new_controlled(width, len, gaps, || control.poll())
+        else {
+            return false;
+        };
         // Preserve the displacement gap even when deeper handoffs get
         // only one trial. Otherwise a long route can exclude every cycle
         // that keeps the surrounding stops in their original positions.
@@ -306,8 +291,10 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                     return false;
                 }
             } else {
-                let positions = placements.next().expect("counted intermediate placement");
-                covered |= positions.iter().copied().eq(vacancy..vacancy + width);
+                let Ok(Some(positions)) = placements.next_controlled(|| control.poll()) else {
+                    return false;
+                };
+                covered |= positions[0] == vacancy && JointPlacements::is_contiguous(positions);
                 if !trail.push(
                     access,
                     d,
@@ -479,11 +466,25 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
             }
         }
         for (owner, len) in interiors {
-            let mut placements =
-                JointPlacements::new(width, len, self.plan.bounds.max_member_gap());
+            let Ok(mut placements) = JointPlacements::new_controlled(
+                width,
+                len,
+                self.plan.bounds.max_member_gap(),
+                || control.poll(),
+            ) else {
+                return false;
+            };
             // Skip the first contiguous placement. The last starts at len.
-            let _ = placements.next();
-            while let Some(positions) = placements.next() {
+            if placements.next_controlled(|| control.poll()).is_err() {
+                return false;
+            }
+            loop {
+                let Ok(next) = placements.next_controlled(|| control.poll()) else {
+                    return false;
+                };
+                let Some(positions) = next else {
+                    break;
+                };
                 if positions[0] == len {
                     break;
                 }

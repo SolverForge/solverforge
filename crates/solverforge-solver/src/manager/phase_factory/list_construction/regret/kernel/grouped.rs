@@ -9,15 +9,15 @@ use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
 use super::super::super::groups::{
-    commit_group, construction_units, evaluate_group_trial, keep_best_token, unit_owners,
-    ConstructionUnit,
+    commit_group, construction_units, continue_enumeration, evaluate_group_trial, keep_best_token,
+    unit_owners, ConstructionUnit,
 };
 use super::choice::regret_choice_is_better;
 use super::{RegretAccess, RegretValue};
 use crate::builder::context::RuntimeListSourceIndex;
 use crate::list_groups::{
-    search_joint_placement, JointBounds, JointChoice, JointSearch, ListElementGroups,
-    ListGroupPlacement,
+    JointBounds, JointChoice, JointPlacements, JointSearch, ListElementGroups, ListGroupPlacement,
+    Placement,
 };
 use crate::phase::construction::run_construction_phase;
 use crate::scope::{PhaseScope, ProgressCallback, SolverScope, StepControlPolicy};
@@ -186,14 +186,18 @@ where
     let mut members = None;
     let mut best_token = None;
     let mut trial = 0;
-    let search = search_joint_placement(
+    let mut scans = 0usize;
+    let search = JointPlacements::search_controlled(
         &owners.rows,
         unit.members.len(),
         |entity| owners.list_len(entity),
         bounds,
-        |entity, positions| {
+        None,
+        phase_scope,
+        |phase| continue_enumeration(phase, control_policy, &mut scans),
+        |phase_scope, entity, positions, _| {
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
-                return None;
+                return Placement::Stop;
             }
             let (score, token) = evaluate_group_trial(
                 access,
@@ -207,7 +211,7 @@ where
             );
             trial += 1;
             keep_best_token(&mut best_token, score, token, phase_scope);
-            Some(score)
+            Placement::Scored(score)
         },
     );
     if let Some(members) = members {

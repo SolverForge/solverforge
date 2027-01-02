@@ -73,68 +73,113 @@ pub(crate) struct JointPlacements {
 }
 
 impl JointPlacements {
+    #[cfg(test)]
     pub(crate) fn new(member_count: usize, list_len: usize, max_member_gap: Option<usize>) -> Self {
-        Self {
+        Self::new_controlled(member_count, list_len, max_member_gap, || true).unwrap()
+    }
+
+    pub(crate) fn new_controlled(
+        member_count: usize,
+        list_len: usize,
+        max_member_gap: Option<usize>,
+        mut poll: impl FnMut() -> bool,
+    ) -> Result<Self, ()> {
+        let mut positions = JointPositions::new();
+        fill_range(&mut positions, 0, member_count, &mut poll)?;
+        Ok(Self {
             list_len,
             max_gap: max_member_gap.unwrap_or(usize::MAX),
-            positions: (0..member_count).collect(),
+            positions,
             started: false,
-        }
+        })
     }
 
     /// The next placement, or `None` once every placement was yielded.
+    #[cfg(test)]
     #[allow(clippy::should_implement_trait)]
     pub(crate) fn next(&mut self) -> Option<&[usize]> {
-        let count = self.positions.len();
-        if count == 0 {
-            return None;
-        }
-        if !self.started {
-            self.started = true;
-            return Some(&self.positions);
-        }
-        let (index, raised) = self.next_raise()?;
-        self.positions[index] = raised;
-        for later in index + 1..count {
-            self.positions[later] = self.positions[later - 1] + 1;
-        }
-        Some(&self.positions)
+        self.next_controlled(|| true).unwrap()
     }
 
-    fn next_raise(&self) -> Option<(usize, usize)> {
-        // The last member may sit at most `list_len + i` for member `i`.
-        let mut index = self.positions.len();
-        while index > 0 {
-            index -= 1;
+    /// Discard the cursor on interruption: a suffix may be partially reset.
+    pub(crate) fn next_controlled(
+        &mut self,
+        mut poll: impl FnMut() -> bool,
+    ) -> Result<Option<&[usize]>, ()> {
+        let count = self.positions.len();
+        if count == 0 {
+            return Ok(None);
+        }
+        if self.started {
+            let Some((index, raised)) = self.next_raise(&mut poll)? else {
+                return Ok(None);
+            };
+            self.positions.truncate(index);
+            fill_range(&mut self.positions, raised, count - index, &mut poll)?;
+        }
+        self.started = true;
+        Ok(Some(&self.positions))
+    }
+
+    fn next_raise(&self, poll: &mut impl FnMut() -> bool) -> Result<Option<(usize, usize)>, ()> {
+        for index in (0..self.positions.len()).rev() {
+            if !poll() {
+                return Err(());
+            }
             let raised = self.positions[index] + 1;
             let within_list = raised <= self.list_len + index;
             let within_gap = index == 0 || raised - self.positions[index - 1] - 1 <= self.max_gap;
             if within_list && within_gap {
-                return Some((index, raised));
+                return Ok(Some((index, raised)));
             }
         }
-        None
+        Ok(None)
     }
 
     // Keep the scored buffer and prepare its successor in the displaced
     // buffer. Only the prefix before the raised member survives the step.
-    fn retain_current(&mut self, saved: &mut JointPositions) {
-        let next = self.next_raise();
+    fn retain_current(
+        &mut self,
+        saved: &mut JointPositions,
+        poll: &mut impl FnMut() -> bool,
+    ) -> Result<(), ()> {
+        let next = self.next_raise(poll)?;
         std::mem::swap(saved, &mut self.positions);
         self.positions.clear();
         if let Some((index, raised)) = next {
             self.positions.reserve(saved.len());
-            self.positions.extend_from_slice(&saved[..index]);
-            self.positions
-                .extend((index..saved.len()).map(|i| raised + (i - index)));
+            for &position in &saved[..index] {
+                if !poll() {
+                    return Err(());
+                }
+                self.positions.push(position);
+            }
+            fill_range(&mut self.positions, raised, saved.len() - index, poll)?;
         }
         self.started = false;
+        Ok(())
     }
 
-    /// Whether a placement keeps every member next to the previous one.
+    /// Strictly increasing positions have no gaps exactly when their span is minimal.
     pub(crate) fn is_contiguous(positions: &[usize]) -> bool {
-        positions.windows(2).all(|pair| pair[1] == pair[0] + 1)
+        positions.len() < 2 || positions[positions.len() - 1] - positions[0] == positions.len() - 1
     }
+}
+
+fn fill_range(
+    positions: &mut JointPositions,
+    start: usize,
+    count: usize,
+    poll: &mut impl FnMut() -> bool,
+) -> Result<(), ()> {
+    positions.reserve(count);
+    for i in 0..count {
+        if !poll() {
+            return Err(());
+        }
+        positions.push(start + i);
+    }
+    Ok(())
 }
 
 /// The best placement found for a group.
@@ -148,7 +193,7 @@ pub(crate) struct JointChoice<Sc> {
 /// Outcome of a joint placement search.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum JointSearch<Sc> {
-    /// `eval` asked to stop.
+    /// Enumeration or evaluation asked to stop.
     Interrupted,
     /// Every bounded placement was scored: the best one, and the best score
     /// of every other placement (for regret).
@@ -190,6 +235,7 @@ impl<Sc: Copy + Ord> Tracker<Sc> {
 ///
 /// `eval(entity, positions)` scores one placement, or returns `None` to stop
 /// the search.
+#[cfg(test)]
 pub(crate) fn search_joint_placement<Sc: Copy + Ord>(
     owners: &[usize],
     member_count: usize,
@@ -236,14 +282,65 @@ pub(super) fn retain_owner<Sc: Ord>(
 
 /// The third callback argument marks contiguous owner-ranking probes.
 /// Rank-only scores never compete for the winner or the regret runner-up.
+#[cfg(test)]
 pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
+    owners: &[usize],
+    member_count: usize,
+    list_len: impl FnMut(usize) -> usize,
+    bounds: JointBounds,
+    singleton_limit: Option<usize>,
+    mut eval: impl FnMut(usize, &[usize], bool) -> Placement<Sc>,
+) -> JointSearch<Sc> {
+    JointPlacements::search_controlled(
+        owners,
+        member_count,
+        list_len,
+        bounds,
+        singleton_limit,
+        &mut (),
+        |_| true,
+        |_, entity, positions, ranking| eval(entity, positions, ranking),
+    )
+}
+
+impl JointPlacements {
+    /// Share the evaluator's control without charging edits or scores for enumeration.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn search_controlled<Sc: Copy + Ord, C>(
+        owners: &[usize],
+        member_count: usize,
+        list_len: impl FnMut(usize) -> usize,
+        bounds: JointBounds,
+        singleton_limit: Option<usize>,
+        control: &mut C,
+        poll: impl FnMut(&mut C) -> bool,
+        eval: impl FnMut(&mut C, usize, &[usize], bool) -> Placement<Sc>,
+    ) -> JointSearch<Sc> {
+        search(
+            owners,
+            member_count,
+            list_len,
+            bounds,
+            singleton_limit,
+            control,
+            poll,
+            eval,
+        )
+        .unwrap_or(JointSearch::Interrupted)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search<Sc: Copy + Ord, C>(
     owners: &[usize],
     member_count: usize,
     mut list_len: impl FnMut(usize) -> usize,
     bounds: JointBounds,
     singleton_limit: Option<usize>,
-    mut eval: impl FnMut(usize, &[usize], bool) -> Placement<Sc>,
-) -> JointSearch<Sc> {
+    control: &mut C,
+    mut poll: impl FnMut(&mut C) -> bool,
+    mut eval: impl FnMut(&mut C, usize, &[usize], bool) -> Placement<Sc>,
+) -> Result<JointSearch<Sc>, ()> {
     let mut tracker = Tracker {
         best: None,
         second: None,
@@ -253,40 +350,48 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
         .filter(|&max_owners| member_count > 1 && max_owners < owners.len());
     let Some(max_owners) = shortlist else {
         for &entity in owners {
+            if !poll(control) {
+                return Err(());
+            }
             let len = list_len(entity);
             if let Some(count) = singleton_limit.filter(|&count| member_count == 1 && count <= len)
             {
                 for i in 0..count {
                     let position = (i as u128 * len as u128 / (count - 1).max(1) as u128) as usize;
                     let positions: JointPositions = smallvec::smallvec![position];
-                    match eval(entity, &positions, false) {
+                    match eval(control, entity, &positions, false) {
                         Placement::Scored(score) => {
                             if let Some(saved) = tracker.improved(entity, score) {
                                 *saved = positions;
                             }
                         }
                         Placement::Excluded | Placement::RankOnly(_) => continue,
-                        Placement::Stop => return JointSearch::Interrupted,
+                        Placement::Stop => return Err(()),
                     }
                 }
                 continue;
             }
-            let mut placements = JointPlacements::new(member_count, len, bounds.max_member_gap());
-            while let Some(positions) = placements.next() {
-                let score = match eval(entity, positions, false) {
+            let mut placements = JointPlacements::new_controlled(
+                member_count,
+                len,
+                bounds.max_member_gap(),
+                || poll(control),
+            )?;
+            while let Some(positions) = placements.next_controlled(|| poll(control))? {
+                let score = match eval(control, entity, positions, false) {
                     Placement::Scored(score) => score,
                     Placement::Excluded | Placement::RankOnly(_) => continue,
-                    Placement::Stop => return JointSearch::Interrupted,
+                    Placement::Stop => return Err(()),
                 };
                 if let Some(saved) = tracker.improved(entity, score) {
-                    placements.retain_current(saved);
+                    placements.retain_current(saved, &mut || poll(control))?;
                 }
             }
         }
-        return JointSearch::Done {
+        return Ok(JointSearch::Done {
             best: tracker.best,
             second: tracker.second,
-        };
+        });
     };
 
     // Contiguous placements rank the owners.
@@ -297,8 +402,8 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
         let mut owner_best = None;
         for start in 0..=len {
             positions.clear();
-            positions.extend(start..start + member_count);
-            let score = match eval(entity, &positions, true) {
+            fill_range(&mut positions, start, member_count, &mut || poll(control))?;
+            let score = match eval(control, entity, &positions, true) {
                 Placement::Scored(score) => {
                     // The next ranking probe starts from a fresh range.
                     if let Some(saved) = tracker.improved(entity, score) {
@@ -308,7 +413,7 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
                 }
                 Placement::RankOnly(score) => score,
                 Placement::Excluded => continue,
-                Placement::Stop => return JointSearch::Interrupted,
+                Placement::Stop => return Err(()),
             };
             if owner_best.is_none_or(|best| score > best) {
                 owner_best = Some(score);
@@ -321,32 +426,39 @@ pub(crate) fn search_eligible_placement<Sc: Copy + Ord>(
     // With no gaps the ranking pass already visited every placement.
     // Re-enumerating them would never enter the interruptible evaluator.
     if bounds.max_member_gap() == Some(0) {
-        return JointSearch::Done {
+        return Ok(JointSearch::Done {
             best: tracker.best,
             second: tracker.second,
-        };
+        });
     }
     ranked.sort_unstable_by_key(|&(_, rank)| rank);
     for (_, rank) in ranked {
         let entity = owners[rank];
-        let mut placements =
-            JointPlacements::new(member_count, list_len(entity), bounds.max_member_gap());
-        while let Some(positions) = placements.next() {
+        let mut placements = JointPlacements::new_controlled(
+            member_count,
+            list_len(entity),
+            bounds.max_member_gap(),
+            || poll(control),
+        )?;
+        while let Some(positions) = placements.next_controlled(|| poll(control))? {
             if JointPlacements::is_contiguous(positions) {
                 continue;
             }
-            let score = match eval(entity, positions, false) {
+            let score = match eval(control, entity, positions, false) {
                 Placement::Scored(score) => score,
                 Placement::Excluded | Placement::RankOnly(_) => continue,
-                Placement::Stop => return JointSearch::Interrupted,
+                Placement::Stop => return Err(()),
             };
             if let Some(saved) = tracker.improved(entity, score) {
-                placements.retain_current(saved);
+                placements.retain_current(saved, &mut || poll(control))?;
             }
         }
     }
-    JointSearch::Done {
+    Ok(JointSearch::Done {
         best: tracker.best,
         second: tracker.second,
-    }
+    })
 }
+
+#[cfg(test)]
+mod tests;

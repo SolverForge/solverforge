@@ -137,6 +137,30 @@ pub(crate) fn construction_units<E>(
     Some(units)
 }
 
+// A completed last trial may still win at the exact count limit. Only
+// cancellation and elapsed time interrupt a carry between scored placements.
+pub(super) fn continue_enumeration<S, D, B>(
+    phase: &mut PhaseScope<'_, '_, S, D, B>,
+    policy: StepControlPolicy,
+    scans: &mut usize,
+) -> bool
+where
+    S: PlanningSolution,
+    D: Director<S>,
+    B: ProgressCallback<S>,
+{
+    *scans += 1;
+    if !scans.is_multiple_of(crate::phase::control::GENERATION_POLL_INTERVAL) {
+        return true;
+    }
+    let scope = phase.solver_scope();
+    if scope.is_terminate_early() || scope.remaining_time().is_some_and(|t| t.is_zero()) {
+        policy.should_terminate_construction(phase.solver_scope_mut());
+        return false;
+    }
+    true
+}
+
 /// A fixed unit needs only its own list length, even on a large fleet.
 pub(crate) struct UnitOwners {
     pub(crate) rows: SmallVec<[usize; 16]>,

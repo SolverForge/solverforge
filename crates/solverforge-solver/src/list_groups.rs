@@ -13,6 +13,8 @@ mod tests;
 pub(crate) use index::{ListElementGroups, ListGroupPlacement};
 pub(crate) use joint::JointPlacements;
 pub(crate) use joint::{
-    member_gap, search_eligible_placement, search_joint_placement, JointBounds, JointChoice,
-    JointPositions, JointSearch, Placement, DEFAULT_GROUP_MEMBER_DISTANCE, DEFAULT_GROUP_OWNERS,
+    member_gap, JointBounds, JointChoice, JointPositions, JointSearch, Placement,
+    DEFAULT_GROUP_MEMBER_DISTANCE, DEFAULT_GROUP_OWNERS,
 };
+#[cfg(test)]
+pub(crate) use joint::{search_eligible_placement, search_joint_placement};

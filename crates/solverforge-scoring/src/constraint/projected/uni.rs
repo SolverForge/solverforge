@@ -6,7 +6,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use crate::api::constraint_set::IncrementalConstraint;
 use crate::stream::filter::UniFilter;
 use crate::stream::projected::{RowCoordinate, RowOwner, Source};
-use crate::stream::relational::hash::{FastMap, FastSet};
+use crate::stream::relational::hash::FastMap;
 
 /// Constraint scoring each retained projected row on its own.
 ///
@@ -19,12 +19,16 @@ where
     Sc: Score,
 {
     constraint_ref: ConstraintRef,
-    impact_type: ImpactType,
     source: Src,
-    filter: F,
-    weight: W,
+    retained: Contributions<S, Out, F, W, Sc>,
     is_hard: bool,
     source_state: Option<Src::State>,
+}
+
+struct Contributions<S, Out, F, W, Sc> {
+    impact_type: ImpactType,
+    filter: F,
+    weight: W,
     row_contributions: FastMap<RowCoordinate, Sc>,
     rows_by_owner: FastMap<RowOwner, Vec<RowCoordinate>>,
     _phantom: PhantomData<(fn() -> S, fn() -> Out)>,
@@ -51,29 +55,38 @@ where
     ) -> Self {
         Self {
             constraint_ref,
-            impact_type,
             source,
-            filter,
-            weight,
             is_hard,
             source_state: None,
-            row_contributions: FastMap::default(),
-            rows_by_owner: FastMap::default(),
-            _phantom: PhantomData,
-        }
-    }
-
-    fn compute_score(&self, output: &Out) -> Sc {
-        let base = (self.weight)(output);
-        match self.impact_type {
-            ImpactType::Penalty => -base,
-            ImpactType::Reward => base,
+            retained: Contributions {
+                impact_type,
+                filter,
+                weight,
+                row_contributions: FastMap::default(),
+                rows_by_owner: FastMap::default(),
+                _phantom: PhantomData,
+            },
         }
     }
 
     fn ensure_source_state(&mut self, solution: &S) {
         if self.source_state.is_none() {
             self.source_state = Some(self.source.build_state(solution));
+        }
+    }
+}
+
+impl<S, Out, F, W, Sc> Contributions<S, Out, F, W, Sc>
+where
+    F: UniFilter<S, Out>,
+    W: Fn(&Out) -> Sc,
+    Sc: Score,
+{
+    fn compute_score(&self, output: &Out) -> Sc {
+        let base = (self.weight)(output);
+        match self.impact_type {
+            ImpactType::Penalty => -base,
+            ImpactType::Reward => base,
         }
     }
 
@@ -117,39 +130,6 @@ where
         self.unindex_coordinate(coordinate);
         -contribution
     }
-
-    fn localized_owners(&self, descriptor_index: usize, entity_index: usize) -> Vec<RowOwner> {
-        let mut owners = Vec::new();
-        for slot in 0..self.source.source_count() {
-            if self
-                .source
-                .change_source(slot)
-                .owns_descriptor(descriptor_index)
-            {
-                owners.push(RowOwner {
-                    source_slot: slot,
-                    entity_index,
-                });
-            }
-        }
-        owners
-    }
-
-    fn coordinates_for_owners(&self, owners: &[RowOwner]) -> Vec<RowCoordinate> {
-        let mut seen = FastSet::default();
-        let mut coordinates = Vec::new();
-        for owner in owners {
-            let Some(rows) = self.rows_by_owner.get(owner) else {
-                continue;
-            };
-            for &coordinate in rows {
-                if seen.insert(coordinate) {
-                    coordinates.push(coordinate);
-                }
-            }
-        }
-        coordinates
-    }
 }
 
 impl<S, Out, Src, F, W, Sc> IncrementalConstraint<S, Sc> for Uni<S, Out, Src, F, W, Sc>
@@ -165,8 +145,8 @@ where
         let state = self.source.build_state(solution);
         let mut total = Sc::zero();
         self.source.collect_all(solution, &state, |_, output| {
-            if self.filter.test(solution, &output) {
-                total = total + self.compute_score(&output);
+            if self.retained.filter.test(solution, &output) {
+                total = total + self.retained.compute_score(&output);
             }
         });
         total
@@ -176,7 +156,7 @@ where
         let state = self.source.build_state(solution);
         let mut count = 0;
         self.source.collect_all(solution, &state, |_, output| {
-            if self.filter.test(solution, &output) {
+            if self.retained.filter.test(solution, &output) {
                 count += 1;
             }
         });
@@ -187,20 +167,16 @@ where
         self.reset();
         let state = self.source.build_state(solution);
         let mut total = Sc::zero();
-        let mut rows = Vec::new();
         self.source
             .collect_all(solution, &state, |coordinate, output| {
-                rows.push((coordinate, output));
+                total = total + self.retained.insert_row(solution, coordinate, output);
             });
         self.source_state = Some(state);
-        for (coordinate, output) in rows {
-            total = total + self.insert_row(solution, coordinate, output);
-        }
         total
     }
 
     fn on_insert(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         self.ensure_source_state(solution);
         {
             let state = self.source_state.as_mut().expect("projected source state");
@@ -213,7 +189,7 @@ where
                 );
             }
         }
-        let mut rows = Vec::new();
+        let mut total = Sc::zero();
         let state = self.source_state.as_ref().expect("projected source state");
         for owner in &owners {
             self.source.collect_entity(
@@ -221,21 +197,25 @@ where
                 state,
                 owner.source_slot,
                 owner.entity_index,
-                |coordinate, output| rows.push((coordinate, output)),
+                |coordinate, output| {
+                    total = total + self.retained.insert_row(solution, coordinate, output);
+                },
             );
-        }
-        let mut total = Sc::zero();
-        for (coordinate, output) in rows {
-            total = total + self.insert_row(solution, coordinate, output);
         }
         total
     }
 
     fn on_retract(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         let mut total = Sc::zero();
-        for coordinate in self.coordinates_for_owners(&owners) {
-            total = total + self.retract_row(coordinate);
+        // Detach in source order. Retiring a shared row unlinks it from
+        // later owners, so it contributes exactly once without a seen set.
+        for owner in &owners {
+            if let Some(rows) = self.retained.rows_by_owner.remove(owner) {
+                for coordinate in rows {
+                    total = total + self.retained.retract_row(coordinate);
+                }
+            }
         }
         if let Some(state) = self.source_state.as_mut() {
             for owner in &owners {
@@ -252,8 +232,8 @@ where
 
     fn reset(&mut self) {
         self.source_state = None;
-        self.row_contributions.clear();
-        self.rows_by_owner.clear();
+        self.retained.row_contributions.clear();
+        self.retained.rows_by_owner.clear();
     }
 
     fn name(&self) -> &str {

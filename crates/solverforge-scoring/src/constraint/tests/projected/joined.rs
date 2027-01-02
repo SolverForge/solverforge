@@ -284,3 +284,30 @@ fn joined_projected_rows_same_descriptor_owners_do_not_double_delta() {
     total = total + constraint.on_insert(&timetable, 0, 0);
     assert_eq!(total, SoftScore::of(-1));
 }
+
+#[test]
+fn shared_slot_retracts_each_projected_pair_once_across_reinsertion() {
+    let mut table = overlapping_timetable();
+    table.lessons[1].timeslot_idx = Some(0);
+    let mut constraint = overlapping_lessons_constraint(ChangeSource::Descriptor(0));
+    let mut total = constraint.initialize(&table);
+    assert_eq!(total, SoftScore::of(-1));
+    // Slot zero owns both projected rows as a timeslot and the first as a lesson.
+    for assignment in [None, Some(1), Some(0)] {
+        total = total + constraint.on_retract(&table, 0, 0);
+        assert_eq!(total, SoftScore::ZERO);
+        assert_eq!(constraint.on_retract(&table, 0, 0), SoftScore::ZERO);
+        table.lessons[0].timeslot_idx = assignment;
+        total = total + constraint.on_insert(&table, 0, 0);
+        assert_eq!(total, constraint.evaluate(&table));
+        assert_eq!(
+            total,
+            if assignment.is_some() {
+                SoftScore::of(-1)
+            } else {
+                SoftScore::ZERO
+            }
+        );
+        assert_eq!(constraint.on_insert(&table, 0, 0), SoftScore::ZERO);
+    }
+}

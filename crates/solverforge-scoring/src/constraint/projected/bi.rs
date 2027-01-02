@@ -7,7 +7,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 use crate::api::constraint_set::IncrementalConstraint;
 use crate::stream::filter::{BiFilter, UniFilter};
 use crate::stream::projected::{RowCoordinate, RowOwner, Source};
-use crate::stream::relational::hash::{FastMap, FastSet};
+use crate::stream::relational::hash::FastMap;
 
 struct ProjectedJoinRow<Out> {
     output: Out,
@@ -35,6 +35,7 @@ where
     weight: W,
     is_hard: bool,
     source_state: Option<Src::State>,
+    pending: Vec<(RowCoordinate, Out)>,
     rows: Vec<Option<ProjectedJoinRow<Out>>>,
     free_row_ids: Vec<usize>,
     rows_by_owner: FastMap<RowOwner, Vec<usize>>,
@@ -78,6 +79,7 @@ where
             weight,
             is_hard,
             source_state: None,
+            pending: Vec::new(),
             rows: Vec::new(),
             free_row_ids: Vec::new(),
             rows_by_owner: FastMap::default(),
@@ -316,39 +318,6 @@ where
         )
     }
 
-    fn localized_owners(&self, descriptor_index: usize, entity_index: usize) -> Vec<RowOwner> {
-        let mut owners = Vec::new();
-        for slot in 0..self.source.source_count() {
-            if self
-                .source
-                .change_source(slot)
-                .owns_descriptor(descriptor_index)
-            {
-                owners.push(RowOwner {
-                    source_slot: slot,
-                    entity_index,
-                });
-            }
-        }
-        owners
-    }
-
-    fn row_ids_for_owners(&self, owners: &[RowOwner]) -> Vec<usize> {
-        let mut seen = FastSet::default();
-        let mut row_ids = Vec::new();
-        for owner in owners {
-            let Some(ids) = self.rows_by_owner.get(owner) else {
-                continue;
-            };
-            for &row_id in ids {
-                if seen.insert(row_id) {
-                    row_ids.push(row_id);
-                }
-            }
-        }
-        row_ids
-    }
-
     #[cfg(test)]
     pub(crate) fn debug_row_storage_len(&self) -> usize {
         self.rows.len()
@@ -419,7 +388,7 @@ where
     }
 
     fn on_insert(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         self.ensure_source_state(solution);
         {
             let state = self.source_state.as_mut().expect("projected source state");
@@ -432,7 +401,7 @@ where
                 );
             }
         }
-        let mut rows = Vec::new();
+        let mut rows = std::mem::take(&mut self.pending);
         let state = self.source_state.as_ref().expect("projected source state");
         for owner in &owners {
             self.source.collect_entity(
@@ -448,17 +417,24 @@ where
             );
         }
         let mut total = Sc::zero();
-        for (coordinate, output) in rows {
+        for (coordinate, output) in rows.drain(..) {
             total = total + self.insert_row(solution, coordinate, output);
         }
+        self.pending = rows;
         total
     }
 
     fn on_retract(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         let mut total = Sc::zero();
-        for row_id in self.row_ids_for_owners(&owners) {
-            total = total + self.retract_row(solution, row_id);
+        // Detach in source order. Retiring a shared row unlinks it from
+        // later owners, so it contributes exactly once without a seen set.
+        for owner in &owners {
+            if let Some(rows) = self.rows_by_owner.remove(owner) {
+                for row_id in rows {
+                    total = total + self.retract_row(solution, row_id);
+                }
+            }
         }
         if let Some(state) = self.source_state.as_mut() {
             for owner in &owners {

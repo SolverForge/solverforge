@@ -39,10 +39,7 @@ where
 {
     source: Src,
     source_state: Option<Src::State>,
-    rows: DenseRowStore<StoredRow<Out>>,
-    by_coordinate: FastMap<RowCoordinate, RowHandle>,
-    by_owner: FastMap<RowOwner, Vec<RowHandle>>,
-    pending: Vec<(RowCoordinate, Out)>,
+    retained: RetainedRows<Out>,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -54,14 +51,25 @@ where
         Self {
             source,
             source_state: None,
-            rows: DenseRowStore::new(),
-            by_coordinate: FastMap::default(),
-            by_owner: FastMap::default(),
-            pending: Vec::new(),
+            retained: RetainedRows {
+                rows: DenseRowStore::new(),
+                by_coordinate: FastMap::default(),
+                by_owner: FastMap::default(),
+                max_emits: Src::MAX_EMITS,
+            },
             marker: PhantomData,
         }
     }
+}
 
+struct RetainedRows<Out> {
+    rows: DenseRowStore<StoredRow<Out>>,
+    by_coordinate: FastMap<RowCoordinate, RowHandle>,
+    by_owner: FastMap<RowOwner, Vec<RowHandle>>,
+    max_emits: usize,
+}
+
+impl<Out> RetainedRows<Out> {
     fn insert_row(&mut self, coordinate: RowCoordinate, value: Out) -> Option<RowHandle> {
         if self.by_coordinate.contains_key(&coordinate) {
             return None;
@@ -71,7 +79,7 @@ where
         coordinate.for_each_owner(|owner| {
             self.by_owner
                 .entry(owner)
-                .or_insert_with(|| Vec::with_capacity(Src::MAX_EMITS))
+                .or_insert_with(|| Vec::with_capacity(self.max_emits))
                 .push(handle);
         });
         Some(handle)
@@ -97,20 +105,6 @@ where
                 self.by_owner.remove(&owner);
             }
         });
-    }
-
-    fn localized_owners(
-        &self,
-        descriptor: usize,
-        index: usize,
-    ) -> smallvec::SmallVec<[RowOwner; 2]> {
-        (0..self.source.source_count())
-            .filter(|slot| self.source.change_source(*slot).owns_descriptor(descriptor))
-            .map(|source_slot| RowOwner {
-                source_slot,
-                entity_index: index,
-            })
-            .collect()
     }
 }
 
@@ -147,38 +141,38 @@ where
 
     fn clear(&mut self) {
         self.source_state = None;
-        self.rows.clear();
-        self.by_coordinate.clear();
-        self.by_owner.clear();
-        self.pending.clear();
+        self.retained.rows.clear();
+        self.retained.by_coordinate.clear();
+        self.retained.by_owner.clear();
     }
 
     fn initialize(&mut self, solution: &S) {
         self.clear();
         let state = self.source.build_state(solution);
-        let mut rows = Vec::new();
         self.source
             .collect_all(solution, &state, |coordinate, value| {
-                rows.push((coordinate, value))
+                self.retained.insert_row(coordinate, value);
             });
         self.source_state = Some(state);
-        for (coordinate, value) in rows {
-            self.insert_row(coordinate, value);
-        }
     }
 
     fn handles(&self) -> Vec<RowHandle> {
-        self.rows.iter().map(|(handle, _)| handle).collect()
+        self.retained
+            .rows
+            .iter()
+            .map(|(handle, _)| handle)
+            .collect()
     }
 
     fn resolve<'a>(&'a self, _solution: &'a S, handle: RowHandle) -> Option<Self::View<'a>> {
-        self.rows
+        self.retained
+            .rows
             .get(handle)
             .map(|row| ProjectedRow { value: &row.value })
     }
 
     fn visit_provenance(&self, handle: RowHandle, visitor: &mut impl FnMut(u32, usize, usize)) {
-        let Some(row) = self.rows.get(handle) else {
+        let Some(row) = self.retained.rows.get(handle) else {
             return;
         };
         row.coordinate.for_each_owner(|owner| {
@@ -200,16 +194,16 @@ where
     ) {
         removed.clear();
         inserted.clear();
-        let owners = self.localized_owners(descriptor, index);
+        let owners = RowOwner::localized(&self.source, descriptor, index);
         // Detach before retiring rows: never rescan the shrinking owner bucket.
         // Removing a shared row also unlinks it from later owners, so each
         // handle reaches the output once, in source and emission order.
         for &owner in &owners {
-            let Some(handles) = self.by_owner.remove(&owner) else {
+            let Some(handles) = self.retained.by_owner.remove(&owner) else {
                 continue;
             };
             for &handle in &handles {
-                self.remove_handle(handle, owner);
+                self.retained.remove_handle(handle, owner);
             }
             if removed.is_empty() && handles.capacity() >= removed.capacity() {
                 *removed = handles;
@@ -239,7 +233,7 @@ where
     ) {
         removed.clear();
         inserted.clear();
-        let owners = self.localized_owners(descriptor, index);
+        let owners = RowOwner::localized(&self.source, descriptor, index);
         if owners.is_empty() {
             return;
         }
@@ -252,22 +246,19 @@ where
                 .insert_entity_state(solution, state, owner.source_slot, owner.entity_index);
         }
         let state = self.source_state.as_ref().expect("projected source state");
-        let mut rows = std::mem::take(&mut self.pending);
         for owner in owners {
             self.source.collect_entity(
                 solution,
                 state,
                 owner.source_slot,
                 owner.entity_index,
-                |coordinate, value| rows.push((coordinate, value)),
+                |coordinate, value| {
+                    if let Some(handle) = self.retained.insert_row(coordinate, value) {
+                        inserted.push(handle);
+                    }
+                },
             );
         }
-        for (coordinate, value) in rows.drain(..) {
-            if let Some(handle) = self.insert_row(coordinate, value) {
-                inserted.push(handle);
-            }
-        }
-        self.pending = rows;
     }
 }
 
@@ -319,7 +310,11 @@ where
         entities: &mut Vec<EntityRef>,
     ) {
         let coordinate = match origin {
-            RowOrigin::Retained(handle) => self.rows.get(handle).map(|stored| stored.coordinate),
+            RowOrigin::Retained(handle) => self
+                .retained
+                .rows
+                .get(handle)
+                .map(|stored| stored.coordinate),
             RowOrigin::Evaluation((_, rows)) => evaluated_coordinate(rows, row.value),
         };
         if let Some(coordinate) = coordinate {

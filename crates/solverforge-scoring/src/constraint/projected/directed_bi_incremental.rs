@@ -5,7 +5,7 @@ use solverforge_core::ConstraintRef;
 
 use crate::api::constraint_set::IncrementalConstraint;
 use crate::stream::filter::{BiFilter, UniFilter};
-use crate::stream::projected::Source;
+use crate::stream::projected::{RowOwner, Source};
 
 use super::directed_bi::DirectedBi;
 
@@ -83,7 +83,7 @@ where
     }
 
     fn on_insert(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         self.ensure_source_state(solution);
         {
             let state = self.source_state.as_mut().expect("projected source state");
@@ -96,7 +96,7 @@ where
                 );
             }
         }
-        let mut rows = Vec::new();
+        let mut rows = std::mem::take(&mut self.pending);
         let state = self.source_state.as_ref().expect("projected source state");
         for owner in &owners {
             self.source.collect_entity(
@@ -112,17 +112,24 @@ where
             );
         }
         let mut total = Sc::zero();
-        for (coordinate, output) in rows {
+        for (coordinate, output) in rows.drain(..) {
             total = total + self.insert_row(solution, coordinate, output);
         }
+        self.pending = rows;
         total
     }
 
     fn on_retract(&mut self, solution: &S, entity_index: usize, descriptor_index: usize) -> Sc {
-        let owners = self.localized_owners(descriptor_index, entity_index);
+        let owners = RowOwner::localized(&self.source, descriptor_index, entity_index);
         let mut total = Sc::zero();
-        for row_id in self.row_ids_for_owners(&owners) {
-            total = total + self.retract_row(solution, row_id);
+        // Detach in source order. Retiring a shared row unlinks it from
+        // later owners, so it contributes exactly once without a seen set.
+        for owner in &owners {
+            if let Some(rows) = self.rows_by_owner.remove(owner) {
+                for row_id in rows {
+                    total = total + self.retract_row(solution, row_id);
+                }
+            }
         }
         if let Some(state) = self.source_state.as_mut() {
             for owner in &owners {

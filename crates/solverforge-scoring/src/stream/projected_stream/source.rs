@@ -99,6 +99,22 @@ pub struct RowOwner {
     pub entity_index: usize,
 }
 
+impl RowOwner {
+    pub(crate) fn localized<S, Out>(
+        source: &impl Source<S, Out>,
+        descriptor: usize,
+        entity_index: usize,
+    ) -> smallvec::SmallVec<[Self; 2]> {
+        (0..source.source_count())
+            .filter(|slot| source.change_source(*slot).owns_descriptor(descriptor))
+            .map(|source_slot| Self {
+                source_slot,
+                entity_index,
+            })
+            .collect()
+    }
+}
+
 /// The stable identity of one projected row: the entity or pair of entities
 /// it comes from and its position among their emissions. Ordering is by
 /// coordinate, which keeps projected self-joins independent of storage.

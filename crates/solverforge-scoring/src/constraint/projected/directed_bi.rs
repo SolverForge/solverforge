@@ -6,7 +6,7 @@ use solverforge_core::{ConstraintRef, ImpactType};
 
 use crate::stream::filter::{BiFilter, UniFilter};
 use crate::stream::projected::{RowCoordinate, RowOwner, Source};
-use crate::stream::relational::hash::{FastMap, FastSet};
+use crate::stream::relational::hash::FastMap;
 
 pub(super) struct ProjectedDirectedJoinRow<Out> {
     pub(super) output: Out,
@@ -34,6 +34,7 @@ where
     pub(super) weight: W,
     pub(super) is_hard: bool,
     pub(super) source_state: Option<Src::State>,
+    pub(super) pending: Vec<(RowCoordinate, Out)>,
     pub(super) rows: Vec<Option<ProjectedDirectedJoinRow<Out>>>,
     pub(super) free_row_ids: Vec<usize>,
     pub(super) rows_by_owner: FastMap<RowOwner, Vec<usize>>,
@@ -81,6 +82,7 @@ where
             weight,
             is_hard,
             source_state: None,
+            pending: Vec::new(),
             rows: Vec::new(),
             free_row_ids: Vec::new(),
             rows_by_owner: FastMap::default(),
@@ -350,42 +352,5 @@ where
             Self::filter_index(left.coordinate),
             Self::filter_index(right.coordinate),
         )
-    }
-
-    pub(super) fn localized_owners(
-        &self,
-        descriptor_index: usize,
-        entity_index: usize,
-    ) -> Vec<RowOwner> {
-        let mut owners = Vec::new();
-        for slot in 0..self.source.source_count() {
-            if self
-                .source
-                .change_source(slot)
-                .owns_descriptor(descriptor_index)
-            {
-                owners.push(RowOwner {
-                    source_slot: slot,
-                    entity_index,
-                });
-            }
-        }
-        owners
-    }
-
-    pub(super) fn row_ids_for_owners(&self, owners: &[RowOwner]) -> Vec<usize> {
-        let mut seen = FastSet::default();
-        let mut row_ids = Vec::new();
-        for owner in owners {
-            let Some(ids) = self.rows_by_owner.get(owner) else {
-                continue;
-            };
-            for &row_id in ids {
-                if seen.insert(row_id) {
-                    row_ids.push(row_id);
-                }
-            }
-        }
-        row_ids
     }
 }

@@ -5,7 +5,7 @@ use solverforge_core::domain::PlanningSolution;
 
 use super::Acceptor;
 use crate::heuristic::r#move::{
-    metadata::{MoveIdentity, ScopedEntityTabuToken, ScopedValueTabuToken},
+    metadata::{MoveIdentity, MoveUndoIdentity, ScopedEntityTabuToken, ScopedValueTabuToken},
     MoveTabuSignature,
 };
 
@@ -101,6 +101,18 @@ impl<T: PartialEq> TabuMemory<T> {
     }
 }
 
+/// Exact or reverse move identities, one slot per accepted move.
+///
+/// A `None` slot stands for an identity owned by the other memory. It still
+/// occupies its turn, so older identities expire on schedule.
+type IdentityMemory = TabuMemory<Option<MoveIdentity>>;
+
+impl IdentityMemory {
+    fn contains_identity(&self, identity: &MoveIdentity) -> bool {
+        self.entries.iter().flatten().any(|item| item == identity)
+    }
+}
+
 /// Canonical metadata-based tabu search acceptor.
 ///
 /// Unlike the previous score-tabu placeholder, this implementation uses the
@@ -110,10 +122,10 @@ impl<T: PartialEq> TabuMemory<T> {
 pub(crate) struct TabuSearchAcceptor<S: PlanningSolution> {
     entity_memory: TabuMemory<ScopedEntityTabuToken>,
     value_memory: TabuMemory<ScopedValueTabuToken>,
-    move_memory: TabuMemory<MoveIdentity>,
+    move_memory: IdentityMemory,
     // Stores undo identities emitted by accepted moves; future reverse moves
     // match this memory through their candidate move identity.
-    reverse_move_memory: TabuMemory<MoveIdentity>,
+    reverse_move_memory: IdentityMemory,
     aspiration_enabled: bool,
     best_score: Option<S::Score>,
 }
@@ -166,8 +178,25 @@ impl<S: PlanningSolution> TabuSearchAcceptor<S> {
                 .destination_value_tokens
                 .iter()
                 .any(|value_token| self.value_memory.contains(value_token))
-            || self.move_memory.contains(&signature.move_id)
-            || self.reverse_move_memory.contains(&signature.move_id)
+            || self.move_memory.contains_identity(&signature.move_id)
+            || self
+                .reverse_move_memory
+                .contains_identity(&signature.move_id)
+    }
+
+    /// Records a move whose reverse identity is its own move identity.
+    ///
+    /// A candidate is tabu when either memory holds its identity, so the
+    /// identity stays tabu for the longer of the two tenures. The memory with
+    /// that tenure owns it; the other only advances by one slot.
+    fn record_self_undoing(&mut self, move_id: MoveIdentity) {
+        let (owner, other) = if self.reverse_move_memory.tenure > self.move_memory.tenure {
+            (&mut self.reverse_move_memory, &mut self.move_memory)
+        } else {
+            (&mut self.move_memory, &mut self.reverse_move_memory)
+        };
+        owner.record(Some(move_id));
+        other.record(None);
     }
 }
 
@@ -214,25 +243,22 @@ impl<S: PlanningSolution> Acceptor<S> for TabuSearchAcceptor<S> {
         step_score: &S::Score,
         accepted_move_signature: Option<MoveTabuSignature>,
     ) {
-        if let Some(mut signature) = accepted_move_signature {
-            // Ownership transfer: retained tokens move out of the delivered
-            // signature; eviction in the ring drops them by value.
-            let mut entity_tokens = std::mem::take(&mut signature.entity_tokens);
-            let mut value_tokens = std::mem::take(&mut signature.destination_value_tokens);
+        if let Some(signature) = accepted_move_signature {
+            let MoveTabuSignature {
+                mut entity_tokens,
+                mut destination_value_tokens,
+                move_id,
+                undo_move_id,
+                ..
+            } = signature;
             self.entity_memory.record_drained(&mut entity_tokens);
-            self.value_memory.record_drained(&mut value_tokens);
-            let move_id = std::mem::take(&mut signature.move_id);
-            match &mut signature.undo_move_id {
-                /* A self-undoing move's reverse identity IS its move identity:
-                both memories hold the same id (one owned copy each, matching
-                the pre-undo-identity-enum semantics). */
-                crate::heuristic::r#move::metadata::MoveUndoIdentity::SameAsMoveId => {
-                    self.reverse_move_memory.record(move_id.clone());
-                    self.move_memory.record(move_id);
-                }
-                crate::heuristic::r#move::metadata::MoveUndoIdentity::Explicit(id) => {
-                    self.move_memory.record(move_id);
-                    self.reverse_move_memory.record(std::mem::take(id));
+            self.value_memory
+                .record_drained(&mut destination_value_tokens);
+            match undo_move_id {
+                MoveUndoIdentity::SameAsMoveId => self.record_self_undoing(move_id),
+                MoveUndoIdentity::Explicit(undo_move_id) => {
+                    self.move_memory.record(Some(move_id));
+                    self.reverse_move_memory.record(Some(undo_move_id));
                 }
             }
         }
@@ -246,3 +272,6 @@ impl<S: PlanningSolution> Acceptor<S> for TabuSearchAcceptor<S> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

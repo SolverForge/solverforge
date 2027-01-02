@@ -77,6 +77,58 @@ fn fixed_group_reads_one_length_and_unrestricted_scan_observes_cancellation() {
 }
 
 #[test]
+fn interrupted_unit_setup_retries_without_taking_members() {
+    use crate::phase::control::GENERATION_POLL_INTERVAL as N;
+    let plan = Route {
+        items: Vec::new(),
+        score: None,
+    };
+    let access = ListCheapestInsertionPhase::<Route, String>::new(
+        |_| N * 2,
+        |_| unreachable!(),
+        |_| 1,
+        |_, _| unreachable!(),
+        |_, _, _, _| unreachable!(),
+        |_, _, _| unreachable!(),
+        |_, i| i.to_string(),
+        |_, item| item.parse().unwrap(),
+        0,
+    );
+    let source = RuntimeListSourceIndex::bind(&access, &plan).unwrap();
+    let groups =
+        ListElementGroups::from_hook(1, |_| Some(0), |i| *i, |_, out| out.extend(0..2 * N));
+    let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(N));
+    let ordered: Vec<_> = (0..2 * N).rev().filter(|&i| i != N).collect();
+    let original = source.element(0).as_ptr();
+    let mut polls = 0;
+    let units = construction_units(&source, &ordered, &groups, &placement, || {
+        polls += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(polls, 10);
+    assert_eq!(units.len(), 1);
+    assert!(matches!(units[0].placed_owner, OwnerRestriction::Fixed(0)));
+    assert!(units[0].members.iter().eq(ordered.iter().rev()));
+    for interrupt in 1..=polls {
+        let mut calls = 0;
+        assert!(
+            construction_units(&source, &ordered, &groups, &placement, || {
+                calls += 1;
+                calls == interrupt
+            })
+            .is_none()
+        );
+        assert_eq!(calls, interrupt);
+        assert_eq!(source.element(0).as_ptr(), original);
+        let retry = construction_units(&source, &ordered, &groups, &placement, || false).unwrap();
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].members, units[0].members);
+        assert!(matches!(retry[0].placed_owner, OwnerRestriction::Fixed(0)));
+    }
+}
+
+#[test]
 fn interrupted_joint_search_returns_original_payloads_in_source_order() {
     let plan = Route {
         items: vec!["12".into()],
@@ -106,7 +158,8 @@ fn interrupted_joint_search_returns_original_payloads_in_source_order() {
         },
     );
     let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(12));
-    let units = construction_units(&source, &[3, 1, 0, 4, 6, 5], &groups, &placement);
+    let units =
+        construction_units(&source, &[3, 1, 0, 4, 6, 5], &groups, &placement, || false).unwrap();
     assert_eq!(units.len(), 2);
     assert_eq!(units[1].members.as_slice(), &[1]);
     let unit = &units[0];

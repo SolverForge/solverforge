@@ -52,7 +52,13 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                 return;
             };
             let solution = phase_scope.score_director().working_solution();
-            let units = construction_units(source_index, &ordered, groups, placement);
+            let Some(units) = construction_units(source_index, &ordered, groups, placement, || {
+                phase_scope.solver_scope().work_should_stop()
+            }) else {
+                control_policy.should_terminate_construction(phase_scope.solver_scope_mut());
+                phase_scope.update_best_solution();
+                return;
+            };
             if units.is_empty() || access.entity_count(solution) == 0 {
                 phase_scope.calculate_score();
                 phase_scope.update_best_solution();

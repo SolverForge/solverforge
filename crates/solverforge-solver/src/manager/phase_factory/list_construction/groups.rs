@@ -58,40 +58,72 @@ pub(crate) fn construction_units<E>(
     ordered: &[usize],
     groups: &ListElementGroups,
     placement: &ListGroupPlacement,
-) -> Vec<ConstructionUnit> {
-    let source_count = source_index.source_count();
-    let mut unassigned = vec![false; source_count];
-    for &source in ordered {
-        unassigned[source] = true;
+    mut stopped: impl FnMut() -> bool,
+) -> Option<Vec<ConstructionUnit>> {
+    use crate::phase::control::GENERATION_POLL_INTERVAL;
+    if ordered.is_empty() {
+        return Some(Vec::new());
     }
-    let mut group_by_source = vec![None; source_count];
+
+    enum PendingSource {
+        Absent,
+        Single,
+        Group(usize),
+    }
+    let mut remaining = 0;
+    let mut check = || {
+        if remaining == 0 {
+            if stopped() {
+                return None;
+            }
+            remaining = GENERATION_POLL_INTERVAL;
+        }
+        remaining -= 1;
+        Some(())
+    };
+    let mut pending = Vec::with_capacity(source_index.source_count());
+    for _ in 0..source_index.source_count() {
+        check()?;
+        pending.push(PendingSource::Absent);
+    }
+    for &source in ordered {
+        check()?;
+        pending[source] = PendingSource::Single;
+    }
     for group in 0..groups.group_count() {
         for &key in groups.members(group) {
+            check()?;
             if let Some(source) = source_index.source_index_for_key(key) {
-                group_by_source[source] = Some(group);
+                if matches!(pending[source], PendingSource::Single) {
+                    pending[source] = PendingSource::Group(group);
+                }
             }
         }
     }
-    let mut emitted = vec![false; groups.group_count()];
     let mut units = Vec::new();
     for &source in ordered {
-        let Some(group) = group_by_source[source] else {
-            units.push(ConstructionUnit {
-                members: smallvec::smallvec![source],
-                placed_owner: OwnerRestriction::Unrestricted,
-            });
-            continue;
+        check()?;
+        let group = match pending[source] {
+            PendingSource::Absent => continue,
+            PendingSource::Single => {
+                units.push(ConstructionUnit {
+                    members: smallvec::smallvec![source],
+                    placed_owner: OwnerRestriction::Unrestricted,
+                });
+                continue;
+            }
+            PendingSource::Group(group) => group,
         };
-        if std::mem::replace(&mut emitted[group], true) {
-            continue;
-        }
         let mut members = SmallVec::new();
         let mut restriction = OwnerRestriction::Unrestricted;
         for (member, &key) in groups.members(group).iter().enumerate() {
+            check()?;
             if let Some(source) = source_index
                 .source_index_for_key(key)
-                .filter(|&source| unassigned[source])
+                .filter(|&source| matches!(pending[source], PendingSource::Group(_)))
             {
+                // Groups are disjoint. Retiring all members also suppresses later emissions.
+                pending[source] = PendingSource::Absent;
                 members.push(source);
             } else if let Some((owner, _)) = placement.member_position(groups, group, member) {
                 restriction = restriction.and(OwnerRestriction::Fixed(owner));
@@ -102,7 +134,7 @@ pub(crate) fn construction_units<E>(
             placed_owner: restriction,
         });
     }
-    units
+    Some(units)
 }
 
 /// A fixed unit needs only its own list length, even on a large fleet.

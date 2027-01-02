@@ -97,6 +97,82 @@ fn optional_completion_spends_the_last_step_before_the_pending_winner() {
 }
 
 #[test]
+fn global_scalar_final_progress_cancellation_overrides_exact_allowance() {
+    use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
+    use crate::manager::SolverTerminalReason;
+    use crate::scope::{SolverProgressKind, SolverProgressRef};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let slot = ScalarVariableSlot::new(
+        0,
+        0,
+        "Queen",
+        |s: &NQueensSolution| s.queens.len(),
+        "row",
+        |s, i, _| s.queens[i].row.map(|row| row as usize),
+        |s, i, _, row| s.queens[i].row = row.map(|row| row as i64),
+        ValueSource::EntitySlice {
+            values_for_entity: |_, _, _| &[0],
+        },
+        false,
+    );
+    let model: crate::RuntimeModel<NQueensSolution, usize, Meter, Meter> =
+        crate::RuntimeModel::new(vec![crate::VariableSlot::Scalar(slot)]);
+    for construction_heuristic_type in [
+        ConstructionHeuristicType::FirstFit,
+        ConstructionHeuristicType::CheapestInsertion,
+    ] {
+        let config = ConstructionHeuristicConfig {
+            construction_heuristic_type,
+            ..Default::default()
+        };
+        for cancel in [false, true] {
+            let flag = AtomicBool::new(false);
+            let mut scope = SolverScope::new_with_callback(
+                crate::test_utils::create_simple_nqueens_director(1),
+                |progress: SolverProgressRef<'_, NQueensSolution>| {
+                    if cancel && progress.kind == SolverProgressKind::Progress {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                },
+                Some(&flag),
+                None,
+            );
+            scope.start_solving();
+            scope.calculate_score();
+            let before = scope.stats().score_calculations();
+            scope.inphase_move_count_limit = Some(1);
+            scope.inphase_score_calc_count_limit = Some(before + 1);
+            let ran = solve_global_runtime_slot_scan(
+                &config,
+                model.providers(),
+                vec![],
+                vec![ScalarOrMixedSlotOrder::Scalar {
+                    construction_slot_index: 0,
+                }],
+                &mut scope,
+            );
+            let committed = u64::from(!cancel);
+            assert_eq!(ran, !cancel);
+            assert_eq!(scope.stats().moves_evaluated(), 1);
+            assert_eq!(scope.stats().score_calculations() - before, 1);
+            assert_eq!(scope.stats().moves_accepted(), committed);
+            assert_eq!(scope.stats().moves_applied(), committed);
+            assert_eq!(
+                scope.working_solution().queens[0].row,
+                (!cancel).then_some(0)
+            );
+            let reason = if cancel {
+                SolverTerminalReason::Cancelled
+            } else {
+                SolverTerminalReason::TerminatedByConfig
+            };
+            assert_eq!(scope.terminal_reason(), reason);
+        }
+    }
+}
+
+#[test]
 fn global_cheapest_stops_at_the_trial_limit_without_rescoring_the_winner() {
     use crate::heuristic::selector::nearby_list_change::DefaultCrossEntityDistanceMeter as Meter;
     let model: crate::RuntimeModel<NQueensSolution, usize, Meter, Meter> =

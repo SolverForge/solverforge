@@ -224,6 +224,15 @@ where
                         list.insert(&move_, phase_scope.score_director_mut());
                         let score = phase_scope.score_director_mut().calculate_score();
                         finish_trial(phase_scope, trace, started);
+                        if discard_trial(phase_scope.solver_scope_mut()) {
+                            list.undo(&move_, phase_scope.score_director_mut());
+                            phase_scope.score_director_mut().restore_score_state(state);
+                            ignore(trace, phase_scope);
+                            if let Some((_, _, original_trace)) = rejected {
+                                ignore(original_trace, phase_scope);
+                            }
+                            return Iteration::None;
+                        }
                         if let Some((original, original_score, original_trace)) = rejected.take() {
                             if hard_score_delta(original_score, score)
                                 != Some(HardScoreDelta::Improving)
@@ -274,6 +283,10 @@ where
                     // Replay the first insertion, not its score calculation: the last
                     // allowed calculation may have been spent on the alternate.
                     if let Some((original, score, trace)) = rejected {
+                        if discard_trial(phase_scope.solver_scope_mut()) {
+                            ignore(trace, phase_scope);
+                            return Iteration::None;
+                        }
                         list.insert(&original, phase_scope.score_director_mut());
                         applied = Some((entity_index, score, trace));
                     }

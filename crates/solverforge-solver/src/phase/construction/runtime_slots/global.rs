@@ -108,9 +108,7 @@ where
                 Iteration::None => break,
                 Iteration::CompletedOnly => ran_step = true,
                 Iteration::Candidate(candidate) => {
-                    if phase_scope.solver_scope().is_terminate_early()
-                        || phase_scope.solver_scope().yielded_to_parent()
-                    {
+                    if discard_trial(phase_scope.solver_scope_mut()) {
                         candidate.ignore(phase_scope);
                         break;
                     }
@@ -127,6 +125,17 @@ where
         }
         ran_step
     })
+}
+
+// An exact evaluation allowance still permits committing the scored winner.
+fn discard_trial<S: PlanningSolution, D: Director<S>, C: ProgressCallback<S>>(
+    scope: &mut SolverScope<'_, S, D, C>,
+) -> bool {
+    if scope.is_terminate_early() {
+        scope.mark_cancelled();
+        return true;
+    }
+    scope.yielded_to_parent()
 }
 
 enum Iteration<'a, S>

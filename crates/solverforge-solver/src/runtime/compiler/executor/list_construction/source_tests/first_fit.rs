@@ -50,9 +50,11 @@ impl PlanningSolution for Plan {
     }
 }
 
-#[test]
-fn first_fit_retries_blocked_generated_element_after_later_commit() {
-    let list = ListVariableSlot::new(
+type List =
+    ListVariableSlot<Plan, usize, DefaultCrossEntityDistanceMeter, DefaultCrossEntityDistanceMeter>;
+
+fn generated_list() -> List {
+    ListVariableSlot::new(
         "Vehicle",
         |_: &Plan| 3,
         |p| p.routes.iter().flatten().copied().collect(),
@@ -86,18 +88,21 @@ fn first_fit_retries_blocked_generated_element_after_later_commit() {
         None,
     )
     .with_generated_list_access()
-    .with_element_owner_fn(Some(|p, &element| {
-        // Element zero is restricted to the pinned route until one is placed.
-        Some(usize::from(element != 0 || p.routes[1].contains(&1)))
-    }));
+}
+
+fn solve_first_fit<
+    D: solverforge_scoring::Director<Plan>,
+    C: crate::scope::ProgressCallback<Plan>,
+>(
+    list: List,
+    scope: &mut SolverScope<'_, Plan, D, C>,
+) -> bool {
     let binding = CompiledListSlot::from_static(&list, 0, 0, 0);
     let model = crate::RuntimeModel::new(vec![VariableSlot::List(list)]);
     let slot = binding.bind(model.providers());
-    let plan = Plan::default();
-    let (mut source, unassigned) = bind_runtime_list_source(&slot, &plan).unwrap().into_parts();
-    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
-    let director = ScoreDirector::simple(plan, descriptor, |p, _| p.routes.len());
-    let mut scope = SolverScope::new(director);
+    let (mut source, unassigned) = bind_runtime_list_source(&slot, scope.working_solution())
+        .unwrap()
+        .into_parts();
     scope.enable_candidate_trace(
         CandidateTraceHeader::new(
             String::new(),
@@ -126,7 +131,72 @@ fn first_fit_retries_blocked_generated_element_after_later_commit() {
             construction_slot_index: 0,
         }],
     );
-    assert!(phase.solve(&mut scope));
+    phase.solve(scope)
+}
+
+#[test]
+fn first_fit_last_trial_honors_callback_cancellation_but_commits_at_exact_allowance() {
+    use crate::scope::{SolverProgressKind, SolverProgressRef};
+    use std::sync::atomic::AtomicBool;
+
+    for cancel in [false, true] {
+        let terminate = AtomicBool::new(false);
+        let reports = AtomicUsize::new(0);
+        let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+        let director = ScoreDirector::simple(Plan::default(), descriptor, |p, _| p.routes.len());
+        let mut scope = SolverScope::new_with_callback(
+            director,
+            |progress: SolverProgressRef<'_, Plan>| {
+                if progress.kind == SolverProgressKind::Progress {
+                    assert_eq!(progress.telemetry.moves_evaluated, 1);
+                    assert_eq!(progress.telemetry.moves_applied, 0);
+                    reports.fetch_add(1, Ordering::SeqCst);
+                    terminate.store(cancel, Ordering::SeqCst);
+                }
+            },
+            Some(&terminate),
+            None,
+        );
+        scope.inphase_move_count_limit = Some(1);
+        scope.inphase_score_calc_count_limit = Some(1);
+        let list = generated_list().with_element_owner_fn(Some(|_, _| Some(1)));
+        let committed = solve_first_fit(list, &mut scope);
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
+        assert_eq!(committed, !cancel);
+        assert_eq!(scope.stats().moves_evaluated(), 1);
+        assert_eq!(scope.stats().score_calculations(), 1);
+        assert_eq!(scope.stats().moves_applied(), u64::from(!cancel));
+        let expected = if cancel { vec![] } else { vec![0] };
+        assert_eq!(scope.working_solution().routes, [vec![], expected]);
+        let trace = scope.stats().snapshot().candidate_trace.unwrap();
+        assert_eq!(trace.pulls.len(), 1);
+        let dispositions = &trace.pulls[0].dispositions;
+        assert!(dispositions.contains(&CandidateTraceDisposition::Evaluated));
+        assert_eq!(
+            dispositions.contains(&CandidateTraceDisposition::ForagerIgnored),
+            cancel
+        );
+        assert_eq!(
+            dispositions.contains(&CandidateTraceDisposition::Selected),
+            !cancel
+        );
+        assert_eq!(
+            dispositions.contains(&CandidateTraceDisposition::Applied),
+            !cancel
+        );
+    }
+}
+
+#[test]
+fn first_fit_retries_blocked_generated_element_after_later_commit() {
+    let list = generated_list().with_element_owner_fn(Some(|p, &element| {
+        // Element zero is restricted to the pinned route until one is placed.
+        Some(usize::from(element != 0 || p.routes[1].contains(&1)))
+    }));
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+    let director = ScoreDirector::simple(Plan::default(), descriptor, |p, _| p.routes.len());
+    let mut scope = SolverScope::new(director);
+    assert!(solve_first_fit(list, &mut scope));
     assert_eq!(scope.working_solution().routes, [vec![], vec![2, 0, 1]]);
     let trace = scope.stats().snapshot().candidate_trace.unwrap();
     let expected = [

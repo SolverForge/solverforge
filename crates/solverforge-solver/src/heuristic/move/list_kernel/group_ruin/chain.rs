@@ -437,16 +437,17 @@ impl<Sc: Copy + Ord> Search<'_, Sc> {
                 return true;
             }
         }
-        // A branch may have only one closure. Resume after the last legal
-        // terminal rather than spending every sibling's share on owner zero.
+        // Resume after the last legal terminal so one-shot siblings rotate owners.
         let count = access.entity_count(d.working_solution());
         let start = self.next_terminal;
+        // Chain emission requires every member of a unit to share its source.
+        let removed = &self.plan.removed;
         for owner in (start..count).chain(0..start) {
             if !control.poll() {
                 return false;
             }
             if !self.restrictions[self.order[depth]].allows(owner)
-                || self.plan.removed.iter().any(|p| p.0 == owner)
+                || self.plan.units().any(|unit| removed[unit.start].0 == owner)
                 || crate::pinning::entity_is_pinned(d, access.descriptor_index(), owner)
             {
                 continue;

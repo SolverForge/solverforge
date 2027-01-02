@@ -119,6 +119,35 @@ fn fixture() -> (StaticListRuinAccess<Plan, usize>, GroupRuinPlan) {
 }
 
 #[test]
+fn terminal_skips_both_sources_when_the_first_unit_spans_multiple_members() {
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    let (access, plan) = fixture();
+    let original = [(0..8).collect::<Vec<_>>(), vec![8, 9], vec![]];
+    let mut d = ScoreDirector::simple(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
+        |_, _| 3,
+    );
+    let baseline = d.calculate_score();
+    let mut budget = RepairBudget::new(&|| false, None);
+    let undo = group_ruin_trial(&access, &plan, &[0, 1], &mut d, &mut budget);
+    // One removal, one pivot, one open closure and two replay edits.
+    assert_eq!((budget.record.edits, budget.record.scores), (5, 1));
+    assert_eq!(
+        d.working_solution().routes,
+        [vec![], (0..8).collect::<Vec<_>>(), vec![8, 9]]
+    );
+    group_ruin_undo_move(&access, &plan, &undo, &mut d);
+    assert_eq!(d.working_solution().routes, original);
+    assert_eq!(d.calculate_score(), baseline);
+}
+
+#[test]
 fn interrupted_member_writes_restore_the_exact_prefix_across_owners() {
     use crate::heuristic::r#move::list_kernel::{
         group_ruin_trial, group_ruin_undo_move, RepairBudget,

@@ -68,6 +68,6 @@ fn cancelled_return_keeps_the_published_telemetry_in_place() {
     assert_eq!(metadata.telemetry.step_count, 7);
 
     let record = MANAGER.slots[job_id].record.lock().unwrap();
-    assert_eq!(record.telemetry, metadata.telemetry);
-    assert!(record.telemetry.selector_telemetry.capacity() >= SPARE);
+    assert_eq!(record.telemetry(), &metadata.telemetry);
+    assert!(record.telemetry().selector_telemetry.capacity() >= SPARE);
 }

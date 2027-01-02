@@ -35,6 +35,11 @@ pub trait ProgressCallback<S: PlanningSolution>: Send + Sync {
     #[doc(hidden)]
     const PUBLISHES_PROGRESS: bool = true;
 
+    #[doc(hidden)]
+    fn publishes_progress(&self) -> bool {
+        Self::PUBLISHES_PROGRESS
+    }
+
     /// Handles one report. Runs on the solver thread, so it should return
     /// quickly.
     fn invoke(&self, progress: SolverProgressRef<'_, S>);

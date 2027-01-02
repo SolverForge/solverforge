@@ -1,3 +1,9 @@
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BestRevision {
+    revision: u64,
+    from_working: bool,
+}
+
 /// Solver-wide state of one solve: the score director with the working
 /// solution, the best solution and scores, the seeded random generator,
 /// termination limits, lifecycle control and statistics.
@@ -24,7 +30,7 @@ pub struct SolverScope<'t, S: PlanningSolution, D: Director<S>, ProgressCb = ()>
     progress_pulse: Option<ProgressPulse>,
     terminal_reason: Option<SolverTerminalReason>,
     last_best_elapsed: Option<Duration>,
-    best_solution_revision: Option<u64>,
+    best_solution_revision: Option<BestRevision>,
     solution_revision: u64,
     /* Monotonic count of working-solution writes: every committed mutation
     and every wholesale replacement. Unlike `solution_revision`, it never
@@ -371,9 +377,31 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     /// from a fresh recalculation.
     pub fn calculate_score(&mut self) -> S::Score {
         self.record_score_calculation();
-        let score = self.score_director.calculate_score();
+        self.calculate_scope_score("calculate_score")
+    }
+
+    fn calculate_scope_score(&mut self, context: &str) -> S::Score {
+        let score = if self.environment_mode.asserts_every_score_calculation() {
+            // The scope checks this calculation itself. A custom director may
+            // implement fresh_score but leave set_score_assertion a no-op.
+            // Suppress only the nested assertion, restoring it even on unwind.
+            struct Restore<'a, S: PlanningSolution, D: Director<S>>(
+                &'a mut D,
+                std::marker::PhantomData<fn() -> S>,
+            );
+            impl<S: PlanningSolution, D: Director<S>> Drop for Restore<'_, S, D> {
+                fn drop(&mut self) {
+                    self.0.set_score_assertion(true);
+                }
+            }
+            let guard = Restore::<S, D>(&mut self.score_director, std::marker::PhantomData);
+            guard.0.set_score_assertion(false);
+            guard.0.calculate_score()
+        } else {
+            self.score_director.calculate_score()
+        };
         self.current_score = Some(score);
-        self.assert_score_consistent("calculate_score", score);
+        self.assert_score_consistent(context, score);
         score
     }
 
@@ -397,8 +425,7 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
             self.start_solving();
         }
         let score = self.calculate_score();
-        let solution = self.score_director.clone_working_solution();
-        self.set_best_solution(solution, score);
+        self.retain_scored_working_solution(score);
         score
     }
 
@@ -430,5 +457,4 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     pub fn current_score(&self) -> Option<&S::Score> {
         self.current_score.as_ref()
     }
-
 }

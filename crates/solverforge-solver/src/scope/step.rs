@@ -67,14 +67,15 @@ impl<'t, 'a, 'b, S: PlanningSolution, D: Director<S>, BestCb: ProgressCallback<S
     ) -> Self {
         let step_index = phase_scope.step_count();
         let control_polling_required = phase_scope.solver_scope().config_control_polling_required();
+        let progress_polling_required = phase_scope.solver_scope().publishes_progress()
+            || tracing::enabled!(tracing::Level::DEBUG);
         Self {
             phase_scope,
             step_index,
             step_score: None,
             control_policy,
             control_polling_required,
-            progress_polling_required: BestCb::PUBLISHES_PROGRESS
-                || tracing::enabled!(tracing::Level::DEBUG),
+            progress_polling_required,
         }
     }
 

@@ -307,13 +307,6 @@ impl SolverTelemetry {
     pub(crate) fn take_candidate_trace(&mut self) -> Option<CandidateTraceTelemetry> {
         self.candidate_trace.take()
     }
-
-    /// Splits bounded diagnostic detail from compact publication telemetry
-    /// without cloning either payload.
-    pub(crate) fn split_candidate_trace(mut self) -> (Self, Option<CandidateTraceTelemetry>) {
-        let candidate_trace = self.take_candidate_trace();
-        (self, candidate_trace)
-    }
 }
 
 /// A count of work items and the time spent on them.

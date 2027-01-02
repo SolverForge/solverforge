@@ -30,7 +30,7 @@ impl<'t, 'a, S: PlanningSolution, D: Director<S>, BestCb: ProgressCallback<S>>
         let candidate_trace_phase_index = solver_scope.begin_candidate_trace_phase();
         solver_scope.begin_phase_progress(phase_index, phase_type, 0, 0);
         solver_scope.stats_mut().begin_phase(phase_type);
-        let starting_score = solver_scope.best_score().cloned();
+        let starting_score = solver_scope.best_score().copied();
         Self {
             solver_scope,
             phase_index,
@@ -136,14 +136,14 @@ impl<'t, 'a, S: PlanningSolution, D: Director<S>, BestCb: ProgressCallback<S>>
     /// Publishes a progress report through the solver's progress callback
     /// (without the applied-move trace).
     pub fn report_progress(&self) {
-        self.solver_scope.report_phase_progress();
+        self.solver_scope.report_progress();
     }
 
     /// Logs a `progress` debug event and publishes a progress report when the
     /// progress interval has elapsed. Returns whether a report was made; always
     /// `false` when neither a progress callback nor debug logging is active.
     pub fn report_progress_if_due(&mut self) -> bool {
-        if !BestCb::PUBLISHES_PROGRESS && !tracing::enabled!(tracing::Level::DEBUG) {
+        if !self.solver_scope.publishes_progress() && !tracing::enabled!(tracing::Level::DEBUG) {
             return false;
         }
         let (step_count, moves_evaluated) = {

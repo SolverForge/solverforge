@@ -208,8 +208,7 @@ impl PhaseStats {
         selector_index: usize,
         selector_label: impl Into<String>,
     ) -> &mut SelectorTelemetry {
-        let selector_label = selector_label.into();
-        self.selector_stats_entry_lazy(selector_index, true, move || selector_label)
+        self.selector_stats_entry_lazy(selector_index, true, || selector_label.into())
     }
 
     /// Records `count` generated moves for `selector_index`, building its

@@ -8,6 +8,32 @@ use super::SolverStats;
 #[cfg(test)]
 mod tests;
 
+#[derive(Debug)]
+pub(super) struct FinishedPhase {
+    stats: PhaseStats,
+    elapsed: std::time::Duration,
+    score_improving: u64,
+    applied_improving: u64,
+}
+
+impl FinishedPhase {
+    pub(super) fn fold(
+        mut stats: PhaseStats,
+        elapsed: std::time::Duration,
+        totals: &mut PhaseStats,
+    ) -> Self {
+        let score_improving = stats.moves_score_improving();
+        let applied_improving = stats.moves_applied_improving();
+        totals.fold_finished(&mut stats);
+        Self {
+            stats,
+            elapsed,
+            score_improving,
+            applied_improving,
+        }
+    }
+}
+
 impl SolverStats {
     /// Returns the solve's telemetry: run totals, one entry per started phase
     /// (the running one last), and the applied-move and candidate traces.
@@ -89,11 +115,11 @@ impl SolverStats {
         let mut phases = Vec::<PhaseTelemetry>::with_capacity(
             self.finished_phases.len() + usize::from(self.current_phase.is_some()),
         );
-        phases.extend(
-            self.finished_phases
-                .iter()
-                .map(|phase| phase.stats.snapshot_with_elapsed(phase.elapsed)),
-        );
+        phases.extend(self.finished_phases.iter().map(|phase| PhaseTelemetry {
+            moves_score_improving: phase.score_improving,
+            moves_applied_improving: phase.applied_improving,
+            ..phase.stats.snapshot_with_elapsed(phase.elapsed)
+        }));
         if let Some(phase) = &self.current_phase {
             phases.push(
                 phase

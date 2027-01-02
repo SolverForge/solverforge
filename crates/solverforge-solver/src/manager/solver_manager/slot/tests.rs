@@ -9,9 +9,10 @@ const JOB_ID: usize = 5;
 fn undelivered_events_advance_the_sequence_without_metadata() {
     let slot = JobSlot::<TestSolution>::new();
     let (sender, receiver) = mpsc::unbounded_channel();
-    assert!(slot.try_initialize(sender));
+    assert!(slot.try_initialize(&mut Some(sender)));
 
     slot.with_publication(|sender, record| {
+        assert_eq!(sender.as_ref().unwrap().strong_count(), 1);
         let (_, metadata) = record
             .next_event(sender, JOB_ID, SolverLifecycleState::Solving, None)
             .expect("a live receiver gets metadata");
@@ -31,7 +32,7 @@ fn undelivered_events_advance_the_sequence_without_metadata() {
 fn cancelling_a_returned_solve_leaves_a_terminal_job_unchanged() {
     let slot = JobSlot::<TestSolution>::new();
     let (sender, mut events) = mpsc::unbounded_channel();
-    assert!(slot.try_initialize(sender));
+    assert!(slot.try_initialize(&mut Some(sender)));
     slot.record.lock().unwrap().best_score = Some(SoftScore::of(4));
 
     slot.cancel_returned_solve(JOB_ID);

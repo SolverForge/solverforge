@@ -13,10 +13,24 @@ use solverforge_scoring::{ConstraintSet, Director, ScoreDirector};
 
 use crate::scope::SolverScope;
 
-#[derive(Clone, Debug)]
+thread_local! {
+    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Debug)]
 struct Plan {
     values: Vec<Option<i64>>,
     score: Option<SoftScore>,
+}
+
+impl Clone for Plan {
+    fn clone(&self) -> Self {
+        COPIES.set(COPIES.get() + 1);
+        Self {
+            values: self.values.clone(),
+            score: self.score,
+        }
+    }
 }
 
 impl PlanningSolution for Plan {
@@ -133,4 +147,46 @@ fn full_assert_reaches_evaluator_replicas() {
     assert!(panics(|| {
         replica.calculate_score();
     }));
+}
+
+#[test]
+fn full_assert_recalculates_once_per_scope_call_and_restores_direct_checks() {
+    let mut scope = drifted_scope(EnvironmentMode::FullAssert);
+    scope.score_director_mut().working_solution_mut().values[0] = Some(1);
+    COPIES.set(0);
+    assert_eq!(scope.calculate_score(), SoftScore::of(-1));
+    assert_eq!(COPIES.replace(0), 1);
+    scope.update_best_solution();
+    assert_eq!(COPIES.replace(0), 2); // One check and the new incumbent.
+    scope.update_best_solution();
+    assert_eq!(COPIES.replace(0), 1);
+    scope.score_director_mut().working_solution_mut().values[0] = None;
+    assert!(panics(|| {
+        scope.score_director_mut().calculate_score();
+    }));
+    assert_eq!(COPIES.get(), 1);
+}
+#[test]
+fn publication_reuses_only_an_unchanged_working_snapshot() {
+    let mut scope = drifted_scope(EnvironmentMode::Reproducible);
+    scope.score_director_mut().working_solution_mut().values[0] = Some(1);
+    COPIES.set(0);
+    let score = scope.initialize_working_solution_as_best();
+    scope.publish_current_solution_as_best();
+    assert_eq!(COPIES.replace(0), 1);
+    scope.set_best_solution(
+        Plan {
+            values: vec![None],
+            score: Some(score),
+        },
+        score,
+    );
+    scope.publish_current_solution_as_best();
+    assert_eq!(scope.best_solution().unwrap().values[0], Some(1));
+    assert_eq!(COPIES.replace(0), 1);
+    scope.mutate(|director| director.working_solution_mut().values[0] = Some(7));
+    scope.publish_current_solution_as_best();
+    let (solution, ..) = scope.take_solution_and_stats();
+    assert_eq!(solution.values[0], Some(7));
+    assert_eq!(COPIES.get(), 1);
 }

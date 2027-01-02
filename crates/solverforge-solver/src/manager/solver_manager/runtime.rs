@@ -76,21 +76,6 @@ impl<S: PlanningSolution> Debug for SolverRuntime<S> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EventKind {
-    Progress,
-    Resumed,
-    Cancelled,
-}
-
-/// Why a completion was not published; its payload is handed back to the caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CompletionDeferral {
-    Pause,
-    Cancel,
-    AlreadyTerminal,
-}
-
 impl<S: PlanningSolution> SolverRuntime<S> {
     pub(super) fn new(job_id: usize, slot: &'static JobSlot<S>) -> Self {
         Self { job_id, slot }
@@ -203,7 +188,25 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         best_score: Option<S::Score>,
         telemetry: SolverTelemetry,
     ) {
-        self.emit_non_snapshot_event(current_score, best_score, telemetry, EventKind::Progress);
+        if !self.is_retained() {
+            return;
+        }
+        self.slot.with_publication(|sender, record| {
+            let state = self.current_state();
+            record.current_score = current_score;
+            record.best_score = best_score;
+            record.publish_telemetry(telemetry);
+            if state != SolverLifecycleState::Paused {
+                record.checkpoint_available = false;
+            }
+            if let Some((sender, metadata)) = record.next_event(sender, self.job_id, state, None) {
+                let _ = sender.send(SolverEvent::Progress { metadata });
+            }
+        });
+    }
+
+    pub(crate) fn is_retained(&self) -> bool {
+        self.job_id != usize::MAX
     }
 
     /// Publishes a new best solution: retains it as the next snapshot and emits
@@ -215,13 +218,14 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         best_score: S::Score,
         telemetry: SolverTelemetry,
     ) {
+        if !self.is_retained() {
+            return;
+        }
         self.slot.with_publication(|sender, record| {
             let state = self.current_state();
             let terminal_reason = record.terminal_reason;
             record.current_score = current_score;
             record.best_score = Some(best_score);
-            record.publish_telemetry(telemetry);
-
             let delivery = sender.map(|sender| (sender, solution.clone()));
             let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                 job_id: self.job_id,
@@ -230,7 +234,7 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 terminal_reason,
                 current_score,
                 best_score: Some(best_score),
-                telemetry: record.telemetry.clone(),
+                telemetry,
                 solution,
             });
 
@@ -250,7 +254,26 @@ impl<S: PlanningSolution> SolverRuntime<S> {
     /// the job resumes. A no-op once the job is terminal.
     pub fn emit_completed(
         &self,
-        mut solution: S,
+        solution: S,
+        current_score: Option<S::Score>,
+        best_score: S::Score,
+        telemetry: SolverTelemetry,
+        terminal_reason: SolverTerminalReason,
+    ) {
+        self.complete(
+            std::borrow::Cow::Owned(solution),
+            current_score,
+            best_score,
+            telemetry,
+            terminal_reason,
+        );
+    }
+
+    // Configured callers return the result by value. Borrow it until a
+    // retained publication actually needs independent ownership.
+    pub(crate) fn complete(
+        &self,
+        mut solution: std::borrow::Cow<'_, S>,
         current_score: Option<S::Score>,
         best_score: S::Score,
         mut telemetry: SolverTelemetry,
@@ -259,10 +282,10 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         loop {
             let deferred = self.slot.with_publication(|sender, record| {
                 if self.current_state().is_terminal() {
-                    return Some((CompletionDeferral::AlreadyTerminal, solution, telemetry));
+                    return None;
                 }
                 if self.is_cancel_requested() {
-                    return Some((CompletionDeferral::Cancel, solution, telemetry));
+                    return Some((false, solution, telemetry));
                 }
                 if self.is_pause_requested()
                     || matches!(
@@ -270,16 +293,17 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                         SolverLifecycleState::PauseRequested | SolverLifecycleState::Paused
                     )
                 {
-                    return Some((CompletionDeferral::Pause, solution, telemetry));
+                    return Some((true, solution, telemetry));
                 }
-
                 self.slot.state.store(SLOT_COMPLETED, Ordering::SeqCst);
                 record.terminal_reason = Some(terminal_reason);
                 record.checkpoint_available = false;
                 record.current_score = current_score;
                 record.best_score = Some(best_score);
-                record.publish_telemetry(telemetry);
-
+                if !self.is_retained() {
+                    return None;
+                }
+                let solution = solution.into_owned();
                 let delivery = sender.map(|sender| (sender, solution.clone()));
                 let snapshot_revision = record.push_snapshot(super::types::SolverSnapshot {
                     job_id: self.job_id,
@@ -288,10 +312,9 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                     terminal_reason: Some(terminal_reason),
                     current_score,
                     best_score: Some(best_score),
-                    telemetry: record.telemetry.clone(),
+                    telemetry,
                     solution,
                 });
-
                 if let Some(((sender, solution), metadata)) = record.next_event(
                     delivery,
                     self.job_id,
@@ -302,35 +325,17 @@ impl<S: PlanningSolution> SolverRuntime<S> {
                 }
                 None
             });
-            let Some((deferral, unpublished_solution, unpublished_telemetry)) = deferred else {
+            let Some((pause, unpublished_solution, unpublished_telemetry)) = deferred else {
                 return;
             };
             solution = unpublished_solution;
             telemetry = unpublished_telemetry;
-
-            match deferral {
-                CompletionDeferral::AlreadyTerminal => return,
-                CompletionDeferral::Cancel => {
-                    self.emit_cancelled(current_score, Some(best_score), telemetry);
-                    return;
-                }
-                CompletionDeferral::Pause => {
-                    // The pause snapshot and the later completion each own a copy.
-                    if self.can_settle_pause()
-                        && self.pause_with_snapshot(
-                            solution.clone(),
-                            current_score,
-                            Some(best_score),
-                            telemetry.clone(),
-                        )
-                    {
-                        continue;
-                    }
-                    if self.is_cancel_requested() {
-                        self.emit_cancelled(current_score, Some(best_score), telemetry);
-                        return;
-                    }
-                }
+            if !pause {
+                self.emit_cancelled(current_score, Some(best_score), telemetry);
+                return;
+            }
+            if !self.pause_for_completion(&solution, current_score, best_score, &mut telemetry) {
+                return;
             }
         }
     }
@@ -343,14 +348,33 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         best_score: Option<S::Score>,
         telemetry: SolverTelemetry,
     ) {
-        self.emit_non_snapshot_terminal_event(
-            SolverLifecycleState::Cancelled,
-            SolverTerminalReason::Cancelled,
-            current_score,
-            best_score,
-            telemetry,
-            EventKind::Cancelled,
-        );
+        self.cancel_with_telemetry(current_score, best_score, Some(telemetry));
+    }
+
+    fn cancel_with_telemetry(
+        &self,
+        current_score: Option<S::Score>,
+        best_score: Option<S::Score>,
+        telemetry: Option<SolverTelemetry>,
+    ) {
+        self.slot.with_publication(|sender, record| {
+            if self.current_state().is_terminal() {
+                return;
+            }
+            self.slot.state.store(SLOT_CANCELLED, Ordering::SeqCst);
+            record.terminal_reason = Some(SolverTerminalReason::Cancelled);
+            record.checkpoint_available = false;
+            record.current_score = current_score;
+            record.best_score = best_score;
+            if let Some(telemetry) = telemetry {
+                record.publish_telemetry(telemetry);
+            }
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, SolverLifecycleState::Cancelled, None)
+            {
+                let _ = sender.send(SolverEvent::Cancelled { metadata });
+            }
+        });
     }
 
     /// Ends the job as failed with the `error` message and emits
@@ -385,81 +409,6 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         self.slot
             .raw_state()
             .expect("runtime accessed a freed job slot")
-    }
-
-    fn emit_non_snapshot_event(
-        &self,
-        current_score: Option<S::Score>,
-        best_score: Option<S::Score>,
-        telemetry: SolverTelemetry,
-        kind: EventKind,
-    ) {
-        self.slot.with_publication(|sender, record| {
-            if kind == EventKind::Resumed && self.is_cancel_requested() {
-                return;
-            }
-            let lifecycle_state = match kind {
-                EventKind::Progress => self.current_state(),
-                EventKind::Resumed => {
-                    self.slot.state.store(SLOT_SOLVING, Ordering::SeqCst);
-                    SolverLifecycleState::Solving
-                }
-                EventKind::Cancelled => unreachable!(),
-            };
-            record.current_score = current_score;
-            record.best_score = best_score;
-            record.publish_telemetry(telemetry);
-            if lifecycle_state != SolverLifecycleState::Paused {
-                record.checkpoint_available = false;
-            }
-            if let Some((sender, metadata)) =
-                record.next_event(sender, self.job_id, lifecycle_state, None)
-            {
-                let _ = sender.send(match kind {
-                    EventKind::Progress => SolverEvent::Progress { metadata },
-                    EventKind::Resumed => SolverEvent::Resumed { metadata },
-                    EventKind::Cancelled => unreachable!(),
-                });
-            }
-        });
-    }
-
-    fn emit_non_snapshot_terminal_event(
-        &self,
-        lifecycle_state: SolverLifecycleState,
-        terminal_reason: SolverTerminalReason,
-        current_score: Option<S::Score>,
-        best_score: Option<S::Score>,
-        telemetry: SolverTelemetry,
-        kind: EventKind,
-    ) {
-        self.slot.with_publication(|sender, record| {
-            if self.current_state().is_terminal() {
-                return;
-            }
-            match lifecycle_state {
-                SolverLifecycleState::Cancelled => {
-                    self.slot.state.store(SLOT_CANCELLED, Ordering::SeqCst);
-                }
-                SolverLifecycleState::Failed => {
-                    self.slot.state.store(SLOT_FAILED, Ordering::SeqCst);
-                }
-                _ => {}
-            }
-            record.terminal_reason = Some(terminal_reason);
-            record.checkpoint_available = false;
-            record.current_score = current_score;
-            record.best_score = best_score;
-            record.publish_telemetry(telemetry);
-            if let Some((sender, metadata)) =
-                record.next_event(sender, self.job_id, lifecycle_state, None)
-            {
-                let _ = sender.send(match kind {
-                    EventKind::Cancelled => SolverEvent::Cancelled { metadata },
-                    EventKind::Progress | EventKind::Resumed => unreachable!(),
-                });
-            }
-        });
     }
 }
 

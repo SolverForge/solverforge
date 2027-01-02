@@ -13,10 +13,14 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         self.current_score = Some(score);
     }
 
+    pub(crate) fn publishes_progress(&self) -> bool {
+        self.progress_callback.publishes_progress()
+    }
+
     /// Publishes a progress report through the progress callback; a no-op for
     /// the `()` callback.
     pub fn report_progress(&self) {
-        if !ProgressCb::PUBLISHES_PROGRESS {
+        if !self.publishes_progress() {
             return;
         }
         let best_score = self
@@ -63,29 +67,10 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         pulse.take_due(now, phase_index, phase_type, step_count, move_count)
     }
 
-    pub(crate) fn report_phase_progress(&self) {
-        if !ProgressCb::PUBLISHES_PROGRESS {
-            return;
-        }
-        let best_score = self
-            .best_solution_publication_enabled
-            .then_some(self.best_score.as_ref())
-            .flatten();
-        let telemetry = self.stats.snapshot_without_applied_move_trace();
-        self.progress_callback.invoke(SolverProgressRef {
-            kind: SolverProgressKind::Progress,
-            status: self.progress_state(),
-            solution: None,
-            current_score: self.current_score.as_ref(),
-            best_score,
-            telemetry,
-        });
-    }
-
     /// Publishes the best solution through the progress callback; a no-op for
     /// the `()` callback or while best-solution publication is deferred.
     pub fn report_best_solution(&self) {
-        if !ProgressCb::PUBLISHES_PROGRESS || !self.best_solution_publication_enabled {
+        if !self.publishes_progress() || !self.best_solution_publication_enabled {
             return;
         }
         self.progress_callback.invoke(SolverProgressRef {
@@ -101,9 +86,7 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     /// Scores the working solution and, when it beats the best score (or no
     /// best exists), clones it as the new best solution and publishes it.
     pub fn update_best_solution(&mut self) {
-        let current_score = self.score_director.calculate_score();
-        self.current_score = Some(current_score);
-        self.assert_score_consistent("update_best_solution", current_score);
+        let current_score = self.calculate_scope_score("update_best_solution");
         self.observe_phase_score(current_score, self.total_step_count);
         let is_better = match &self.best_score {
             None => true,
@@ -114,7 +97,10 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
             self.best_solution = Some(self.score_director.clone_working_solution());
             self.best_score = Some(current_score);
             self.last_best_elapsed = self.elapsed();
-            self.best_solution_revision = Some(self.solution_revision);
+            self.best_solution_revision = Some(BestRevision {
+                revision: self.solution_revision,
+                from_working: true,
+            });
             self.report_best_solution();
         }
     }
@@ -128,10 +114,13 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         };
 
         if current_score == best_score
-            && self.best_solution_revision != Some(self.solution_revision)
+            && self.best_solution_revision.map(|best| best.revision) != Some(self.solution_revision)
         {
             self.best_solution = Some(self.score_director.clone_working_solution());
-            self.best_solution_revision = Some(self.solution_revision);
+            self.best_solution_revision = Some(BestRevision {
+                revision: self.solution_revision,
+                from_working: true,
+            });
             self.report_best_solution();
         }
     }
@@ -139,6 +128,10 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
     /// Records `solution` with `score` as the best solution (and the current
     /// score), starting the solve clock if needed. Does not publish it.
     pub fn set_best_solution(&mut self, solution: S, score: S::Score) {
+        self.record_best_solution(solution, score, false);
+    }
+
+    fn record_best_solution(&mut self, solution: S, score: S::Score, from_working: bool) {
         if self.stats.started_at().is_none() {
             self.start_solving();
         }
@@ -146,7 +139,10 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
         self.best_solution = Some(solution);
         self.best_score = Some(score);
         self.last_best_elapsed = self.elapsed();
-        self.best_solution_revision = Some(self.solution_revision);
+        self.best_solution_revision = Some(BestRevision {
+            revision: self.solution_revision,
+            from_working,
+        });
         self.observe_phase_score(score, self.total_step_count);
     }
 
@@ -158,8 +154,24 @@ impl<'t, S: PlanningSolution, D: Director<S>, ProgressCb: ProgressCallback<S>>
 
     pub(crate) fn retain_current_solution_as_best(&mut self) {
         let score = self.calculate_score();
-        let solution = self.score_director.clone_working_solution();
-        self.set_best_solution(solution, score);
+        self.retain_scored_working_solution(score);
+    }
+
+    fn retain_scored_working_solution(&mut self, score: S::Score) {
+        // A caller-supplied incumbent can tie the working score at this
+        // revision without containing the working solution.
+        let retained = if self.best_score == Some(score)
+            && self.best_solution_revision
+                == Some(BestRevision {
+                    revision: self.solution_revision,
+                    from_working: true,
+                }) {
+            self.best_solution.take()
+        } else {
+            None
+        };
+        let solution = retained.unwrap_or_else(|| self.score_director.clone_working_solution());
+        self.record_best_solution(solution, score, true);
     }
 
     pub(crate) fn rng(&mut self) -> &mut StdRng {

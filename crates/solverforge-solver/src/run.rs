@@ -62,6 +62,10 @@ impl<S: PlanningSolution> fmt::Debug for ChannelProgressCallback<S> {
 }
 
 impl<S: PlanningSolution> ProgressCallback<S> for ChannelProgressCallback<S> {
+    fn publishes_progress(&self) -> bool {
+        self.runtime.is_retained()
+    }
+
     fn invoke(&self, progress: SolverProgressRef<'_, S>) {
         match progress.kind {
             SolverProgressKind::Progress => {
@@ -295,11 +299,15 @@ where
     let generated = stats.generated_throughput();
     let evaluated = stats.evaluated_throughput();
     let accepted = stats.moves_accepted();
-    let final_telemetry = stats.into_snapshot();
+    let final_telemetry = if runtime.is_retained() {
+        stats.into_snapshot()
+    } else {
+        Default::default()
+    };
     match terminal_reason {
         SolverTerminalReason::Completed | SolverTerminalReason::TerminatedByConfig => {
-            runtime.emit_completed(
-                solution.clone(),
+            runtime.complete(
+                std::borrow::Cow::Borrowed(&solution),
                 current_score,
                 final_score,
                 final_telemetry,

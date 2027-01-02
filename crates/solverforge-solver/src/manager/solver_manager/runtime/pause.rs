@@ -2,11 +2,11 @@ use std::sync::atomic::Ordering;
 
 use solverforge_core::domain::PlanningSolution;
 
-use super::{EventKind, SolverRuntime};
+use super::{SolverRuntime, SLOT_SOLVING};
 use crate::manager::solver_manager::slot::SLOT_PAUSED;
 use crate::manager::{SolverEvent, SolverLifecycleState};
 use crate::scope::{ProgressCallback, SolverScope};
-use crate::stats::SolverTelemetry;
+use crate::stats::{CandidateTraceTelemetry, SolverTelemetry};
 
 impl<S: PlanningSolution> SolverRuntime<S> {
     pub(crate) fn pause_if_requested<D, ProgressCb>(
@@ -52,46 +52,8 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         best_score: Option<S::Score>,
         telemetry: SolverTelemetry,
     ) -> bool {
-        if !self.can_settle_pause() {
-            return false;
-        }
-
-        let (telemetry, candidate_trace) = telemetry.split_candidate_trace();
-        let published = self.slot.with_publication(|sender, record| {
-            if !self.can_settle_pause() || self.current_state().is_terminal() {
-                return false;
-            }
-            self.slot.state.store(SLOT_PAUSED, Ordering::SeqCst);
-            let terminal_reason = record.terminal_reason;
-            record.checkpoint_available = true;
-            record.current_score = current_score;
-            record.best_score = best_score;
-            record.publish_telemetry_with_candidate_trace(telemetry.clone(), candidate_trace);
-
-            let snapshot_revision = record.push_snapshot(crate::manager::SolverSnapshot {
-                job_id: self.job_id,
-                snapshot_revision: 0,
-                lifecycle_state: SolverLifecycleState::Paused,
-                terminal_reason,
-                current_score,
-                best_score,
-                telemetry: record.telemetry.clone(),
-                solution,
-            });
-            if let Some((sender, metadata)) = record.next_event(
-                sender,
-                self.job_id,
-                SolverLifecycleState::Paused,
-                Some(snapshot_revision),
-            ) {
-                let _ = sender.send(SolverEvent::Paused { metadata });
-            }
-            true
-        });
-        if !published {
-            return false;
-        }
-        self.wait_for_resume(current_score, best_score, telemetry)
+        self.publish_pause(current_score, best_score, || (Some(solution), telemetry))
+            && self.wait_for_resume().is_some()
     }
 
     fn pause_without_snapshot(
@@ -99,45 +61,95 @@ impl<S: PlanningSolution> SolverRuntime<S> {
         current_score: Option<S::Score>,
         telemetry: SolverTelemetry,
     ) -> bool {
-        let (telemetry, candidate_trace) = telemetry.split_candidate_trace();
-        let published = self.slot.with_publication(|sender, record| {
+        self.publish_pause(current_score, None, || (None, telemetry))
+            && self.wait_for_resume().is_some()
+    }
+
+    pub(super) fn pause_for_completion(
+        &self,
+        solution: &S,
+        current_score: Option<S::Score>,
+        best_score: S::Score,
+        telemetry: &mut SolverTelemetry,
+    ) -> bool {
+        // Both revisions own compact telemetry. The diagnostic trace has
+        // only one owner, transferred back when the pause ends.
+        if !self.publish_pause(current_score, Some(best_score), || {
+            let trace = telemetry.take_candidate_trace();
+            let mut paused = telemetry.clone();
+            paused.candidate_trace = trace;
+            (Some(solution.clone()), paused)
+        }) {
+            return true;
+        }
+        if let Some(trace) = self.wait_for_resume() {
+            telemetry.candidate_trace = trace;
+            true
+        } else {
+            self.cancel_with_telemetry(current_score, Some(best_score), None);
+            false
+        }
+    }
+
+    fn publish_pause(
+        &self,
+        current_score: Option<S::Score>,
+        best_score: Option<S::Score>,
+        payload: impl FnOnce() -> (Option<S>, SolverTelemetry),
+    ) -> bool {
+        self.slot.with_publication(|sender, record| {
             if !self.can_settle_pause() || self.current_state().is_terminal() {
                 return false;
             }
+            let (solution, telemetry) = payload();
             self.slot.state.store(SLOT_PAUSED, Ordering::SeqCst);
-            record.checkpoint_available = false;
+            record.checkpoint_available = solution.is_some();
             record.current_score = current_score;
-            record.best_score = None;
-            record.publish_telemetry_with_candidate_trace(telemetry.clone(), candidate_trace);
+            record.best_score = best_score;
+            let revision = if let Some(solution) = solution {
+                Some(record.push_snapshot(crate::manager::SolverSnapshot {
+                    job_id: self.job_id,
+                    snapshot_revision: 0,
+                    lifecycle_state: SolverLifecycleState::Paused,
+                    terminal_reason: record.terminal_reason,
+                    current_score,
+                    best_score,
+                    telemetry,
+                    solution,
+                }))
+            } else {
+                record.publish_telemetry(telemetry);
+                None
+            };
             if let Some((sender, metadata)) =
-                record.next_event(sender, self.job_id, SolverLifecycleState::Paused, None)
+                record.next_event(sender, self.job_id, SolverLifecycleState::Paused, revision)
             {
                 let _ = sender.send(SolverEvent::Paused { metadata });
             }
             true
-        });
-        if !published {
-            return false;
-        }
-        self.wait_for_resume(current_score, None, telemetry)
+        })
     }
 
-    fn wait_for_resume(
-        &self,
-        current_score: Option<S::Score>,
-        best_score: Option<S::Score>,
-        telemetry: SolverTelemetry,
-    ) -> bool {
+    fn wait_for_resume(&self) -> Option<Option<CandidateTraceTelemetry>> {
         let mut guard = self.slot.pause_gate.lock().unwrap();
         while self.is_pause_requested() && !self.is_cancel_requested() {
             guard = self.slot.pause_condvar.wait(guard).unwrap();
         }
         drop(guard);
-        if self.is_cancel_requested() {
-            return false;
-        }
-        self.emit_non_snapshot_event(current_score, best_score, telemetry, EventKind::Resumed);
-        true
+        self.slot.with_publication(|sender, record| {
+            if self.is_cancel_requested() || self.current_state().is_terminal() {
+                return None;
+            }
+            self.slot.state.store(SLOT_SOLVING, Ordering::SeqCst);
+            record.checkpoint_available = false;
+            let trace = record.candidate_trace_detail.take();
+            if let Some((sender, metadata)) =
+                record.next_event(sender, self.job_id, SolverLifecycleState::Solving, None)
+            {
+                let _ = sender.send(SolverEvent::Resumed { metadata });
+            }
+            Some(trace)
+        })
     }
 }
 

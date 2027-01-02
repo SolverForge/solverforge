@@ -124,11 +124,12 @@ where
         config_override: Option<SolverConfigOverride>,
     ) -> Result<(usize, SolverEventReceiver<S>), SolverManagerError> {
         let (sender, receiver) = mpsc::unbounded_channel();
+        let mut sender = Some(sender);
 
         let Some(slot_idx) = self
             .slots
             .iter()
-            .position(|slot| slot.try_initialize(sender.clone()))
+            .position(|slot| slot.try_initialize(&mut sender))
         else {
             return Err(SolverManagerError::NoFreeJobSlots);
         };
@@ -366,7 +367,7 @@ where
             if slot.public_state().is_none() {
                 return Err(SolverManagerError::JobNotFound { job_id });
             }
-            retained_snapshot(record, job_id, snapshot_revision)
+            retained_snapshot(record, job_id, snapshot_revision).cloned()
         })
     }
 
@@ -390,28 +391,37 @@ where
         S: Analyzable,
     {
         let slot = self.slot(job_id)?;
-        let (bound, snapshot) = slot.with_publication(|_, record| {
-            if slot.public_state().is_none() {
-                return Err(SolverManagerError::JobNotFound { job_id });
-            }
-            let bound = match record.snapshot_analysis {
-                SnapshotAnalysisBinding::Disabled => {
-                    return Err(SolverManagerError::SnapshotAnalysisDisabled { job_id });
+        let (bound, solution, lifecycle_state, terminal_reason, snapshot_revision) = slot
+            .with_publication(|_, record| {
+                if slot.public_state().is_none() {
+                    return Err(SolverManagerError::JobNotFound { job_id });
                 }
-                SnapshotAnalysisBinding::Analyzable => None,
-                SnapshotAnalysisBinding::Bound(analyze) => Some(analyze),
-            };
-            Ok((bound, retained_snapshot(record, job_id, snapshot_revision)?))
-        })?;
+                let bound = match record.snapshot_analysis {
+                    SnapshotAnalysisBinding::Disabled => {
+                        return Err(SolverManagerError::SnapshotAnalysisDisabled { job_id });
+                    }
+                    SnapshotAnalysisBinding::Analyzable => None,
+                    SnapshotAnalysisBinding::Bound(analyze) => Some(analyze),
+                };
+                let snapshot = retained_snapshot(record, job_id, snapshot_revision)?;
+                // Analysis runs outside the publication lock; it needs no telemetry.
+                Ok((
+                    bound,
+                    snapshot.solution.clone(),
+                    snapshot.lifecycle_state,
+                    snapshot.terminal_reason,
+                    snapshot.snapshot_revision,
+                ))
+            })?;
         let analysis = match bound {
-            Some(analyze) => analyze(&snapshot.solution),
-            None => snapshot.solution.analyze(),
+            Some(analyze) => analyze(&solution),
+            None => solution.analyze(),
         };
         Ok(SolverSnapshotAnalysis {
             job_id,
-            lifecycle_state: snapshot.lifecycle_state,
-            terminal_reason: snapshot.terminal_reason,
-            snapshot_revision: snapshot.snapshot_revision,
+            lifecycle_state,
+            terminal_reason,
+            snapshot_revision,
             analysis,
         })
     }
@@ -444,7 +454,7 @@ fn retained_snapshot<S: PlanningSolution>(
     record: &JobRecord<S>,
     job_id: usize,
     snapshot_revision: Option<u64>,
-) -> Result<SolverSnapshot<S>, SolverManagerError> {
+) -> Result<&SolverSnapshot<S>, SolverManagerError> {
     if record.snapshots.is_empty() {
         return Err(SolverManagerError::NoSnapshotAvailable { job_id });
     }
@@ -453,7 +463,6 @@ fn retained_snapshot<S: PlanningSolution>(
             .snapshots
             .iter()
             .find(|snapshot| snapshot.snapshot_revision == revision)
-            .cloned()
             .ok_or(SolverManagerError::SnapshotNotFound {
                 job_id,
                 snapshot_revision: revision,
@@ -461,8 +470,7 @@ fn retained_snapshot<S: PlanningSolution>(
         None => Ok(record
             .snapshots
             .last()
-            .expect("checked non-empty snapshots")
-            .clone()),
+            .expect("checked non-empty snapshots")),
     }
 }
 

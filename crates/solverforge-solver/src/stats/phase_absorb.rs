@@ -7,14 +7,38 @@ use super::{PhaseStats, APPLIED_MOVE_TRACE_LIMIT};
 use crate::stats::{AppliedMoveTelemetry, MoveTelemetry, SelectorTelemetry};
 
 impl PhaseStats {
-    /// Adds `other`'s counters, durations, selector and move-kind entries,
-    /// and applied-move trace to `self`. The required-remaining gauge is a
-    /// level, not a count, so it takes `other`'s value instead of a sum.
-    pub(crate) fn absorb(&mut self, other: &PhaseStats) {
+    /// Move the finished phase's breakdowns into the run. Only the two
+    /// improvement counts derived from move kinds are needed by its summary.
+    pub(crate) fn fold_finished(&mut self, other: &mut PhaseStats) {
         self.absorb_counters(other);
-        let room = APPLIED_MOVE_TRACE_LIMIT.saturating_sub(self.applied_move_trace.len());
-        self.applied_move_trace
-            .extend(other.applied_move_trace.iter().take(room).copied());
+        let selectors = std::mem::take(&mut other.selector_stats);
+        if self.selector_stats.is_empty() {
+            self.selector_stats = selectors;
+        } else {
+            for mut selector in selectors {
+                let label = std::mem::take(&mut selector.selector_label);
+                let entry = self.selector_stats_entry_with_label(selector.selector_index, label);
+                add_selector(entry, &selector);
+            }
+        }
+        let moves = std::mem::take(&mut other.move_stats);
+        if self.move_stats.is_empty() {
+            self.move_stats = moves;
+        } else {
+            for (label, entry) in moves {
+                self.move_stats
+                    .entry(label)
+                    .and_modify(|total| add_move(total, &entry))
+                    .or_insert(entry);
+            }
+        }
+        let trace = std::mem::take(&mut other.applied_move_trace);
+        if self.applied_move_trace.is_empty() {
+            self.applied_move_trace = trace;
+        } else {
+            let room = APPLIED_MOVE_TRACE_LIMIT - self.applied_move_trace.len();
+            self.applied_move_trace.extend(trace.into_iter().take(room));
+        }
     }
 
     /// Returns `self` plus `other` as one owned record. The applied-move trace
@@ -26,13 +50,26 @@ impl PhaseStats {
             applied_move_trace: Vec::new(),
             ..*self
         };
+        totals.absorb_counters(other);
+        for selector in &other.selector_stats {
+            let entry = totals.selector_stats_entry_lazy(
+                selector.selector_index,
+                !selector.selector_label.starts_with("selector-"),
+                || selector.selector_label.clone(),
+            );
+            add_selector(entry, selector);
+        }
+        for (label, entry) in &other.move_stats {
+            add_move(totals.move_stats_entry(label), entry);
+        }
         if include_trace {
-            totals
-                .applied_move_trace
-                .extend_from_slice(&self.applied_move_trace);
-            totals.absorb(other);
-        } else {
-            totals.absorb_counters(other);
+            totals.applied_move_trace.extend(
+                self.applied_move_trace
+                    .iter()
+                    .chain(&other.applied_move_trace)
+                    .take(APPLIED_MOVE_TRACE_LIMIT)
+                    .copied(),
+            );
         }
         totals
     }
@@ -79,14 +116,6 @@ impl PhaseStats {
         self.scalar_assignment_required_remaining = other.scalar_assignment_required_remaining;
         self.generation_time += other.generation_time;
         self.evaluation_time += other.evaluation_time;
-        for selector in &other.selector_stats {
-            let entry = self
-                .selector_stats_entry_with_label(selector.selector_index, &selector.selector_label);
-            add_selector(entry, selector);
-        }
-        for (label, entry) in &other.move_stats {
-            add_move(self.move_stats_entry(label), entry);
-        }
     }
 }
 

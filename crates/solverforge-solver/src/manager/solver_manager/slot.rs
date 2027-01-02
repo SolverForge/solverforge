@@ -51,7 +51,8 @@ pub(super) struct JobRecord<S: PlanningSolution> {
     pub(super) latest_snapshot_revision: Option<u64>,
     pub(super) current_score: Option<S::Score>,
     pub(super) best_score: Option<S::Score>,
-    pub(super) telemetry: SolverTelemetry,
+    // None means the newest snapshot owns the current compact telemetry.
+    live_telemetry: Option<SolverTelemetry>,
     /// Bounded diagnostic detail is intentionally detached from ordinary
     /// status/event/snapshot telemetry. Fetch it explicitly through
     /// `SolverManager::get_telemetry_detail` so progress publication
@@ -73,7 +74,7 @@ impl<S: PlanningSolution> JobRecord<S> {
             latest_snapshot_revision: None,
             current_score: None,
             best_score: None,
-            telemetry: SolverTelemetry::new_const(),
+            live_telemetry: Some(SolverTelemetry::new_const()),
             candidate_trace_detail: None,
             checkpoint_available: false,
             snapshots: Vec::new(),
@@ -89,7 +90,7 @@ impl<S: PlanningSolution> JobRecord<S> {
         self.latest_snapshot_revision = None;
         self.current_score = None;
         self.best_score = None;
-        self.telemetry = SolverTelemetry::default();
+        self.live_telemetry = Some(SolverTelemetry::default());
         self.candidate_trace_detail = None;
         self.checkpoint_available = false;
         self.snapshots.clear();
@@ -102,33 +103,30 @@ impl<S: PlanningSolution> JobRecord<S> {
         let next = self.latest_snapshot_revision.unwrap_or(0) + 1;
         snapshot.snapshot_revision = next;
         self.latest_snapshot_revision = Some(next);
+        self.candidate_trace_detail = snapshot.telemetry.take_candidate_trace();
+        self.live_telemetry = None;
         self.snapshots.push(snapshot);
         next
     }
 
-    /// Replaces public telemetry while moving optional bounded diagnostic
-    /// detail into the job-owned detail store. The stored telemetry is
-    /// trace-free and safe to clone into events and snapshots.
+    /// Publishes telemetry without a snapshot, separating diagnostic detail.
     ///
     /// Detail belongs to this exact telemetry publication. In particular, a
     /// compact telemetry update must clear the previous trace rather than
     /// returning it with later scores, lifecycle state, or event sequence.
     pub(super) fn publish_telemetry(&mut self, mut telemetry: SolverTelemetry) {
         self.candidate_trace_detail = telemetry.take_candidate_trace();
-        self.telemetry = telemetry;
-        debug_assert!(self.telemetry.candidate_trace.is_none());
+        self.live_telemetry = Some(telemetry);
     }
 
-    /// Like [`Self::publish_telemetry`], but accepts detail that was detached
-    /// before a compact telemetry value had to be reused (pause/resume).
-    pub(super) fn publish_telemetry_with_candidate_trace(
-        &mut self,
-        telemetry: SolverTelemetry,
-        candidate_trace: Option<CandidateTraceTelemetry>,
-    ) {
-        debug_assert!(telemetry.candidate_trace.is_none());
-        self.candidate_trace_detail = candidate_trace;
-        self.telemetry = telemetry;
+    pub(super) fn telemetry(&self) -> &SolverTelemetry {
+        self.live_telemetry.as_ref().unwrap_or_else(|| {
+            &self
+                .snapshots
+                .last()
+                .expect("snapshot owns telemetry")
+                .telemetry
+        })
     }
 
     /// Clears diagnostic detail before a public lifecycle publication which
@@ -168,7 +166,7 @@ impl<S: PlanningSolution> JobRecord<S> {
             event_sequence: self.event_sequence,
             lifecycle_state,
             terminal_reason: self.terminal_reason,
-            telemetry: self.telemetry.clone(),
+            telemetry: self.telemetry().clone(),
             current_score: self.current_score,
             best_score: self.best_score,
             snapshot_revision: snapshot_revision.or(self.latest_snapshot_revision),
@@ -189,7 +187,7 @@ impl<S: PlanningSolution> JobRecord<S> {
             latest_snapshot_revision: self.latest_snapshot_revision,
             current_score: self.current_score,
             best_score: self.best_score,
-            telemetry: self.telemetry.clone(),
+            telemetry: self.telemetry().clone(),
         }
     }
 }
@@ -233,23 +231,14 @@ impl<S: PlanningSolution> JobSlot<S> {
         }
     }
 
-    /// The job's event sender, unless its receiver is gone.
-    fn live_sender(&self) -> Option<mpsc::UnboundedSender<SolverEvent<S>>> {
-        let sender = self.sender.lock().unwrap();
-        sender
-            .as_ref()
-            .filter(|sender| !sender.is_closed())
-            .cloned()
-    }
-
-    /// Runs `f` under the publication lock. The sender is `None` when no
-    /// receiver can observe an event.
+    /// Borrow the live sender and record under the publication lock.
     pub(super) fn with_publication<R>(
         &self,
-        f: impl FnOnce(Option<mpsc::UnboundedSender<SolverEvent<S>>>, &mut JobRecord<S>) -> R,
+        f: impl FnOnce(Option<&mpsc::UnboundedSender<SolverEvent<S>>>, &mut JobRecord<S>) -> R,
     ) -> R {
         let _publication = self.publication.lock().unwrap();
-        let sender = self.live_sender();
+        let sender = self.sender.lock().unwrap();
+        let sender = sender.as_ref().filter(|sender| !sender.is_closed());
         let mut record = self.record.lock().unwrap();
         f(sender, &mut record)
     }
@@ -291,7 +280,10 @@ impl<S: PlanningSolution> JobSlot<S> {
     /// same publication lock used by status/detail readers.  A reader can
     /// therefore never observe `SOLVING` paired with the previous job's
     /// telemetry or diagnostic prefix.
-    pub(super) fn try_initialize(&self, sender: mpsc::UnboundedSender<SolverEvent<S>>) -> bool {
+    pub(super) fn try_initialize(
+        &self,
+        sender: &mut Option<mpsc::UnboundedSender<SolverEvent<S>>>,
+    ) -> bool {
         let _publication = self.publication.lock().unwrap();
         if self.state.load(Ordering::Acquire) != SLOT_FREE {
             return false;
@@ -300,7 +292,8 @@ impl<S: PlanningSolution> JobSlot<S> {
         self.control.store(0, Ordering::Release);
         self.worker_running.store(true, Ordering::Release);
         self.visibility.store(SLOT_VISIBLE, Ordering::Release);
-        *self.sender.lock().unwrap() = Some(sender);
+        *self.sender.lock().unwrap() =
+            Some(sender.take().expect("each submission initializes one slot"));
         self.record.lock().unwrap().reset();
         self.state.store(SLOT_SOLVING, Ordering::Release);
         true

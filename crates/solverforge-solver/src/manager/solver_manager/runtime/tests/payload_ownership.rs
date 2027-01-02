@@ -57,7 +57,7 @@ impl Job {
     fn new() -> Self {
         let slot: &'static JobSlot<CountedSolution> = Box::leak(Box::new(JobSlot::new()));
         let (sender, events) = mpsc::unbounded_channel();
-        assert!(slot.try_initialize(sender));
+        assert!(slot.try_initialize(&mut Some(sender)));
         Self {
             slot,
             runtime: SolverRuntime::new(JOB_ID, slot),
@@ -157,7 +157,11 @@ fn best_solution_is_copied_once_for_the_snapshot_and_the_event() {
     assert_eq!(record.snapshots.len(), 1);
     assert_eq!(record.snapshots[0].solution.value, 7);
     assert_eq!(record.snapshots[0].telemetry, metadata.telemetry);
-    assert_eq!(record.telemetry, metadata.telemetry);
+    assert_eq!(record.telemetry(), &metadata.telemetry);
+    assert!(std::ptr::eq(
+        record.telemetry(),
+        &record.snapshots[0].telemetry
+    ));
 }
 
 #[test]
@@ -208,7 +212,7 @@ fn completion_copies_the_solution_once_and_moves_telemetry_and_trace() {
     let record = job.slot.record.lock().unwrap();
     assert_eq!(record.snapshots[0].solution.value, 9);
     assert_eq!(record.snapshots[0].telemetry, metadata.telemetry);
-    assert!(record.telemetry.selector_telemetry.capacity() >= SPARE);
+    assert!(record.telemetry().selector_telemetry.capacity() >= SPARE);
     let trace = record.candidate_trace_detail.as_ref().unwrap();
     assert!(trace.pulls.capacity() >= SPARE);
 }
@@ -227,7 +231,7 @@ fn completion_deferred_by_cancel_moves_telemetry_without_copying_the_solution() 
     assert_eq!(metadata.telemetry.step_count, 5);
     let record = job.slot.record.lock().unwrap();
     assert!(record.snapshots.is_empty());
-    assert!(record.telemetry.selector_telemetry.capacity() >= SPARE);
+    assert!(record.telemetry().selector_telemetry.capacity() >= SPARE);
     let trace = record.candidate_trace_detail.as_ref().unwrap();
     assert!(trace.pulls.capacity() >= SPARE);
 }
@@ -264,8 +268,11 @@ fn completion_after_a_pause_keeps_both_snapshots_and_the_event_order() {
             let record = job.slot.record.lock().unwrap();
             (
                 record.checkpoint_available,
-                record.telemetry.step_count,
-                record.candidate_trace_detail.is_some(),
+                record.telemetry().step_count,
+                record
+                    .candidate_trace_detail
+                    .as_ref()
+                    .is_some_and(|trace| trace.pulls.capacity() >= SPARE),
             )
         };
         job.slot.clear_pause_and_wake();
@@ -338,4 +345,61 @@ fn panic_messages_are_moved_out_of_their_payloads() {
         panic_payload_to_string(Box::new(7_u8)),
         "solver panicked with a non-string payload"
     );
+}
+
+#[test]
+fn detached_completion_keeps_only_the_callers_solution() {
+    let job = Job::new();
+    let runtime = SolverRuntime::detached();
+    let solution = job.solution(7);
+    runtime.emit_best_solution(job.solution(6), None, SoftScore::of(6), traced_telemetry(1));
+    runtime.complete(
+        std::borrow::Cow::Borrowed(&solution),
+        None,
+        SoftScore::of(7),
+        traced_telemetry(2),
+        SolverTerminalReason::Completed,
+    );
+    assert!(runtime.is_terminal());
+    assert_eq!(job.clones(), 0);
+    let record = runtime.slot.record.lock().unwrap();
+    assert!(record.snapshots.is_empty());
+    assert!(record.candidate_trace_detail.is_none());
+    assert_eq!(record.best_score, solution.score());
+}
+
+#[test]
+fn cancellation_during_completion_pause_keeps_original_trace_and_one_snapshot() {
+    let mut job = Job::new();
+    job.request_pause();
+    thread::scope(|scope| {
+        scope.spawn(|| complete(&job, 9, traced_telemetry(5)));
+        job.wait_until_paused();
+        job.slot.terminate.store(true, Ordering::SeqCst);
+        job.slot.clear_pause_and_wake();
+    });
+    assert_eq!(job.clones(), 1);
+    assert!(matches!(
+        job.events.try_recv(),
+        Ok(SolverEvent::Paused { .. })
+    ));
+    assert!(matches!(
+        job.events.try_recv(),
+        Ok(SolverEvent::Cancelled { .. })
+    ));
+    let record = job.slot.record.lock().unwrap();
+    assert_eq!(record.snapshots.len(), 1);
+    assert!(
+        record
+            .candidate_trace_detail
+            .as_ref()
+            .unwrap()
+            .pulls
+            .capacity()
+            >= SPARE
+    );
+    assert!(std::ptr::eq(
+        record.telemetry(),
+        &record.snapshots[0].telemetry
+    ));
 }

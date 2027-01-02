@@ -10,6 +10,7 @@ use super::{
 
 mod candidate_trace;
 mod snapshot;
+use snapshot::FinishedPhase;
 
 /// Solve-wide statistics, kept per phase.
 ///
@@ -19,7 +20,7 @@ mod snapshot;
 /// moves into the finished list, so run totals are always the accumulator plus
 /// the running phase, and the per-phase records always sum to them. Finished
 /// phases stay `PhaseStats` until a snapshot asks for them, and the list keeps a
-/// typical solve's phases inline, so closing a phase never allocates.
+/// typical solve's phases inline. Breakdown storage moves into the totals.
 ///
 /// # Example
 ///
@@ -64,12 +65,6 @@ pub struct SolverStats {
 /// Phases a solve keeps without allocating: construction, local search, and
 /// room for a construction or improvement phase on each side.
 const INLINE_PHASES: usize = 4;
-
-#[derive(Debug)]
-struct FinishedPhase {
-    stats: PhaseStats,
-    elapsed: Duration,
-}
 
 #[derive(Debug)]
 struct RunningPhase {
@@ -183,11 +178,8 @@ impl SolverStats {
     pub fn end_phase(&mut self) {
         if let Some(phase) = self.current_phase.take() {
             let elapsed = self.running_elapsed(&phase);
-            self.folded.absorb(&phase.stats);
-            self.finished_phases.push(FinishedPhase {
-                stats: phase.stats,
-                elapsed,
-            });
+            self.finished_phases
+                .push(FinishedPhase::fold(phase.stats, elapsed, &mut self.folded));
         }
     }
 

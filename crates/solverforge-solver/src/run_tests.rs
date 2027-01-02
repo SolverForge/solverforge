@@ -1,3 +1,6 @@
+#[path = "run_tests/detached.rs"]
+mod detached;
+
 use super::{build_solver_termination, log_solve_start, try_run_solver_with_config_and_search};
 use crate::builder::{RuntimeModel, SearchContext};
 use crate::manager::{SolverRuntime, SolverTerminalReason};

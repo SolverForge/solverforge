@@ -1,6 +1,5 @@
 //! Real-time problem-change submission for retained jobs.
 
-use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use solverforge_core::domain::PlanningSolution;
@@ -34,7 +33,7 @@ impl ProblemChangeId {
 /// when the configured runtime finishes its last phase pass, so a late
 /// submission is rejected instead of being stranded.
 pub(super) struct ProblemChangeQueue<S: PlanningSolution> {
-    pending: VecDeque<Box<dyn ProblemChange<S>>>,
+    pending: Vec<Box<dyn ProblemChange<S>>>,
     submitted: u64,
     closed: bool,
 }
@@ -42,7 +41,7 @@ pub(super) struct ProblemChangeQueue<S: PlanningSolution> {
 impl<S: PlanningSolution> ProblemChangeQueue<S> {
     pub(super) const fn new() -> Self {
         Self {
-            pending: VecDeque::new(),
+            pending: Vec::new(),
             submitted: 0,
             closed: false,
         }
@@ -58,7 +57,7 @@ impl<S: PlanningSolution> ProblemChangeQueue<S> {
     /// closes the queue and discards anything left in it.
     pub(super) fn take_batch(&mut self, accepting: bool) -> Option<Vec<Box<dyn ProblemChange<S>>>> {
         if accepting && !self.pending.is_empty() {
-            return Some(self.pending.drain(..).collect());
+            return Some(std::mem::take(&mut self.pending));
         }
         self.closed = true;
         if !self.pending.is_empty() {
@@ -73,7 +72,7 @@ impl<S: PlanningSolution> ProblemChangeQueue<S> {
 
     fn push(&mut self, change: Box<dyn ProblemChange<S>>) -> ProblemChangeId {
         self.submitted += 1;
-        self.pending.push_back(change);
+        self.pending.push(change);
         ProblemChangeId(self.submitted)
     }
 }
@@ -136,5 +135,27 @@ where
     {
         self.slot(job_id)?
             .submit_problem_change(job_id, Box::new(change))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{test_utils::TestSolution, ClosureProblemChange};
+
+    #[test]
+    fn batch_takes_the_queued_storage() {
+        let mut queue = ProblemChangeQueue::<TestSolution>::new();
+        for name in ["first", "second"] {
+            queue.push(Box::new(ClosureProblemChange::<TestSolution, _>::new(
+                name,
+                |_| {},
+            )));
+        }
+        let storage = queue.pending.as_ptr();
+        let batch = queue.take_batch(true).unwrap();
+        assert_eq!(batch.as_ptr(), storage);
+        assert_eq!(batch.len(), 2);
+        assert!(queue.pending.is_empty());
     }
 }

@@ -98,6 +98,49 @@ fn grouped_units_retry_blocked_members_and_recheck_fixed_owners_after_commit() {
 }
 
 #[test]
+fn removing_an_urgent_middle_group_preserves_both_tied_neighbors() {
+    use crate::builder::context::bind_runtime_list_source;
+    use crate::list_groups::{JointBounds, ListElementGroups, ListGroupPlacement};
+    use crate::manager::run_regret_grouped;
+    use crate::scope::StepControlPolicy;
+    let groups = ListElementGroups::from_hook(
+        4,
+        Some,
+        |i| *i,
+        |i, out| {
+            if matches!(*i, 1 | 2) {
+                out.extend([1, 2]);
+            }
+        },
+    );
+    let placement = ListGroupPlacement::locate(&groups, 2, |_| 0, |_, _| None);
+    let access = phase(|plan, owner, position, value| plan.routes[owner].insert(position, value))
+        .with_element_owner_fn(Some(|_, &value| matches!(value, 1 | 2).then_some(1)));
+    let plan = Plan::default();
+    let (mut source, entries) = bind_runtime_list_source(&access, &plan)
+        .unwrap()
+        .into_parts();
+    let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
+    let director = ScoreDirector::simple(plan, descriptor, |_, _| 2);
+    let mut scope = SolverScope::new(director);
+    scope.start_solving();
+    run_regret_grouped(
+        &access,
+        &mut source,
+        &entries,
+        &groups,
+        &placement,
+        JointBounds::default(),
+        StepControlPolicy::ObserveConfigLimits,
+        &mut scope,
+    );
+    // Both singletons prefer the first gap. The later one inserts in front.
+    assert_eq!(scope.working_solution().routes, [vec![3, 0], vec![1, 2]]);
+    assert_eq!(scope.stats().moves_applied(), 3);
+    assert_eq!(scope.stats().moves_evaluated(), 5 + 8 + 5);
+}
+
+#[test]
 fn live_owner_change_removes_both_a_winner_and_a_runner_up() {
     let descriptor = SolutionDescriptor::new("Plan", TypeId::of::<Plan>());
     let director = ScoreDirector::simple(Plan::default(), descriptor, |_, _| 2);

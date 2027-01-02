@@ -25,6 +25,7 @@ use crate::stats::{CandidateTraceDisposition, CandidateTracePullToken, Candidate
 
 struct UnitChoice<Sc> {
     unit: usize,
+    previous: Option<usize>,
     regret: RegretValue<Sc>,
     choice: JointChoice<Sc>,
     token: Option<CandidateTracePullToken>,
@@ -74,13 +75,33 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                 phase_scope.update_best_solution();
                 return;
             }
-            while !units.is_empty() {
+            // Reuse the spent source order for successor links. The first
+            // sweep builds them while scoring; unlinking a winner never
+            // shifts the remaining units or changes their tie order.
+            let mut next = ordered;
+            next.clear();
+            let mut head = 0;
+            while head < units.len() {
                 if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                     break;
                 }
                 let mut best: Option<UnitChoice<S::Score>> = None;
                 let mut interrupted = false;
-                for (index, unit) in units.iter().enumerate() {
+                let mut cursor = head;
+                let mut previous = None;
+                let mut scans = 0;
+                while cursor < units.len() {
+                    if !continue_enumeration(phase_scope, control_policy, &mut scans) {
+                        interrupted = true;
+                        break;
+                    }
+                    let index = cursor;
+                    if index == next.len() {
+                        next.push(index + 1);
+                    }
+                    cursor = next[index];
+                    let predecessor = previous.replace(index);
+                    let unit = &units[index];
                     let Some(outcome) = unit_regret(
                         access,
                         unit,
@@ -106,6 +127,7 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                     let ignored = if better {
                         best.replace(UnitChoice {
                             unit: index,
+                            previous: predecessor,
                             regret,
                             choice,
                             token,
@@ -138,7 +160,14 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                     tracing::warn!("No valid insertion found for remaining groups, stopping");
                     break;
                 };
-                let members = units.remove(best.unit).take(source_index);
+                if let Some(previous) = best.previous {
+                    next[previous] = next[best.unit];
+                } else {
+                    head = next[best.unit];
+                }
+                let unit = &mut units[best.unit];
+                let members = unit.take(source_index);
+                unit.members = Default::default();
                 commit_group(
                     access,
                     members,

@@ -1,5 +1,8 @@
 use super::{build_plan, completed_with_detail, Plan, SolverEvent, SolverManager};
 
+#[path = "choices/published.rs"]
+mod published;
+
 fn sibling_config(cap: usize) -> &'static str {
     union_config(
         "adaptive",

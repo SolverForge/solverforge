@@ -1,5 +1,7 @@
 use super::*;
 
+mod published;
+
 #[test]
 fn first_use_reports_policy_without_candidate_tracing() {
     use solverforge_config::SearchPolicy::{Adaptive, Static};

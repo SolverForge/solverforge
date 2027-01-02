@@ -1,6 +1,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::{Debug, Write};
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 
 use smallvec::{smallvec, SmallVec};
 
@@ -175,6 +175,19 @@ impl MoveTabuSignature {
         }
     }
 
+    pub(crate) fn with_entity_buffer(
+        mut self,
+        tokens: SmallVec<[ScopedEntityTabuToken; 2]>,
+    ) -> Self {
+        self.entity_tokens = tokens;
+        self
+    }
+
+    pub(crate) fn with_value_buffer(mut self, tokens: SmallVec<[ScopedValueTabuToken; 2]>) -> Self {
+        self.destination_value_tokens = tokens;
+        self
+    }
+
     /// Replaces the entity tokens.
     pub fn with_entity_tokens<I>(mut self, entity_tokens: I) -> Self
     where
@@ -223,23 +236,21 @@ pub(crate) fn hash_str(value: &str) -> u64 {
     hash
 }
 
-struct DebugHashBuffer(SmallVec<[u8; 32]>);
+struct DebugHashWriter(DefaultHasher);
 
-impl Write for DebugHashBuffer {
+impl Write for DebugHashWriter {
     fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        self.0.extend_from_slice(value.as_bytes());
+        self.0.write(value.as_bytes());
         Ok(())
     }
 }
 
 pub(crate) fn hash_debug<T: Debug>(value: &T) -> u64 {
-    let mut formatted = DebugHashBuffer(SmallVec::new());
-    write!(&mut formatted, "{value:?}").expect("formatting into an in-memory buffer cannot fail");
-    let mut hasher = DefaultHasher::new();
-    std::str::from_utf8(&formatted.0)
-        .expect("Debug formatting must produce UTF-8")
-        .hash(&mut hasher);
-    hasher.finish()
+    let mut writer = DebugHashWriter(DefaultHasher::new());
+    write!(&mut writer, "{value:?}").expect("writing to the hasher cannot fail");
+    // Match str::hash's prefix-free terminator after the entire Debug output.
+    writer.0.write_u8(0xff);
+    writer.0.finish()
 }
 
 pub(crate) fn encode_option_debug<T: Debug>(value: Option<&T>) -> u64 {
@@ -358,12 +369,31 @@ mod tests {
     }
 
     #[test]
-    fn stack_debug_hash_matches_allocating_identity() {
+    fn streamed_debug_hash_matches_allocating_identity() {
+        let fragmented = ["αβγ", "a long string crossing several hash blocks", "🦀"];
+        assert_eq!(hash_debug(&fragmented), allocated_hash_debug(&fragmented));
         assert_eq!(hash_debug(&42_usize), allocated_hash_debug(&42_usize));
         assert_eq!(
             hash_debug(&("a\nlonger value", vec![1_u8, 2, 3])),
             allocated_hash_debug(&("a\nlonger value", vec![1_u8, 2, 3]))
         );
+    }
+
+    #[test]
+    fn signature_retains_spilled_token_storage() {
+        let scope = MoveTabuScope::new(0, "route");
+        let entities = (0..12)
+            .map(|id| scope.entity_token(id))
+            .collect::<smallvec::SmallVec<[_; 2]>>();
+        let values = (0..12)
+            .map(|id| scope.value_token(id))
+            .collect::<smallvec::SmallVec<[_; 2]>>();
+        let origins = (entities.as_ptr(), values.as_ptr());
+        let signature = MoveTabuSignature::new_self_undoing(scope, &[1])
+            .with_entity_buffer(entities)
+            .with_value_buffer(values);
+        assert_eq!(signature.entity_tokens().as_ptr(), origins.0);
+        assert_eq!(signature.destination_value_tokens().as_ptr(), origins.1);
     }
 
     #[test]

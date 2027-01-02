@@ -175,15 +175,19 @@ where
         .collect::<SmallVec<[(usize, usize, usize); 4]>>();
     canonical.sort_unstable();
 
-    let mut components = SmallVec::<[u64; 8]>::new();
-    components.push(encode_usize(canonical.len()));
+    let mut move_id = scoped_move_identity(
+        scope,
+        TABU_OP_LIST_MULTI_SWAP,
+        [encode_usize(canonical.len())],
+    );
     for (entity, first, second) in canonical {
-        components.push(encode_usize(entity));
-        components.push(encode_usize(first));
-        components.push(encode_usize(second));
+        move_id.extend([
+            encode_usize(entity),
+            encode_usize(first),
+            encode_usize(second),
+        ]);
     }
-    let move_id = scoped_move_identity(scope, TABU_OP_LIST_MULTI_SWAP, components);
     MoveTabuSignature::from_self_undoing_identity(scope, move_id)
-        .with_entity_tokens(entity_tokens)
-        .with_destination_value_tokens(destination_value_tokens)
+        .with_entity_buffer(entity_tokens)
+        .with_value_buffer(destination_value_tokens)
 }

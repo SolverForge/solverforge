@@ -1,4 +1,4 @@
-use smallvec::{smallvec, SmallVec};
+use smallvec::smallvec;
 use solverforge_core::domain::PlanningSolution;
 use solverforge_scoring::Director;
 
@@ -152,11 +152,7 @@ where
     let from = encode_option_debug(from.as_ref());
     let to = encode_option_debug(to_value.as_ref());
     let variable = hash_str(slot.variable_name());
-    let entity_ids = entities
-        .iter()
-        .copied()
-        .map(encode_usize)
-        .collect::<SmallVec<[_; 8]>>();
+    let entity_ids = || entities.iter().copied().map(encode_usize);
     let mut move_id = smallvec![
         encode_usize(slot.descriptor_index()),
         variable,
@@ -164,7 +160,7 @@ where
         from,
         to
     ];
-    move_id.extend(entity_ids.iter().copied());
+    move_id.extend(entity_ids());
     let mut undo_move_id = smallvec![
         encode_usize(slot.descriptor_index()),
         variable,
@@ -172,14 +168,9 @@ where
         to,
         from
     ];
-    undo_move_id.extend(entity_ids.iter().copied());
+    undo_move_id.extend(entity_ids());
     MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
-        .with_entity_tokens(
-            entity_ids
-                .iter()
-                .copied()
-                .map(|entity| scope.entity_token(entity)),
-        )
+        .with_entity_tokens(entity_ids().map(|entity| scope.entity_token(entity)))
         .with_destination_value_tokens([scope.value_token(to)])
 }
 

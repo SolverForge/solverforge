@@ -321,19 +321,15 @@ where
     A: ListMoveAccess<S>,
     D: Director<S>,
 {
-    let mut value_ids = SmallVec::<[u64; 2]>::new();
+    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
+    let mut destination_value_tokens = SmallVec::<[ScopedValueTabuToken; 2]>::new();
     for (entity, indices) in sources {
         for &index in indices {
             let value = access.list_get(score_director.working_solution(), entity, index);
-            value_ids.push(access.tabu_value_id(score_director.working_solution(), value.as_ref()));
+            let id = access.tabu_value_id(score_director.working_solution(), value.as_ref());
+            destination_value_tokens.push(scope.value_token(id));
         }
     }
-    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
-    let destination_value_tokens: SmallVec<[ScopedValueTabuToken; 2]> = value_ids
-        .iter()
-        .copied()
-        .map(|value| scope.value_token(value))
-        .collect();
     let mut move_id = smallvec![
         encode_usize(access.descriptor_index()),
         hash_str(access.variable_name()),
@@ -345,7 +341,7 @@ where
         move_id.push(encode_usize(indices.len()));
         move_id.extend(indices.iter().map(|&index| encode_usize(index)));
     }
-    move_id.extend(value_ids.iter().copied());
+    move_id.extend(destination_value_tokens.iter().map(|token| token.value_id));
     MoveTabuSignature::from_self_undoing_identity(scope, move_id)
         .with_entity_tokens(
             entity_indices
@@ -354,7 +350,7 @@ where
                 .map(encode_usize)
                 .map(|entity| scope.entity_token(entity)),
         )
-        .with_destination_value_tokens(destination_value_tokens)
+        .with_value_buffer(destination_value_tokens)
 }
 
 pub(super) fn restore_remaining_elements<S, A, D>(

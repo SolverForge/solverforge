@@ -39,3 +39,25 @@ fn pillar_swap_merges_only_entity_tokens_not_the_canonical_pair() {
     assert_eq!(signature(vec![0, 2], vec![2, 4]), expected);
     assert_eq!(signature(vec![2, 4], vec![0, 2]), expected);
 }
+
+#[test]
+fn large_pillar_keeps_row_order_in_both_identities_and_tokens() {
+    let rows = [1, 2, 4, 5, 6, 8, 10, 11, 12];
+    let director = scalar_director(vec![Some(0); 13], vec![0, 1]);
+    let dynamic = slot();
+    let scope = MoveTabuScope::new(0, "value");
+    let signature = super::pillar_change(
+        scope,
+        &ScalarSlotRef::Dynamic(&dynamic),
+        &director,
+        &rows,
+        Some(1),
+    );
+    let ids = rows.map(|row| row as u64);
+    assert_eq!(&signature.move_id()[5..], &ids);
+    assert_eq!(&signature.undo_id()[5..], &ids);
+    assert_eq!(
+        signature.entity_tokens(),
+        ids.map(|id| scope.entity_token(id))
+    );
+}

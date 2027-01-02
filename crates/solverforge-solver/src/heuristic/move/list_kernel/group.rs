@@ -380,28 +380,6 @@ pub(crate) fn group_change_undo_move<S, A, D>(
     notify_after(score_director, descriptor_index, entities);
 }
 
-fn member_value_ids<S, A, D>(
-    access: &A,
-    targets: &[(usize, usize)],
-    score_director: &D,
-) -> SmallVec<[u64; 4]>
-where
-    S: PlanningSolution,
-    A: ListMoveAccess<S>,
-    D: Director<S>,
-{
-    let solution = score_director.working_solution();
-    targets
-        .iter()
-        .map(|&(entity, position)| {
-            access.tabu_value_id(
-                solution,
-                access.list_get(solution, entity, position).as_ref(),
-            )
-        })
-        .collect()
-}
-
 fn entity_tokens(scope: MoveTabuScope, entities: &[usize]) -> SmallVec<[ScopedEntityTabuToken; 2]> {
     entities
         .iter()
@@ -431,7 +409,6 @@ where
     A: ListMoveAccess<S>,
     D: Director<S>,
 {
-    let value_ids = member_value_ids(access, coordinates.sources, score_director);
     let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
     let header = || -> SmallVec<[u64; 8]> {
         smallvec![
@@ -449,14 +426,23 @@ where
     let mut forward = header();
     push_coordinates(&mut forward, coordinates.sources);
     push_targets(&mut forward);
-    forward.extend(value_ids.iter().copied());
+    let start = forward.len();
+    let solution = score_director.working_solution();
+    forward.extend(coordinates.sources.iter().map(|&(entity, position)| {
+        access.tabu_value_id(
+            solution,
+            access.list_get(solution, entity, position).as_ref(),
+        )
+    }));
+    let value_ids = &forward[start..];
     let mut backward = header();
     push_targets(&mut backward);
     push_coordinates(&mut backward, coordinates.sources);
     backward.extend(value_ids.iter().copied());
+    let tokens = value_tokens(scope, value_ids);
     MoveTabuSignature::from_identity(scope, forward, backward)
-        .with_entity_tokens(entity_tokens(scope, entities))
-        .with_destination_value_tokens(value_tokens(scope, &value_ids))
+        .with_entity_buffer(entity_tokens(scope, entities))
+        .with_value_buffer(tokens)
 }
 
 pub(crate) fn group_change_candidate_trace_identity<S, A>(

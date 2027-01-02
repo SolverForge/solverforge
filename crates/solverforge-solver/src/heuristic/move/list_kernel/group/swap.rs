@@ -302,8 +302,8 @@ where
     backward.extend(second_ids.iter().chain(first_ids).copied());
     let tokens = value_tokens(scope, ids);
     MoveTabuSignature::from_identity(scope, forward, backward)
-        .with_entity_tokens(entity_tokens(scope, entities))
-        .with_destination_value_tokens(tokens)
+        .with_entity_buffer(entity_tokens(scope, entities))
+        .with_value_buffer(tokens)
 }
 
 pub(crate) fn group_swap_candidate_trace_identity<S, A>(

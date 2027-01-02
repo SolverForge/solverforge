@@ -76,12 +76,7 @@ impl<'a, S> RuntimeCompoundMove<'a, S> {
             .first()
             .map(RuntimeScalarEdit::descriptor_index)
             .unwrap_or(usize::MAX);
-        let mut entity_indices = edits
-            .iter()
-            .map(|edit| edit.entity_index)
-            .collect::<Vec<_>>();
-        entity_indices.sort_unstable();
-        entity_indices.dedup();
+        let entity_indices = index_entities(&edits);
         Self {
             kind,
             reason,
@@ -197,7 +192,12 @@ where
     }
 
     fn entity_indices(&self) -> &[usize] {
-        &self.entity_indices
+        match self.edits.first() {
+            Some(first) if self.entity_indices.is_empty() => {
+                std::slice::from_ref(&first.entity_index)
+            }
+            _ => &self.entity_indices,
+        }
     }
 
     fn variable_name(&self) -> &str {
@@ -221,8 +221,8 @@ where
         let operation = 0xDCA7_0000_0000_1000 ^ self.kind as u8 as u64;
         let mut move_id = smallvec![operation];
         let mut undo_move_id = smallvec![operation];
-        let mut entity_tokens: SmallVec<[_; 8]> = SmallVec::new();
-        let mut destination_tokens: SmallVec<[_; 8]> = SmallVec::new();
+        let mut entity_tokens: SmallVec<[_; 2]> = SmallVec::new();
+        let mut destination_tokens: SmallVec<[_; 2]> = SmallVec::new();
 
         for edit in &self.edits {
             let current = edit
@@ -249,8 +249,8 @@ where
 
         Cow::Owned(
             MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
-                .with_entity_tokens(entity_tokens)
-                .with_destination_value_tokens(destination_tokens),
+                .with_entity_buffer(entity_tokens)
+                .with_value_buffer(destination_tokens),
         )
     }
 
@@ -262,7 +262,7 @@ where
                     edit.descriptor_index(),
                     edit.variable_name(),
                     "scalar_change",
-                    vec![
+                    [
                         CandidateTraceCoordinate::from(edit.entity_index),
                         CandidateTraceCoordinate::from(edit.to_value),
                     ],
@@ -280,6 +280,19 @@ where
             });
         }
     }
+}
+
+fn index_entities<S>(edits: &[RuntimeScalarEdit<'_, S>]) -> Vec<usize> {
+    if edits.split_first().is_none_or(|(first, rest)| {
+        rest.iter()
+            .all(|edit| edit.entity_index == first.entity_index)
+    }) {
+        return Vec::new();
+    }
+    let mut indices: Vec<_> = edits.iter().map(|edit| edit.entity_index).collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
 }
 
 fn has_duplicate_targets<S>(edits: &[RuntimeScalarEdit<'_, S>]) -> bool {
@@ -311,3 +324,7 @@ fn unique_affected_entities<S>(
     }
     affected
 }
+
+#[cfg(test)]
+#[path = "tests/runtime_compound.rs"]
+mod tests;

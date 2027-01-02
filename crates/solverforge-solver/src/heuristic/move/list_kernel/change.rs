@@ -189,7 +189,7 @@ where
             moved_id
         ],
     )
-    .with_entity_tokens(entity_tokens)
+    .with_entity_buffer(entity_tokens)
     .with_destination_value_tokens([scope.value_token(moved_id)])
 }
 

@@ -146,28 +146,24 @@ where
         coordinates.dest_entity_index,
         coordinates.dest_position,
     );
-    let mut moved_ids: SmallVec<[u64; 2]> = SmallVec::new();
+    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
+    let mut destination_value_tokens = SmallVec::<[ScopedValueTabuToken; 2]>::new();
     for position in coordinates.source_range.start..coordinates.source_range.end {
         let value = access.list_get(
             score_director.working_solution(),
             coordinates.source_entity_index,
             position,
         );
-        moved_ids.push(access.tabu_value_id(score_director.working_solution(), value.as_ref()));
+        let id = access.tabu_value_id(score_director.working_solution(), value.as_ref());
+        destination_value_tokens.push(scope.value_token(id));
     }
     let source_entity_id = encode_usize(coordinates.source_entity_index);
     let destination_entity_id = encode_usize(coordinates.dest_entity_index);
-    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
     let mut entity_tokens: SmallVec<[ScopedEntityTabuToken; 2]> =
         smallvec![scope.entity_token(source_entity_id)];
     if coordinates.source_entity_index != coordinates.dest_entity_index {
         entity_tokens.push(scope.entity_token(destination_entity_id));
     }
-    let destination_value_tokens: SmallVec<[ScopedValueTabuToken; 2]> = moved_ids
-        .iter()
-        .copied()
-        .map(|value_id| scope.value_token(value_id))
-        .collect();
     let mut move_id = smallvec![
         encode_usize(access.descriptor_index()),
         hash_str(access.variable_name()),
@@ -177,7 +173,7 @@ where
         destination_entity_id,
         encode_usize(layout.exact.dest_position)
     ];
-    move_id.extend(moved_ids.iter().copied());
+    move_id.extend(destination_value_tokens.iter().map(|token| token.value_id));
     let mut undo_move_id = smallvec![
         encode_usize(access.descriptor_index()),
         hash_str(access.variable_name()),
@@ -187,11 +183,11 @@ where
         encode_usize(layout.inverse.dest_entity_index),
         encode_usize(layout.inverse.dest_position)
     ];
-    undo_move_id.extend(moved_ids.iter().copied());
+    undo_move_id.extend(destination_value_tokens.iter().map(|token| token.value_id));
 
     MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
-        .with_entity_tokens(entity_tokens)
-        .with_destination_value_tokens(destination_value_tokens)
+        .with_entity_buffer(entity_tokens)
+        .with_value_buffer(destination_value_tokens)
 }
 
 pub(crate) fn sublist_change_candidate_trace_identity<S, A>(

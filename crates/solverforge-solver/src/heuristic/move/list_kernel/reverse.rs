@@ -90,22 +90,18 @@ where
     A: ListRangeAccess<S>,
     D: Director<S>,
 {
-    let mut value_ids: SmallVec<[u64; 2]> = SmallVec::new();
+    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
+    let mut destination_value_tokens = SmallVec::<[ScopedValueTabuToken; 2]>::new();
     for position in coordinates.start..coordinates.end {
         let value = access.list_get(
             score_director.working_solution(),
             coordinates.entity,
             position,
         );
-        value_ids.push(access.tabu_value_id(score_director.working_solution(), value.as_ref()));
+        let id = access.tabu_value_id(score_director.working_solution(), value.as_ref());
+        destination_value_tokens.push(scope.value_token(id));
     }
     let entity_id = encode_usize(coordinates.entity);
-    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
-    let destination_value_tokens: SmallVec<[ScopedValueTabuToken; 2]> = value_ids
-        .iter()
-        .copied()
-        .map(|value_id| scope.value_token(value_id))
-        .collect();
     let move_id = scoped_move_identity(
         scope,
         TABU_OP_LIST_REVERSE,
@@ -118,7 +114,7 @@ where
 
     MoveTabuSignature::from_self_undoing_identity(scope, move_id)
         .with_entity_tokens([scope.entity_token(entity_id)])
-        .with_destination_value_tokens(destination_value_tokens)
+        .with_value_buffer(destination_value_tokens)
 }
 
 pub(crate) fn reverse_candidate_trace_identity<S, A>(

@@ -155,23 +155,18 @@ where
     A: ListRangeAccess<S>,
     D: Director<S>,
 {
-    let mut touched_value_ids: SmallVec<[u64; 2]> = SmallVec::new();
+    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
+    let mut destination_value_tokens = SmallVec::<[ScopedValueTabuToken; 2]>::new();
     let len = access.list_len(score_director.working_solution(), entity);
     let first_position = cuts[0].position();
     let last_position = cuts[cuts.len() - 1].position();
     for position in first_position..len.min(last_position.max(first_position)) {
         let value = access.list_get(score_director.working_solution(), entity, position);
-        touched_value_ids
-            .push(access.tabu_value_id(score_director.working_solution(), value.as_ref()));
+        let id = access.tabu_value_id(score_director.working_solution(), value.as_ref());
+        destination_value_tokens.push(scope.value_token(id));
     }
 
     let entity_id = encode_usize(entity);
-    let scope = MoveTabuScope::new(access.descriptor_index(), access.variable_name());
-    let destination_value_tokens: SmallVec<[ScopedValueTabuToken; 2]> = touched_value_ids
-        .iter()
-        .copied()
-        .map(|value_id| scope.value_token(value_id))
-        .collect();
     let mut move_id = smallvec![
         encode_usize(access.descriptor_index()),
         variable_id,
@@ -187,7 +182,7 @@ where
             0
         }
     }));
-    move_id.extend(touched_value_ids.iter().copied());
+    move_id.extend(destination_value_tokens.iter().map(|token| token.value_id));
 
     let inverse_order = reconnection.inverse_segment_order();
     let mut undo_move_id = smallvec![
@@ -210,9 +205,9 @@ where
             0
         }
     }));
-    undo_move_id.extend(touched_value_ids.iter().copied());
+    undo_move_id.extend(destination_value_tokens.iter().map(|token| token.value_id));
 
     MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
         .with_entity_tokens([scope.entity_token(entity_id)])
-        .with_destination_value_tokens(destination_value_tokens)
+        .with_value_buffer(destination_value_tokens)
 }

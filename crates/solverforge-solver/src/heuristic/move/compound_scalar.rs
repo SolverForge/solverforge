@@ -413,8 +413,8 @@ where
         let scope = MoveTabuScope::new(self.descriptor_index(), self.variable_label);
         let mut move_id = smallvec![hash_str(self.reason)];
         let mut undo_move_id = smallvec![hash_str(self.reason)];
-        let mut entity_tokens: SmallVec<[_; 8]> = SmallVec::new();
-        let mut destination_tokens: SmallVec<[_; 8]> = SmallVec::new();
+        let mut entity_tokens: SmallVec<[_; 2]> = SmallVec::new();
+        let mut destination_tokens: SmallVec<[_; 2]> = SmallVec::new();
 
         for edit in &self.edits {
             let current = edit.current_value(score_director.working_solution());
@@ -433,8 +433,8 @@ where
 
         Cow::Owned(
             MoveTabuSignature::from_identity(scope, move_id, undo_move_id)
-                .with_entity_tokens(entity_tokens)
-                .with_destination_value_tokens(destination_tokens),
+                .with_entity_buffer(entity_tokens)
+                .with_value_buffer(destination_tokens),
         )
     }
 
@@ -444,7 +444,7 @@ where
                 edit.descriptor_index,
                 edit.variable_name,
                 "scalar_change",
-                vec![
+                [
                     CandidateTraceCoordinate::from(edit.entity_index),
                     CandidateTraceCoordinate::from(edit.to_value),
                 ],

@@ -215,13 +215,14 @@ where
     type Undo = (M::Undo, M::Undo);
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
-        if !self.first.is_doable(score_director) {
+        // One preview for every depth: nested pairs on either side check
+        // themselves on it and restore it. It copies on the first edit.
+        let mut preview = SequentialPreviewDirector::from_director(score_director);
+        if !self.first.is_doable_with_working_preview(&mut preview) {
             return false;
         }
-
-        let mut preview = SequentialPreviewDirector::from_director(score_director);
         let _ = self.first.do_move(&mut preview);
-        self.second.is_doable(&preview)
+        self.second.is_doable_with_working_preview(&mut preview)
     }
 
     /// Live-director working preview: left applied and undone on the caller's
@@ -322,14 +323,15 @@ where
     type Undo = (M::Undo, M::Undo);
 
     fn is_doable<D: Director<S>>(&self, score_director: &D) -> bool {
+        // One preview for every depth; see `SequentialCompositeMoveRef`.
         let first = self.first_move();
-        if !first.is_doable(score_director) {
+        let mut preview = SequentialPreviewDirector::from_director(score_director);
+        if !first.is_doable_with_working_preview(&mut preview) {
             return false;
         }
-
-        let mut preview = SequentialPreviewDirector::from_director(score_director);
         let _ = first.do_move(&mut preview);
-        self.second_move().is_doable(&preview)
+        self.second_move()
+            .is_doable_with_working_preview(&mut preview)
     }
 
     /// Live-director working preview; see `SequentialCompositeMoveRef`'s

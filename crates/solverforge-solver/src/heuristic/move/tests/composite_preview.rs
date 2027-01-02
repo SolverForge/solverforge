@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::heuristic::r#move::compound_scalar::ScalarEditLegality;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 #[derive(Debug)]
 struct PreviewSolution {
@@ -27,11 +27,14 @@ impl PlanningSolution for PreviewSolution {
     }
 }
 
-static PREVIEW_SOLUTION_CLONES: AtomicUsize = AtomicUsize::new(0);
+// Per thread, so tests running in parallel count only their own copies.
+thread_local! {
+    static PREVIEW_SOLUTION_CLONES: Cell<usize> = const { Cell::new(0) };
+}
 
 impl Clone for PreviewSolution {
     fn clone(&self) -> Self {
-        PREVIEW_SOLUTION_CLONES.fetch_add(1, Ordering::SeqCst);
+        PREVIEW_SOLUTION_CLONES.set(PREVIEW_SOLUTION_CLONES.get() + 1);
         Self {
             clones: self.clones + 1,
             rows: self.rows.clone(),
@@ -127,7 +130,7 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
         mov.is_doable(&director),
         "the historic clone-out preview already proves the sequence legal"
     );
-    let clones_after_clone_out = PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst);
+    let clones_after_clone_out = PREVIEW_SOLUTION_CLONES.get();
     assert!(
         clones_after_clone_out >= 1,
         "RED: the clone-out preview services doability with a solution clone"
@@ -140,11 +143,11 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
 
     // RED anchor: the working preview must reach identical legality without
     // a clone. Trait method arrives next.
-    PREVIEW_SOLUTION_CLONES.store(0, Ordering::SeqCst);
+    PREVIEW_SOLUTION_CLONES.set(0);
     let doable = mov.is_doable_with_working_preview(&mut director);
     assert!(doable);
     assert_eq!(
-        PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst),
+        PREVIEW_SOLUTION_CLONES.get(),
         0,
         "the working preview creates NO solution clones"
     );
@@ -158,7 +161,7 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
     let candidate = MoveCandidateRef::Borrowed(&mov);
     assert!(candidate.is_doable_with_working_preview(&mut director));
     assert_eq!(
-        PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst),
+        PREVIEW_SOLUTION_CLONES.get(),
         0,
         "candidate wrappers must preserve the live preview override"
     );
@@ -168,7 +171,7 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
         &mut director
     ));
     assert_eq!(
-        PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst),
+        PREVIEW_SOLUTION_CLONES.get(),
         0,
         "reference moves must preserve the live preview override"
     );
@@ -190,7 +193,7 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
             false,
         ));
     assert!(candidate.is_doable_with_working_preview(&mut director));
-    assert_eq!(PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst), 0);
+    assert_eq!(PREVIEW_SOLUTION_CLONES.get(), 0);
     assert_eq!(director.working_solution().rows, vec![Some(1), Some(0)]);
     let left = CompoundScalarMove::new("change_other_row", vec![compound_edit(1, Some(1), None)]);
     let right = CompoundScalarMove::new(
@@ -208,7 +211,7 @@ fn working_preview_doability_needs_no_solution_clone_and_restores_exactly() {
             false,
         ));
     assert!(!rejected.is_doable_with_working_preview(&mut director));
-    assert_eq!(PREVIEW_SOLUTION_CLONES.load(Ordering::SeqCst), 0);
+    assert_eq!(PREVIEW_SOLUTION_CLONES.get(), 0);
     assert_eq!(director.working_solution().rows, vec![Some(1), Some(0)]);
 }
 
@@ -277,4 +280,211 @@ fn nested_previews_borrow_the_descriptor_and_constraint_metadata() {
     assert_eq!(rows(preview.working_solution()), [Some(5), Some(2)]);
     assert_eq!(rows(director.working_solution()), [Some(1), Some(2)]);
     assert_eq!(director.calculate_score(), SoftScore::of(-3));
+}
+
+type Leaf = CompoundScalarMove<'static, PreviewSolution>;
+
+/// A move that nests pairs of itself, as the runtime's move union does.
+#[derive(Debug)]
+enum NestedMove {
+    Leaf(Leaf),
+    Pair(SequentialCompositeMove<PreviewSolution, NestedMove>),
+}
+
+enum NestedUndo {
+    Leaf(<Leaf as Move<PreviewSolution>>::Undo),
+    Pair(Box<(NestedUndo, NestedUndo)>),
+}
+
+impl Move<PreviewSolution> for NestedMove {
+    type Undo = NestedUndo;
+
+    fn is_doable<D: Director<PreviewSolution>>(&self, d: &D) -> bool {
+        match self {
+            Self::Leaf(mov) => mov.is_doable(d),
+            Self::Pair(mov) => mov.is_doable(d),
+        }
+    }
+
+    fn is_doable_with_working_preview<D: Director<PreviewSolution>>(&self, d: &mut D) -> bool {
+        match self {
+            Self::Leaf(mov) => mov.is_doable_with_working_preview(d),
+            Self::Pair(mov) => mov.is_doable_with_working_preview(d),
+        }
+    }
+
+    fn do_move<D: Director<PreviewSolution>>(&self, d: &mut D) -> NestedUndo {
+        match self {
+            Self::Leaf(mov) => NestedUndo::Leaf(mov.do_move(d)),
+            Self::Pair(mov) => NestedUndo::Pair(Box::new(mov.do_move(d))),
+        }
+    }
+
+    fn undo_move<D: Director<PreviewSolution>>(&self, d: &mut D, undo: NestedUndo) {
+        match (self, undo) {
+            (Self::Leaf(mov), NestedUndo::Leaf(undo)) => mov.undo_move(d, undo),
+            (Self::Pair(mov), NestedUndo::Pair(undo)) => mov.undo_move(d, *undo),
+            _ => unreachable!("undo shape must match move shape"),
+        }
+    }
+
+    fn descriptor_index(&self) -> usize {
+        0
+    }
+
+    fn entity_indices(&self) -> &[usize] {
+        &[0, 1]
+    }
+
+    fn variable_name(&self) -> &str {
+        "rows"
+    }
+
+    fn tabu_signature<D: Director<PreviewSolution>>(
+        &self,
+        d: &D,
+    ) -> std::borrow::Cow<'_, MoveTabuSignature> {
+        match self {
+            Self::Leaf(mov) => mov.tabu_signature(d),
+            Self::Pair(mov) => mov.tabu_signature(d),
+        }
+    }
+}
+
+// Four edits whose legality depends on what ran before them: `1 -> 2` needs
+// row 0 to have left value 1, and an edit that changes nothing is rejected.
+const EDITS: [(usize, usize); 4] = [(0, 0), (0, 1), (1, 2), (1, 0)];
+
+fn leaf(edit: usize) -> NestedMove {
+    let (row, value) = EDITS[edit];
+    let edit = compound_edit(row, Some(value), Some(two_needs_vacated_one));
+    NestedMove::Leaf(CompoundScalarMove::new("edit", vec![edit]))
+}
+
+fn pair(first: NestedMove, second: NestedMove) -> NestedMove {
+    NestedMove::Pair(SequentialCompositeMove::new(
+        first,
+        second,
+        0,
+        smallvec::smallvec![0, 1],
+        None::<MoveTabuSignature>,
+    ))
+}
+
+// Every way to nest four moves in order.
+fn nestings([a, b, c, d]: [usize; 4]) -> [NestedMove; 5] {
+    let l = leaf;
+    [
+        pair(pair(pair(l(a), l(b)), l(c)), l(d)),
+        pair(pair(l(a), pair(l(b), l(c))), l(d)),
+        pair(pair(l(a), l(b)), pair(l(c), l(d))),
+        pair(l(a), pair(pair(l(b), l(c)), l(d))),
+        pair(l(a), pair(l(b), pair(l(c), l(d)))),
+    ]
+}
+
+// The reference verdict: a fresh copy for every pair at every depth.
+fn doable_on_fresh_copies<D: Director<PreviewSolution>>(mov: &NestedMove, d: &D) -> bool {
+    use crate::heuristic::r#move::composite::SequentialPreviewDirector;
+    let NestedMove::Pair(pair) = mov else {
+        return mov.is_doable(d);
+    };
+    let [first, second] = pair.children();
+    if !doable_on_fresh_copies(first, d) {
+        return false;
+    }
+    let mut preview = SequentialPreviewDirector::from_director(d);
+    first.do_move(&mut preview);
+    doable_on_fresh_copies(second, &preview)
+}
+
+fn copies_during(check: impl FnOnce() -> bool) -> (bool, usize) {
+    PREVIEW_SOLUTION_CLONES.set(0);
+    let doable = check();
+    (doable, PREVIEW_SOLUTION_CLONES.get())
+}
+
+fn first_leaf(mov: &NestedMove) -> &Leaf {
+    match mov {
+        NestedMove::Leaf(leaf) => leaf,
+        NestedMove::Pair(pair) => first_leaf(&pair.children()[0]),
+    }
+}
+
+// A check copies the solution when it applies its first edit, and never again.
+fn assert_one_copy(mov: &NestedMove, director: &mut ScoreDirector<PreviewSolution, ()>) -> bool {
+    let before = director.working_solution().rows.clone();
+    let expected = doable_on_fresh_copies(mov, director);
+    let copies = usize::from(first_leaf(mov).is_doable(director));
+    let NestedMove::Pair(pair) = mov else {
+        panic!("expected a pair");
+    };
+    let [first, second] = pair.children();
+    let lent = crate::heuristic::r#move::SequentialCompositeMoveRef::from_parts(
+        first,
+        second,
+        0,
+        &[0, 1],
+        "rows",
+        None,
+        false,
+    );
+
+    assert_eq!(
+        copies_during(|| mov.is_doable(director)),
+        (expected, copies),
+        "owned: {mov:?}"
+    );
+    assert_eq!(
+        copies_during(|| lent.is_doable(director)),
+        (expected, copies),
+        "lent: {mov:?}"
+    );
+    assert_eq!(director.working_solution().rows, before);
+    assert_eq!(
+        copies_during(|| mov.is_doable_with_working_preview(director)),
+        (expected, 0),
+        "live: {mov:?}"
+    );
+    assert_eq!(
+        director.working_solution().rows,
+        before,
+        "every nested check restores the state it ran on"
+    );
+    expected
+}
+
+#[test]
+fn nested_doability_copies_the_solution_once_at_any_depth() {
+    let mut director = create_director(vec![Some(1), Some(0)]);
+    assert!(assert_one_copy(&pair(leaf(0), leaf(2)), &mut director));
+
+    let (mut legal, mut illegal) = (0, 0);
+    for code in 0..EDITS.len().pow(4) {
+        let edits = [code % 4, code / 4 % 4, code / 16 % 4, code / 64];
+        for mov in nestings(edits) {
+            if assert_one_copy(&mov, &mut director) {
+                legal += 1;
+            } else {
+                illegal += 1;
+            }
+        }
+    }
+    assert!(legal > 0 && illegal > 0, "both verdicts must be exercised");
+}
+
+#[test]
+fn an_illegal_inner_right_child_rejects_every_nesting() {
+    let mut director = create_director(vec![Some(1), Some(3)]);
+    for mov in nestings([0, 2, 3, 2]) {
+        assert!(assert_one_copy(&mov, &mut director));
+    }
+    // Row 0 leaves value 1 and returns to it, so the last edit is illegal; it
+    // would be legal if the third edit were missing from the preview.
+    for mov in nestings([0, 3, 1, 2]) {
+        assert!(!assert_one_copy(&mov, &mut director));
+    }
+    // The illegal edit is the right child of the inner left pair.
+    let mov = pair(pair(leaf(3), leaf(2)), leaf(0));
+    assert!(!assert_one_copy(&mov, &mut director));
 }

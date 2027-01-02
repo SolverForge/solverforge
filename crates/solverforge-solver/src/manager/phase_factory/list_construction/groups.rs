@@ -243,7 +243,7 @@ pub(crate) fn evaluate_group_trial<S, A, D, BestCb>(
     source: CandidateTraceSource,
     candidate_index: usize,
     phase_scope: &mut PhaseScope<'_, '_, S, D, BestCb>,
-) -> (S::Score, Option<CandidateTracePullToken>)
+) -> Option<(S::Score, Option<CandidateTracePullToken>)>
 where
     S: PlanningSolution,
     A: ScoredListConstructionAccess<S>,
@@ -268,26 +268,64 @@ where
     let generation_duration = generation_started.elapsed();
     let evaluation_started = Instant::now();
     let score_state = phase_scope.score_director().snapshot_score_state();
+    phase_scope
+        .score_director_mut()
+        .before_variable_changed(descriptor_index, entity);
+    // Each swap moves a tail member into the consumed prefix. Once the
+    // two ends meet, those members are in pop order. Undoing the same
+    // swaps backwards restores even a partial trial in the original buffer.
+    let mut inserted = 0usize;
+    let complete = positions
+        .chunks(crate::phase::control::GENERATION_POLL_INTERVAL)
+        .all(|chunk| {
+            let solution = phase_scope.score_director_mut().working_solution_mut();
+            for &position in chunk {
+                let slot = inserted.min(members.len() - 1);
+                access.insert_element(solution, entity, position, members.swap_remove(slot));
+                inserted += 1;
+            }
+            !phase_scope.solver_scope().work_should_stop()
+        });
+    // Never expose a partial group to shadow listeners or constraints.
+    let score = if complete {
+        phase_scope
+            .score_director_mut()
+            .after_variable_changed(descriptor_index, entity);
+        let score = (!phase_scope.solver_scope().work_should_stop())
+            .then(|| phase_scope.score_director_mut().calculate_score());
+        phase_scope
+            .score_director_mut()
+            .before_variable_changed(descriptor_index, entity);
+        score
+    } else {
+        None
+    };
     let director = phase_scope.score_director_mut();
-    director.before_variable_changed(descriptor_index, entity);
-    for (member, &position) in members.drain(..).zip(positions) {
-        access.insert_element(director.working_solution_mut(), entity, position, member);
-    }
-    director.after_variable_changed(descriptor_index, entity);
-    let score = director.calculate_score();
-    director.before_variable_changed(descriptor_index, entity);
-    for &position in positions.iter().rev() {
+    for (index, &position) in positions[..inserted].iter().enumerate().rev() {
+        let tail = members.len();
         members.push(
             access
                 .remove_element(director.working_solution_mut(), entity, position)
                 .expect("a group trial removes the members it inserted"),
         );
+        if index < tail {
+            members.swap(index, tail);
+        }
     }
-    members.reverse();
     director.after_variable_changed(descriptor_index, entity);
-    phase_scope
-        .score_director_mut()
-        .restore_score_state(score_state);
+    director.restore_score_state(score_state);
+    let Some(score) = score else {
+        if let Some(token) = token {
+            phase_scope.record_candidate_trace_disposition(
+                token,
+                CandidateTraceDisposition::InterruptedBeforeEvaluation,
+            );
+        }
+        phase_scope
+            .solver_scope_mut()
+            .should_terminate_construction();
+        return None;
+    };
     phase_scope.record_score_calculation();
     if let Some(token) = token {
         phase_scope.record_candidate_trace_disposition(token, CandidateTraceDisposition::Evaluated);
@@ -297,7 +335,7 @@ where
         generation_duration,
         evaluation_started.elapsed(),
     );
-    (score, token)
+    Some((score, token))
 }
 
 /// Keeps the trace token of the best trial so far and marks every other

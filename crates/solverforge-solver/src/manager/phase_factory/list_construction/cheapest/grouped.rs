@@ -94,7 +94,7 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         {
                             return Placement::Stop;
                         }
-                        let (score, token) = evaluate_group_trial(
+                        let Some((score, token)) = evaluate_group_trial(
                             access,
                             members.get_or_insert_with(|| unit.take(source_index)),
                             first_source,
@@ -103,7 +103,9 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                             CandidateTraceSource::ListCheapestInsertionTrial,
                             trial,
                             phase_scope,
-                        );
+                        ) else {
+                            return Placement::Stop;
+                        };
                         trial += 1;
                         keep_best_token(&mut best_token, score, token, phase_scope);
                         Placement::Scored(score)

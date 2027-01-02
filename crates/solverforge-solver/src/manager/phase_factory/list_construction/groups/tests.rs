@@ -158,6 +158,107 @@ fn wide_group_final_carry_preserves_exact_move_allowance_but_observes_cancellati
 }
 
 #[test]
+fn grouped_insertion_stops_before_scoring_and_restores_every_source() {
+    use super::super::{run_cheapest_grouped, run_regret_grouped};
+    use crate::phase::control::GENERATION_POLL_INTERVAL as N;
+    use std::num::NonZeroU8;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    const WIDTH: usize = 2 * N + 5;
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    static STOP_AT: AtomicUsize = AtomicUsize::new(0);
+    static INSERTS: AtomicUsize = AtomicUsize::new(0);
+    static REMOVALS: AtomicUsize = AtomicUsize::new(0);
+    let access = ListCheapestInsertionPhase::<Route, String>::new(
+        |_| WIDTH + 1,
+        |_| vec![WIDTH.to_string()],
+        |_| 1,
+        |s, _| s.items.len(),
+        |s, _, pos, item| {
+            let index = INSERTS.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(item.parse::<usize>().unwrap(), index % WIDTH);
+            s.items.insert(pos, item);
+            if index + 1 == STOP_AT.load(Ordering::Relaxed) {
+                CANCEL.store(true, Ordering::SeqCst);
+            }
+        },
+        |s, _, pos| {
+            REMOVALS.fetch_add(1, Ordering::Relaxed);
+            s.items.remove(pos)
+        },
+        |_, i| i.to_string(),
+        |_, item| item.parse().unwrap(),
+        0,
+    );
+    let bounds = JointBounds::from_config(NonZeroU8::new(1), None);
+    let groups =
+        ListElementGroups::from_hook(1, |_| Some(0), |i| *i, |_, out| out.extend(0..WIDTH));
+    let placement = ListGroupPlacement::locate(&groups, 1, |_| 1, |_, _| Some(WIDTH));
+    let indices: Vec<_> = (0..WIDTH).collect();
+    for regret in [false, true] {
+        // Stop on either side of the midpoint, in the final short chunk,
+        // and after the first placement has already supplied a winner.
+        for (stop, expected) in [
+            (1, N),
+            (N + 1, 2 * N),
+            (WIDTH, WIDTH),
+            (WIDTH + 1, WIDTH + N),
+        ] {
+            CANCEL.store(false, Ordering::SeqCst);
+            STOP_AT.store(stop, Ordering::Relaxed);
+            INSERTS.store(0, Ordering::Relaxed);
+            REMOVALS.store(0, Ordering::Relaxed);
+            let plan = Route {
+                items: vec![WIDTH.to_string()],
+                score: None,
+            };
+            let original_item = plan.items[0].as_ptr();
+            let mut source = RuntimeListSourceIndex::bind(&access, &plan).unwrap();
+            let original: Vec<_> = indices
+                .iter()
+                .map(|&i| source.element(i).as_ptr())
+                .collect();
+            let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
+            let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+            let mut scope = SolverScope::new(director).with_terminate(Some(&CANCEL));
+            scope.start_solving();
+            let before = scope.stats().score_calculations();
+            let run = if regret {
+                run_regret_grouped
+            } else {
+                run_cheapest_grouped
+            };
+            run(
+                &access,
+                &mut source,
+                &indices,
+                &groups,
+                &placement,
+                bounds,
+                StepControlPolicy::ObserveConfigLimits,
+                &mut scope,
+            );
+            assert_eq!(INSERTS.load(Ordering::Relaxed), expected);
+            assert_eq!(REMOVALS.load(Ordering::Relaxed), expected);
+            assert_eq!(
+                scope.terminal_reason(),
+                crate::SolverTerminalReason::Cancelled
+            );
+            let scored = u64::from(stop > WIDTH);
+            assert_eq!(scope.stats().score_calculations() - before, scored);
+            assert_eq!(scope.stats().moves_evaluated(), scored);
+            assert_eq!(scope.stats().moves_applied(), 0);
+            let items = &scope.working_solution().items;
+            assert_eq!(items, &[WIDTH.to_string()]);
+            assert_eq!(items[0].as_ptr(), original_item);
+            for (index, ptr) in original.into_iter().enumerate() {
+                assert_eq!(source.element(index).as_ptr(), ptr);
+            }
+        }
+    }
+}
+
+#[test]
 fn interrupted_unit_setup_retries_without_taking_members() {
     use crate::phase::control::GENERATION_POLL_INTERVAL as N;
     let plan = Route {
@@ -265,19 +366,17 @@ fn interrupted_joint_search_returns_original_payloads_in_source_order() {
                 if polls == 2 {
                     return None;
                 }
-                Some(
-                    evaluate_group_trial(
-                        &access,
-                        &mut members,
-                        unit.members[0],
-                        entity,
-                        positions,
-                        CandidateTraceSource::ListCheapestInsertionTrial,
-                        0,
-                        phase,
-                    )
-                    .0,
+                evaluate_group_trial(
+                    &access,
+                    &mut members,
+                    unit.members[0],
+                    entity,
+                    positions,
+                    CandidateTraceSource::ListCheapestInsertionTrial,
+                    0,
+                    phase,
                 )
+                .map(|(score, _)| score)
             },
         );
         assert!(matches!(search, JointSearch::Interrupted));

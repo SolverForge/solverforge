@@ -228,7 +228,7 @@ where
             if control_policy.should_terminate_construction(phase_scope.solver_scope_mut()) {
                 return Placement::Stop;
             }
-            let (score, token) = evaluate_group_trial(
+            let Some((score, token)) = evaluate_group_trial(
                 access,
                 members.get_or_insert_with(|| unit.take(source_index)),
                 first_source,
@@ -237,7 +237,9 @@ where
                 CandidateTraceSource::ListRegretInsertionTrial,
                 trial,
                 phase_scope,
-            );
+            ) else {
+                return Placement::Stop;
+            };
             trial += 1;
             keep_best_token(&mut best_token, score, token, phase_scope);
             Placement::Scored(score)

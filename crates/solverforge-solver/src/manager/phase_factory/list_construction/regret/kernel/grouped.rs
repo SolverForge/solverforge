@@ -114,6 +114,10 @@ pub(crate) fn run_regret_grouped<S, A, D, BestCb>(
                         );
                     }
                 }
+                if phase_scope.solver_scope().is_terminate_early() {
+                    phase_scope.solver_scope_mut().mark_cancelled();
+                    interrupted = true;
+                }
                 if interrupted {
                     if let Some(token) = best.and_then(|best| best.token) {
                         phase_scope.record_candidate_trace_disposition(

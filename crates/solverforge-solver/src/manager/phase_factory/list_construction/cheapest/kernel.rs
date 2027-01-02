@@ -37,6 +37,10 @@ where
     fn owner_is_pinned(&self, descriptor_index: usize, entity_index: usize) -> bool;
     fn setup_should_stop(&self) -> bool;
     fn should_interrupt_construction(&mut self) -> bool;
+    // Spending the last move permits a commit; explicit cancellation does not.
+    fn cancel_before_commit(&mut self) -> bool {
+        false
+    }
     /// Evaluates one insertion trial by transferring the element in and
     /// receiving the removed element back: the caller keeps cycling the same
     /// owned element across trials without re-cloning it.
@@ -173,6 +177,13 @@ pub(crate) fn run_cheapest<S, A, O>(
                     observer.discard_trial(trace_trial);
                 }
             }
+        }
+        if observer.cancel_before_commit() {
+            if let Some((_, _, _, Some(previous))) = best {
+                observer.discard_trial(previous);
+            }
+            source_index.put(source, element);
+            break;
         }
         if let Some((entity_index, insertion_index, score, trace_trial)) = best {
             if let Some(trace_trial) = trace_trial {

@@ -94,6 +94,12 @@ pub(crate) fn run_cheapest_grouped<S, A, D, BestCb>(
                         Some(score)
                     },
                 );
+                let search = if phase_scope.solver_scope().is_terminate_early() {
+                    phase_scope.solver_scope_mut().mark_cancelled();
+                    JointSearch::Interrupted
+                } else {
+                    search
+                };
                 let token = best_token.and_then(|(_, token)| token);
                 if let JointSearch::Done {
                     best: Some(choice), ..

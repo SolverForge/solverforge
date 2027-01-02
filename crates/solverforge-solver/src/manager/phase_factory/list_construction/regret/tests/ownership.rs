@@ -12,6 +12,7 @@ use std::cell::Cell;
 
 thread_local! {
     static CLONES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CANCEL_ON_UNDO: std::sync::atomic::AtomicBool = const { std::sync::atomic::AtomicBool::new(false) };
     static IN_SNAPSHOT: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -86,6 +87,7 @@ impl ScoredListConstructionAccess<Route> for Access {
         s.items.insert(i, p);
     }
     fn remove_element(&self, s: &mut Route, _: usize, i: usize) -> Option<Payload> {
+        CANCEL_ON_UNDO.with(|flag| flag.store(true, std::sync::atomic::Ordering::SeqCst));
         Some(s.items.remove(i))
     }
     fn owner_restriction(&self, _: &Route, _: usize, _: &Payload) -> OwnerRestriction {
@@ -137,6 +139,78 @@ enum Mode {
     GroupedCheapest,
     Cheapest,
     RoundRobin,
+}
+
+#[test]
+fn final_list_trial_cancellation_returns_every_source_without_committing() {
+    use Mode::*;
+    for mode in [Cheapest, GroupedCheapest, Grouped] {
+        CANCEL_ON_UNDO.with(|flag| {
+            flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            let count = if matches!(mode, Cheapest) { 1 } else { 2 };
+            let access = Access {
+                count,
+                frontier: false,
+            };
+            CLONES.replace(vec![0; count]);
+            let plan = Route::default();
+            let (mut source, indices) = bind_runtime_list_source(&access, &plan)
+                .unwrap()
+                .into_parts();
+            let original: Vec<_> = indices
+                .iter()
+                .map(|&i| std::ptr::from_ref(source.element(i).0.as_ref()))
+                .collect();
+            let descriptor = SolutionDescriptor::new("Route", TypeId::of::<Route>());
+            let director = ScoreDirector::simple(plan, descriptor, |_, _| 1);
+            let mut scope = SolverScope::new(director).with_terminate(Some(flag));
+            scope.start_solving();
+            scope.inphase_move_count_limit = Some(1);
+            let policy = StepControlPolicy::ObserveConfigLimits;
+            if matches!(mode, Cheapest) {
+                run_construction_phase(&mut scope, 0, "Cheapest", |phase| {
+                    run_cheapest(
+                        &access,
+                        &mut source,
+                        &indices,
+                        &mut PhaseCheapestInsertionObserver::new(phase, policy),
+                    );
+                });
+            } else {
+                let groups =
+                    ListElementGroups::from_hook(count, Some, |i| *i, |_, out| out.extend([0, 1]));
+                let placement = ListGroupPlacement::locate(&groups, 1, |_| 0, |_, _| None);
+                let run = if matches!(mode, Grouped) {
+                    run_regret_grouped
+                } else {
+                    run_cheapest_grouped
+                };
+                run(
+                    &access,
+                    &mut source,
+                    &indices,
+                    &groups,
+                    &placement,
+                    JointBounds::default(),
+                    policy,
+                    &mut scope,
+                );
+            }
+            assert_eq!(scope.stats().moves_evaluated(), 1, "{mode:?}");
+            assert_eq!(scope.stats().moves_applied(), 0, "{mode:?}");
+            assert_eq!(
+                scope.terminal_reason(),
+                crate::SolverTerminalReason::Cancelled
+            );
+            assert!(scope.working_solution().items.is_empty());
+            for i in indices {
+                assert_eq!(
+                    std::ptr::from_ref(source.element(i).0.as_ref()),
+                    original[i]
+                );
+            }
+        });
+    }
 }
 
 #[test]

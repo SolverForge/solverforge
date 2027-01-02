@@ -73,6 +73,14 @@ where
             .should_terminate_construction(self.phase_scope.solver_scope_mut())
     }
 
+    fn cancel_before_commit(&mut self) -> bool {
+        if self.phase_scope.solver_scope().is_terminate_early() {
+            self.phase_scope.solver_scope_mut().mark_cancelled();
+            return true;
+        }
+        false
+    }
+
     fn evaluate_insertion(
         &mut self,
         access: &A,

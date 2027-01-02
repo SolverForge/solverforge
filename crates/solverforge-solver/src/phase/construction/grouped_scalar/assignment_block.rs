@@ -5,11 +5,13 @@ use super::assignment_candidate::ScalarAssignmentMoveOptions;
 use super::assignment_state::ScalarAssignmentState;
 use super::assignment_value_coordinates::{ValuePairCoordinates, ValuePairKind};
 use super::assignment_value_index::AssignedValueSequenceIndex;
-use super::move_build::{move_from_edits, move_from_window};
+use super::move_build::move_from_edits;
 use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
+use std::collections::VecDeque;
 
 pub(super) struct ValueWindowCursor {
+    legality: WindowLegality,
     pairs: ValuePairCoordinates,
     start_pos: usize,
     len: usize,
@@ -25,6 +27,7 @@ mod run_bridge;
 pub(super) struct ValueBlockReassignmentCursor {
     bridge_checked: bool,
     options: ScalarAssignmentMoveOptions,
+    legality: WindowLegality,
     pairs: ValuePairCoordinates,
     start_pos: usize,
     len: usize,
@@ -99,6 +102,7 @@ impl ValueWindowCursor {
         max_len: usize,
     ) -> Self {
         Self {
+            legality: WindowLegality::default(),
             pairs: window_pairs(index, ValuePairKind::Unordered, options),
             start_pos: 0,
             len: min_len,
@@ -151,33 +155,25 @@ impl ValueWindowCursor {
                         return None;
                     }
                     let window = keys.window(self.start_pos, self.len);
-                    let edits = collect_window_edits(
+                    let edits = self.legality.collect(
                         group,
                         solution,
-                        state,
-                        window.flat_map(|key| {
-                            exchange_buckets(state, key, pair).map(|(rows, to)| (rows, Some(to)))
-                        }),
+                        2,
+                        window.flat_map(|key| exchange_buckets(state, key, pair)),
                         stop_scan,
                     )?;
+                    let feasible = edits.len() >= 2
+                        && state.window_feasible(group, solution, &edits, stop_scan)?;
                     self.len += 1;
-                    if edits.len() < 2 {
-                        continue;
-                    }
-                    if let Some(mov) = move_from_window(
-                        group,
-                        solution,
-                        state,
-                        edits,
-                        reason,
-                        &mut stop_scan.probes(),
-                    ) {
-                        return Some(mov);
+                    if feasible {
+                        return Some(CompoundScalarMove::new(reason, edits));
                     }
                 }
+                self.legality.slide();
                 self.start_pos += 1;
                 self.len = self.min_len;
             }
+            self.legality.masks.clear();
             self.pairs.advance();
             self.start_pos = 0;
         }
@@ -198,6 +194,7 @@ impl ValueBlockReassignmentCursor {
         Self {
             options,
             bridge_checked: false,
+            legality: WindowLegality::default(),
             pairs: window_pairs(index, ValuePairKind::Directed, options),
             start_pos: 0,
             len: 2,
@@ -234,45 +231,42 @@ impl ValueBlockReassignmentCursor {
                     }
                     let (source_value, target_value) = pair;
                     let sequence_window = index.sequence_keys.window(self.start_pos, self.len);
-                    let mut edits = window_edits(
+                    let mut edits = self.legality.collect(
                         group,
                         solution,
-                        state,
-                        sequence_window.map(|key| (key, source_value, Some(target_value))),
+                        1,
+                        sequence_window.map(|key| {
+                            (
+                                state.sequence_rows(source_value, key).unwrap_or_default(),
+                                target_value,
+                            )
+                        }),
                         stop,
                     )?;
                     let feasible = edits.len() >= 2
-                        && (state.scalar_edits_feasible(
-                            group,
-                            solution,
-                            &edits,
-                            &mut stop.probes(),
-                        ) || (state.guide_penalties
-                            && super::assignment_path::repair_window(
-                                group,
-                                solution,
-                                state,
-                                self.options,
-                                &mut edits,
-                                stop,
-                            )?));
+                        && (state.window_feasible(group, solution, &edits, stop)?
+                            || (state.guide_penalties
+                                && super::assignment_path::repair_window(
+                                    group,
+                                    solution,
+                                    state,
+                                    self.options,
+                                    &mut edits,
+                                    stop,
+                                )?));
                     self.len += 1;
-                    if !feasible {
-                        continue;
-                    }
-                    if let Some(mov) = move_from_edits(
-                        group,
-                        solution,
-                        &mut edits,
-                        "scalar_assignment_value_block_reassignment",
-                        &mut stop.probes(),
-                    ) {
-                        return Some(mov);
+                    if feasible {
+                        return Some(CompoundScalarMove::new(
+                            "scalar_assignment_value_block_reassignment",
+                            edits,
+                        ));
                     }
                 }
+                self.legality.slide();
                 self.start_pos += 1;
                 self.len = 2;
             }
+            self.legality.masks.clear();
             self.pairs.advance();
             self.start_pos = 0;
             self.len = 2;
@@ -306,16 +300,7 @@ pub(super) fn window_edits<'g, S: PlanningSolution>(
     let buckets = steps
         .into_iter()
         .map(|(key, from, to)| (state.sequence_rows(from, key).unwrap_or_default(), to));
-    collect_window_edits(group, solution, state, buckets, stop)
-}
 
-fn collect_window_edits<'a, 'g, S: PlanningSolution>(
-    group: &'g ScalarAssignmentBinding<S>,
-    solution: &S,
-    state: &ScalarAssignmentState,
-    buckets: impl Iterator<Item = (&'a [usize], Option<usize>)>,
-    stop: &mut impl Discovery,
-) -> Option<Vec<CompoundScalarEdit<'g, S>>> {
     let mut edits = Vec::new();
     let mut scanned = 0;
     for (rows, to) in buckets {
@@ -341,3 +326,76 @@ fn collect_window_edits<'a, 'g, S: PlanningSolution>(
     }
     Some(edits)
 }
+
+// Growing and sliding windows visit the same committed buckets in the same
+// order. Retain only the domain verdicts for the overlap, never rows or edits.
+// Both ordinary and repaired moves pass the final overlay's legality check.
+#[derive(Default)]
+struct WindowLegality {
+    masks: VecDeque<u64>,
+    first_key_masks: usize,
+}
+
+impl WindowLegality {
+    fn slide(&mut self) {
+        self.masks.drain(..self.first_key_masks);
+        self.first_key_masks = 0;
+    }
+
+    fn collect<'a, 'g, S: PlanningSolution>(
+        &mut self,
+        group: &'g ScalarAssignmentBinding<S>,
+        solution: &S,
+        buckets_per_key: usize,
+        buckets: impl Iterator<Item = (&'a [usize], usize)>,
+        stop: &mut impl Discovery,
+    ) -> Option<Vec<CompoundScalarEdit<'g, S>>> {
+        use crate::phase::control::GENERATION_POLL_INTERVAL as INTERVAL;
+        let mut edits = Vec::new();
+        let mut remaining = INTERVAL;
+        let mut pos = 0;
+        for (i, (rows, to)) in buckets.enumerate() {
+            if rows.is_empty() {
+                remaining -= 1;
+            }
+            for chunk in rows.chunks(64.min(INTERVAL)) {
+                if chunk.len() > remaining {
+                    if stop.poll() {
+                        return None;
+                    }
+                    remaining = INTERVAL;
+                }
+                remaining -= chunk.len();
+                if pos == self.masks.len() {
+                    let mut mask = 0u64;
+                    for (bit, &row) in chunk.iter().enumerate() {
+                        if stop.probes().legal(group, solution, row, Some(to)) {
+                            mask |= 1 << bit;
+                        }
+                    }
+                    self.masks.push_back(mask);
+                }
+                let mut mask = self.masks[pos];
+                while mask != 0 {
+                    let row = chunk[mask.trailing_zeros() as usize];
+                    edits.push(group.target().compound_edit(row, Some(to)));
+                    mask &= mask - 1;
+                }
+                pos += 1;
+            }
+            if remaining == 0 {
+                if stop.poll() {
+                    return None;
+                }
+                remaining = INTERVAL;
+            }
+            if i + 1 == buckets_per_key {
+                self.first_key_masks = pos;
+            }
+        }
+        Some(edits)
+    }
+}
+
+#[cfg(test)]
+mod tests;

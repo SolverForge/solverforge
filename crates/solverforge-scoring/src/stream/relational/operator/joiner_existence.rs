@@ -236,16 +236,18 @@ where
                 .expect("inserted semi-join left row");
             self.plan.insert_left(&mut self.indexes, h, &row);
         }
+        // A new left row probes surviving right rows. New right rows then
+        // probe every left row, so simultaneous insertions meet exactly once.
+        for h in delta.left_inserted.iter().copied() {
+            self.probe_left(solution, h);
+            changed.insert(h);
+        }
         for h in delta.right_inserted.iter().copied() {
             let row = self
                 .right
                 .resolve(solution, h)
                 .expect("inserted semi-join right row");
             self.plan.insert_right(&mut self.indexes, h, &row);
-        }
-        for h in delta.left_inserted.iter().copied() {
-            self.probe_left(solution, h);
-            changed.insert(h);
         }
         for h in delta.right_inserted.iter().copied() {
             self.probe_right(solution, h, &mut changed);
@@ -399,7 +401,9 @@ fn residual_links_survive_two_sided_churn_and_reuse_notifications() {
     use crate::stream::joiner::filtering;
     use crate::stream::relational::{operator::CollectionNode, Leaf};
 
+    thread_local! { static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
     fn smaller(left: &Leaf<'_, usize>, right: &Leaf<'_, usize>) -> bool {
+        PROBES.set(PROBES.get() + 1);
         left.entity < right.entity
     }
     let input = |binding| {
@@ -411,7 +415,9 @@ fn residual_links_survive_two_sided_churn_and_reuse_notifications() {
     for exists in [false, true] {
         let mut values = vec![1, 2, 3, 3];
         let mut node = JoinerExistenceNode::new(input(0), input(1), filtering(smaller), exists);
+        PROBES.set(0);
         node.initialize(&values);
+        assert_eq!(PROBES.replace(0), values.len() * values.len());
         let mut removed = Vec::new();
         let mut inserted = Vec::new();
         for (index, value) in [(2, 1), (3, 0), (0, 5), (1, 5)] {
@@ -422,6 +428,7 @@ fn residual_links_survive_two_sided_churn_and_reuse_notifications() {
             assert!(node.child_l_removed.capacity() > 0 && node.child_r_removed.capacity() > 0);
             values[index] = value;
             node.insert(&values, 0, index, &mut removed, &mut inserted);
+            assert_eq!(PROBES.replace(0), 2 * values.len() - 1);
             assert!(node.child_l_inserted.capacity() > 0 && node.child_r_inserted.capacity() > 0);
             let mut actual: Vec<_> = node
                 .handles()

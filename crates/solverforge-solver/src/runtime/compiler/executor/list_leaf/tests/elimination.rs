@@ -120,6 +120,63 @@ fn slot(protection: Protection) -> ListFixture<Plan, usize, Metric, Metric> {
 }
 
 #[test]
+fn elimination_rotates_past_partial_fixes_and_empty_routes_to_mixed_units() {
+    use super::support::{director, initial_plan, native_slot, SelectorFixture, Slot};
+
+    let mut initial = initial_plan();
+    initial.routes = vec![vec![0, 1], vec![], vec![3, 4, 2], vec![5, 6, 7]];
+    let slot = native_slot()
+        .with_element_owner_fn(Some(|_, &v| (v == 1).then_some(0)))
+        .with_element_group_fn(Some(|_, &v, members| {
+            if v < 4 {
+                let first = v - v % 2;
+                members.extend([first, first + 1]);
+            }
+        }));
+    let fixture = SelectorFixture::new(
+        ListLeafKind::Ruin,
+        &MoveSelectorConfig::ListRuinMoveSelector(ListRuinMoveSelectorConfig::default()),
+        vec![Slot::from_static(slot, 0)],
+        Some(11),
+    );
+    let mut d = director(initial.clone());
+    let score = d.calculate_score();
+    let mut state = fixture.selector.new_stream_state();
+    for (step, owner) in [(0, 2), (2, 2), (4, 2), (6, 3), (8, 2), (14, 3)] {
+        let mut cursor = fixture.selector.open_cursor_with_stream_state(
+            &mut state,
+            &fixture.providers,
+            &d,
+            MoveStreamContext::new(step, 3, None).with_adaptive_defaults(true),
+        );
+        let m = cursor.next_owned_candidate(d.working_solution()).unwrap();
+        let RuntimeListRecipe::GroupRuin { plan, .. } = m.recipe() else {
+            panic!("expected grouped ruin at step {step}");
+        };
+        assert!(plan.eliminate);
+        if owner == 2 {
+            assert_eq!(plan.removed.as_slice(), &[(2, 2), (2, 0), (2, 1)]);
+            assert_eq!(plan.unit_ends.as_slice(), &[2, 3]);
+        } else {
+            assert_eq!(plan.removed.as_slice(), &[(3, 0), (3, 1), (3, 2)]);
+            assert_eq!(plan.unit_ends.as_slice(), &[1, 2, 3]);
+        }
+        assert!(m.is_doable(&d));
+        let undo = m.do_move(&mut d);
+        let routes = &d.working_solution().routes;
+        assert!(routes[owner].is_empty() && routes[1].is_empty());
+        assert!(routes[0].contains(&0) && routes[0].contains(&1));
+        assert!(routes.iter().any(|r| r.contains(&2) && r.contains(&3)));
+        let mut values: Vec<_> = routes.iter().flatten().copied().collect();
+        values.sort_unstable();
+        assert_eq!(values, initial.elements);
+        m.undo_move(&mut d, undo);
+        assert_eq!(d.working_solution().routes, initial.routes);
+        assert_eq!(d.calculate_score(), score);
+    }
+}
+
+#[test]
 fn elimination_and_contiguous_repair_respect_the_same_owner_restrictions() {
     use Protection::{FixedMember, Free, InvalidMember, Pinned};
 

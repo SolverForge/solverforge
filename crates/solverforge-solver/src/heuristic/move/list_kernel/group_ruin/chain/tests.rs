@@ -7,6 +7,8 @@ use solverforge_core::score::SoftScore;
 use solverforge_scoring::ScoreDirector;
 use std::any::TypeId;
 
+mod cycle;
+
 #[derive(Clone, Debug)]
 struct Plan {
     routes: [Vec<usize>; 3],

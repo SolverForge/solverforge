@@ -18,6 +18,9 @@ use super::assignment_value_run::ValueRunGapSwapCursor;
 use crate::builder::ScalarAssignmentBinding;
 use solverforge_core::fast_hash::FastMap;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AssignmentPass {
     Direct,

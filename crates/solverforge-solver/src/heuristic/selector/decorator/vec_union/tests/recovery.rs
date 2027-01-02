@@ -1,4 +1,34 @@
-use super::Productivity;
+use super::{Productivity, TURN};
+
+#[test]
+fn alternating_exhaustion_restores_only_enabled_lanes_with_exact_survivor_debt() {
+    // Seeded order A, B, C = 4, 2, 0, starting on a disabled sibling.
+    let mut policy = Productivity::new(vec![3, 0, 3, 0, 3, 0], 5, 5);
+    // After A retires, paying B leaves B/C at -3/+3, scaled by 9/6 on
+    // reopening. When C retires, A/B project to 2/-1, center to 1.5/-1.5
+    // and swap signs on paying A. Debts below are in quarter units.
+    for (empty, paid, next, debts, ages) in [
+        (4, 2, 0, [18, 0, -18, 0, 0, 0], [2, 0, 0, 0, 0, 0]),
+        (0, 4, 2, [0, 0, 9, 0, -9, 0], [0, 0, 2, 0, 0, 0]),
+    ] {
+        assert_eq!(policy.reserve(), Some(empty));
+        policy.exhausted(empty);
+        policy.consume(empty, false);
+        assert_eq!(policy.reserve(), Some(paid));
+        policy.consume(paid, true);
+        // A speculative retirement must not erase the next survivor's credit.
+        assert_eq!(policy.reserve(), Some(next));
+        policy.exhausted(next);
+        policy.restart();
+        assert_eq!(policy.committed.total, 9);
+        for (i, turn) in policy.committed.turns.iter().enumerate() {
+            assert_eq!(turn.live, i % 2 == 0);
+            assert_eq!(turn.debt, i128::from(debts[i]) * (TURN / 4));
+            assert_eq!(turn.age, ages[i]);
+        }
+    }
+    assert_eq!(policy.reserve(), Some(2));
+}
 
 #[test]
 fn a_late_sparse_winner_takes_the_lead_while_the_schedule_chooses_its_own_samples() {

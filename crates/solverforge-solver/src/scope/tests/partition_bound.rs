@@ -19,10 +19,11 @@ fn a_reached_bound_ends_the_partition_without_terminating_it() {
     let parent = SolverScope::new(create_simple_nqueens_director(4));
     let bound = PartitionBound::new(None, Some(&steps(2))).expect("a step limit bounds");
     let budget = parent.child_phase_budget();
-    let mut child = parent
-        .child_config(Some(&budget))
-        .with_partition_bound(Some(&bound))
-        .build_scope(create_simple_nqueens_director(4), 1);
+    let mut child = parent.child_config(Some(&budget)).build_partition_scope(
+        Some(&bound),
+        create_simple_nqueens_director(4),
+        1,
+    );
 
     child.increment_step_count();
     assert!(!child.should_terminate());
@@ -41,18 +42,18 @@ fn a_nested_bound_counts_against_the_enclosing_one() {
     let outer = PartitionBound::new(None, Some(&steps(3))).expect("a step limit bounds");
     let parent = SolverScope::new(create_simple_nqueens_director(4));
     let budget = parent.child_phase_budget();
-    let partition = parent
-        .child_config(Some(&budget))
-        .with_partition_bound(Some(&outer))
-        .build_scope(create_simple_nqueens_director(4), 1);
+    let partition = parent.child_config(Some(&budget)).build_partition_scope(
+        Some(&outer),
+        create_simple_nqueens_director(4),
+        1,
+    );
 
     let inner = PartitionBound::new(partition.partition_bound(), Some(&steps(10)))
         .expect("a step limit bounds");
     let inner_budget = partition.child_phase_budget();
     let mut nested = partition
         .child_config(Some(&inner_budget))
-        .with_partition_bound(Some(&inner))
-        .build_scope(create_simple_nqueens_director(4), 2);
+        .build_partition_scope(Some(&inner), create_simple_nqueens_director(4), 2);
 
     for _ in 0..3 {
         assert!(!nested.should_terminate());

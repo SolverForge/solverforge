@@ -12,6 +12,8 @@ use super::*;
 
 #[path = "phase_tests/limits.rs"]
 mod limits;
+#[path = "phase_tests/ownership.rs"]
+mod ownership;
 
 #[derive(Clone, Debug)]
 struct PartitionedLifecycleSolution {

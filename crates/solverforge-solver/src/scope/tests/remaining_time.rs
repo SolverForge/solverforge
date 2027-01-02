@@ -64,10 +64,11 @@ fn remaining_time_counts_the_partition_bound_and_its_parents() {
     let inner = PartitionBound::new(Some(&outer), Some(&inner_config)).expect("a time bound");
     let parent = SolverScope::new(create_simple_nqueens_director(4));
     let budget = parent.child_phase_budget();
-    let child = parent
-        .child_config(Some(&budget))
-        .with_partition_bound(Some(&inner))
-        .build_scope(create_simple_nqueens_director(4), 7);
+    let child = parent.child_config(Some(&budget)).build_partition_scope(
+        Some(&inner),
+        create_simple_nqueens_director(4),
+        7,
+    );
 
     let remaining = child.remaining_time().expect("the enclosing bound applies");
     assert!(

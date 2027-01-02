@@ -64,8 +64,9 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
             return;
         }
 
-        let solution = solver_scope.score_director().working_solution().clone();
-        let partitions = partitioner.partition(&solution);
+        // The working solution stays untouched until the merge replaces it, so
+        // the partitioner reads it in place both times.
+        let partitions = partitioner.partition(solver_scope.working_solution());
         let partition_count = partitions.len();
         if partition_count == 0 {
             return;
@@ -111,7 +112,7 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
             .collect();
         let phase_budget = solver_scope.child_phase_budget();
         let child_config = solver_scope.child_config(Some(&phase_budget));
-        let outcomes = solve_partitions(children, thread_count, child_config, solve_children);
+        let outcomes = solve_partitions(children, thread_count, &child_config, solve_children);
 
         solver_scope.record_inner_scores(phase_budget.charged_scores());
         let mut solved_partitions = Vec::with_capacity(outcomes.len());
@@ -144,7 +145,7 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
             return;
         }
 
-        let merged = partitioner.merge(&solution, solved_partitions);
+        let merged = partitioner.merge(solver_scope.working_solution(), solved_partitions);
         solver_scope.replace_working_solution_and_reinitialize(merged);
         solver_scope.update_best_solution();
 
@@ -164,7 +165,7 @@ pub(crate) fn solve_partitioned<S, D, BestCb, PD, Part, MakeDirector, SolveChild
 fn solve_partitions<'t, S, PD, SolveChildren>(
     children: Vec<(PD, u64, Option<&'t PartitionBound<'t>>)>,
     thread_count: usize,
-    child_config: SolverScopeChildConfig<'t, S>,
+    child_config: &SolverScopeChildConfig<'t, S>,
     solve_children: &SolveChildren,
 ) -> Vec<PartitionOutcome<S>>
 where
@@ -176,8 +177,7 @@ where
         return children
             .into_iter()
             .map(|(director, seed, bound)| {
-                let child_config = child_config.clone().with_partition_bound(bound);
-                solve_partition(director, child_config, seed, solve_children)
+                solve_partition(director, child_config, bound, seed, solve_children)
             })
             .collect();
     }
@@ -190,8 +190,7 @@ where
             children
                 .into_par_iter()
                 .map(|(director, seed, bound)| {
-                    let child_config = child_config.clone().with_partition_bound(bound);
-                    solve_partition(director, child_config, seed, solve_children)
+                    solve_partition(director, child_config, bound, seed, solve_children)
                 })
                 .collect()
         })
@@ -199,7 +198,8 @@ where
 
 fn solve_partition<'t, S, PD, SolveChildren>(
     director: PD,
-    child_config: SolverScopeChildConfig<'t, S>,
+    child_config: &SolverScopeChildConfig<'t, S>,
+    bound: Option<&'t PartitionBound<'t>>,
     seed: u64,
     solve_children: &SolveChildren,
 ) -> PartitionOutcome<S>
@@ -208,7 +208,7 @@ where
     PD: Director<S>,
     SolveChildren: Fn(&mut SolverScope<'_, S, PD>) + Sync,
 {
-    let mut solver_scope = child_config.build_scope(director, seed);
+    let mut solver_scope = child_config.build_partition_scope(bound, director, seed);
     // A partition starting after its phase's time limit is left as it is,
     // like any unreached work at a phase end; a stop of the solve itself is
     // classified below.

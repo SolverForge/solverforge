@@ -2,7 +2,6 @@
 the step/move/score-calculation budget children share, and the partition
 bound that ends a partitioned phase. Included by `scope/solver.rs`. */
 
-#[derive(Clone, Copy)]
 pub(crate) struct SolverScopeChildConfig<'t, S: PlanningSolution> {
     terminate: Option<&'t AtomicBool>,
     runtime: Option<SolverRuntime<S>>,
@@ -16,12 +15,22 @@ pub(crate) struct SolverScopeChildConfig<'t, S: PlanningSolution> {
 }
 
 impl<'t, S: PlanningSolution> SolverScopeChildConfig<'t, S> {
-    /// Child scopes built from this configuration also stop at `bound`.
-    pub(crate) fn with_partition_bound(mut self, bound: Option<&'t PartitionBound<'t>>) -> Self {
+    /// Builds a partition's scope, which stops at `bound` instead of the
+    /// enclosing partition bound when one is given.
+    pub(crate) fn build_partition_scope<PD>(
+        &self,
+        bound: Option<&'t PartitionBound<'t>>,
+        score_director: PD,
+        seed: u64,
+    ) -> SolverScope<'t, S, PD>
+    where
+        PD: Director<S>,
+    {
+        let mut scope = self.build_scope(score_director, seed);
         if bound.is_some() {
-            self.partition_bound = bound;
+            scope.partition_bound = bound;
         }
-        self
+        scope
     }
 
     pub(crate) fn build_scope<PD>(&self, score_director: PD, seed: u64) -> SolverScope<'t, S, PD>
@@ -105,7 +114,10 @@ impl<'p> PartitionBound<'p> {
 
     /// The earliest deadline of this bound and the bounds enclosing it.
     fn deadline(&self) -> Option<Instant> {
-        match (self.deadline, self.parent.and_then(PartitionBound::deadline)) {
+        match (
+            self.deadline,
+            self.parent.and_then(PartitionBound::deadline),
+        ) {
             (Some(own), Some(parent)) => Some(own.min(parent)),
             (own, parent) => own.or(parent),
         }

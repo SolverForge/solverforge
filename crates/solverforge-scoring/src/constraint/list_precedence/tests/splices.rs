@@ -75,6 +75,46 @@ fn far_cuts_read_only_replacements_on_trial_undo_and_commit() {
 }
 
 #[test]
+fn distant_swaps_stop_retiming_at_a_tied_path() {
+    for size in [16, 512] {
+        let mut p = long_plan(size);
+        for task in &mut p.tasks {
+            task.duration = 1;
+        }
+        // Task 2 cannot start before time 2 even when moved left. The delay
+        // reaches task 4, whose new finish ties the fixed release of 5 at 6.
+        p.tasks[size + 1].next = Some(2);
+        p.tasks[size + 5].next = Some(5);
+        let far = size - 3;
+        let cuts = [cut(0, 1, 2, 2), cut(0, far, 2, 2)];
+        let mut c = measured();
+        let mut score = c.initialize(&p);
+        for undo in [false, true, false] {
+            READS.set(0);
+            c.on_retract(&p, 0, 0);
+            p.routes[0].tasks.swap(1, 2);
+            p.routes[0].tasks.swap(far, far + 1);
+            c.prepare_list_splices(&p, 0, &cuts);
+            score = score + c.on_insert(&p, 0, 0);
+            assert_eq!(READS.get(), 4);
+            let state = c.state.as_ref().unwrap();
+            assert_eq!(state.probe_visits, 2);
+            assert_eq!(state.scratch_queue.len(), 8);
+            let mut visits = state.scratch_queue.to_vec();
+            visits.sort_unstable();
+            assert_eq!(visits, [1, 2, 3, 4, 5, far, far + 1, far + 2]);
+            assert_eq!(state.finishes[4], if undo { 5 } else { 6 });
+            assert_eq!(state.earliest[5], 6);
+            let rebuilt = c.build_state(&p);
+            assert_eq!(score, rebuilt.score);
+            assert_eq!(state.earliest, rebuilt.earliest);
+            assert_eq!(state.finishes, rebuilt.finishes);
+            assert_eq!(state.makespan, rebuilt.makespan);
+        }
+    }
+}
+
+#[test]
 fn local_splice_propagates_only_until_a_dominating_predecessor() {
     let size = 128;
     for (masked, missed_edge) in [(false, false), (true, false), (false, true)] {

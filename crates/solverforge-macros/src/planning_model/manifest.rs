@@ -62,13 +62,12 @@ impl ToTokens for ManifestItem {
     }
 }
 
-struct ModuleSource {
-    ident: Ident,
+struct ModuleSource<'a> {
+    ident: &'a Ident,
     path: PathBuf,
     file: syn::File,
 }
 
-#[derive(Clone)]
 struct HookPaths {
     candidate_values: Option<syn::Path>,
     nearby_value_candidates: Option<syn::Path>,
@@ -81,15 +80,12 @@ struct HookPaths {
     search_value_order_key: Option<syn::Path>,
 }
 
-#[derive(Clone)]
 struct ScalarVariableMetadata {
     field_name: String,
     hooks: HookPaths,
 }
 
-#[derive(Clone)]
 struct EntityMetadata {
-    type_name: String,
     scalar_variables: Vec<ScalarVariableMetadata>,
     list_variable_name: Option<String>,
     list_element_collection: Option<String>,
@@ -100,29 +96,29 @@ struct EntityMetadata {
     list_element_group_fn: Option<syn::Path>,
 }
 
-struct SolutionCollection {
-    field_ident: Ident,
+struct SolutionCollection<'a> {
+    field_ident: &'a Ident,
     field_name: String,
     type_name: String,
     descriptor_index: Option<usize>,
 }
 
-struct SolutionMetadata {
-    module_ident: Ident,
-    ident: Ident,
-    collections: Vec<SolutionCollection>,
-    collection_field_names: BTreeSet<String>,
+struct SolutionMetadata<'a> {
+    module_ident: &'a Ident,
+    ident: &'a Ident,
+    collections: Vec<SolutionCollection<'a>>,
+    list_element_fields: BTreeSet<String>,
     shadow_config: ShadowConfig,
     scalar_groups_path: Option<syn::Path>,
 }
 
-struct ModelMetadata {
-    solution: SolutionMetadata,
+struct ModelMetadata<'a> {
+    solution: SolutionMetadata<'a>,
     entities: BTreeMap<String, EntityMetadata>,
     aliases: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct ShadowConfig {
     list_owner: Option<String>,
     inverse_field: Option<String>,

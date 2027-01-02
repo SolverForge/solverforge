@@ -2,6 +2,21 @@ use crate::planning_entity::expand_derive;
 use syn::parse_quote;
 
 #[test]
+fn unassigned_impl_extends_only_the_impl_generics() {
+    let input = parse_quote! {
+        struct Task<T> where T: Copy {
+            marker: T,
+            #[planning_variable]
+            worker: Option<usize>,
+        }
+    };
+    let expanded = expand_derive(input).unwrap().to_string().replace(' ', "");
+    assert!(expanded.contains("impl<T,__SolverForgeSolution>"));
+    assert!(expanded.contains("UnassignedEntity<__SolverForgeSolution>forTask<T>whereT:Copy,"));
+    assert!(expanded.contains("PlanningEntityforTask<T>whereT:Copy{"));
+}
+
+#[test]
 fn golden_entity_expansion_includes_descriptor_and_planning_id() {
     let input = parse_quote! {
         struct Task {

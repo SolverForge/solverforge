@@ -11,8 +11,8 @@ struct GeneratedListShadowUpdate {
 }
 
 fn generate_shadow_methods(model: &ModelMetadata) -> Result<TokenStream> {
-    let solution_module = &model.solution.module_ident;
-    let solution_ident = &model.solution.ident;
+    let solution_module = model.solution.module_ident;
+    let solution_ident = model.solution.ident;
     let solution_path = quote! { #solution_module::#solution_ident };
     let generated = generate_list_shadow_update(model, &solution_path)?;
     let list_update = &generated.update;
@@ -109,7 +109,7 @@ fn generate_list_shadow_update(
                 ),
             )
         })?;
-    let owner_ident = &owner_collection.field_ident;
+    let owner_ident = owner_collection.field_ident;
     let owner_accessor = format_ident!("__solverforge_collection_{}", owner_ident);
     let owner_mut_accessor = format_ident!("__solverforge_collection_{}_mut", owner_ident);
     let descriptor_index = owner_collection.descriptor_index.unwrap();

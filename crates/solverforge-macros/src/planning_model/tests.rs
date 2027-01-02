@@ -1,4 +1,21 @@
 #[test]
+fn alias_chains_borrow_the_terminal_name_and_report_cycles_in_order() {
+    let mut aliases = BTreeMap::from([
+        (String::from("A"), String::from("B")),
+        (String::from("B"), String::from("Task")),
+    ]);
+    validate_aliases(&aliases).unwrap();
+    let name = canonical_type_name(&aliases, "A");
+    assert_eq!(name, "Task");
+    assert_eq!(name.as_ptr(), aliases["B"].as_ptr());
+    aliases.insert("Task".into(), "B".into());
+    assert_eq!(
+        validate_aliases(&aliases).unwrap_err().to_string(),
+        "planning_model! alias cycle detected: A -> B -> Task -> B"
+    );
+}
+
+#[test]
 fn expansion_tracks_every_manifest_module_as_include_dependency() {
     let expanded = expand(quote! {
         root = "tests/ui/pass/scalar_multi_module/domain";

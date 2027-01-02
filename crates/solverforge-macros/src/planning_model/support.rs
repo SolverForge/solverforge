@@ -1,6 +1,6 @@
 fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
-    let solution_module = &model.solution.module_ident;
-    let solution_ident = &model.solution.ident;
+    let solution_module = model.solution.module_ident;
+    let solution_ident = model.solution.ident;
     let solution_path = quote! { #solution_module::#solution_ident };
 
     let mut hooks = ScalarHookTokens::default();
@@ -17,14 +17,14 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
         .iter()
         .filter(|collection| collection.descriptor_index.is_some())
     {
+        let entity_type_name = canonical_type_name(&model.aliases, &collection.type_name);
         let entity = model
             .entities
-            .get(canonical_type_name(&model.aliases, &collection.type_name))
+            .get(entity_type_name)
             .expect("entity collection should have been validated");
         let descriptor_index = collection.descriptor_index.unwrap();
-        let entity_field = &collection.field_ident;
+        let entity_field = collection.field_ident;
         let entity_accessor = format_ident!("__solverforge_entity_{}", entity_field);
-        let entity_type_name = &entity.type_name;
         let solution_field_name = &collection.field_name;
 
         validation_checks.push(quote! {
@@ -81,10 +81,8 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
         if let (Some(variable_name), Some(path)) =
             (&entity.list_variable_name, &entity.list_element_owner_fn)
         {
-            let runtime_helper = format_ident!(
-                "__solverforge_runtime_list_element_owner_{}",
-                entity_field
-            );
+            let runtime_helper =
+                format_ident!("__solverforge_runtime_list_element_owner_{}", entity_field);
             list_runtime_helpers.push(quote! {
                 fn #runtime_helper(
                     solution: &#solution_path,
@@ -132,11 +130,7 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
             });
         }
 
-        if let (
-            Some(variable_name),
-            Some(duration_path),
-            Some(successors_path),
-        ) = (
+        if let (Some(variable_name), Some(duration_path), Some(successors_path)) = (
             &entity.list_variable_name,
             &entity.list_precedence_duration_fn,
             &entity.list_precedence_successors_fn,
@@ -180,10 +174,8 @@ fn generate_support_impl(model: &ModelMetadata) -> Result<TokenStream> {
         if let (Some(variable_name), Some(path)) =
             (&entity.list_variable_name, &entity.list_element_group_fn)
         {
-            let runtime_helper = format_ident!(
-                "__solverforge_runtime_list_element_group_{}",
-                entity_field
-            );
+            let runtime_helper =
+                format_ident!("__solverforge_runtime_list_element_group_{}", entity_field);
             list_runtime_helpers.push(quote! {
                 fn #runtime_helper(
                     solution: &#solution_path,

@@ -53,7 +53,7 @@ fn emit_shared_grouped(program: SharedGroupedProgram) -> syn::Result<proc_macro2
         .transpose()?;
     let emitted_prefix_statements = prefix_statements.iter();
     let (emitted_members, emitted_member_preambles) =
-        emit_members(&tail_members, &bindings, return_types.as_ref());
+        emit_members(&tail_members, &bindings, return_types);
     let member_refs = emitted_members.iter().collect::<Vec<_>>();
     let combined = emit_member_set(&member_refs, &bindings, &bindings);
 
@@ -74,9 +74,9 @@ fn has_other_member(tail_members: &[TailMember]) -> bool {
 fn emit_members<'a>(
     tail_members: &'a [TailMember],
     bindings: &[String],
-    return_types: Option<&(Type, Type)>,
+    return_types: Option<(&Type, &Type)>,
 ) -> (Vec<EmittedMember<'a>>, Vec<proc_macro2::TokenStream>) {
-    let mut initialized_shared_bindings = Vec::new();
+    let mut initialized_shared_bindings = vec![false; bindings.len()];
     let mut emitted_members = Vec::new();
     let mut preambles = Vec::new();
 
@@ -107,7 +107,7 @@ fn emit_terminal_member<'a>(
     index: usize,
     terminal: &'a TerminalConstraint,
     bindings: &[String],
-    initialized_shared_bindings: &mut Vec<String>,
+    initialized_shared_bindings: &mut [bool],
 ) -> (EmittedMember<'a>, proc_macro2::TokenStream) {
     let Some(shared_index) = shared_binding_index(bindings, &terminal.source_binding) else {
         let member_ident = format_ident!("__solverforge_member_{index}");
@@ -126,13 +126,10 @@ fn emit_terminal_member<'a>(
     };
 
     let shared_ident = shared_binding_ident(shared_index);
-    let chain_source = if initialized_shared_bindings
-        .iter()
-        .any(|binding| binding == &terminal.source_binding)
-    {
+    let chain_source = if initialized_shared_bindings[shared_index] {
         quote! { #shared_ident }
     } else {
-        initialized_shared_bindings.push(terminal.source_binding.clone());
+        initialized_shared_bindings[shared_index] = true;
         let binding_ident = format_ident!("{}", terminal.source_binding);
         quote! { #binding_ident }
     };
@@ -154,7 +151,7 @@ fn emit_terminal_member<'a>(
 fn emit_other_member<'a>(
     index: usize,
     tokens: &proc_macro2::TokenStream,
-    return_types: Option<&(Type, Type)>,
+    return_types: Option<(&Type, &Type)>,
 ) -> (EmittedMember<'a>, proc_macro2::TokenStream) {
     let (solution_type, score_type) =
         return_types.expect("opaque constraint members require parsed return ConstraintSet types");
@@ -276,7 +273,7 @@ fn emit_terminal_chain(
     }
 }
 
-fn constraint_set_return_types(output: &ReturnType) -> syn::Result<(Type, Type)> {
+fn constraint_set_return_types(output: &ReturnType) -> syn::Result<(&Type, &Type)> {
     let ReturnType::Type(_, return_type) = output else {
         return Err(syn::Error::new_spanned(
             quote! { #output },
@@ -317,7 +314,7 @@ fn peel_parens(ty: &Type) -> &Type {
     }
 }
 
-fn constraint_set_bound_types(bound: &TypeParamBound) -> Option<((Type, Type), bool)> {
+fn constraint_set_bound_types(bound: &TypeParamBound) -> Option<((&Type, &Type), bool)> {
     let TypeParamBound::Trait(trait_bound) = bound else {
         return None;
     };
@@ -327,7 +324,7 @@ fn constraint_set_bound_types(bound: &TypeParamBound) -> Option<((Type, Type), b
     };
 
     let mut type_arguments = arguments.args.iter().filter_map(|argument| match argument {
-        GenericArgument::Type(ty) => Some(ty.clone()),
+        GenericArgument::Type(ty) => Some(ty),
         _ => None,
     });
     let solution_type = type_arguments.next()?;

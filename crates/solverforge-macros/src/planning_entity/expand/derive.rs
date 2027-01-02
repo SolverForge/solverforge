@@ -131,11 +131,12 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
                         &format!("__solverforge_values_for_{}", field_name_str),
                         proc_macro2::Span::call_site(),
                     );
-                    let maybe_entity_provider = if supports_scalar_helpers && provider_is_entity_field {
-                        quote! { .with_entity_value_provider(Self::#provider_getter_name) }
-                    } else {
-                        TokenStream::new()
-                    };
+                    let maybe_entity_provider =
+                        if supports_scalar_helpers && provider_is_entity_field {
+                            quote! { .with_entity_value_provider(Self::#provider_getter_name) }
+                        } else {
+                            TokenStream::new()
+                        };
                     quote! {
                         #base
                             .with_value_range(#provider_id)
@@ -258,34 +259,6 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
             field_option_inner_type(&field.ty).map(|field_type| (field_name, field_type))
         })
         .collect();
-
-    let unassigned_filter_extension = if optional_planning_variables.len() == 1 {
-        let (field_name, field_type) = optional_planning_variables[0];
-        let mut unassigned_generics = generics.clone();
-        unassigned_generics
-            .params
-            .push(parse_quote!(__SolverForgeSolution));
-        unassigned_generics
-            .make_where_clause()
-            .predicates
-            .push(parse_quote!(__SolverForgeSolution: ::solverforge::__internal::PlanningSolution));
-        let (unassigned_impl_generics, _, unassigned_where_clause) =
-            unassigned_generics.split_for_impl();
-
-        quote! {
-            impl #unassigned_impl_generics ::solverforge::__internal::UnassignedEntity<__SolverForgeSolution>
-                for #name #ty_generics
-                #unassigned_where_clause
-            {
-                fn is_unassigned(_solution: &__SolverForgeSolution, entity: &Self) -> bool {
-                    let value: &::core::option::Option<#field_type> = &entity.#field_name;
-                    value.is_none()
-                }
-            }
-        }
-    } else {
-        TokenStream::new()
-    };
 
     let list_metadata = generate_list_metadata(name, &list_variables)?;
     let list_trait_impl = generate_list_trait_impl(name, &list_variables)?;
@@ -424,7 +397,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
         TokenStream::new()
     };
 
-    let expanded = quote! {
+    let mut expanded = quote! {
         impl #impl_generics ::solverforge::__internal::PlanningEntity for #name #ty_generics #where_clause {
             const HAS_PIN: bool = #has_pin;
             fn is_pinned(&self) -> bool { #is_pinned_impl }
@@ -461,9 +434,37 @@ pub(crate) fn expand_derive(input: DeriveInput) -> Result<TokenStream, Error> {
         }
 
         #list_trait_impl
-
-        #unassigned_filter_extension
     };
 
+    let unassigned_filter_extension = if optional_planning_variables.len() == 1 {
+        let (field_name, field_type) = optional_planning_variables[0];
+        let ty_generics = quote! { #ty_generics };
+        let mut unassigned_generics = input.generics;
+        unassigned_generics
+            .params
+            .push(parse_quote!(__SolverForgeSolution));
+        unassigned_generics
+            .make_where_clause()
+            .predicates
+            .push(parse_quote!(__SolverForgeSolution: ::solverforge::__internal::PlanningSolution));
+        let (unassigned_impl_generics, _, unassigned_where_clause) =
+            unassigned_generics.split_for_impl();
+
+        quote! {
+            impl #unassigned_impl_generics ::solverforge::__internal::UnassignedEntity<__SolverForgeSolution>
+                for #name #ty_generics
+                #unassigned_where_clause
+            {
+                fn is_unassigned(_solution: &__SolverForgeSolution, entity: &Self) -> bool {
+                    let value: &::core::option::Option<#field_type> = &entity.#field_name;
+                    value.is_none()
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+
+    expanded.extend(unassigned_filter_extension);
     Ok(expanded)
 }

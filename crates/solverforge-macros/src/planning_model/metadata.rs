@@ -1,24 +1,21 @@
-fn parse_solution(module: &ModuleSource, item_struct: &ItemStruct) -> Result<SolutionMetadata> {
+fn parse_solution<'a>(
+    module: &'a ModuleSource<'_>,
+    item_struct: &'a ItemStruct,
+) -> Result<SolutionMetadata<'a>> {
     if let Some(attr) = get_attribute(&item_struct.attrs, "planning_solution") {
         validate_planning_solution_attribute(attr)?;
     }
     let fields = named_fields(item_struct, "#[planning_solution] requires named fields")?;
     validate_solution_fields(item_struct, fields)?;
     let mut collections = Vec::new();
-    let mut collection_field_names = BTreeSet::new();
+    let mut list_element_fields = BTreeSet::new();
     let mut descriptor_index = 0usize;
 
     for field in fields {
-        let Some(field_ident) = field.ident.clone() else {
+        let Some(field_ident) = field.ident.as_ref() else {
             continue;
         };
         let field_name = field_ident.to_string();
-        if has_attribute(&field.attrs, "planning_entity_collection")
-            || has_attribute(&field.attrs, "problem_fact_collection")
-            || has_attribute(&field.attrs, "planning_list_element_collection")
-        {
-            collection_field_names.insert(field_name.clone());
-        }
         if has_attribute(&field.attrs, "planning_entity_collection") {
             let type_name = collection_type_name(&field.ty).ok_or_else(|| {
                 Error::new_spanned(
@@ -43,14 +40,16 @@ fn parse_solution(module: &ModuleSource, item_struct: &ItemStruct) -> Result<Sol
                 type_name,
                 descriptor_index: None,
             });
+        } else if has_attribute(&field.attrs, "planning_list_element_collection") {
+            list_element_fields.insert(field_name);
         }
     }
 
     Ok(SolutionMetadata {
-        module_ident: module.ident.clone(),
-        ident: item_struct.ident.clone(),
+        module_ident: module.ident,
+        ident: &item_struct.ident,
         collections,
-        collection_field_names,
+        list_element_fields,
         shadow_config: parse_shadow_config(&item_struct.attrs)?,
         scalar_groups_path: parse_solution_scalar_groups_path(module, item_struct)?,
     })
@@ -63,7 +62,7 @@ fn parse_solution_scalar_groups_path(
     let Some(attr) = get_attribute(&item_struct.attrs, "planning_solution") else {
         return Ok(None);
     };
-    parse_hook_path(attr, "scalar_groups", &module.ident, item_struct)
+    parse_hook_path(attr, "scalar_groups", module.ident, item_struct)
 }
 
 fn parse_shadow_config(attrs: &[Attribute]) -> Result<ShadowConfig> {
@@ -119,55 +118,55 @@ fn parse_entity(module: &ModuleSource, item_struct: &ItemStruct) -> Result<Entit
                     candidate_values: parse_hook_path(
                         attr,
                         "candidate_values",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     nearby_value_candidates: parse_hook_path(
                         attr,
                         "nearby_value_candidates",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     nearby_entity_candidates: parse_hook_path(
                         attr,
                         "nearby_entity_candidates",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     nearby_value_distance_meter: parse_hook_path(
                         attr,
                         "nearby_value_distance_meter",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     nearby_entity_distance_meter: parse_hook_path(
                         attr,
                         "nearby_entity_distance_meter",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     construction_entity_order_key: parse_hook_path(
                         attr,
                         "construction_entity_order_key",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     construction_value_order_key: parse_hook_path(
                         attr,
                         "construction_value_order_key",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     search_entity_order_key: parse_hook_path(
                         attr,
                         "search_entity_order_key",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                     search_value_order_key: parse_hook_path(
                         attr,
                         "search_value_order_key",
-                        &module.ident,
+                        module.ident,
                         field,
                     )?,
                 },
@@ -187,26 +186,17 @@ fn parse_entity(module: &ModuleSource, item_struct: &ItemStruct) -> Result<Entit
                     )
                 })?;
             list_element_collection = Some(element_collection);
-            list_element_owner_fn = parse_hook_path(
-                attr,
-                "element_owner_fn",
-                &module.ident,
-                field,
-            )?;
-            list_construction_element_order_key = parse_hook_path(
-                attr,
-                "construction_element_order_key",
-                &module.ident,
-                field,
-            )?;
+            list_element_owner_fn = parse_hook_path(attr, "element_owner_fn", module.ident, field)?;
+            list_construction_element_order_key =
+                parse_hook_path(attr, "construction_element_order_key", module.ident, field)?;
             list_precedence_duration_fn =
-                parse_hook_path(attr, "precedence_duration_fn", &module.ident, field)?;
+                parse_hook_path(attr, "precedence_duration_fn", module.ident, field)?;
             list_precedence_successors_fn =
-                parse_hook_path(attr, "precedence_successors_fn", &module.ident, field)?;
-            list_element_group_fn =
-                parse_hook_path(attr, "element_group_fn", &module.ident, field)?;
+                parse_hook_path(attr, "precedence_successors_fn", module.ident, field)?;
+            list_element_group_fn = parse_hook_path(attr, "element_group_fn", module.ident, field)?;
             if list_element_group_fn.is_some()
-                && (list_precedence_duration_fn.is_some() || list_precedence_successors_fn.is_some())
+                && (list_precedence_duration_fn.is_some()
+                    || list_precedence_successors_fn.is_some())
             {
                 return Err(Error::new_spanned(
                     field,
@@ -218,7 +208,6 @@ fn parse_entity(module: &ModuleSource, item_struct: &ItemStruct) -> Result<Entit
     }
 
     Ok(EntityMetadata {
-        type_name: item_struct.ident.to_string(),
         scalar_variables,
         list_variable_name,
         list_element_collection,
@@ -343,7 +332,7 @@ fn validate_collections(
         if collection.descriptor_index.is_some() {
             if !entities.contains_key(resolved_type_name) {
                 return Err(Error::new_spanned(
-                    &collection.field_ident,
+                    collection.field_ident,
                     format!(
                         "planning_model! entity collection `{}` references unknown #[planning_entity] type `{}`",
                         collection.field_name, collection.type_name,
@@ -353,7 +342,7 @@ fn validate_collections(
         } else if !facts.contains(resolved_type_name) && !entities.contains_key(resolved_type_name)
         {
             return Err(Error::new_spanned(
-                &collection.field_ident,
+                collection.field_ident,
                 format!(
                     "planning_model! problem fact collection `{}` references unknown #[problem_fact] type `{}`",
                     collection.field_name, collection.type_name,
@@ -381,12 +370,17 @@ fn validate_list_element_sources(
         let Some(element_collection) = entity.list_element_collection.as_deref() else {
             continue;
         };
-        if !solution.collection_field_names.contains(element_collection) {
+        if !solution.list_element_fields.contains(element_collection)
+            && !solution
+                .collections
+                .iter()
+                .any(|field| field.field_name == element_collection)
+        {
             return Err(Error::new_spanned(
-                &collection.field_ident,
+                collection.field_ident,
                 format!(
                     "planning_model! list entity `{}` requires a solution collection field named `{}`",
-                    entity.type_name, element_collection,
+                    resolved_type_name, element_collection,
                 ),
             ));
         }

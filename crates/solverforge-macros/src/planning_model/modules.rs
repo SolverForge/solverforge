@@ -1,6 +1,5 @@
 fn resolve_root(root: &LitStr) -> Result<PathBuf> {
-    let value = root.value();
-    let root_path = PathBuf::from(&value);
+    let root_path = PathBuf::from(root.value());
     if root_path.is_absolute() {
         return Ok(root_path);
     }
@@ -8,11 +7,11 @@ fn resolve_root(root: &LitStr) -> Result<PathBuf> {
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
         Error::new_spanned(root, "planning_model! could not resolve CARGO_MANIFEST_DIR")
     })?;
-    let manifest_root = PathBuf::from(&manifest_dir).join(&root_path);
+    let manifest_root = Path::new(&manifest_dir).join(&root_path);
     if manifest_root.exists() {
         return Ok(manifest_root);
     }
-    for ancestor in PathBuf::from(&manifest_dir).ancestors() {
+    for ancestor in Path::new(&manifest_dir).ancestors() {
         let candidate = ancestor.join(&root_path);
         if candidate.exists() {
             return Ok(candidate);
@@ -35,14 +34,14 @@ fn resolve_root(root: &LitStr) -> Result<PathBuf> {
     Ok(PathBuf::from(manifest_dir).join(root_path))
 }
 
-fn read_modules(items: &[ManifestItem], root: &Path) -> Result<Vec<ModuleSource>> {
+fn read_modules<'a>(items: &'a [ManifestItem], root: &Path) -> Result<Vec<ModuleSource<'a>>> {
     let mut modules = Vec::new();
     for item in items {
         let ManifestItem::Mod(item_mod) = item else {
             continue;
         };
-        let ident = item_mod.ident.clone();
-        let path = module_path(root, &ident).ok_or_else(|| {
+        let ident = &item_mod.ident;
+        let path = module_path(root, ident).ok_or_else(|| {
             Error::new_spanned(
                 item_mod,
                 format!(
@@ -84,18 +83,18 @@ fn module_path(root: &Path, ident: &Ident) -> Option<PathBuf> {
     mod_path.exists().then_some(mod_path)
 }
 
-fn collect_model_metadata(
+fn collect_model_metadata<'a>(
     items: &[ManifestItem],
-    modules: &[ModuleSource],
-) -> Result<ModelMetadata> {
+    modules: &'a [ModuleSource<'_>],
+) -> Result<ModelMetadata<'a>> {
     let mut solution: Option<SolutionMetadata> = None;
     let mut entities = BTreeMap::new();
     let mut facts = BTreeSet::new();
-    let mut raw_aliases = BTreeMap::new();
+    let mut aliases = BTreeMap::new();
 
     for item in items {
         if let ManifestItem::Use(item_use) = item {
-            collect_use_aliases(item_use, &mut raw_aliases)?;
+            collect_use_aliases(item_use, &mut aliases)?;
         }
     }
 
@@ -117,7 +116,7 @@ fn collect_model_metadata(
                     }
                     if has_attribute(&item_struct.attrs, "planning_entity") {
                         let metadata = parse_entity(module, item_struct)?;
-                        entities.insert(metadata.type_name.clone(), metadata);
+                        entities.insert(item_struct.ident.to_string(), metadata);
                     }
                     if has_attribute(&item_struct.attrs, "problem_fact") {
                         if let Some(attr) = get_attribute(&item_struct.attrs, "problem_fact") {
@@ -129,16 +128,11 @@ fn collect_model_metadata(
                 }
                 Item::Type(item_type) => {
                     if let Some(target) = alias_target_name(item_type) {
-                        insert_alias(
-                            &mut raw_aliases,
-                            item_type.ident.to_string(),
-                            target,
-                            item_type,
-                        )?;
+                        insert_alias(&mut aliases, item_type.ident.to_string(), target, item_type)?;
                     }
                 }
                 Item::Use(item_use) if matches!(item_use.vis, Visibility::Public(_)) => {
-                    collect_use_aliases(item_use, &mut raw_aliases)?;
+                    collect_use_aliases(item_use, &mut aliases)?;
                 }
                 _ => {}
             }
@@ -152,7 +146,7 @@ fn collect_model_metadata(
         ));
     };
 
-    let aliases = resolve_aliases(&raw_aliases)?;
+    validate_aliases(&aliases)?;
     validate_collections(&solution, &entities, &facts, &aliases)?;
     validate_list_element_sources(&solution, &entities, &aliases)?;
 
@@ -218,44 +212,32 @@ fn insert_alias(
     Ok(())
 }
 
-fn resolve_aliases(raw_aliases: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
-    fn resolve_one(
-        name: &str,
-        raw_aliases: &BTreeMap<String, String>,
-        stack: &mut Vec<String>,
-    ) -> Result<String> {
-        let Some(target) = raw_aliases.get(name) else {
-            return Ok(name.to_string());
-        };
-        if stack.iter().any(|seen| seen == name) {
-            stack.push(name.to_string());
-            return Err(Error::new(
-                proc_macro2::Span::call_site(),
-                format!(
-                    "planning_model! alias cycle detected: {}",
-                    stack.join(" -> "),
-                ),
-            ));
+fn validate_aliases(aliases: &BTreeMap<String, String>) -> Result<()> {
+    let mut stack = Vec::new();
+    for alias in aliases.keys() {
+        stack.clear();
+        let mut name = alias.as_str();
+        while let Some(target) = aliases.get(name) {
+            if stack.contains(&name) {
+                stack.push(name);
+                return Err(Error::new(
+                    proc_macro2::Span::call_site(),
+                    format!(
+                        "planning_model! alias cycle detected: {}",
+                        stack.join(" -> ")
+                    ),
+                ));
+            }
+            stack.push(name);
+            name = target;
         }
-        stack.push(name.to_string());
-        let resolved = resolve_one(target, raw_aliases, stack)?;
-        stack.pop();
-        Ok(resolved)
     }
-
-    let mut resolved = BTreeMap::new();
-    for alias in raw_aliases.keys() {
-        resolved.insert(
-            alias.clone(),
-            resolve_one(alias, raw_aliases, &mut Vec::new())?,
-        );
-    }
-    Ok(resolved)
+    Ok(())
 }
 
-fn canonical_type_name<'a>(aliases: &'a BTreeMap<String, String>, type_name: &'a str) -> &'a str {
-    aliases
-        .get(type_name)
-        .map(String::as_str)
-        .unwrap_or(type_name)
+fn canonical_type_name<'a>(aliases: &'a BTreeMap<String, String>, mut name: &'a str) -> &'a str {
+    while let Some(target) = aliases.get(name) {
+        name = target;
+    }
+    name
 }

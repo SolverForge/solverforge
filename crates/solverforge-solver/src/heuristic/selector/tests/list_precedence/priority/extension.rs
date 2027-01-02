@@ -126,3 +126,98 @@ fn late_first_task_crosses_the_noncritical_task_after_its_block() {
         assert_eq!(baseline, promoted);
     }
 }
+
+#[test]
+fn interior_task_leaves_its_block_when_no_other_relocation_helps() {
+    use ListMoveUnion::{ListChange, ListSwap};
+
+    // Three tasks wait for separate releases at 10, or feed separate tails
+    // of 10. Only the remaining task can use the idle time outside the block.
+    // A duration of 12 exceeds that idle time but still shortens the plan.
+    // A fixed edge across the block forbids the same relocation.
+    for (front, long, linked, before, after) in [
+        (true, 5, false, 20, 15),
+        (true, 12, false, 27, 17),
+        (true, 5, true, 20, 20),
+        (false, 5, false, 20, 15),
+        (false, 12, false, 27, 17),
+        (false, 5, true, 20, 20),
+    ] {
+        let (durations, next, source, dest, expected) = if front {
+            (
+                [2, 1, long, 2, 10, 10, 10],
+                [
+                    linked.then_some(2),
+                    None,
+                    None,
+                    None,
+                    Some(0),
+                    Some(1),
+                    Some(3),
+                ],
+                2,
+                0,
+                [2, 0, 1, 3],
+            )
+        } else {
+            (
+                [2, long, 1, 2, 10, 10, 10],
+                [
+                    Some(4),
+                    linked.then_some(3),
+                    Some(5),
+                    Some(6),
+                    None,
+                    None,
+                    None,
+                ],
+                1,
+                4,
+                [0, 2, 3, 1],
+            )
+        };
+        let tasks = durations
+            .into_iter()
+            .zip(next)
+            .map(|(duration, next)| Task { duration, next })
+            .collect();
+        let routes = vec![vec![0, 1, 2, 3], vec![4], vec![5], vec![6]];
+        let mut d = scored(create_director(tasks, routes));
+        assert_eq!(check_timing(&mut d), before);
+        let ordinary = order(&d, false);
+        let guided = order(&d, true);
+        let target = |m: &ListMoveUnion<Plan, usize>| {
+            matches!(m, ListChange(c) if c.source_entity_index() == 0
+                && c.source_position() == source && c.dest_position() == dest)
+        };
+        assert_eq!(target(&guided[0]), !linked);
+        assert_eq!(
+            guided.iter().filter(|m| target(m)).count(),
+            usize::from(!linked)
+        );
+        for candidate in &guided {
+            if !matches!(candidate, ListChange(_) | ListSwap(_)) {
+                continue;
+            }
+            let undo = candidate.do_move(&mut d);
+            let span = check_timing(&mut d);
+            if target(candidate) {
+                assert_eq!(d.working_solution().machines[0].tasks, expected);
+                assert_eq!(span, after);
+            } else if matches!(candidate, ListChange(_)) {
+                assert!(span >= before);
+            }
+            candidate.undo_move(&mut d, undo);
+            assert_eq!(d.working_solution().machines[0].tasks, [0, 1, 2, 3]);
+            assert_eq!(check_timing(&mut d), before);
+        }
+        let mut baseline = move_debug_order(ordinary);
+        let mut promoted = move_debug_order(guided);
+        if linked {
+            assert_eq!(baseline, promoted);
+        }
+        baseline.sort();
+        promoted.sort();
+        assert_eq!(baseline, promoted);
+    }
+}

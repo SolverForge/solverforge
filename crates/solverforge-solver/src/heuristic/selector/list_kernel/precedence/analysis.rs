@@ -267,6 +267,13 @@ fn best_critical_change(
         let mut first_tail = 0;
         let mut prefix_end = 0;
         let mut prefix_bound = 0;
+        let before = block
+            .start
+            .checked_sub(1)
+            .map(|p| finish(route[p]))
+            .unwrap_or(0);
+        // Longest path leaving the block early through a task before b.
+        let mut branches = 0;
         for pos in block.start..block.end {
             check(work)?;
             let (a, b) = (route[pos], route[pos + 1]);
@@ -294,8 +301,28 @@ fn best_critical_change(
                 first_tail = fixed_tail;
                 prefix_end = end_b;
                 prefix_bound = end_b.saturating_add(after_b);
+                branches = finish(a)
+                    .saturating_add(fixed_tail)
+                    .max(finish(b).saturating_add(after_b));
                 continue;
             }
+            // Move interior task b to the front. The crossed tasks have no
+            // gaps, so all of them slip by the same delay. Idle time before
+            // the block can absorb some or all of it.
+            if pos + 1 < block.end {
+                let end = release.max(before).saturating_add(durations[b]);
+                let delay = end.saturating_sub(timing.earliest[first]).max(0);
+                let through = branches.max(finish(a).saturating_add(successor));
+                let estimate = end
+                    .saturating_add(after_b)
+                    .max(through.saturating_add(delay));
+                let rank = (timing.shared[b] == 0, estimate);
+                if estimate < timing.makespan && rank < best {
+                    best = rank;
+                    choice = Some((index, block.interior_shift_index(pos + 1, block.start)));
+                }
+            }
+            branches = branches.max(finish(b).saturating_add(after_b));
             prefix_end = prefix_end.max(release).saturating_add(durations[b]);
             prefix_bound = prefix_bound.max(prefix_end.saturating_add(after_b));
             let end_first = prefix_end
@@ -377,6 +404,38 @@ fn best_critical_change(
             // Earlier insertions cannot advance the endpoint further.
             if machine_ready <= fixed_ready {
                 break;
+            }
+        }
+        // Move an interior task to the end, the mirror of moving one to the
+        // front. It helps only if the machine is less urgent after the block
+        // than the fixed tail which keeps the last task critical.
+        let after = timing.makespan.saturating_sub(finish(last));
+        if block.len() < 4 || successor >= after {
+            continue;
+        }
+        let mut entries = fixed_ready.saturating_add(tail(last));
+        let mut release = maximum(graph.fixed_predecessors(penultimate), finish, work)?;
+        for pos in (block.start + 1..block.end - 1).rev() {
+            check(work)?;
+            let (n, next) = (route[pos], route[pos + 1]);
+            entries = entries.max(release.saturating_add(tail(next)));
+            // A tied path enters after every remaining source.
+            if entries >= timing.makespan {
+                break;
+            }
+            release = maximum(graph.fixed_predecessors(n), finish, work)?;
+            let moved = maximum(graph.fixed_successors(n), tail, work)?
+                .max(successor)
+                .saturating_add(durations[n]);
+            let delay = moved.saturating_sub(after).max(0);
+            let through = entries.max(finish(route[pos - 1]).saturating_add(tail(next)));
+            let estimate = release
+                .saturating_add(moved)
+                .max(through.saturating_add(delay));
+            let rank = (timing.shared[n] == 0, estimate);
+            if estimate < timing.makespan && rank < best {
+                best = rank;
+                choice = Some((index, block.interior_shift_index(pos, block.end + 1)));
             }
         }
     }

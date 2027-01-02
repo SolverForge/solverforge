@@ -37,6 +37,23 @@ impl CriticalBlock {
         self.adjacent_change_move_count() + (self.route_len - 2) + destination
     }
 
+    /// Moves an interior task to the slot before or after the block.
+    pub(super) fn interior_shift_index(self, source: usize, destination: usize) -> usize {
+        debug_assert!(
+            (destination == self.start && source >= self.start + 2 && source < self.end)
+                || (destination == self.end + 1 && source > self.start && source + 2 <= self.end)
+        );
+        let column = if destination < source {
+            destination
+        } else {
+            destination - 3
+        };
+        self.adjacent_change_move_count()
+            + self.boundary_change_move_count()
+            + (source - self.start - 1) * (self.route_len - 2)
+            + column
+    }
+
     pub(super) const fn new(entity: usize, start: usize, end: usize, route_len: usize) -> Self {
         Self {
             entity,

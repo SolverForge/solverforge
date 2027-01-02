@@ -215,6 +215,8 @@ step_count_limit = 80
 }
 #[path = "productivity/link.rs"]
 mod link;
+#[path = "productivity/trap.rs"]
+mod trap;
 fn policy_of(plan: &crate::stats::CandidateTracePhasePlan) -> Option<(&str, &str)> {
     let attr = |key: &str| {
         plan.attributes

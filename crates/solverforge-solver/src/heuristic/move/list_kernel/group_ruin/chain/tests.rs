@@ -322,6 +322,83 @@ fn blocked_pair_rewinds_each_pivot_before_ordinary_repair_can_keep_it_home() {
 }
 
 #[test]
+fn cancellation_inside_wide_terminal_cursor_discards_scored_siblings_and_rewinds_pivot() {
+    use crate::heuristic::r#move::list_kernel::{
+        group_ruin_trial, group_ruin_undo_move, RepairBudget,
+    };
+    use solverforge_core::{ConstraintRef, ImpactType};
+    use solverforge_scoring::stream::collection_extract::{source, ChangeSource};
+    use solverforge_scoring::IncrementalUniConstraint;
+    use std::cell::Cell;
+
+    const WIDTH: usize = 32;
+    let (access, mut plan) = fixture();
+    plan.removed = std::iter::once((0, 0))
+        .chain((0..WIDTH).map(|pos| (1, pos)))
+        .collect();
+    plan.unit_ends = smallvec![1, (WIDTH + 1) as u16];
+    plan.bounds = JointBounds::from_config(std::num::NonZeroU8::new(1), None);
+    let original = [vec![0], (1..=WIDTH).collect(), vec![WIDTH + 1, WIDTH + 2]];
+    let penalty = IncrementalUniConstraint::new(
+        ConstraintRef::new("", "separate anchors"),
+        ImpactType::Penalty,
+        source(
+            (|p: &Plan| p.routes.as_slice()) as fn(&Plan) -> &[Vec<usize>],
+            ChangeSource::Descriptor(0),
+        ),
+        |_: &Plan, row: &Vec<usize>| row.windows(2).any(|w| w == [WIDTH + 1, WIDTH + 2]),
+        |_: &Vec<usize>| SoftScore::of(1),
+        false,
+    );
+    let mut d = ScoreDirector::new(
+        Plan {
+            routes: original.clone(),
+            score: None,
+        },
+        (penalty,),
+    );
+    assert_eq!(d.calculate_score(), SoftScore::of(-1));
+
+    // Removal, one live pivot, then both endpoint closures inserted and rewound.
+    // With no gaps, setup, the reverse scan and the refill each poll WIDTH times.
+    let after_endpoints = WIDTH + 1 + 1 + 4 * WIDTH;
+    for cut in [WIDTH / 2, WIDTH + WIDTH / 2, 2 * WIDTH + WIDTH / 2] {
+        WRITES.set(0);
+        let polls = Cell::new(0);
+        let stop = || {
+            if WRITES.get() != after_endpoints {
+                return false;
+            }
+            polls.set(polls.get() + 1);
+            polls.get() == cut
+        };
+        let mut budget = RepairBudget::new(&stop, None);
+        let undo = group_ruin_trial(&access, &plan, &[0, 1], &mut d, &mut budget);
+        assert!(budget.interrupted && undo.is_empty(), "cut={cut}");
+        assert_eq!(polls.get(), cut);
+        assert_eq!((budget.record.edits, budget.record.scores), (4, 2));
+        assert_eq!(WRITES.get(), after_endpoints + 1 + WIDTH + 1);
+        assert_eq!(d.working_solution().routes, original);
+        assert_eq!(d.calculate_score(), SoftScore::of(-1));
+    }
+
+    let mut retry = RepairBudget::new(&|| false, None);
+    let undo = group_ruin_trial(&access, &plan, &[0, 1], &mut d, &mut retry);
+    assert!(!retry.interrupted);
+    assert_eq!((retry.record.edits, retry.record.scores), (7, 3));
+    assert_eq!(undo.len(), WIDTH + 1);
+    let interior = std::iter::once(WIDTH + 1)
+        .chain(1..=WIDTH)
+        .chain([WIDTH + 2])
+        .collect();
+    assert_eq!(d.working_solution().routes, [vec![], vec![0], interior]);
+    assert_eq!(d.calculate_score(), SoftScore::of(0));
+    group_ruin_undo_move(&access, &plan, &undo, &mut d);
+    assert_eq!(d.working_solution().routes, original);
+    assert_eq!(d.calculate_score(), SoftScore::of(-1));
+}
+
+#[test]
 fn ordinary_joint_windows_charge_excluded_gaps_without_scoring_them() {
     use super::Control;
     use crate::heuristic::r#move::list_kernel::{

@@ -8,6 +8,9 @@ use crate::builder::ScalarAssignmentBinding;
 use crate::heuristic::r#move::{CompoundScalarEdit, CompoundScalarMove};
 use solverforge_core::domain::PlanningSolution;
 
+#[cfg(test)]
+mod tests;
+
 enum Probe {
     Both,
     BothThenRight,
@@ -21,7 +24,9 @@ pub(super) struct IntervalCursor {
     key_origin: usize,
     options: ScalarAssignmentMoveOptions,
     probe: Probe,
-    promoted: Option<(usize, usize)>,
+    promoted: Option<(usize, usize)>, // canonical start offset and span in keys
+    #[cfg(test)]
+    edits_built: usize,
 }
 
 impl IntervalCursor {
@@ -60,6 +65,8 @@ impl IntervalCursor {
                 _ => Probe::Ordinary,
             },
             promoted: None,
+            #[cfg(test)]
+            edits_built: 0,
         }
     }
 
@@ -152,10 +159,17 @@ impl IntervalCursor {
                     if key < first || key - first >= self.options.max_rematch_size {
                         break;
                     }
+                    let width = key - first + 1;
+                    let promoted = self.promoted == Some((offset, width));
+                    // A promoted end at the span limit cannot feed a longer
+                    // prefix. Keep the row checks and their charges, not the edits.
+                    let terminal = promoted && width == self.options.max_rematch_size;
                     let mark = edits.len();
+                    let mut scanned = mark;
                     for (rows, to) in exchange_buckets(state, key, (a, b)) {
                         for &row in rows {
-                            check_chunk(edits.len() + 1, stop)?;
+                            scanned += 1;
+                            check_chunk(scanned, stop)?;
                             // A pinned or unsupported row cannot be repaired by
                             // a longer interval. Never emit a partial bucket.
                             if (S::HAS_PINNED_ENTITIES
@@ -164,18 +178,27 @@ impl IntervalCursor {
                             {
                                 break 'points;
                             }
-                            edits.push(group.target().compound_edit(row, Some(to)));
+                            if !terminal {
+                                edits.push(group.target().compound_edit(row, Some(to)));
+                                #[cfg(test)]
+                                {
+                                    self.edits_built += 1;
+                                }
+                            }
                         }
+                    }
+                    if promoted {
+                        continue;
                     }
                     if edits.is_empty() {
                         break;
                     }
                     // A later bucket can repair capacity or a boundary edge.
                     // Only complete, feasible prefixes become score points.
-                    if probing && key - first + 1 < span {
+                    if probing && width < span {
                         continue;
                     }
-                    if mark != edits.len() && self.promoted != Some((offset, edits.len())) {
+                    if mark != edits.len() {
                         // A single key can fill an entire scan chunk. Honor a stop
                         // from its last row before revisiting the full prefix.
                         if edits.len() >= crate::phase::control::GENERATION_POLL_INTERVAL
@@ -218,9 +241,9 @@ impl IntervalCursor {
                 edits.truncate(last);
                 self.probe = Probe::Ordinary;
                 if probing {
-                    // A repair's edit count names no ordinary prefix.
+                    // A repair is distinct from the ordinary swap at this cut.
                     if !repaired {
-                        self.promoted = Some((offset, last));
+                        self.promoted = Some((offset, span));
                     }
                 } else {
                     self.start += 1;

@@ -15,6 +15,9 @@ mod row;
 use row::Row;
 
 #[cfg(test)]
+#[path = "tests/capacity_order.rs"]
+mod capacity_order;
+#[cfg(test)]
 #[path = "tests/membership_keys.rs"]
 mod membership_keys;
 
@@ -371,6 +374,7 @@ impl ScalarAssignmentState {
         stop: &mut impl FnMut() -> bool,
     ) -> Option<()> {
         use super::assignment_candidate::check_chunk;
+        use crate::phase::control::sort_observed;
         let keys = self.conflict_keys.get_or_insert_default();
         if keys.is_empty() {
             for (i, (&key, members)) in self.occupancy.iter().enumerate() {
@@ -400,15 +404,24 @@ impl ScalarAssignmentState {
                 previous = current;
             }
             if !ordered {
-                members.sort_unstable_by_key(rank);
+                sort_observed(members, |a, b| rank(a).cmp(&rank(b)), &mut *stop)?;
             }
         }
         if stop() {
             return None;
         }
         let first = |key: &usize| (rank(&self.occupancy[key][0]), *key);
-        if !keys.iter().map(first).is_sorted() {
-            keys.sort_unstable_by_key(first);
+        if let Some(head) = keys.first() {
+            let mut previous = first(head);
+            for (pos, key) in keys.iter().enumerate().skip(1) {
+                check_chunk(pos, stop)?;
+                let current = first(key);
+                if previous > current {
+                    sort_observed(keys, |a, b| first(a).cmp(&first(b)), stop)?;
+                    break;
+                }
+                previous = current;
+            }
         }
         Some(())
     }

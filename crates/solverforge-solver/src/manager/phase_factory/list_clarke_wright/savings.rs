@@ -135,12 +135,14 @@ impl<A> SavingsGenerator<'_, A> {
             .map(|&idx| self.values[idx])
             .collect();
         let mut neighbors = Vec::with_capacity(n.saturating_mul(stride));
+        let mut last_row = vec![usize::MAX; n];
         self.savings.reserve(
             n.saturating_mul(stride)
                 .saturating_mul(representative_owner_slots.len()),
         );
         for owner_slot in representative_owner_slots {
             neighbors.clear();
+            last_row.fill(usize::MAX);
             self.access.savings_neighbors(
                 phase_scope.score_director().working_solution(),
                 owner_slot.owner_idx,
@@ -166,6 +168,11 @@ impl<A> SavingsGenerator<'_, A> {
                         b < n && b != a,
                         "savings_neighbors_fn returned neighbour index {b} for value index {a} of {n}"
                     );
+                    // Keep the first occurrence in hook order, once per metric class.
+                    if last_row[b] == a {
+                        continue;
+                    }
+                    last_row[b] = a;
                     // A pair both rows name is scored from the lower row.
                     if b < a && neighbors[b * stride..(b + 1) * stride].contains(&a) {
                         continue;

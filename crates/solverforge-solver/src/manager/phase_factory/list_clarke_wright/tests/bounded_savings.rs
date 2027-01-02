@@ -87,6 +87,14 @@ fn seed_instance(seed: u64, customers: usize, vehicles: usize) -> Plan {
 /// Solves and returns the routes plus the customer pairs savings scored
 /// (recorded for bounded runs only).
 fn solve(plan: Plan, savings_neighbors: Option<usize>) -> (Vec<Vec<usize>>, Vec<(usize, usize)>) {
+    solve_with_hook(plan, savings_neighbors, nearest)
+}
+
+fn solve_with_hook(
+    plan: Plan,
+    savings_neighbors: Option<usize>,
+    hook: fn(&Plan, usize, &[usize], usize, &mut Vec<usize>),
+) -> (Vec<Vec<usize>>, Vec<(usize, usize)>) {
     SCORED_PAIRS.with(|pairs| pairs.borrow_mut().clear());
     let director = ScoreDirector::simple(
         plan,
@@ -114,7 +122,7 @@ fn solve(plan: Plan, savings_neighbors: Option<usize>) -> (Vec<Vec<usize>>, Vec<
         0,
     );
     let mut phase = match savings_neighbors {
-        Some(k) => phase.with_savings_neighbors(nearest, k),
+        Some(k) => phase.with_savings_neighbors(hook, k),
         None => phase,
     };
     phase.solve(&mut solver_scope);
@@ -125,6 +133,16 @@ fn solve(plan: Plan, savings_neighbors: Option<usize>) -> (Vec<Vec<usize>>, Vec<
         .map(|route| route.visits.clone())
         .collect();
     (routes, SCORED_PAIRS.with(|pairs| pairs.take()))
+}
+
+#[test]
+fn repeated_neighbours_keep_first_pair_order_per_metric_class() {
+    let (_, scored) = solve_with_hook(seed_instance(7, 4, 2), Some(3), |_, _, _, _, out| {
+        IN_SAVINGS.with(|flag| flag.set(true));
+        out.extend([3, 1, 3, 0, 2, 2, 0, 1, 0, 0, 1, 1]);
+    });
+    let per_class = [(1, 4), (1, 2), (2, 3), (1, 3), (2, 4)];
+    assert_eq!(scored, per_class.repeat(2));
 }
 
 #[test]
@@ -182,32 +200,5 @@ fn bounded_savings_score_each_neighbouring_pair_once() {
 #[test]
 #[should_panic(expected = "savings_neighbors_fn must append")]
 fn a_neighbour_hook_with_the_wrong_row_length_is_rejected() {
-    let plan = seed_instance(7, 6, 2);
-    let director = ScoreDirector::simple(
-        plan,
-        SolutionDescriptor::new("Plan", TypeId::of::<Plan>()),
-        |s, descriptor_index| {
-            if descriptor_index == 0 {
-                s.routes.len()
-            } else {
-                0
-            }
-        },
-    );
-    let mut solver_scope = SolverScope::new(director);
-    let mut phase = ListClarkeWrightPhase::new(
-        element_count,
-        get_assigned,
-        entity_count,
-        route_len,
-        assign_route,
-        index_to_element,
-        crate::builder::context::list::usize_element_source_key,
-        depot,
-        grid_distance,
-        capacity_feasible,
-        0,
-    )
-    .with_savings_neighbors(short_neighbors, 3);
-    phase.solve(&mut solver_scope);
+    solve_with_hook(seed_instance(7, 6, 2), Some(3), short_neighbors);
 }

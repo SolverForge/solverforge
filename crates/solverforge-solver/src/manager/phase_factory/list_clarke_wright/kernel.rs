@@ -12,7 +12,7 @@ use super::owner_assignment::{
     assign_buffered_routes, match_route_owners, owner_slots, representative_owner_slots,
     ClassOwners, SavingsFeasibility,
 };
-use super::route_state::{ConstructedRoute, RouteSource};
+use super::route_state::{ConstructedRoute, MergeOrder, RouteSource};
 use super::savings::{generate_savings, sort_savings};
 use super::{element_restriction, ClarkeWrightAccess, RuntimeListSourceIndex};
 use crate::phase::construction::{
@@ -174,7 +174,6 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
     sort_savings(&mut savings);
     let mut pending_move_telemetry = PendingConstructionMoveTelemetry::default();
     let mut admission = OwnerAdmission::new(&routes, &owner_slots);
-    let mut candidate_indices = Vec::new();
     let mut candidate_route = Vec::new();
     let mut candidate_elements = Vec::new();
     let class_owners = ClassOwners::new(&owner_slots);
@@ -253,26 +252,20 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
 
             // The merged route is route ri ending at the left element, then
             // route rj starting at the right element.
-            candidate_indices.clear();
-            let ri_visits = &routes[ri].visits;
-            if ri_visits.first() == Some(&entry.left_idx) {
-                candidate_indices.extend(ri_visits.iter().rev());
-            } else {
-                candidate_indices.extend_from_slice(ri_visits);
-            }
-            let merged_ri_len = candidate_indices.len();
-            let rj_visits = &routes[rj].visits;
-            if rj_visits.last() == Some(&entry.right_idx) {
-                candidate_indices.extend(rj_visits.iter().rev());
-            } else {
-                candidate_indices.extend_from_slice(rj_visits);
+            let left = &routes[ri].visits;
+            let right = &routes[rj].visits;
+            let order = MergeOrder {
+                reverse_left: left.first() == Some(&entry.left_idx),
+                reverse_right: right.last() == Some(&entry.right_idx),
+            };
+            let merged_ri_len = left.len();
+            candidate_route.clear();
+            candidate_elements.clear();
+            for &idx in order.visits(left, right) {
+                candidate_route.push(source_index.values[idx]);
+                candidate_elements.push(source_index.element(idx));
             }
             let solution = phase_scope.score_director().working_solution();
-            source_index.route_into(
-                &candidate_indices,
-                &mut candidate_route,
-                &mut candidate_elements,
-            );
             let candidate_feasible_owners = feasibility.class_owners_admitting(
                 access,
                 solution,
@@ -322,11 +315,11 @@ fn run_clarke_wright_in_phase<S, A, D, BestCb>(
                 proposal.feasible_for_all_metric_class_owners;
             admission.commit(&routes, proposal);
             pending_move_telemetry.record_accepted(phase_scope, trace_token);
-            std::mem::swap(&mut routes[ri].visits, &mut candidate_indices);
+            let [merged, removed] = routes.get_disjoint_mut([ri, rj]).unwrap();
+            order.commit(&mut merged.visits, &mut removed.visits);
             routes[ri].scored_metric_class = Some(entry.metric_class);
             routes[ri].feasible_for_all_owners = false;
             routes[ri].feasible_for_all_metric_class_owners = feasible_for_all_metric_class_owners;
-            routes[rj].visits.clear();
             routes[rj].scored_metric_class = None;
             routes[rj].feasible_for_all_owners = false;
             routes[rj].feasible_for_all_metric_class_owners = false;

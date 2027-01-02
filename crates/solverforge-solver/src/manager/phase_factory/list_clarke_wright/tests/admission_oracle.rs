@@ -383,3 +383,31 @@ fn incremental_admission_matches_whole_set_recomputation() {
         "{admitted}/{attempts}"
     );
 }
+
+#[test]
+fn merge_previews_borrow_offsets_and_commit_into_left_storage() {
+    use super::super::route_state::MergeOrder;
+
+    for reverse_left in [false, true] {
+        for reverse_right in [false, true] {
+            let mut left = Vec::with_capacity(5);
+            left.extend([4, 8, 2]);
+            let mut right = vec![3, 5];
+            let storage = left.as_ptr();
+            let order = MergeOrder {
+                reverse_left,
+                reverse_right,
+            };
+            let a = if reverse_left { [2, 8, 4] } else { [4, 8, 2] };
+            let b = if reverse_right { [5, 3] } else { [3, 5] };
+            let expected = || a.into_iter().chain(b);
+            assert!(order.visits(&left, &right).copied().eq(expected()));
+            assert_eq!(left, [4, 8, 2]);
+            assert_eq!(right, [3, 5]);
+            order.commit(&mut left, &mut right);
+            assert_eq!(left.as_ptr(), storage);
+            assert!(left.into_iter().eq(expected()));
+            assert_eq!(right.capacity(), 0);
+        }
+    }
+}

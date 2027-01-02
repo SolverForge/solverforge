@@ -73,3 +73,35 @@ impl<'a, E> RouteSource<'a, E> {
         }
     }
 }
+
+/// Traversal direction for a merge trial. Source offsets stay in their two
+/// routes until the admission check has accepted both orientations.
+#[derive(Clone, Copy)]
+pub(super) struct MergeOrder {
+    pub(super) reverse_left: bool,
+    pub(super) reverse_right: bool,
+}
+
+impl MergeOrder {
+    pub(super) fn visits<'a>(
+        self,
+        left: &'a [usize],
+        right: &'a [usize],
+    ) -> impl Iterator<Item = &'a usize> {
+        fn oriented(route: &[usize], reverse: bool) -> impl Iterator<Item = &usize> {
+            (0..route.len()).map(move |i| &route[if reverse { route.len() - 1 - i } else { i }])
+        }
+        oriented(left, self.reverse_left).chain(oriented(right, self.reverse_right))
+    }
+
+    pub(super) fn commit(self, left: &mut Vec<usize>, right: &mut Vec<usize>) {
+        if self.reverse_left {
+            left.reverse();
+        }
+        if self.reverse_right {
+            right.reverse();
+        }
+        // The removed route is never reused. Release its allocation now.
+        left.extend(std::mem::take(right));
+    }
+}

@@ -112,6 +112,8 @@ fn first_blocker(
 #[cfg(test)]
 #[path = "tests/blocker_selection.rs"]
 mod blocker_selection;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy)]
 pub(super) struct AssignmentRequest {
@@ -190,7 +192,13 @@ impl<'a, 's, S> AugmentingPathSearch<'a, 's, S> {
         {
             return false;
         }
-        self.assign(state, assignment, work, &mut Scan::<_, 1>::new(should_stop))
+        let (mark, prefix) = (work.overlay.checkpoint(), work.edits.len());
+        let found = self.assign(state, assignment, work, &mut Scan::<_, 1>::new(should_stop));
+        if !found {
+            work.overlay.rollback(mark);
+            work.edits.truncate(prefix);
+        }
+        found
     }
 
     fn assign<ShouldStop>(
